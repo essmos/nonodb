@@ -17,8 +17,8 @@ filesystem, page cache, and client overhead all affect the result.
 | 100M ANN sidecar | 16 vCPU Xeon D-2141I, 31 GiB RAM | ZFS, 438 GB | `v0.28.0`, 2026-11-22 |
 | 500k engine comparison | 16 vCPU Xeon D-2141I, 31 GiB RAM | ZFS, 438 GB | `v0.28.0`, 2026-11-22 |
 | Graph vs Neo4j Community | 8 vCPU Haswell, 22 GiB RAM | ext4 (`/var/tmp`) | `v0.32.0`, 2026-11-24 |
-| Streams vs Redis/Kafka | 4 vCPU, 14 GiB RAM | ZFS (`/var/tmp`) | `v0.34.0`, 2026-11-28 |
-| (same box, repeat under load) | shared host, load 4.5 | ZFS | `v0.34.0`, 2026-11-28 |
+| Streams vs Redis/Kafka | 4 vCPU, 14 GiB RAM | ZFS (`/var/tmp`) | `v0.35.0`, 2026-11-28 |
+| Same box under load (`fsync` 28-45 ms) | shared host, load 4.5 | ZFS | `v0.35.0`, 2026-11-28 |
 
 Do not compare rows from different hosts as if they came from one controlled
 run. The 100M dense comparator in the 1B table comes from an older ext4 host.
@@ -406,30 +406,34 @@ Each run measures:
 Comparing "fast mode" against "safe mode" across engines is meaningless: Redis
 without AOF loses everything on restart, Kafka on one node with `acks=1` cannot
 lose acked records but has nothing to replicate to, and nonodb's
-`durability: "relaxed"` still `fsync`s data pages. So the table below puts all
-three in their durable configuration.
+`durability: "relaxed"` still `fsync`s data pages unless interval syncing is
+enabled. So the table below puts all three in their durable configuration —
+median of three runs each, 50k events, batch 100, one process per backend.
 
-| Backend | Durable configuration | Produce | Drain ×1 | Drain ×2 | Drain ×4 | Round trip p50 / p99 | Peak RSS |
-|---|---|---|---|---|---|---|---|
-| nonodb streams | `durability: "full"` (`relaxed` measures the same, see below) | 14 700 ev/s | 15 500 ev/s | 31 300 ev/s | 45 500 ev/s | 5.6 / 20.7 ms | 124 MB |
-| Redis Streams 7 | `appendonly yes`, `appendfsync always` | 27 800 ev/s | 24 200 ev/s | 31 500 ev/s | 36 000 ev/s | 1.8 / 9.7 ms | 21 MB * |
-| Kafka 3.9 | `acks=all`, `log.flush.interval.messages=1` | 9 100 ev/s | 12 900 ev/s | 16 500 ev/s | 15 400 ev/s | 6.2 / 19.7 ms | 366 MB |
+| Backend | Durable configuration | Produce | Drain ×1 | Drain ×2 | Drain ×4 | Round trip p50 / p99 | Peak RSS | Written |
+|---|---|---|---|---|---|---|---|---|
+| nonodb streams | `durability: "full"` | 16 500 ev/s | 20 200 ev/s | 38 600 ev/s | 47 000 ev/s | 5.8 / 7.0 ms | 147 MB | 291 MB |
+| Redis Streams 7 | `appendonly yes`, `appendfsync always` | 27 700 ev/s | 27 000 ev/s | 31 700 ev/s | 40 800 ev/s | 1.7 / 9.1 ms | 52 MB * | 30 MB dir |
+| Kafka 3.9 | `acks=all`, `log.flush.interval.messages=1` | 10 500 ev/s | 14 800 ev/s | 16 300 ev/s | 16 200 ev/s | 5.4 / 16.6 ms | 391 MB | n/a † |
 
 \* Redis keeps the whole stream in RAM; RSS does not include the dataset.
+† Container `cgroup` I/O counters read zero on this host (overlayfs on ZFS), so
+only the data-directory size is shown for the containers.
 
-Read the columns this way: under the same durability, nonodb is ~2× slower than
-Redis on ingest and ~3× worse on single-event round trip, but it drains at the
-same rate as Redis with a group and roughly 3× faster than Kafka, using a third
-of Kafka's memory. Kafka's numbers here are limited by the pure-Python client, not
-by the broker — do not read them as a Kafka ceiling.
+Under the same durability, nonodb is ~1.7× slower than Redis on ingest and ~3×
+worse on single-event round trip, but it drains 1.15-1.5× faster than Redis with a
+group and ~2.9× faster than Kafka, using a third of Kafka's memory. Kafka's numbers
+are limited by the pure-Python client, not by the broker — do not read them as a
+Kafka ceiling.
 
-A speed-vs-safety table is deliberately absent: we measured Redis without
-persistence (45 700 ev/s produce) and Kafka with `acks=1` (13 100 ev/s), but for
-nonodb the equivalent mode would be `durability: "unsafe"`, which needs
-`NONODB_ALLOW_UNSAFE_WRITES=1` and a dedicated host to measure cleanly. On this
-shared box it was slower, not faster, because the extra dirty pages throttled
-the filesystem — a good illustration of why "no fsync" is not automatically
-"faster" once the writeback path is the bottleneck.
+nonodb also has a bounded-loss mode that neither Redis nor Kafka has an exact
+equivalent for: `NONODB_SYNC_INTERVAL_MS=50` with `durability: "relaxed"` removes
+the `fsync` from the commit path and syncs on a timer. It does **not** change
+batched ingestion on this box — 100 documents per commit still write the same
+290 MB, so the run stays disk-bandwidth bound and the two policies land inside
+run-to-run noise (8-17k events/s). Where it pays is many small commits; see
+[`api.md`](api.md#when-it-helps-and-when-it-does-not): 794 → 1 280 single-document
+requests/s on a quiet disk, and 22 → 3 141 when the disk is contended.
 
 ### What the numbers mean
 
@@ -454,25 +458,19 @@ the filesystem — a good illustration of why "no fsync" is not automatically
   directory is dominated by segment files. Kafka wins nothing here on this
   single-node, single-partition-per-consumer setup: its consumers are capped by
   the Python client, and 4 consumers do not beat 2.
-- **`durability: "relaxed"` buys much less than it sounds like.** The LMDB
-  environment is opened with `NO_META_SYNC`, so a commit still `fsync`s the data
-  pages and only skips the meta page. Measured at the store level, one document
-  per transaction: 1 141 commits/s with the default path and 1 278 commits/s with
-  the relaxed path — about the same, and both bound by the ~0.85 ms `fsync` on
-  this filesystem. Only `durability: "unsafe"` (which requires
-  `NONODB_ALLOW_UNSAFE_WRITES=1`) actually skips the sync. Plan capacity around
-  `full`, and treat `relaxed` as a small win, not a mode change.
-- **The durability comparison is a sensitivity check, not a like-for-like
-  benchmark.** Produce dropped from 14 700 to 8 500 ev/s on nonodb, 45 700 to
-  27 800 on Redis, and 13 100 to 9 100 on Kafka between the relaxed and full rows.
-  Those configurations are not equivalent: nonodb and Redis fsync once per commit
-  or pipeline batch, while Kafka was pinned to `log.flush.interval.messages=1`,
-  which flushes **per message** and is stricter than how Kafka is normally
-  deployed (replication, with the OS flushing segments). Kafka's durability story
-  is replica acknowledgement, not `fsync`; on a single node there is nothing to
-  acknowledge to. The drops are also single runs at different event counts
-  (50k relaxed, 20k durable), and the host got measurably slower across repeats,
-  so treat the deltas as ±10 points.
+- **`durability: "relaxed"` is not a mode change by itself.** By default the LMDB
+  environment is opened with `NO_META_SYNC`, so a commit still `fsync`s data pages
+  and only skips the meta page: measured at the store level, 1 141 commits/s on the
+  default path against 1 278 on the "relaxed" path, both bound by the ~0.4-0.9 ms
+  `fsync`. Real relief needs `NONODB_SYNC_INTERVAL_MS`, which switches the
+  environment to `NO_SYNC` and syncs on a timer. Plan capacity around `full` unless
+  you enable that.
+- **The durability settings are not equivalent across engines.** nonodb and Redis
+  `fsync` once per commit or pipeline batch; Kafka was pinned to
+  `log.flush.interval.messages=1`, which flushes **per message** and is stricter
+  than how Kafka is normally deployed. Kafka's durability story is replica
+  acknowledgement, not `fsync`; on one node there is nothing to acknowledge to, so
+  the setting here is the pessimistic end of its range.
 - **Disk numbers for containers are incomplete.** `cgroup` I/O counters read 0
   for the containers on this host (overlayfs on ZFS), so only the data-directory
   growth is shown for Redis and Kafka. nonodb runs as a host process, so its
@@ -484,6 +482,10 @@ the filesystem — a good illustration of why "no fsync" is not automatically
   property of the box, not of the engine. Re-measure on an idle host before
   quoting these numbers for capacity planning.
   The payload is also small enough that JSON encoding is a real share of the cost.
+- **Medians, not best runs.** `--repeat N` runs the whole workload N times and
+  reports the median of each metric; the tables above use three repeats. On this
+  box repeated runs drifted by up to 50% when the filesystem was busy, so a single
+  run is not worth quoting.
 
 Reproduce with:
 
