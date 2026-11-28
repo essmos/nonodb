@@ -2480,10 +2480,41 @@ pub fn compact_overlays(
     Ok(merged)
 }
 
+fn bucket_rows(value: &[u8]) -> Result<usize> {
+    if value.starts_with(WRITE_MAGIC) {
+        let mut pos = WRITE_MAGIC.len();
+        Ok(get_uvarint(value, &mut pos)? as usize)
+    } else {
+        Ok(decode_bucket_header(value)?.1)
+    }
+}
+
+/// Counts visible rows without scanning the large `_id` locator keyspace.
+fn visible_rows(rtxn: &RoTxn<'_>, env: &Env, name: &str) -> Result<usize> {
+    let Some(db) = env.open_database::<Bytes, Bytes>(rtxn, Some(&db_name(name)))? else {
+        return Ok(0);
+    };
+    let mut rows = 0usize;
+    for item in db.prefix_iter(rtxn, &[KEY_BUCKET][..])? {
+        let (_, value) = item?;
+        rows = rows.saturating_add(bucket_rows(value)?);
+    }
+    for item in db.prefix_iter(rtxn, &[KEY_OPEN_ROW][..])? {
+        let _ = item?;
+        rows = rows.saturating_add(1);
+    }
+    let mut deleted = 0usize;
+    for item in db.prefix_iter(rtxn, &[KEY_DELETED][..])? {
+        let _ = item?;
+        deleted = deleted.saturating_add(1);
+    }
+    Ok(rows.saturating_sub(deleted))
+}
+
 /// Counts documents matching a filter. The filter uses the normal matcher.
 pub fn count(rtxn: &RoTxn<'_>, env: &Env, name: &str, filter: &Value) -> Result<usize> {
     if filter.is_null() || filter.as_object().is_some_and(|object| object.is_empty()) {
-        return Ok(stats(rtxn, env, name)?.rows as usize);
+        return visible_rows(rtxn, env, name);
     }
     let mut count = 0;
     for_each(rtxn, env, name, |doc| {
@@ -2541,6 +2572,43 @@ pub fn stats(rtxn: &RoTxn<'_>, env: &Env, name: &str) -> Result<Stats> {
     stats.deletes = deleted;
     stats.rows = stats.rows.saturating_sub(deleted);
     Ok(stats)
+}
+
+/// Re-encodes sealed buckets in place with the compact column format.
+///
+/// Unlike [`compact`], this keeps bucket row positions and the locator map
+/// unchanged, so it only needs one bucket at a time in memory. It is intended
+/// for append-only data and does not remove overlays or tombstones.
+pub fn reencode_compact(
+    wtxn: &mut RwTxn<'_>,
+    env: &Env,
+    name: &str,
+    settings: &Settings,
+) -> Result<usize> {
+    let Some(db) = env.open_database::<Bytes, Bytes>(wtxn, Some(&db_name(name)))? else {
+        return Ok(0);
+    };
+    seal_current(wtxn, env, name, settings, &db)?;
+    let mut keys = Vec::new();
+    for item in db.iter(&*wtxn)? {
+        let (key, _) = item?;
+        if key.first() == Some(&KEY_BUCKET) {
+            keys.push(key.to_vec());
+        }
+    }
+    let mut reencoded = 0;
+    for key in keys {
+        let rows = {
+            let Some(raw) = db.get(&*wtxn, &key)? else {
+                continue;
+            };
+            decode_bucket(raw)?
+        };
+        let payload = encode_bucket_compact(&rows, settings)?;
+        db.put(&mut *wtxn, &key, &payload)?;
+        reencoded += 1;
+    }
+    Ok(reencoded)
 }
 
 /// Rewrites only visible documents into fresh sealed buckets.
