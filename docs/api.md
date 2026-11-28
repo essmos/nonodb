@@ -82,11 +82,27 @@ maintenance and auto-index builds use `full` regardless of what the client asked
 for. The syncer only wakes the disk when a commit that asked for less than `full`
 actually happened, so an idle daemon does not write at all.
 
-Measured end to end (4 vCPU, ZFS under load from another job, one insert per
-request through the load generator in `scripts/loadgen.rs`): 22 requests/s with
-the default policy against 3 141 requests/s with `NONODB_SYNC_INTERVAL_MS=50` and
-`durability: "relaxed"`; the commit itself went from 28 113 µs to 128 µs. On an
-idle host the same comparison is ~0.85 ms against ~0.05 ms per commit.
+### When it helps, and when it does not
+
+Measured on 4 vCPU with a ZFS data directory, one insert per request through
+`scripts/loadgen.rs`:
+
+| Situation | Default policy | `NONODB_SYNC_INTERVAL_MS=50` + `relaxed` |
+|---|---|---|
+| Quiet disk, one connection | 794 req/s | 1 280 req/s |
+| Quiet disk, eight connections | 3 560 req/s | 4 762 req/s |
+| Disk contended (`fsync` costs ~40 ms) | 22 req/s | 3 141 req/s |
+
+The gain is bounded by how much of a request the `fsync` actually is: on this pool
+a quiet `fsync` is ~0.4 ms out of a ~1.2 ms request, hence ~1.5x. When the disk is
+busy, `fsync` becomes tens of milliseconds and the same switch is worth two orders
+of magnitude — which is also when a database is most painful to use.
+
+It does **not** speed up batched ingestion. With 100 documents per commit the run
+has to write the same 290 MB either way, so the workload stays disk-bandwidth
+bound and the difference between the two policies was inside run-to-run noise
+(8-17k events/s on this box). Reaching for this option to make bulk imports faster
+is the wrong tool: raise the batch size instead.
 
 `unsafe` is rejected unless the daemon is started with:
 
