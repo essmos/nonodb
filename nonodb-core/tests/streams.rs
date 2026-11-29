@@ -393,6 +393,34 @@ fn a_nack_while_paused_requeues_without_dead_lettering() {
             .committed_seq,
         0
     );
+
+    // Resuming judges the parked range: its budget was already spent when it was
+    // nacked, so it dead-letters instead of being delivered one more time.
+    let mut wtxn = store.write_txn().unwrap();
+    store
+        .set_stream_group_paused_in(&mut wtxn, "_events", "ops", false)
+        .unwrap();
+    wtxn.commit().unwrap();
+    let (recovered, dead) = {
+        let mut wtxn = store.write_txn().unwrap();
+        let out = store
+            .recover_stream_leases_in(&mut wtxn, "_events", "ops")
+            .unwrap();
+        wtxn.commit().unwrap();
+        out
+    };
+    assert_eq!(recovered, 1);
+    assert_eq!(dead.len(), 1, "an exhausted parked range is dead on resume");
+    assert_eq!(dead[0].error.as_deref(), Some("attempts exhausted"));
+    let group = store.stream_group("_events", "ops").unwrap().unwrap();
+    assert_eq!(
+        group.committed_seq, lease.to_seq,
+        "the batch is accounted for"
+    );
+    let next = store
+        .claim_stream_lease("_events", "ops", "worker", 2, 1_000)
+        .unwrap();
+    assert!(next.is_none(), "nothing is left to deliver");
 }
 
 #[test]

@@ -3962,7 +3962,8 @@ Read, commit, and nack:
 - `nack_stream_group` releases the range (optionally after `retry_in_ms`) and
   keeps the attempt counter. On a paused group it always requeues: it never
   dead-letters and never advances the offset, even when the attempt budget is
-  spent (see the lifecycle section).
+  spent (see the lifecycle section) — the resume does that, before the range would
+  be delivered again.
 - Delivery is at-least-once; handlers must be idempotent.
 
 Dead letters:
@@ -4062,7 +4063,9 @@ group refuses **claims and commits** with `stream_paused` (HTTP 409) but keeps i
 leases, so resuming delivers exactly the ranges that were in flight and nothing is
 lost or replayed twice. Nacks are still accepted, because releasing a range the
 member cannot process is how a stalled pause drains; while paused it never
-dead-letters, so the offset cannot move behind the operator's back. Expired leases
+dead-letters, so the offset cannot move behind the operator's back. A range parked
+that way with a spent attempt budget is dead-lettered by the first recovery pass
+after the resume, never delivered one extra time. Expired leases
 are not recovered while the group is paused either — the janitor skips it, and
 `stream_claim_ready` returns `false` so long-polls sleep instead of waking to a
 `stream_paused` error. On resume the first recovery pass handles whatever expired

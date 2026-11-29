@@ -2660,18 +2660,25 @@ impl Store {
         let mut dead_leases = Vec::new();
         let mut dead_range: Option<(u64, u64)> = None;
         for mut lease in self.stream_leases_in_rw(wtxn, stream, group)? {
-            if !lease.is_expired(now) {
+            // An `Available` range whose budget is spent can never be delivered
+            // again — claiming it would only add an attempt that is already over
+            // the limit. That state is reachable: a nack on a paused group requeues
+            // without dead-lettering, so the budget has to be judged here, when
+            // the group is no longer frozen.
+            let parked_and_exhausted = lease.status == crate::streams::LeaseStatus::Available
+                && lease.attempts >= lease.max_attempts;
+            if !lease.is_expired(now) && !parked_and_exhausted {
                 continue;
             }
             recovered += 1;
             if lease.attempts >= lease.max_attempts {
                 dead_range = Some((lease.from_seq, lease.to_seq));
-                self.finish_stream_lease_in(
-                    wtxn,
-                    &mut lease,
-                    true,
-                    Some("lease expired".to_string()),
-                )?;
+                let reason = if parked_and_exhausted {
+                    "attempts exhausted"
+                } else {
+                    "lease expired"
+                };
+                self.finish_stream_lease_in(wtxn, &mut lease, true, Some(reason.to_string()))?;
                 dead_leases.push(lease.clone());
             } else {
                 lease.status = crate::streams::LeaseStatus::Available;

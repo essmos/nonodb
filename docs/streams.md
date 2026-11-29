@@ -794,7 +794,10 @@ A paused group is frozen for the janitor too:
 - `nack_stream_lease` still works, because a member that cannot finish a batch must
   be able to hand it back, but a paused group never dead-letters on a nack: the
   range returns to the queue with `error: "nacked while paused"` and keeps its
-  attempt counter, and the budget is judged on resume.
+  attempt counter. The budget is judged on resume, and a range that is already over
+  it is **not delivered again**: the first recovery pass after the resume
+  dead-letters it (`error: "attempts exhausted"`) and advances the offset, exactly
+  as if the nack had happened on a live group.
 - `stream_claim_ready` returns `false`, so a long-poll on a paused group sleeps
   instead of waking to open a transaction and be told `stream_paused`.
 
