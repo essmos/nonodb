@@ -923,6 +923,55 @@ def median_result(runs: list[dict[str, Any]]) -> dict[str, Any]:
     return out
 
 
+class HostBusy(RuntimeError):
+    """The box is too busy for the measurement to mean anything."""
+
+
+def host_state(data_root: str = "/var/tmp") -> dict[str, float]:
+    """Load and fsync latency, i.e. "is this box quiet enough to measure on".
+
+    A neighbouring job on the same filesystem is the difference between a `fsync`
+    of 0.4 ms and one of 40 ms; it moved a single-document insert from 794 to 22
+    requests/s in our own runs. Numbers taken in that state are not comparable, so
+    every run records what the host looked like.
+    """
+    load1, load5, _ = os.getloadavg()
+    fsync_ms = 0.0
+    path = Path(data_root) / f".fsync-probe-{os.getpid()}"
+    try:
+        fd = os.open(path, os.O_CREAT | os.O_WRONLY | os.O_TRUNC)
+        start = time.perf_counter()
+        for _ in range(20):
+            os.write(fd, b"x" * 4096)
+            os.fsync(fd)
+        fsync_ms = (time.perf_counter() - start) * 1000.0 / 20
+        os.close(fd)
+    except OSError:
+        fsync_ms = 0.0
+    finally:
+        Path(path).unlink(missing_ok=True)
+    return {
+        "load1": round(load1, 2),
+        "load5": round(load5, 2),
+        "ncpu": float(os.cpu_count() or 1),
+        "fsync_ms": round(fsync_ms, 3),
+    }
+
+
+def require_idle(state: dict[str, float], max_load: float, max_fsync_ms: float) -> None:
+    problems = []
+    if state["load1"] > max_load:
+        problems.append(f"load1 {state['load1']} > {max_load}")
+    if max_fsync_ms > 0 and state["fsync_ms"] > max_fsync_ms:
+        problems.append(f"fsync {state['fsync_ms']} ms > {max_fsync_ms} ms")
+    if problems:
+        raise HostBusy(
+            "host is busy, refusing to measure: "
+            + "; ".join(problems)
+            + " (re-run with --ignore-load to force it)"
+        )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--backend", choices=sorted(BACKENDS), required=True)
@@ -950,6 +999,23 @@ def main() -> int:
         default=1,
         help="Run the whole workload N times and report the median of each metric.",
     )
+    parser.add_argument(
+        "--max-load",
+        type=float,
+        default=0.0,
+        help="Abort when 1-minute load average exceeds this (0 = ncpu * 0.75).",
+    )
+    parser.add_argument(
+        "--max-fsync-ms",
+        type=float,
+        default=2.0,
+        help="Abort when a 4 KiB fsync on the data filesystem costs more (0 = skip).",
+    )
+    parser.add_argument(
+        "--ignore-load",
+        action="store_true",
+        help="Measure anyway; the result is tagged as taken under load.",
+    )
     parser.add_argument("--json-out", default=None)
     parser.add_argument("--quiet", action="store_true")
     args = parser.parse_args()
@@ -963,6 +1029,13 @@ def main() -> int:
         args.addr or default_addr, args.stream, args.batch, args.durability
     )
     consumers = [int(part) for part in args.consumers.split(",") if part]
+
+    data_root = os.environ.get("NONODB_BENCH_ROOT", "/var/tmp")
+    state = host_state(data_root)
+    max_load = args.max_load or state["ncpu"] * 0.75
+    if not args.ignore_load:
+        require_idle(state, max_load, args.max_fsync_ms)
+
     backend.start()
     try:
         runs = []
@@ -977,7 +1050,17 @@ def main() -> int:
     finally:
         backend.stop()
     result = median_result(runs)
+    end_state = host_state(data_root)
     result["meta"] = {
+        "host_start": state,
+        "host_end": end_state,
+        "host_busy": bool(
+            args.ignore_load
+            and (
+                state["load1"] > max_load
+                or (args.max_fsync_ms > 0 and state["fsync_ms"] > args.max_fsync_ms)
+            )
+        ),
         "python": sys.version.split()[0],
         "durability": args.durability,
         "batch": args.batch,
