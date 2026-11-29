@@ -271,6 +271,131 @@ fn pausing_stops_claims_and_commits_without_losing_the_batch() {
 }
 
 #[test]
+fn a_paused_group_survives_the_janitor_and_a_claim() {
+    let (_dir, store) = stream_store();
+    let events = store.collection("_events").unwrap();
+    for n in 0..4 {
+        events.insert_one(json!({"n": n})).unwrap();
+    }
+    let mut def = store
+        .create_stream_group("_events", "ops", StartAt::Earliest)
+        .unwrap();
+    def.max_attempts = 1;
+    let mut wtxn = store.write_txn().unwrap();
+    store.put_stream_group_in(&mut wtxn, &def).unwrap();
+    wtxn.commit().unwrap();
+    let lease = store
+        .claim_stream_lease("_events", "ops", "worker", 2, 1_000)
+        .unwrap()
+        .unwrap();
+
+    let mut wtxn = store.write_txn().unwrap();
+    store
+        .set_stream_group_paused_in(&mut wtxn, "_events", "ops", true)
+        .unwrap();
+    wtxn.commit().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1_200));
+
+    // The janitor and an explicit claim both run recovery. Neither may touch a
+    // paused group: an expired lease that dead-letters would advance the offset.
+    let mut wtxn = store.write_txn().unwrap();
+    let (recovered, dead) = store
+        .recover_stream_leases_in(&mut wtxn, "_events", "ops")
+        .unwrap();
+    assert_eq!(recovered, 0, "the janitor must skip a paused group");
+    assert!(dead.is_empty());
+    let err = store
+        .claim_stream_lease_in(&mut wtxn, "_events", "ops", "other", 2, 1_000)
+        .unwrap_err();
+    assert!(
+        matches!(err, nonodb_core::Error::StreamPaused(_)),
+        "{err:?}"
+    );
+    wtxn.commit().unwrap();
+
+    let group = store.stream_group("_events", "ops").unwrap().unwrap();
+    assert_eq!(
+        group.committed_seq, 0,
+        "nothing may be committed while paused"
+    );
+    assert!(store
+        .stream_dead_letters(Some("_events"), Some("ops"))
+        .unwrap()
+        .is_empty());
+    let still = store.stream_leases("_events", "ops").unwrap();
+    assert_eq!(still.len(), 1);
+    assert_eq!(still[0].lease_id, lease.lease_id, "the lease is untouched");
+
+    // A long-poll must not wake for a paused group.
+    assert!(!store.stream_claim_ready("_events", "ops").unwrap());
+
+    // Resuming lets the janitor handle the expiry the way it normally would.
+    let mut wtxn = store.write_txn().unwrap();
+    store
+        .set_stream_group_paused_in(&mut wtxn, "_events", "ops", false)
+        .unwrap();
+    wtxn.commit().unwrap();
+    let (recovered, dead) = {
+        let mut wtxn = store.write_txn().unwrap();
+        let out = store
+            .recover_stream_leases_in(&mut wtxn, "_events", "ops")
+            .unwrap();
+        wtxn.commit().unwrap();
+        out
+    };
+    assert_eq!(recovered, 1);
+    assert_eq!(
+        dead.len(),
+        1,
+        "attempts were exhausted, so it dead-letters now"
+    );
+}
+
+#[test]
+fn a_nack_while_paused_requeues_without_dead_lettering() {
+    let (_dir, store) = stream_store();
+    let events = store.collection("_events").unwrap();
+    for n in 0..2 {
+        events.insert_one(json!({"n": n})).unwrap();
+    }
+    let mut def = store
+        .create_stream_group("_events", "ops", StartAt::Earliest)
+        .unwrap();
+    def.max_attempts = 1;
+    let mut wtxn = store.write_txn().unwrap();
+    store.put_stream_group_in(&mut wtxn, &def).unwrap();
+    wtxn.commit().unwrap();
+    let lease = store
+        .claim_stream_lease("_events", "ops", "worker", 2, 60_000)
+        .unwrap()
+        .unwrap();
+    let mut wtxn = store.write_txn().unwrap();
+    store
+        .set_stream_group_paused_in(&mut wtxn, "_events", "ops", true)
+        .unwrap();
+    wtxn.commit().unwrap();
+
+    // max_attempts=1, so a live group would dead-letter on this nack and move the
+    // offset. Paused, the range just goes back to the queue.
+    let nacked = store
+        .nack_stream_lease("_events", "ops", lease.lease_id.as_deref().unwrap(), 0)
+        .unwrap();
+    assert_eq!(nacked.status, nonodb_core::streams::LeaseStatus::Available);
+    assert!(store
+        .stream_dead_letters(Some("_events"), Some("ops"))
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        store
+            .stream_group("_events", "ops")
+            .unwrap()
+            .unwrap()
+            .committed_seq,
+        0
+    );
+}
+
+#[test]
 fn a_paused_group_replicates_and_survives_reopen() {
     let (_dir, store) = stream_store();
     let events = store.collection("_events").unwrap();

@@ -780,11 +780,23 @@ nonodb-cli streams seek  _events order-sync 412000
 nonodb-cli streams resume _events order-sync
 ```
 
-`pause_stream_group` refuses claims and commits with `stream_paused` but keeps the
-leases, so resuming redelivers exactly the ranges that were in flight — nothing is
-lost and nothing is replayed twice. Nacks still work, which is how a member
-releases a range it cannot finish while the group is stopped. The flag replicates
-with the group row, so a promoted replica stays paused.
+`pause_stream_group` refuses claims and commits with `stream_paused` (409) but keeps
+the leases, so resuming redelivers exactly the ranges that were in flight — nothing
+is lost and nothing is replayed twice. The flag replicates with the group row, so a
+promoted replica stays paused.
+
+A paused group is frozen for the janitor too:
+
+- Expired leases are **not** recovered while the group is paused. Recovery can
+  dead-letter a range whose attempt budget is spent, and dead-lettering advances
+  `committed_seq` — a paused group that quietly commits is not paused. The lease
+  stays expired and the normal recovery pass handles it on resume.
+- `nack_stream_lease` still works, because a member that cannot finish a batch must
+  be able to hand it back, but a paused group never dead-letters on a nack: the
+  range returns to the queue with `error: "nacked while paused"` and keeps its
+  attempt counter, and the budget is judged on resume.
+- `stream_claim_ready` returns `false`, so a long-poll on a paused group sleeps
+  instead of waking to open a transaction and be told `stream_paused`.
 
 `seek_stream_group` rewinds the offset (`earliest`, `latest`, `{"seq": N}`) and
 discards the group's leases and dead letters. It **requires** the pause; a live

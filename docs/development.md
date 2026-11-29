@@ -91,7 +91,11 @@ cargo build --release --examples
 ```
 
 CI and Docker build the GUI automatically before Cargo. A fresh checkout contains
-`gui/dist/.gitkeep`, so Cargo can compile even before the frontend build runs.
+`gui/dist/.gitkeep`, so Cargo can compile even before the frontend build runs. Vite
+empties `dist/` on every build, so the `build` script writes the placeholder back
+afterwards — without it, committing the result of a build deletes the file the
+`#[derive(RustEmbed)]` folder needs, and every job that does not build the GUI first
+fails with `folder gui/dist does not exist`.
 
 Binaries:
 

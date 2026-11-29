@@ -983,6 +983,14 @@ export default function StreamsPage({
                       disabled={busy || !paused}
                       title={paused ? 'Move the offset back to the oldest event' : 'Pause first'}
                       onClick={() => {
+                        if (
+                          !window.confirm(
+                            `Seek ${stream.stream}:${group.group} back to earliest? ` +
+                              'Its leases and dead letters are discarded.',
+                          )
+                        ) {
+                          return;
+                        }
                         setSelectedStream(stream.stream);
                         setSelectedGroup(group.group);
                         setSeekTarget('earliest');
@@ -1255,7 +1263,17 @@ export default function StreamsPage({
               className="small"
               disabled={busy}
               title="Move the offset; the group must be paused first"
-              onClick={() => void seek(selectedStats.stream, selectedGroup)}
+              onClick={() => {
+                if (
+                  !window.confirm(
+                    `Seek ${selectedStats.stream}:${selectedGroup} to ${seekTarget}? ` +
+                      'Its leases and dead letters are discarded.',
+                  )
+                ) {
+                  return;
+                }
+                void seek(selectedStats.stream, selectedGroup);
+              }}
             >
               Seek
             </button>

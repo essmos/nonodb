@@ -2403,6 +2403,11 @@ impl Store {
             // of silently reporting a caught-up group.
             return Ok(true);
         };
+        if group_row.paused {
+            // A long-poll must not wake, open a write transaction and run
+            // recovery just to be told the group is paused.
+            return Ok(false);
+        }
         let now = crate::streams::now_ms();
         let leases = self.stream_leases_in(&rtxn, stream, group)?;
         let ready = leases.iter().any(|lease| {
@@ -2639,6 +2644,17 @@ impl Store {
         stream: &str,
         group: &str,
     ) -> Result<(usize, Vec<StreamLease>)> {
+        // A paused group is frozen: the operator asked for it to stop, and
+        // recovering (or dead-lettering) an expired lease behind their back would
+        // move the committed offset and make "resume redelivers exactly the
+        // in-flight ranges" false. The lease stays expired and is dealt with on
+        // resume, by the same recovery pass.
+        if self
+            .stream_group_in_rw(wtxn, stream, group)?
+            .is_some_and(|group| group.paused)
+        {
+            return Ok((0, Vec::new()));
+        }
         let now = crate::streams::now_ms();
         let mut recovered = 0;
         let mut dead_leases = Vec::new();
@@ -2711,6 +2727,17 @@ impl Store {
         if self.stream_group_in_rw(wtxn, stream, group)?.is_none() {
             return Err(Error::Query(format!(
                 "stream group `{stream}:{group}` does not exist"
+            )));
+        }
+        // Refuse before recovery, not after: recovery can dead-letter an expired
+        // lease and advance the offset, which is exactly what a paused group must
+        // not do while it is frozen.
+        if self
+            .stream_group_in_rw(wtxn, stream, group)?
+            .is_some_and(|group| group.paused)
+        {
+            return Err(Error::StreamPaused(format!(
+                "group `{stream}:{group}` is paused"
             )));
         }
         // Recover first: it can advance the committed offset across freshly
@@ -2907,6 +2934,21 @@ impl Store {
             .into_iter()
             .find(|lease| lease.lease_id.as_deref() == Some(lease_id))
             .ok_or_else(|| Error::StaleLease(format!("no batch is leased under `{lease_id}`")))?;
+        // A paused group can still be nacked: a member that cannot finish a batch
+        // must be able to hand it back. It must not be *dead-lettered* though,
+        // because that advances the committed offset while the operator believes
+        // the group is stopped. The range goes back to the queue and is judged on
+        // resume.
+        if group_row.paused {
+            lease.status = crate::streams::LeaseStatus::Available;
+            lease.lease_id = None;
+            lease.member = None;
+            lease.lease_until = crate::streams::now_ms().saturating_add(retry_in_ms);
+            lease.error = Some("nacked while paused".to_string());
+            lease.touch();
+            self.put_stream_lease_in(wtxn, &lease)?;
+            return Ok(lease);
+        }
         if lease.attempts >= lease.max_attempts {
             self.finish_stream_lease_in(
                 wtxn,

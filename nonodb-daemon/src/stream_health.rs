@@ -50,9 +50,32 @@ pub struct Rates {
     pub redeliveries_per_s: f64,
 }
 
+/// Entries kept before the oldest one is dropped.
+const MAX_SAMPLES: usize = 4_096;
+
 fn samples() -> &'static Mutex<HashMap<String, Sample>> {
     static SAMPLES: OnceLock<Mutex<HashMap<String, Sample>>> = OnceLock::new();
     SAMPLES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Drops the oldest entries when the map grows past [`MAX_SAMPLES`].
+///
+/// The key is `{database}/{stream}/{coll}/{group}`, so a daemon serving many
+/// short-lived groups would otherwise accumulate one entry per group for the
+/// lifetime of the process. A rate needs the *previous* sample, and the map is
+/// touched on every poll, so evicting the least recently seen entries costs at
+/// most the first rate after an eviction.
+fn evict_oldest(guard: &mut HashMap<String, Sample>) {
+    while guard.len() > MAX_SAMPLES {
+        let Some(oldest) = guard
+            .iter()
+            .min_by_key(|(_, sample)| sample.at_ms)
+            .map(|(key, _)| key.clone())
+        else {
+            break;
+        };
+        guard.remove(&oldest);
+    }
 }
 
 /// Records one observation and returns the rate since the previous one.
@@ -74,6 +97,7 @@ fn observe_at(key: &str, now: u64, lag: u64, dead: u64, redeliveries: u64) -> Op
             redeliveries,
         },
     );
+    evict_oldest(&mut guard);
     let previous = previous?;
     let window_ms = now.saturating_sub(previous.at_ms);
     // Below a second the counters have not moved enough for a rate to exist.
@@ -588,6 +612,20 @@ mod tests {
             "{codes:?}"
         );
         assert_eq!(health["expired_leases"], 1);
+    }
+
+    #[test]
+    fn the_sample_map_is_bounded() {
+        reset_samples();
+        for index in 0..(MAX_SAMPLES + 50) {
+            observe_at(&format!("k{index}"), 1_000 + index as u64, 1, 0, 0);
+        }
+        let len = samples()
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .len();
+        assert!(len <= MAX_SAMPLES, "map grew to {len}");
+        reset_samples();
     }
 
     #[test]
