@@ -663,40 +663,6 @@ pub struct IndexSpec {
 static GRAPH_LOOKUP_FAST_PATH_HITS: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 
-struct ColumnarPointCache {
-    generation: u64,
-    docs: std::collections::HashMap<String, Value>,
-    order: std::collections::VecDeque<String>,
-}
-
-impl ColumnarPointCache {
-    fn new() -> Self {
-        Self {
-            generation: 0,
-            docs: std::collections::HashMap::new(),
-            order: std::collections::VecDeque::new(),
-        }
-    }
-
-    fn reset(&mut self, generation: u64) {
-        self.generation = generation;
-        self.docs.clear();
-        self.order.clear();
-    }
-
-    fn insert(&mut self, key: String, value: Value) {
-        const MAX_ENTRIES: usize = 100_000;
-        if self.docs.insert(key.clone(), value).is_none() {
-            self.order.push_back(key);
-        }
-        while self.order.len() > MAX_ENTRIES {
-            if let Some(old) = self.order.pop_front() {
-                self.docs.remove(&old);
-            }
-        }
-    }
-}
-
 pub struct Collection<'e> {
     store: Option<&'e crate::store::Store>,
     db: Database<Bytes, Bytes>,
@@ -714,7 +680,10 @@ pub struct Collection<'e> {
     txn_gate: &'e crate::store::TxnGate,
     columnar_db: std::sync::OnceLock<Database<Bytes, Bytes>>,
     columnar_count_cache: std::sync::Mutex<Option<(u64, usize)>>,
-    columnar_point_cache: std::sync::Mutex<ColumnarPointCache>,
+    columnar_count_generation: std::sync::atomic::AtomicU64,
+    columnar_count_rows: std::sync::atomic::AtomicU64,
+    columnar_point_cache: std::sync::Mutex<crate::columnar::PointBucketCache>,
+    columnar_point_generation: std::sync::atomic::AtomicU64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -779,7 +748,12 @@ impl<'e> Collection<'e> {
             txn_gate,
             columnar_db: std::sync::OnceLock::new(),
             columnar_count_cache: std::sync::Mutex::new(None),
-            columnar_point_cache: std::sync::Mutex::new(ColumnarPointCache::new()),
+            columnar_count_generation: std::sync::atomic::AtomicU64::new(0),
+            columnar_count_rows: std::sync::atomic::AtomicU64::new(0),
+            columnar_point_cache: std::sync::Mutex::new(
+                crate::columnar::PointBucketCache::default(),
+            ),
+            columnar_point_generation: std::sync::atomic::AtomicU64::new(0),
         }
     }
 
@@ -5919,24 +5893,24 @@ impl<'e> Collection<'e> {
         if self.profile.is_columnar() {
             if let Some(store) = self.store {
                 let generation = store.write_generation();
-                if let Ok(mut cache) = self.columnar_point_cache.lock() {
-                    if cache.generation != generation {
-                        cache.reset(generation);
-                    }
-                    if let Some(doc) = cache.docs.get(key) {
-                        return Ok(Some(doc.clone()));
-                    }
-                }
                 let rtxn = self.read_txn()?;
-                let out = crate::columnar::find_by_id(&rtxn, self.env, &self.name, key)?;
-                rtxn.commit()?;
-                if let Some(doc) = &out {
-                    if let Ok(mut cache) = self.columnar_point_cache.lock() {
-                        if cache.generation == generation {
-                            cache.insert(key.to_string(), doc.clone());
-                        }
+                let out = if let Ok(mut cache) = self.columnar_point_cache.lock() {
+                    if self
+                        .columnar_point_generation
+                        .load(std::sync::atomic::Ordering::Acquire)
+                        != generation
+                    {
+                        cache.clear();
+                        self.columnar_point_generation
+                            .store(generation, std::sync::atomic::Ordering::Release);
                     }
-                }
+                    crate::columnar::find_by_id_cached(
+                        &rtxn, self.env, &self.name, key, &mut cache,
+                    )?
+                } else {
+                    crate::columnar::find_by_id(&rtxn, self.env, &self.name, key)?
+                };
+                rtxn.commit()?;
                 return Ok(out);
             }
         }
@@ -12396,17 +12370,24 @@ impl<'e> Collection<'e> {
                         Some(store) => store.write_generation(),
                         None => db.stat(rtxn)?.entries as u64,
                     };
-                    if let Ok(cache) = self.columnar_count_cache.lock() {
-                        if let Some((cached_entries, rows)) = *cache {
-                            if cached_entries == entries {
-                                return Ok(rows);
-                            }
-                        }
+                    if self
+                        .columnar_count_generation
+                        .load(std::sync::atomic::Ordering::Acquire)
+                        == entries
+                    {
+                        return Ok(self
+                            .columnar_count_rows
+                            .load(std::sync::atomic::Ordering::Acquire)
+                            as usize);
                     }
                     let rows = match crate::columnar::cached_count(rtxn, db)? {
                         Some(rows) => rows,
                         None => crate::columnar::count(rtxn, self.env, &self.name, filter)?,
                     };
+                    self.columnar_count_rows
+                        .store(rows as u64, std::sync::atomic::Ordering::Release);
+                    self.columnar_count_generation
+                        .store(entries, std::sync::atomic::Ordering::Release);
                     if let Ok(mut cache) = self.columnar_count_cache.lock() {
                         *cache = Some((entries, rows));
                     }

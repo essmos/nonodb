@@ -483,6 +483,60 @@ fn decode_bucket(data: &[u8]) -> Result<Vec<Map<String, Value>>> {
     Ok(out)
 }
 
+fn path_needed(parts: &[String], wanted: &[Vec<String>]) -> bool {
+    wanted
+        .iter()
+        .any(|path| parts.starts_with(path.as_slice()) || path.starts_with(parts))
+}
+
+fn decode_bucket_projected(data: &[u8], wanted: &[Vec<String>]) -> Result<Vec<Map<String, Value>>> {
+    if data.starts_with(WRITE_MAGIC) {
+        return decode_bucket_raw(data);
+    }
+    let (_block_rows, rows, mut pos) = decode_bucket_header(data)?;
+    let columns = get_uvarint(data, &mut pos)? as usize;
+    let mut out = vec![Map::new(); rows];
+    for _ in 0..columns {
+        let name = std::str::from_utf8(get_bytes(data, &mut pos)?)
+            .map_err(|_| corrupt("field name is not UTF-8"))?
+            .to_string();
+        let blocks = get_uvarint(data, &mut pos)? as usize;
+        if blocks > HARD_MAX_COLUMN_ROWS {
+            return Err(corrupt("block count out of range"));
+        }
+        let parts: Vec<String> = serde_json::from_str(&name)?;
+        if !path_needed(&parts, wanted) {
+            for _ in 0..blocks {
+                get_bytes(data, &mut pos)?;
+            }
+            continue;
+        }
+        let mut row = 0usize;
+        for _ in 0..blocks {
+            let blob = get_bytes(data, &mut pos)?;
+            let mut block_pos = 0;
+            let column = decode_column(blob, &mut block_pos)?;
+            if column.field != name {
+                return Err(corrupt("column field mismatch"));
+            }
+            let end = row.saturating_add(column.values.len());
+            if end > rows {
+                return Err(corrupt("column block exceeds row count"));
+            }
+            for (target, value) in out[row..end].iter_mut().zip(column.values) {
+                if let Some(value) = value {
+                    set_path_parts(target, &parts, value)?;
+                }
+            }
+            row = end;
+        }
+        if row != rows {
+            return Err(corrupt("column blocks do not cover every row"));
+        }
+    }
+    Ok(out)
+}
+
 /// Decodes only the column block that contains `row`.
 fn decode_bucket_row(data: &[u8], row: usize) -> Result<Option<Map<String, Value>>> {
     if data.starts_with(WRITE_MAGIC) {
@@ -1169,6 +1223,109 @@ pub fn seal_all(wtxn: &mut RwTxn<'_>, env: &Env, name: &str, settings: &Settings
     Ok(count)
 }
 
+type BucketRows = Vec<Option<Map<String, Value>>>;
+
+/// Small bounded cache of decoded sealed buckets for point-read locality.
+#[derive(Default)]
+pub struct PointBucketCache {
+    buckets: std::collections::HashMap<u64, BucketRows>,
+    order: std::collections::VecDeque<u64>,
+}
+
+impl PointBucketCache {
+    pub fn clear(&mut self) {
+        self.buckets.clear();
+        self.order.clear();
+    }
+
+    fn insert(&mut self, bucket: u64, rows: BucketRows) {
+        const MAX_BUCKETS: usize = 256;
+        if self.buckets.insert(bucket, rows).is_none() {
+            self.order.push_back(bucket);
+        }
+        while self.order.len() > MAX_BUCKETS {
+            if let Some(old) = self.order.pop_front() {
+                self.buckets.remove(&old);
+            }
+        }
+    }
+}
+
+fn load_point_bucket(
+    rtxn: &RoTxn<'_>,
+    db: &Database<Bytes, Bytes>,
+    bucket: u64,
+) -> Result<Option<BucketRows>> {
+    let Some(raw) = db.get(rtxn, &bucket_key(bucket))? else {
+        return Ok(None);
+    };
+    let mut rows: BucketRows = decode_bucket(raw)?.into_iter().map(Some).collect();
+    let mut prefix = Vec::with_capacity(9);
+    prefix.push(KEY_OVERLAY);
+    prefix.extend_from_slice(&bucket.to_be_bytes());
+    for item in db.prefix_iter(rtxn, &prefix[..])? {
+        let (key, value) = item?;
+        if let Some((_, row)) = key_locator(key) {
+            if let Some(slot) = rows.get_mut(row as usize) {
+                *slot = Some(serde_json::from_slice(value)?);
+            }
+        }
+    }
+    prefix[0] = KEY_DELETED;
+    for item in db.prefix_iter(rtxn, &prefix[..])? {
+        let (key, _) = item?;
+        if let Some((_, row)) = key_locator(key) {
+            if let Some(slot) = rows.get_mut(row as usize) {
+                *slot = None;
+            }
+        }
+    }
+    Ok(Some(rows))
+}
+
+/// Point read with a bounded decoded-bucket cache.
+pub fn find_by_id_cached(
+    rtxn: &RoTxn<'_>,
+    env: &Env,
+    name: &str,
+    id: &str,
+    cache: &mut PointBucketCache,
+) -> Result<Option<Value>> {
+    let Some(db) = env.open_database::<Bytes, Bytes>(rtxn, Some(&db_name(name)))? else {
+        return Ok(None);
+    };
+    if let Some(raw) = db.get(rtxn, &open_id_key(id))? {
+        return Ok(Some(serde_json::from_slice(raw)?));
+    }
+    for locator in read_locators(rtxn, &db, fnv1a64(id.as_bytes()))? {
+        let (bucket, row) = locator;
+        if !cache.buckets.contains_key(&bucket) {
+            match load_point_bucket(rtxn, &db, bucket)? {
+                Some(rows) => cache.insert(bucket, rows),
+                None => {
+                    let Some(doc) = read_doc_at(rtxn, &db, locator)? else {
+                        continue;
+                    };
+                    if doc_id(&doc)? == id {
+                        return Ok(Some(Value::Object(doc)));
+                    }
+                    continue;
+                }
+            }
+        }
+        let Some(rows) = cache.buckets.get(&bucket) else {
+            continue;
+        };
+        let Some(Some(doc)) = rows.get(row as usize) else {
+            continue;
+        };
+        if doc_id(doc)? == id {
+            return Ok(Some(Value::Object(doc.clone())));
+        }
+    }
+    Ok(None)
+}
+
 /// Reads one document by `_id` through the compact hash locator.
 pub fn find_by_id(rtxn: &RoTxn<'_>, env: &Env, name: &str, id: &str) -> Result<Option<Value>> {
     let Some(db) = env.open_database::<Bytes, Bytes>(rtxn, Some(&db_name(name)))? else {
@@ -1779,19 +1936,23 @@ fn visit_fast_block(block: &RawBlock<'_>, groups: &mut FastGroups) -> Result<boo
 fn fast_group_parallel(
     blocks: &[RawBlock<'_>],
     group_spec: &Value,
+    projection: &GroupProjection,
     workers: usize,
 ) -> Result<Option<Vec<Value>>> {
     let Some(spec) = fast_group_spec(group_spec) else {
         return Ok(None);
     };
-    if !blocks.iter().all(block_is_raw) {
-        return Ok(None);
-    }
     let workers = workers.min(blocks.len().max(1));
     if workers <= 1 || blocks.len() < 2 {
         let mut groups = FastGroups::new(spec);
         for block in blocks {
-            visit_fast_block(block, &mut groups)?;
+            if block_is_raw(block) {
+                visit_fast_block(block, &mut groups)?;
+            } else if let RawBlock::Bucket(_, raw) = block {
+                for doc in decode_bucket_projected(raw, &projection.paths)? {
+                    groups.update(&Value::Object(doc));
+                }
+            }
         }
         return groups.finish().map(Some);
     }
@@ -1803,7 +1964,13 @@ fn fast_group_parallel(
             handles.push(scope.spawn(move || -> Result<FastGroups> {
                 let mut groups = FastGroups::new(spec);
                 for block in chunk {
-                    visit_fast_block(block, &mut groups)?;
+                    if block_is_raw(block) {
+                        visit_fast_block(block, &mut groups)?;
+                    } else if let RawBlock::Bucket(_, raw) = block {
+                        for doc in decode_bucket_projected(raw, &projection.paths)? {
+                            groups.update(&Value::Object(doc));
+                        }
+                    }
                 }
                 Ok(groups)
             }));
@@ -1881,16 +2048,18 @@ pub fn group_parallel(
     let empty_filter =
         filter.is_null() || filter.as_object().is_some_and(|object| object.is_empty());
     let workers = workers.min(blocks.len().max(1));
-    if empty_filter && !has_deleted && !has_overlays {
-        if let Some(groups) = fast_group_parallel(&blocks, group_spec, workers)? {
-            return Ok(groups);
-        }
-    }
     let projection = if empty_filter && !has_deleted && !has_overlays {
         group_projection(group_spec)
     } else {
         None
     };
+    if empty_filter && !has_deleted && !has_overlays {
+        if let Some(projection) = &projection {
+            if let Some(groups) = fast_group_parallel(&blocks, group_spec, projection, workers)? {
+                return Ok(groups);
+            }
+        }
+    }
     let process = |chunk: &[RawBlock], builder: &mut GroupBuilder| -> Result<()> {
         if let Some(projection) = &projection {
             if chunk.iter().all(block_is_raw) {
@@ -1901,6 +2070,21 @@ pub fn group_parallel(
                 }
                 return Ok(());
             }
+            for block in chunk {
+                match block {
+                    RawBlock::Bucket(_, raw) if !raw.starts_with(WRITE_MAGIC) => {
+                        for doc in decode_bucket_projected(raw, &projection.paths)? {
+                            builder.update(Value::Object(doc))?;
+                        }
+                    }
+                    _ => {
+                        visit_projected_block(block, projection, |doc| {
+                            builder.update(Value::Object(doc))
+                        })?;
+                    }
+                }
+            }
+            return Ok(());
         }
         for block in chunk {
             visit_block(block, None, |locator, doc| {
