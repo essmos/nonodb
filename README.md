@@ -11,12 +11,12 @@
 [![CI](https://github.com/essmos/nonodb/actions/workflows/ci.yml/badge.svg)](https://github.com/essmos/nonodb/actions/workflows/ci.yml)
 [![Release](https://github.com/essmos/nonodb/actions/workflows/release.yml/badge.svg)](https://github.com/essmos/nonodb/actions/workflows/release.yml)
 
-**One process for six everyday database roles.**
+**One process for seven everyday database roles.**
 
 NonoDB is the all-in-one JSON document database for small VMs and edge boxes:
-documents, SQL, full-text search, vector search, graph traversal, and
-time-series in one Rust daemon. One backup, one auth model, no JVM and no
-sidecar database servers.
+documents, SQL, full-text search, vector search, graph traversal, time-series,
+and durable streams in one Rust daemon. One backup, one auth model, no JVM and
+no sidecar database servers.
 
 **Verified RAM:** ~5 MB idle with 1M documents and three indexes; ~26 MiB
 process RSS in the 206M-row benchmark (OS page cache excluded). Crash-safe
@@ -32,14 +32,18 @@ LMDB storage and production features in one binary.
 | Vectors | Qdrant / Milvus | exact/ANN vector search, metrics, hybrid ranking | advanced quantization and large-scale sharding |
 | Graph | Neo4j Community | adjacency traversal, shortest paths, analytics, read-only Cypher | write Cypher, APOC, and the full Neo4j ecosystem |
 | Time-series | TimescaleDB / InfluxDB | time-series profile, columnar buckets, retention, rollups | the maturity and scale of dedicated time-series databases |
+| Event streams / queues | Redis Streams / Kafka | durable event log on a collection, `_seq` offsets, consumer groups, range leases, redelivery, dead letters, group-bounded retention | topics and partitions, per-partition parallelism, Kafka Connect / Schema Registry, exactly-once processing |
 
 Coverage means everyday workloads, not full API parity. One process replaces
-six separate operational surfaces, not six complete product ecosystems.
+seven separate operational surfaces, not seven complete product ecosystems.
 
-Streams and consumer groups add a durable event log on an ordinary collection:
-useful for simple Redis Streams-style work queues and fan-out, but not a full
-broker with topics, partitions, or the Kafka ecosystem. See
-[Streams and consumer groups](docs/streams.md).
+Streams and consumer groups turn an ordinary collection into a durable event
+log. They replace Redis Streams-style work queues and simple Kafka-style
+fan-out, but not a full broker: no topics, partitions, Kafka Connect, or
+exactly-once processing. See [Streams and consumer groups](docs/streams.md),
+[Replacing Redis Streams](docs/use-cases/replacing-redis-streams.md), and
+[Replacing Kafka](docs/use-cases/replacing-kafka.md) for the mapping and when
+to keep Kafka.
 
 One Rust daemon for small VMs and edge boxes: owns the LMDB files, speaks
 HTTP/JSON, exposes an optional MongoDB-compatible endpoint for official drivers,
