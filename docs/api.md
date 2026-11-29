@@ -3986,8 +3986,8 @@ Administration:
 `stream_stats` returns `committed_seq`, `next_seq`, `head_seq`, `lag`,
 `inflight`, `dead` (dead-lettered events), `dead_ranges`, `redeliveries`,
 `truncations`, `max_attempts`, `paused`, `expired_leases`, and `truncated_below`
-per group. Each group also carries the leases behind those counters, newest first
-by `from_seq`, capped at 200 ranges:
+per group. Each group also carries the leases behind those counters, ascending by
+`from_seq`, capped at 200 ranges:
 
 ```json
 {"streams":[{"stream":"_events","coll":"_events","head_seq":412901,
