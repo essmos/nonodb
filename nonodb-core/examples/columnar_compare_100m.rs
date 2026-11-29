@@ -158,6 +158,11 @@ fn run_profile(
     println!("{label} point_sample={}", sample.len());
     metrics.sample = sample.clone();
 
+    // Warm the sample's buckets/OS pages before timing. Both profiles get the
+    // same pass so the comparison measures steady-state point reads.
+    for id in &sample {
+        let _ = coll.find_by_key(id)?;
+    }
     let mut points = Vec::with_capacity(POINT_READS);
     for index in 0..POINT_READS {
         let id = &sample[index % sample.len()];
@@ -188,36 +193,6 @@ fn run_profile(
     let hot_p50 = pct(&mut hot, 0.50);
     println!("{label} point_hot p50_us={:.3}", us(hot_p50));
     metrics.values.insert("point_hot_us".into(), us(hot_p50));
-
-    if allow_full_find {
-        for (op, query) in [
-            (
-                "find_filter",
-                FindQuery {
-                    filter: json!({"status": "paid"}),
-                    sort: vec![("ts".into(), 1)],
-                    limit: Some(100),
-                    ..Default::default()
-                },
-            ),
-            (
-                "find_projection",
-                FindQuery {
-                    filter: json!({"status": "paid"}),
-                    projection: Some(json!({"_id": 0, "status": 1, "amount": 1})),
-                    sort: vec![("ts".into(), 1)],
-                    limit: Some(100),
-                    ..Default::default()
-                },
-            ),
-        ] {
-            let started = Instant::now();
-            let rows = coll.find(&query)?;
-            let elapsed = started.elapsed();
-            println!("{label} {op} rows={} ms={:.3}", rows.len(), ms(elapsed));
-            metrics.values.insert(format!("{op}_ms"), ms(elapsed));
-        }
-    }
 
     if let Ok(index) = std::env::var("BENCH_INDEX") {
         let indexes = coll.list_indexes()?;
@@ -264,6 +239,36 @@ fn run_profile(
     );
     metrics.values.insert("aggregate_ms".into(), ms(elapsed));
 
+    if allow_full_find {
+        for (op, query) in [
+            (
+                "find_filter",
+                FindQuery {
+                    filter: json!({"status": "paid"}),
+                    sort: vec![("ts".into(), 1)],
+                    limit: Some(100),
+                    ..Default::default()
+                },
+            ),
+            (
+                "find_projection",
+                FindQuery {
+                    filter: json!({"status": "paid"}),
+                    projection: Some(json!({"_id": 0, "status": 1, "amount": 1})),
+                    sort: vec![("ts".into(), 1)],
+                    limit: Some(100),
+                    ..Default::default()
+                },
+            ),
+        ] {
+            let started = Instant::now();
+            let rows = coll.find(&query)?;
+            let elapsed = started.elapsed();
+            println!("{label} {op} rows={} ms={:.3}", rows.len(), ms(elapsed));
+            metrics.values.insert(format!("{op}_ms"), ms(elapsed));
+        }
+    }
+
     if std::env::var("BENCH_ALLOW_FULL_SCAN").ok().as_deref() == Some("1") {
         let txn = store.read_txn()?;
         let started = Instant::now();
@@ -272,6 +277,20 @@ fn run_profile(
         txn.commit()?;
         println!("{label} full_scan rows={} ms={:.3}", rows, ms(elapsed));
         metrics.values.insert("full_scan_ms".into(), ms(elapsed));
+    }
+
+    if std::env::var("BENCH_ALLOW_FULL_FIND").ok().as_deref() == Some("1") {
+        let txn = store.read_txn()?;
+        let started = Instant::now();
+        let mut rows = 0u64;
+        coll.for_each_find_in(&txn, &json!({}), |_| {
+            rows += 1;
+            Ok(())
+        })?;
+        let elapsed = started.elapsed();
+        txn.commit()?;
+        println!("{label} full_find rows={} ms={:.3}", rows, ms(elapsed));
+        metrics.values.insert("full_find_ms".into(), ms(elapsed));
     }
 
     if allow_writes {

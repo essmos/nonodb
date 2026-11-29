@@ -682,6 +682,7 @@ pub struct Collection<'e> {
     columnar_count_cache: std::sync::Mutex<Option<(u64, usize)>>,
     columnar_count_generation: std::sync::atomic::AtomicU64,
     columnar_count_rows: std::sync::atomic::AtomicU64,
+    columnar_ttl_absent: std::sync::atomic::AtomicBool,
     columnar_point_cache: std::sync::Mutex<crate::columnar::PointBucketCache>,
     columnar_point_generation: std::sync::atomic::AtomicU64,
 }
@@ -750,6 +751,7 @@ impl<'e> Collection<'e> {
             columnar_count_cache: std::sync::Mutex::new(None),
             columnar_count_generation: std::sync::atomic::AtomicU64::new(0),
             columnar_count_rows: std::sync::atomic::AtomicU64::new(0),
+            columnar_ttl_absent: std::sync::atomic::AtomicBool::new(false),
             columnar_point_cache: std::sync::Mutex::new(
                 crate::columnar::PointBucketCache::default(),
             ),
@@ -9090,8 +9092,24 @@ impl<'e> Collection<'e> {
         if let Some(id) = direct_id(filter) {
             if let Some(bytes) = self.db.get(txn, id.as_bytes())? {
                 emit(parse_json(bytes)?)?;
+                return Ok(());
+            }
+            if self.profile.is_columnar() {
+                if let Some(doc) = crate::columnar::find_by_id(txn, self.env, &self.name, &id)? {
+                    emit(doc)?;
+                }
             }
             return Ok(());
+        }
+        if self.profile.is_columnar() {
+            // Columnar documents are not in `self.db`; stream the columnar
+            // buckets and apply the filter before emitting.
+            return crate::columnar::for_each(txn, self.env, &self.name, |doc| {
+                if matches(&doc, filter) {
+                    emit(doc)?;
+                }
+                Ok(())
+            });
         }
 
         if let Some(ids) = direct_ids_in(filter) {
@@ -11199,6 +11217,24 @@ impl<'e> Collection<'e> {
             .collect())
     }
 
+    /// Streams all documents matching `filter` without materializing them.
+    /// This is the unbounded `find` path: it uses the same index/scan planning
+    /// as `find`, but emits each result directly to the callback.
+    pub fn for_each_find_in<F>(&self, rtxn: &RoTxn<'_>, filter: &Value, emit: F) -> Result<()>
+    where
+        F: FnMut(Value) -> Result<()> + Send,
+    {
+        let match_all = filter.as_object().is_some_and(|object| object.is_empty());
+        if self.profile.is_columnar()
+            && match_all
+            && !self.ttl_filter_active(rtxn)?
+            && !crate::columnar::needs_overlay_merge(rtxn, self.env, &self.name)?
+        {
+            return crate::columnar::for_each_parallel(rtxn, self.env, &self.name, emit);
+        }
+        self.for_each_matching(rtxn, filter, None, emit)
+    }
+
     /// Streams every document through a callback without materializing the
     /// result. Used by full-scan benchmarks and bounded maintenance jobs.
     pub fn for_each_document_in<F>(&self, rtxn: &RoTxn<'_>, mut emit: F) -> Result<()>
@@ -12638,6 +12674,29 @@ impl<'e> Collection<'e> {
     }
 
     pub fn count(&self, filter: &Value) -> Result<usize> {
+        // Steady-state `count({})` for a columnar collection without TTL is
+        // served entirely from the generation-keyed atomic cache. This avoids
+        // opening a read transaction and rechecking the TTL database.
+        if self.profile.is_columnar()
+            && is_match_all(filter)
+            && self
+                .columnar_ttl_absent
+                .load(std::sync::atomic::Ordering::Acquire)
+        {
+            if let Some(store) = self.store {
+                let generation = store.write_generation();
+                if self
+                    .columnar_count_generation
+                    .load(std::sync::atomic::Ordering::Acquire)
+                    == generation
+                {
+                    return Ok(self
+                        .columnar_count_rows
+                        .load(std::sync::atomic::Ordering::Acquire)
+                        as usize);
+                }
+            }
+        }
         self.count_with_options(filter, None)
     }
 
@@ -12675,7 +12734,10 @@ impl<'e> Collection<'e> {
         if self.profile.is_columnar() {
             crate::query::validate::validate_filter(filter)?;
             check_find_deadline(deadline)?;
-            if self.ttl_filter_active(rtxn)? {
+            let ttl_active = self.ttl_filter_active(rtxn)?;
+            self.columnar_ttl_absent
+                .store(!ttl_active, std::sync::atomic::Ordering::Release);
+            if ttl_active {
                 let query = FindQuery {
                     filter: filter.clone(),
                     ..Default::default()

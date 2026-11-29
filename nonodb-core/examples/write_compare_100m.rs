@@ -54,9 +54,16 @@ fn run(
         wtxn.commit()?;
         cleanup(&coll)?;
     }
+    // Start the timed section from an empty active bucket so an old open tail
+    // from a previous experiment is not charged to the first batch.
+    let _ = store.seal_columnar(name)?;
+    cleanup(&coll)?;
     let mut out = Vec::new();
 
-    // Batch insert: median over 5 runs, cleanup between runs.
+    // Batch insert: median over 5 runs. By default each run appends a fresh
+    // key range and the cleanup happens after the batch section, so the
+    // measurement is not dominated by free-list churn from the previous run.
+    let keep_batches = std::env::var("BENCH_BATCH_APPEND").ok().as_deref() == Some("1");
     let mut batches = Vec::new();
     for run in 0..5 {
         let prefix = format!("bench-batch-{run}");
@@ -68,6 +75,11 @@ fn run(
             .insert_many_txn(&mut wtxn, &docs)?;
         wtxn.commit()?;
         batches.push(started.elapsed());
+        if !keep_batches {
+            cleanup(&coll)?;
+        }
+    }
+    if keep_batches {
         cleanup(&coll)?;
     }
     out.push(("insert_batch_1000_us".into(), us(median(batches))));

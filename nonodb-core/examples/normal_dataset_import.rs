@@ -28,6 +28,7 @@ fn doc(index: usize) -> Value {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    std::env::set_var("NONODB_COLUMNAR_COMPACT_BATCH", "1");
     let args: Vec<String> = std::env::args().collect();
     let dir = args
         .get(1)

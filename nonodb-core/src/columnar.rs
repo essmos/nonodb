@@ -43,6 +43,7 @@ const KEY_OVERLAY: u8 = 0x04;
 const KEY_DELETED: u8 = 0x05;
 const KEY_OPEN_ID: u8 = 0x06;
 const KEY_STATS: u8 = 0x07;
+const KEY_RAW_ID: u8 = 0x08;
 
 const DEFAULT_BUCKET_MAX_DOCS: usize = 512;
 const DEFAULT_BUCKET_MAX_BYTES: usize = 512 * 1024;
@@ -171,6 +172,53 @@ fn open_row_key(id: u64, row: u32) -> Vec<u8> {
     key.extend_from_slice(&id.to_be_bytes());
     key.extend_from_slice(&row.to_be_bytes());
     key
+}
+
+fn raw_id_key(id: &str) -> Vec<u8> {
+    let mut key = Vec::with_capacity(1 + id.len());
+    key.push(KEY_RAW_ID);
+    key.extend_from_slice(id.as_bytes());
+    key
+}
+
+fn encode_raw_locator(locator: Locator) -> [u8; 12] {
+    let mut out = [0u8; 12];
+    out[..8].copy_from_slice(&locator.0.to_be_bytes());
+    out[8..].copy_from_slice(&locator.1.to_be_bytes());
+    out
+}
+
+fn decode_raw_locator(raw: &[u8]) -> Result<Locator> {
+    if raw.len() != 12 {
+        return Err(corrupt("malformed raw id locator"));
+    }
+    Ok((
+        u64::from_be_bytes(raw[..8].try_into().expect("8 bytes")),
+        u32::from_be_bytes(raw[8..].try_into().expect("4 bytes")),
+    ))
+}
+
+fn read_raw_locator(
+    txn: &RoTxn<'_>,
+    db: &Database<Bytes, Bytes>,
+    id: &str,
+) -> Result<Option<Locator>> {
+    db.get(txn, &raw_id_key(id))?
+        .map(decode_raw_locator)
+        .transpose()
+}
+
+fn read_id_locators(
+    txn: &RoTxn<'_>,
+    db: &Database<Bytes, Bytes>,
+    id: &str,
+) -> Result<Vec<Locator>> {
+    let mut out = Vec::new();
+    if let Some(locator) = read_raw_locator(txn, db, id)? {
+        out.push(locator);
+    }
+    out.extend(read_locators(txn, db, fnv1a64(id.as_bytes()))?);
+    Ok(out)
 }
 
 fn id_key(hash: u64) -> Vec<u8> {
@@ -961,7 +1009,7 @@ fn find_located_id(
     db: &Database<Bytes, Bytes>,
     id: &str,
 ) -> Result<Option<(Locator, Map<String, Value>)>> {
-    for locator in read_locators(txn, db, fnv1a64(id.as_bytes()))? {
+    for locator in read_id_locators(txn, db, id)? {
         let Some(row) = read_doc_at(txn, db, locator)? else {
             continue;
         };
@@ -999,7 +1047,7 @@ pub fn insert(
     };
     let hash = fnv1a64(id.as_bytes());
     let db = env.create_database::<Bytes, Bytes>(wtxn, Some(&db_name(name)))?;
-    let existing = read_locators(&*wtxn, &db, hash)?;
+    let existing = read_id_locators(&*wtxn, &db, &id)?;
     for locator in existing.iter().copied() {
         if let Some(row) = read_doc_at(&*wtxn, &db, locator)? {
             if doc_id(&row)? == id {
@@ -1083,6 +1131,102 @@ fn encode_batch_parallel(docs: &[Value]) -> Result<Vec<Vec<u8>>> {
     Ok(out)
 }
 
+type BatchIdCheck = (u64, Vec<(String, Locator)>, bool);
+
+fn existing_batch_entries(env: &Env, name: &str, ids: &[String]) -> Result<Vec<BatchIdCheck>> {
+    let sequential = || -> Result<Vec<BatchIdCheck>> {
+        let rtxn = env.read_txn()?;
+        let Some(db) = env.open_database::<Bytes, Bytes>(&rtxn, Some(&db_name(name)))? else {
+            return Ok(ids.iter().map(|_| (0, Vec::new(), false)).collect());
+        };
+        let mut out = Vec::with_capacity(ids.len());
+        for id in ids {
+            let mut duplicate = false;
+            if let Some(locator) = read_raw_locator(&rtxn, &db, id)? {
+                if let Some(row) = read_doc_at(&rtxn, &db, locator)? {
+                    duplicate = doc_id(&row)? == *id;
+                }
+            }
+            let hash = fnv1a64(id.as_bytes());
+            let mut entries = Vec::new();
+            for locator in read_locators(&rtxn, &db, hash)? {
+                if let Some(row) = read_doc_at(&rtxn, &db, locator)? {
+                    let existing = doc_id(&row)?;
+                    if existing == *id {
+                        duplicate = true;
+                    }
+                    entries.push((existing, locator));
+                }
+            }
+            out.push((hash, entries, duplicate));
+        }
+        Ok(out)
+    };
+    if ids.len() < 64 {
+        return sequential();
+    }
+    let workers = std::thread::available_parallelism()
+        .map(usize::from)
+        .unwrap_or(1)
+        .min(8)
+        .min(ids.len());
+    if workers <= 1 {
+        return sequential();
+    }
+    let chunk = ids.len().div_ceil(workers);
+    let results = std::thread::scope(|scope| {
+        let mut handles = Vec::new();
+        for start in (0..ids.len()).step_by(chunk) {
+            let end = (start + chunk).min(ids.len());
+            handles.push(scope.spawn(move || -> Result<Vec<BatchIdCheck>> {
+                let rtxn = env.read_txn()?;
+                let Some(db) = env.open_database::<Bytes, Bytes>(&rtxn, Some(&db_name(name)))?
+                else {
+                    return Ok(ids[start..end]
+                        .iter()
+                        .map(|_| (0, Vec::new(), false))
+                        .collect());
+                };
+                let mut out = Vec::with_capacity(end - start);
+                for id in &ids[start..end] {
+                    let mut duplicate = false;
+                    if let Some(locator) = read_raw_locator(&rtxn, &db, id)? {
+                        if let Some(row) = read_doc_at(&rtxn, &db, locator)? {
+                            duplicate = doc_id(&row)? == *id;
+                        }
+                    }
+                    let hash = fnv1a64(id.as_bytes());
+                    let mut entries = Vec::new();
+                    for locator in read_locators(&rtxn, &db, hash)? {
+                        if let Some(row) = read_doc_at(&rtxn, &db, locator)? {
+                            let existing = doc_id(&row)?;
+                            if existing == *id {
+                                duplicate = true;
+                            }
+                            entries.push((existing, locator));
+                        }
+                    }
+                    out.push((hash, entries, duplicate));
+                }
+                Ok(out)
+            }));
+        }
+        handles
+            .into_iter()
+            .map(|handle| {
+                handle
+                    .join()
+                    .unwrap_or_else(|_| Err(Error::Query("duplicate probe panicked".into())))
+            })
+            .collect::<Vec<_>>()
+    });
+    let mut out = Vec::with_capacity(ids.len());
+    for result in results {
+        out.extend(result?);
+    }
+    Ok(out)
+}
+
 /// Inserts a batch of already-normalized documents, buffering the active
 /// bucket in memory. Returns the assigned ids and the stored documents.
 pub fn insert_batch(
@@ -1100,11 +1244,18 @@ pub fn insert_batch(
     };
     let new_rows = docs.len() as u64;
     let defer_seal = std::env::var("NONODB_COLUMNAR_DEFER_SEAL").ok().as_deref() == Some("1");
-    let (seal_limit, seal_bytes) = if defer_seal {
-        (HARD_MAX_COLUMN_ROWS as u32, HARD_BUCKET_MAX_BYTES)
-    } else {
-        (settings.bucket_max_docs as u32, settings.bucket_max_bytes)
-    };
+    // Default batch writes land as one raw bucket. This makes insertion
+    // independent of the column encoder; maintenance re-encodes raw buckets.
+    // Bulk import sets NONODB_COLUMNAR_COMPACT_BATCH=1 to keep compact-on-seal.
+    let mut raw_batch = defer_seal
+        || !std::env::var("NONODB_COLUMNAR_COMPACT_BATCH")
+            .ok()
+            .as_deref()
+            .is_some_and(|value| matches!(value, "1" | "true" | "yes" | "on"));
+    // Batch writes amortize sealing across several calls: the active bucket
+    // may grow to the hard limit, then the next insert compacts it. This avoids
+    // charging a full compact encode to every small batch.
+    let (mut seal_limit, mut seal_bytes) = (HARD_MAX_COLUMN_ROWS as u32, HARD_BUCKET_MAX_BYTES);
     let mut pointer = read_pointer_rw(&*wtxn, &db)?.unwrap_or((1, 0, 0));
     let mut disk_rows = pointer.1;
     let mut open: Vec<Vec<u8>> = Vec::with_capacity(pointer.1 as usize + docs.len());
@@ -1143,26 +1294,29 @@ pub fn insert_batch(
     // Validate every `_id` (including duplicates inside the batch and ids
     // already on disk) before writing any row. This keeps a failed
     // `insert_many` atomic without doing a second lookup pass in the caller.
+    // Hash locators are randomly distributed, so a 1000-doc batch would issue
+    // 1000 cold random LMDB reads sequentially. Do those existence probes on
+    // parallel read transactions; the write transaction is still untouched.
+    let checks = existing_batch_entries(env, name, &ids)?;
     let mut seen_ids: std::collections::HashSet<&str> = std::collections::HashSet::new();
-    for id in &ids {
-        if !seen_ids.insert(id.as_str()) {
+    for (id, (hash, entries, duplicate)) in ids.iter().zip(checks) {
+        if !seen_ids.insert(id.as_str()) || duplicate {
             return Err(Error::DuplicateKey(id.clone()));
         }
-        let hash = fnv1a64(id.as_bytes());
         if let std::collections::hash_map::Entry::Vacant(entry) = known.entry(hash) {
-            let mut entries = Vec::new();
-            for locator in read_locators(&*wtxn, &db, hash)? {
-                if let Some(row) = read_doc_at(&*wtxn, &db, locator)? {
-                    entries.push((doc_id(&row)?, locator));
-                }
-            }
-            if entries.iter().any(|(existing, _)| existing == id) {
-                return Err(Error::DuplicateKey(id.clone()));
-            }
             entry.insert(entries);
         }
     }
     let encoded_docs = encode_batch_parallel(&docs)?;
+    let encoded_bytes: usize = encoded_docs.iter().map(Vec::len).sum();
+    if encoded_bytes > settings.bucket_max_bytes {
+        // Large payloads must still honor the byte cap and produce an open
+        // tail; keep them on the compact/open-row path instead of one raw
+        // bucket.
+        raw_batch = false;
+        seal_limit = settings.bucket_max_docs as u32;
+        seal_bytes = settings.bucket_max_bytes;
+    }
     let mut encoded_iter = encoded_docs.into_iter();
     let mut ids_iter = ids.into_iter();
     for doc in docs.drain(..) {
@@ -1205,54 +1359,33 @@ pub fn insert_batch(
             pointer.2.saturating_add(encoded_len),
         );
         out.push((id, doc));
-
-        if !defer_seal
-            && (pointer.1 >= settings.bucket_max_docs as u32
-                || pointer.2 as usize >= settings.bucket_max_bytes)
-        {
-            let payload = encode_bucket_compact_parts(&open, settings)?;
-            db.put(&mut *wtxn, &bucket_key(pointer.0), &payload)?;
-            for row in 0..disk_rows {
-                db.delete(&mut *wtxn, &open_row_key(pointer.0, row))?;
-            }
-            for id in &open_ids {
-                db.delete(&mut *wtxn, &open_id_key(id))?;
-            }
-            open.clear();
-            open_ids.clear();
-            pointer = (pointer.0 + 1, 0, 0);
-            disk_rows = 0;
-        }
     }
 
-    for (hash, entries) in known {
-        let mut locators = Vec::with_capacity(entries.len());
-        for (_id, locator) in entries {
-            locators.push(locator);
-        }
-        if !locators.is_empty() {
-            db.put(&mut *wtxn, &id_key(hash), &encode_locators(&locators))?;
+    if !raw_batch {
+        for (hash, entries) in known {
+            let mut locators = Vec::with_capacity(entries.len());
+            for (_id, locator) in entries {
+                locators.push(locator);
+            }
+            if !locators.is_empty() {
+                db.put(&mut *wtxn, &id_key(hash), &encode_locators(&locators))?;
+            }
         }
     }
     if !open.is_empty() {
-        if defer_seal {
-            // Deferred mode writes the active bucket as one raw block. This
-            // avoids per-row open-row puts and the compact encoder; a later
-            // compact/re-encode pass converts it to the column format.
+        if raw_batch {
+            // Write the active bucket as one raw block. This avoids per-row
+            // open-row puts and the compact encoder; maintenance/re-encode
+            // converts raw buckets to the column format.
             let payload = encode_bucket_raw_parts(&open);
             db.put(&mut *wtxn, &bucket_key(pointer.0), &payload)?;
-            for row in 0..disk_rows {
-                db.delete(&mut *wtxn, &open_row_key(pointer.0, row))?;
+            for (row, id) in open_ids.iter().enumerate() {
+                db.put(
+                    &mut *wtxn,
+                    &raw_id_key(id),
+                    &encode_raw_locator((pointer.0, row as u32)),
+                )?;
             }
-            for id in &open_ids {
-                db.delete(&mut *wtxn, &open_id_key(id))?;
-            }
-            open.clear();
-            open_ids.clear();
-            pointer = (pointer.0 + 1, 0, 0);
-        } else if pointer.1 >= (settings.bucket_max_docs as u32 / 2).max(1) {
-            let payload = encode_bucket_compact_parts(&open, settings)?;
-            db.put(&mut *wtxn, &bucket_key(pointer.0), &payload)?;
             for row in 0..disk_rows {
                 db.delete(&mut *wtxn, &open_row_key(pointer.0, row))?;
             }
@@ -1265,12 +1398,9 @@ pub fn insert_batch(
         } else {
             for (row, encoded) in open.iter().enumerate().skip(disk_rows as usize) {
                 db.put(&mut *wtxn, &open_row_key(pointer.0, row as u32), encoded)?;
-                if !defer_seal {
-                    // Deferred batches rely on the compact locator index for
-                    // id lookup; skipping this duplicate row halves open-row
-                    // write amplification.
-                    db.put(&mut *wtxn, &open_id_key(&open_ids[row]), encoded)?;
-                }
+                // Locators resolve these rows already. The duplicate open-id
+                // row is only a point-read fast path; skipping it avoids
+                // doubling write amplification for batch tails.
             }
         }
     }
@@ -1407,20 +1537,26 @@ pub fn find_by_id_cached(
     if let Some(raw) = db.get(rtxn, &open_id_key(id))? {
         return Ok(Some(serde_json::from_slice(raw)?));
     }
-    for locator in read_locators(rtxn, &db, fnv1a64(id.as_bytes()))? {
+    for locator in read_id_locators(rtxn, &db, id)? {
         let (bucket, row) = locator;
-        if !cache.buckets.contains_key(&bucket) {
-            match load_point_bucket(rtxn, &db, bucket)? {
-                Some(rows) => cache.insert(bucket, rows),
-                None => {
-                    let Some(doc) = read_doc_at(rtxn, &db, locator)? else {
-                        continue;
-                    };
-                    if doc_id(&doc)? == id {
-                        return Ok(Some(Value::Object(doc)));
-                    }
-                    continue;
+        if let Some(rows) = cache.buckets.get(&bucket) {
+            if let Some(Some(doc)) = rows.get(row as usize) {
+                if doc_id(doc)? == id {
+                    return Ok(Some(Value::Object(doc.clone())));
                 }
+            }
+            continue;
+        }
+        match load_point_bucket(rtxn, &db, bucket)? {
+            Some(rows) => cache.insert(bucket, rows),
+            None => {
+                let Some(doc) = read_doc_at(rtxn, &db, locator)? else {
+                    continue;
+                };
+                if doc_id(&doc)? == id {
+                    return Ok(Some(Value::Object(doc)));
+                }
+                continue;
             }
         }
         let Some(rows) = cache.buckets.get(&bucket) else {
@@ -1446,7 +1582,7 @@ pub fn find_by_id(rtxn: &RoTxn<'_>, env: &Env, name: &str, id: &str) -> Result<O
     if let Some(raw) = db.get(rtxn, &open_id_key(id))? {
         return Ok(Some(serde_json::from_slice(raw)?));
     }
-    for locator in read_locators(rtxn, &db, fnv1a64(id.as_bytes()))? {
+    for locator in read_id_locators(rtxn, &db, id)? {
         let Some(row) = read_doc_at(rtxn, &db, locator)? else {
             continue;
         };
@@ -1663,6 +1799,115 @@ pub fn scan_count(rtxn: &RoTxn<'_>, env: &Env, name: &str) -> Result<u64> {
         rows += result?;
     }
     Ok(rows)
+}
+
+/// True when the collection has overlay/deletion keys that require a merge
+/// with the sealed bucket payload.
+pub fn needs_overlay_merge(rtxn: &RoTxn<'_>, env: &Env, name: &str) -> Result<bool> {
+    let Some(db) = env.open_database::<Bytes, Bytes>(rtxn, Some(&db_name(name)))? else {
+        return Ok(false);
+    };
+    Ok(db.prefix_iter(rtxn, &[KEY_OVERLAY][..])?.next().is_some()
+        || db.prefix_iter(rtxn, &[KEY_DELETED][..])?.next().is_some())
+}
+
+/// Parallel full scan for collections without overlays or tombstones. Buckets
+/// are decoded on all available workers and emitted through a serialized
+/// callback; only one decoded bucket per worker is live at a time.
+pub fn for_each_parallel<F>(rtxn: &RoTxn<'_>, env: &Env, name: &str, emit: F) -> Result<()>
+where
+    F: FnMut(Value) -> Result<()> + Send,
+{
+    if needs_overlay_merge(rtxn, env, name)? {
+        return Err(Error::Query(
+            "parallel columnar scan requires overlay merge".into(),
+        ));
+    }
+    let Some(db) = env.open_database::<Bytes, Bytes>(rtxn, Some(&db_name(name)))? else {
+        return Ok(());
+    };
+    let mut blocks: Vec<RawBlock<'_>> = Vec::new();
+    for item in db.prefix_iter(rtxn, &[KEY_BUCKET][..])? {
+        let (key, value) = item?;
+        if key.len() != 9 {
+            return Err(corrupt("malformed bucket key"));
+        }
+        blocks.push(RawBlock::Bucket(
+            u64::from_be_bytes(key[1..9].try_into().expect("8 bytes")),
+            value,
+        ));
+    }
+    for item in db.prefix_iter(rtxn, &[KEY_OPEN_ROW][..])? {
+        let (key, value) = item?;
+        if let Some(locator) = key_locator(key) {
+            blocks.push(RawBlock::Open(locator, value));
+        }
+    }
+    if blocks.is_empty() {
+        return Ok(());
+    }
+    let workers = std::thread::available_parallelism()
+        .map(usize::from)
+        .unwrap_or(1)
+        .min(16)
+        .min(blocks.len());
+    let emit = std::sync::Mutex::new(emit);
+    if workers <= 1 {
+        let mut emit = emit.lock().unwrap_or_else(|e| e.into_inner());
+        for block in &blocks {
+            match block {
+                RawBlock::Bucket(_, raw) => {
+                    for doc in decode_bucket(raw)? {
+                        emit(Value::Object(doc))?;
+                    }
+                }
+                RawBlock::Open(_, raw) => {
+                    emit(Value::Object(serde_json::from_slice(raw)?))?;
+                }
+            }
+        }
+        return Ok(());
+    }
+    let ranges = balanced_ranges(&blocks, workers);
+    let results = std::thread::scope(|scope| {
+        let handles: Vec<_> = ranges
+            .into_iter()
+            .map(|(start, end)| {
+                let chunk = &blocks[start..end];
+                let emit = &emit;
+                scope.spawn(move || -> Result<()> {
+                    for block in chunk {
+                        match block {
+                            RawBlock::Bucket(_, raw) => {
+                                for doc in decode_bucket(raw)? {
+                                    let mut emit = emit.lock().unwrap_or_else(|e| e.into_inner());
+                                    emit(Value::Object(doc))?;
+                                }
+                            }
+                            RawBlock::Open(_, raw) => {
+                                let doc: Map<String, Value> = serde_json::from_slice(raw)?;
+                                let mut emit = emit.lock().unwrap_or_else(|e| e.into_inner());
+                                emit(Value::Object(doc))?;
+                            }
+                        }
+                    }
+                    Ok(())
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| {
+                handle
+                    .join()
+                    .unwrap_or_else(|_| Err(Error::Query("columnar scan worker panicked".into())))
+            })
+            .collect::<Vec<_>>()
+    });
+    for result in results {
+        result?;
+    }
+    Ok(())
 }
 
 pub fn for_each_bucket<F>(wtxn: &mut RwTxn<'_>, env: &Env, name: &str, mut emit: F) -> Result<()>
@@ -3039,7 +3284,7 @@ pub(crate) fn update_ids_with_changes(
     let mut buckets: std::collections::HashMap<u64, BucketRows> = std::collections::HashMap::new();
     for id in ids {
         let mut found = None;
-        for locator in read_locators(&*wtxn, &db, fnv1a64(id.as_bytes()))? {
+        for locator in read_id_locators(&*wtxn, &db, id)? {
             let (bucket, row) = locator;
             let doc = if let Some(raw) = db.get(&*wtxn, &open_row_key(bucket, row))? {
                 if db.get(&*wtxn, &deleted_key(bucket, row))?.is_some() {
@@ -3113,7 +3358,7 @@ pub(crate) fn delete_ids_with_docs(
     let mut buckets: std::collections::HashMap<u64, BucketRows> = std::collections::HashMap::new();
     for id in ids {
         let mut found = None;
-        for locator in read_locators(&*wtxn, &db, fnv1a64(id.as_bytes()))? {
+        for locator in read_id_locators(&*wtxn, &db, id)? {
             let (bucket, row) = locator;
             let doc = if let Some(raw) = db.get(&*wtxn, &open_row_key(bucket, row))? {
                 if db.get(&*wtxn, &deleted_key(bucket, row))?.is_some() {
@@ -3352,6 +3597,7 @@ pub fn stats(rtxn: &RoTxn<'_>, env: &Env, name: &str) -> Result<Stats> {
                 stats.data_bytes += value.len() as u64;
                 stats.sealed_bytes += value.len() as u64;
                 let rows = if value.starts_with(WRITE_MAGIC) {
+                    stats.open_bytes += value.len() as u64;
                     let mut pos = 4;
                     get_uvarint(value, &mut pos)? as usize
                 } else {
@@ -3366,7 +3612,7 @@ pub fn stats(rtxn: &RoTxn<'_>, env: &Env, name: &str) -> Result<Stats> {
                     }
                 }
             }
-            Some(&KEY_ID) => {
+            Some(&KEY_ID) | Some(&KEY_RAW_ID) => {
                 stats.id_entries += 1;
                 stats.id_bytes += (key.len() + value.len()) as u64;
             }
