@@ -3958,6 +3958,11 @@ Read, commit, and nack:
   contiguous prefix.
 - Claiming, committing, and nacking a group need `consume:<coll>` (or
   `admin:<coll>`); `stream_truncated` is HTTP 410.
+- A commit is **not** idempotent: after a successful commit the lease is gone, so a
+  retried commit with the same `lease_id` fails `stale_lease`. A client that cannot
+  tell whether its commit landed should treat `stale_lease` as "already committed"
+  when its own earlier attempt succeeded, or re-check `committed_seq` with
+  `stream_stats`.
 - `nack_stream_group` releases the range (optionally after `retry_in_ms`) and
   keeps the attempt counter.
 - Delivery is at-least-once; handlers must be idempotent.

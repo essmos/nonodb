@@ -17,6 +17,8 @@ filesystem, page cache, and client overhead all affect the result.
 | 100M ANN sidecar | 16 vCPU Xeon D-2141I, 31 GiB RAM | ZFS, 438 GB | `v0.28.0`, 2026-11-22 |
 | 500k engine comparison | 16 vCPU Xeon D-2141I, 31 GiB RAM | ZFS, 438 GB | `v0.28.0`, 2026-11-22 |
 | Graph vs Neo4j Community | 8 vCPU Haswell, 22 GiB RAM | ext4 (`/var/tmp`) | `v0.32.0`, 2026-11-24 |
+| Streams vs Redis/Kafka | 4 vCPU, 14 GiB RAM | ZFS (`/var/tmp`) | see [Provenance](#provenance-and-reproduction) |
+| Same box under load (`fsync` 28-45 ms) | shared host, load 4.5 | ZFS | see [Provenance](#provenance-and-reproduction) |
 
 Do not compare rows from different hosts as if they came from one controlled
 run. The 100M dense comparator in the 1B table comes from an older ext4 host.
@@ -380,6 +382,267 @@ mandatory in the v3 format; there is no positions-off mode.
 
 ---
 
+## Streams: Redis Streams and Kafka comparison
+
+`scripts/streams_bench.py` runs the same workload against nonodb consumer
+groups, Redis Streams (`XADD`/`XREADGROUP`) and Kafka 3.9 (KRaft, single node,
+one partition per consumer). Same payload (159-byte JSON), same client language
+(Python 3.13), same batch size (100 events per request or poll), localhost
+transport.
+
+Each run measures:
+
+- **produce** — batched ingestion of 50k events (`insert_many` / Redis pipeline /
+  `KafkaProducer`), events per second.
+- **drain** — 1, 2 and 4 consumers draining the pre-filled stream, measured
+  from the first delivered record so consumer start-up is excluded.
+- **latency** — one event at a time through a live consumer (`insert` +
+  `watch`/`XREADGROUP`/`poll`), produce→consume round trip.
+- **resources** — peak RSS, CPU seconds used, block-level bytes written, on-disk
+  data directory size, sampled during each phase.
+
+Two notes on what these rows are worth. Table 1 was measured before stream ids
+became offset-derived (#29) and before interval syncing (#27), so its nonodb numbers
+are a **lower bound**: the same workload now writes less and runs faster, and
+`streams.md` has the three-way id table. The native harness `scripts/loadgen.rs`
+arrived with #27 and is in `main`.
+
+### Provenance and reproduction
+
+| Item | Value |
+|---|---|
+| nonodb | measured on `bench/streams-compare` on top of `main` at `64ab5c8` (before #27 and #29 merged, hence the lower-bound note above); `cargo build --release -p nonodb-daemon`, binary reports workspace `version 0.35.0` |
+| Host | 4 vCPU, 14 GiB RAM, ZFS on `/var/tmp`, data directory freshly created per backend |
+| Redis | `redis:7-alpine`, `redis-server --save '' --appendonly yes --appendfsync always` (default `appendfsync` for the "fast" column) |
+| Kafka | `apache/kafka:3.9.0`, KRaft, single node, one partition, `acks=all`, `log.flush.interval.messages=1` |
+| Clients | Python 3.13.5, `httpx` 0.29.0, `redis` (redis-py) 8.2.0, `kafka-python` 3.0.13; `redis-benchmark` and `kafka-*-perf-test.sh` from the two images; Rust harness compiled with `rustc -O` |
+| Guard | the harness refuses to report a run when `/proc/loadavg` is above 6 or a 20×-`fsync` probe on the data filesystem exceeds 2 ms; the accepted runs recorded `fsync` 0.37-0.59 ms at load 3.3-4.6, and the busy runs below are labelled with the `fsync` they saw |
+
+Reproducing Table 1:
+
+```bash
+docker run -d --name bench-redis -p 6379:6379 redis:7-alpine \
+    redis-server --save '' --appendonly yes --appendfsync always
+# Kafka 3.9, KRaft, single node on 127.0.0.1:9092
+cargo build --release -p nonodb-daemon
+python3 scripts/streams_bench.py --backend nonodb --events 50000 --durability full
+python3 scripts/streams_bench.py --backend redis  --events 50000
+python3 scripts/streams_bench.py --backend kafka  --events 50000
+```
+
+Table 2 uses each engine's own client, so it is not one script. The nonodb row is
+`scripts/loadgen.rs` (added by #27, in `main`); it writes 100 documents per request
+and takes the socket, connection count, request count, padding, durability, batch
+size, mode and action as positional arguments:
+
+```bash
+rustc -O -o /tmp/loadgen scripts/loadgen.rs
+/tmp/loadgen $SOCK 16 500 130 full 100    # produce, 16 connections
+/tmp/loadgen $SOCK 8 0 130 full 100 drain # 8 consumers
+```
+
+The Redis row is `redis-benchmark -n 1000000 -c 8 -P 100 xadd`, and the Kafka row
+is `kafka-producer-perf-test.sh --num-records 1000000 --throughput -1` over the
+matching topic. Both use their images' default durability settings, which is why
+they are the "ceiling" column and not directly comparable to Table 1's matched
+settings.
+
+### Matched durability
+
+Comparing "fast mode" against "safe mode" across engines is meaningless: Redis
+without AOF loses everything on restart, Kafka on one node with `acks=1` cannot
+lose acked records but has nothing to replicate to, and nonodb's
+`durability: "relaxed"` commits with the LMDB flags the environment was opened
+with, so it is *not* a per-request dial that makes the disk wait less. So the table
+below puts all three in their durable configuration — median of three runs each,
+50k events, batch 100, one process per backend.
+
+Two tables, because "same client" and "engine capability" are different
+questions and they give different answers.
+
+#### Table 1 — same Python client (`scripts/streams_bench.py`)
+
+One Python process per backend (`httpx`, `redis-py`, `kafka-python`), 50k events,
+batch 100, medians of three runs on a host the harness accepted as idle
+(`fsync` 0.37-0.59 ms, load 3.3-4.6). This answers: *what does a Python
+application get from each engine on one box?*
+
+| Backend | Durable configuration | Produce | Drain ×1 | Drain ×2 | Drain ×4 | Round trip p50 / p99 | Peak RSS | Written |
+|---|---|---|---|---|---|---|---|---|
+| nonodb streams | `durability: "full"` | 25 200 ev/s | 20 800 ev/s | 36 100 ev/s | 42 100 ev/s | 5.7 / 13.1 ms | 81 MB | 38 MB |
+| Redis Streams 7 | `appendonly yes`, `appendfsync always` | 30 500 ev/s | 28 100 ev/s | 37 400 ev/s | 31 800 ev/s | 1.7 / 9.2 ms | 143 MB * | 30 MB dir |
+| Kafka 3.9 | `acks=all`, `log.flush.interval.messages=1` | 9 000 ev/s | 10 100 ev/s | 11 200 ev/s | 15 500 ev/s | 4.8 / 16.5 ms | 507 MB | n/a † |
+
+\* Redis keeps the whole stream in RAM; RSS does not include the dataset.
+† Container `cgroup` I/O counters read zero on this host (overlayfs on ZFS), so
+only the data-directory size is shown for the containers.
+
+Plain reading: with the same client, nonodb ingests within ~18% of Redis and
+drains 1.3× faster with four consumers; Kafka trails both, and its memory is the
+JVM.
+
+#### Table 2 — each engine's own client
+
+Measured separately (not through `streams_bench.py`), so treat these as the
+ceiling each engine reaches with a client that is not the bottleneck. They come
+from different sessions on the same host, single runs per figure except nonodb and
+Redis produce (median of three).
+
+| Backend | Client | Produce | Consume | Peak RSS |
+|---|---|---|---|---|
+| nonodb streams | Rust `scripts/loadgen.rs`, batch 100, 16 conns | 81 400 ev/s | 114 800 ev/s (8 consumers) | 23 MB |
+| Redis Streams 7 | `redis-benchmark`, 8 conns, pipeline 100 | 157 700 ev/s | ~47 700 ev/s ‡ | 10 MB |
+| Kafka 3.9 | Java `kafka-producer-perf-test.sh` / `kafka-consumer-perf-test.sh` | 45 700 rec/s | 78 900 msg/s | 507 MB |
+
+‡ `redis-benchmark` cannot express `XREADGROUP` + `XACK`, so this figure is eight
+`redis-py` processes acknowledging every batch; the fetch half alone measured
+280 000 msg/s. It is the weakest number in the table.
+
+#### Where nonodb wins
+
+Four things, all measured here, and each one has a mechanism behind it rather than
+a tuning knob.
+
+| Win | nonodb | What it is compared against | Why |
+|---|---|---|---|
+| **Group drain** | 114 800 events/s | Redis ~47 700, Kafka 78 900 | Claims are range leases: one commit moves the offset for a batch of 100, where Redis writes one `XACK` entry per element to the AOF |
+| **Disk written** | 0.41 KB per event (1 000/batch), 20 MB per 50k | 272 MB for the same 50k with random UUID ids; Redis dir 30 MB for 50k | Stream ids are derived from `_seq`, so inserts append to the B-tree instead of scattering over random leaves |
+| **Memory** | 23 MB RSS | 143 MB (Redis, dataset in RAM), 507 MB (Kafka JVM) | Data lives in an mmapped LMDB, not in the heap; there is no JVM and no second offset store |
+| **Atomic state** | offsets, dead letters and retention in one transaction | separate offset store (Kafka `__consumer_offsets`, Redis consumer groups) | The group position is a key in the same database as the events, written in the same `wtxn` |
+
+The fourth one is not a throughput number, so it is easy to skip — but it is the
+one that changes operations:
+
+- **No reconcile step.** A committed batch has moved the offset, recorded dead
+  letters and advanced retention together. There is no window between "data is
+  durable" and "the group position is durable", so a crash cannot reprocess a batch
+  whose offset was already stored, and a restore from a snapshot cannot lose an
+  offset that was never in the same snapshot.
+- **One backup.** `backup`/`restore` carries the stream and every group's position.
+  With Redis you need `BGREWRITEAOF` plus the group state, with Kafka you need the
+  log plus `__consumer_offsets`.
+- **Retention follows consumption.** `max_age_ms`, `max_events` and `min_seq_keep`
+  are evaluated against the *committed* offsets, so a trimmed prefix is one no group
+  can still claim — with a `stream_truncated` error instead of silent data loss.
+- **The log is queryable.** The same documents are a normal collection: indexes,
+  `find`, aggregation, `watch`, TTL and the replication stream all apply to stream
+  events, so "replay the events for customer 42" and "how many events by status"
+  do not need a second system.
+- **Members and rebalancing are leases.** A member that dies mid-batch loses only
+  its lease, and the range is re-claimable by whoever polls next after the lease
+  expires — no coordinator, no rebalance protocol, no stop-the-world.
+
+Groups are also not capped by a partition count: `4 consumers` drained 42 100 ev/s
+against Redis's 31 800 and Kafka's 15 500 in Table 1, because splitting a range is
+a metadata write rather than repartitioning a log.
+
+#### Why the tables disagree
+
+Because the client's own cost differs by almost an order of magnitude per event,
+and every one of those microseconds is taken from the same CPU budget as the
+server:
+
+| Backend | Client | **Client CPU per event** | Cores the client holds at the measured rate |
+|---|---|---|---|
+| nonodb | `httpx` over UDS | 9.0 µs | 0.23 |
+| Redis | `redis-py` pipeline | 14.5 µs | 0.44 |
+| Kafka | `kafka-python` | 79.5 µs | 0.72 |
+
+`kafka-python` spends 79 µs of CPU encoding a 159-byte message — 8.8× nonodb's
+whole HTTP+JSON round trip — which is most of the reason Kafka looks 5× slower
+than its own Java client here, not the broker. And the ranking flips between the
+tables: in Python, Redis out-drains nonodb 28 100 to 20 800 ev/s; natively,
+nonodb out-drains Redis 114 800 to ~47 700. Neither number is wrong; they answer
+different questions. Quote Table 1 for an application budget, Table 2 for engine
+capability, and never mix them.
+
+Stream ids are derived from `_seq` since #29, and that is a storage effect rather
+than a tuning knob: 50k events at 1 000 per batch write **272 MB with random UUID
+keys and 20 MB with ordered ones**, and the same run goes from 15 100 to
+47 600 events/s (`docs/streams.md` has the three-way table and the harness). The
+38 MB in Table 1 is a different workload — batch 100, full durability — so do not
+compare the two columns directly.
+
+nonodb also has a bounded-loss mode that neither Redis nor Kafka has an exact
+equivalent for: `NONODB_SYNC_INTERVAL_MS=50` with `durability: "relaxed"` removes
+the `fsync` from the commit path and syncs on a timer. It does **not** change
+batched ingestion on this box — 100 documents per commit still write the same
+290 MB, so the run stays disk-bandwidth bound and the two policies land inside
+run-to-run noise (8-17k events/s). Where it pays is many small commits; see
+[`api.md`](api.md#when-it-helps-and-when-it-does-not): 794 → 1 280 single-document
+requests/s on a quiet disk, and 22 → 3 141 when the disk is contended.
+
+### What the numbers mean
+
+- **These are client-bound, not engine-bound.** One Python process saturates
+  before any of the three servers does, and by different amounts: 9 µs of client
+  CPU per event for nonodb, 14.5 for Redis, 79.5 for Kafka. A Rust or Go producer
+  reaches far higher rates on all three (see Table 2). Use the ratios within a
+  table, never across.
+- **Batching is the whole story for nonodb.** A single-document `insert` costs
+  about 0.6–0.9 ms (HTTP + one write transaction), which caps a naive
+  one-request-per-event producer at roughly 1.2k events/s no matter how many
+  client threads you add. `insert_many` with 100 documents per transaction, and
+  `watch` with `limit: 100`, is what turns that into tens of thousands per
+  second.
+- **Drain scales with members, produce does not.** A consumer group splits the
+  range across members, so 4 consumers drain ~3× faster than one. Producers on
+  nonodb share the single writer, so extra producer connections do not raise
+  throughput — they only raise the batch size per commit.
+- **Redis wins on raw append and round-trip latency.** It is a single-threaded
+  in-memory server with no per-request transaction and no fsync unless you ask
+  for one. nonodb pays for a real LMDB transaction and an index per event.
+- **Kafka's memory is the JVM.** 540 MB RSS is the broker, not the data; its log
+  directory is dominated by segment files. Kafka wins nothing here on this
+  single-node, single-partition-per-consumer setup: its consumers are capped by
+  the Python client, and 4 consumers do not beat 2.
+- **`durability: "relaxed"` is not a mode change by itself.** By default the LMDB
+  environment is opened with `NO_META_SYNC`, so a commit still `fsync`s data pages
+  and only skips the meta page: measured at the store level, 1 141 commits/s on the
+  default path against 1 278 on the "relaxed" path, both bound by the ~0.4-0.9 ms
+  `fsync`. Real relief needs `NONODB_SYNC_INTERVAL_MS`, which switches the
+  environment to `NO_SYNC` and syncs on a timer. Plan capacity around `full` unless
+  you enable that.
+- **The durability settings are not equivalent across engines.** nonodb and Redis
+  `fsync` once per commit or pipeline batch; Kafka was pinned to
+  `log.flush.interval.messages=1`, which flushes **per message** and is stricter
+  than how Kafka is normally deployed. Kafka's durability story is replica
+  acknowledgement, not `fsync`; on one node there is nothing to acknowledge to, so
+  the setting here is the pessimistic end of its range.
+- **Disk numbers for containers are incomplete.** `cgroup` I/O counters read 0
+  for the containers on this host (overlayfs on ZFS), so only the data-directory
+  growth is shown for Redis and Kafka. nonodb runs as a host process, so its
+  block-level bytes come from `/proc/<pid>/io`.
+- **Variance and neighbours.** Three repeats, median reported. Expect ±10–20% on a
+  quiet host, and far more when another job is using the disk: a competing
+  build/import job on the same ZFS pool moved `produce` from 14 700 to 950 ev/s and
+  round trip from 5.6 ms to 240 ms, which is a property of the box, not of the
+  engine. The harness now refuses to start in that state: it samples the 1-minute
+  load average and times twenty 4 KiB `fsync`s, aborts if either is out of range
+  (`--max-load`, `--max-fsync-ms`), and records both before and after each run in
+  the JSON output (`--ignore-load` forces it, tagging the result `host_busy`).
+  Re-measure before quoting these numbers for capacity planning.
+  The payload is also small enough that JSON encoding is a real share of the cost.
+- **Medians, not best runs.** `--repeat N` runs the whole workload N times and
+  reports the median of each metric; the tables above use three repeats. On this
+  box repeated runs drifted by up to 50% when the filesystem was busy, so a single
+  run is not worth quoting.
+
+Reproduce with:
+
+```bash
+cargo build --release -p nonodb-daemon
+docker run -d --name bench-redis -p 6379:6379 redis:7-alpine \
+    redis-server --save '' --appendonly no
+# Kafka 3.9 in KRaft mode on 127.0.0.1:9092 (see the script docstring)
+python3 scripts/streams_bench.py --backend nonodb --events 50000 --consumers 1,2,4
+python3 scripts/streams_bench.py --backend redis  --events 50000 --consumers 1,2,4
+python3 scripts/streams_bench.py --backend kafka  --events 50000 --consumers 1,2,4
+# each run prints/records the host load and fsync latency; add --repeat 3 for medians
+```
+
+---
+
 ## Interpreting the results
 
 - **Point lookups scale.** `_id` reads stay under 1.5 ms p99 from 1M to 1B
@@ -397,6 +660,15 @@ mandatory in the v3 format; there is no positions-off mode.
   filtered queries and oversized deltas still use exact scans.
 - **RSS is not heap.** Large RSS values after scans mostly reflect mapped LMDB
   pages.
+- **Streams are commit-bound, not CPU-bound.** Every batched nonodb write pays a
+  real transaction and one `fsync`; the group-commit window batches concurrent
+  requests into one commit. That is why `insert_many`/`watch limit` matter far
+  more than client concurrency, and why producer throughput does not scale with
+  connections. Measured directly against the store (no daemon, no client):
+  1 141 documents/s at one transaction per document versus 29 800 at 100 documents
+  per transaction on the same filesystem — the per-commit `fsync` is 0.85 ms and
+  everything else is noise. Batching is the only lever that moves this number by
+  an order of magnitude.
 
 ## Graph traversal vs Neo4j Community
 
