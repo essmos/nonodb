@@ -401,12 +401,12 @@ Each run measures:
 - **resources** — peak RSS, CPU seconds used, block-level bytes written, on-disk
   data directory size, sampled during each phase.
 
-Two of the figures here depend on changes that are in their own PRs, so this page
-merges **after** them: the native `loadgen` row in Table 2 needs
-`scripts/loadgen.rs` (interval-durability, #27), and the 0.41 KB-per-event figure
-needs ids derived from `_seq` (ordered stream ids, #29). Both PRs carry the exact
-commands as well; nothing in Table 1 depends on either — its figures were measured
-before either change landed, so they are a lower bound for nonodb.
+One figure here depends on a change that is in its own PR: the 0.41 KB-per-event
+number needs ids derived from `_seq` (ordered stream ids, #29), so this page merges
+**after** it. That PR carries the same three-way table and the exact commands.
+Nothing in Table 1 depends on it — those figures were measured before the change
+landed, so they are a lower bound for nonodb. The native harness
+`scripts/loadgen.rs` arrived with interval syncing (#27, already in `main`).
 
 ### Provenance and reproduction
 
@@ -432,8 +432,9 @@ python3 scripts/streams_bench.py --backend kafka  --events 50000
 ```
 
 Table 2 uses each engine's own client, so it is not one script. The nonodb row is
-`scripts/loadgen.rs`, which lands in the interval-durability PR (#27) — this branch
-does not contain it yet, and the table is not reproducible from this branch alone:
+`scripts/loadgen.rs` (added by #27, in `main`); it writes 100 documents per request
+and takes the socket, connection count, request count, padding, durability, batch
+size, mode and action as positional arguments:
 
 ```bash
 rustc -O -o /tmp/loadgen scripts/loadgen.rs
