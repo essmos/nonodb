@@ -2126,3 +2126,137 @@ select {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Streams console: row highlighting, health badges and inline readers. */
+.changed-row {
+  background: #1f6feb1f;
+  transition: background 0.6s ease;
+}
+
+.selected-row {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.warn-badge {
+  background: #3d2f10;
+  color: #f0b72f;
+}
+
+.ok-badge {
+  background: #12301c;
+  color: #4ac26b;
+}
+
+.inline-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.finding-list {
+  list-style: none;
+  margin: 0.5rem 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.finding {
+  border-left: 3px solid var(--accent);
+  padding: 0.3rem 0.6rem;
+  background: #ffffff08;
+  font-size: 0.85rem;
+}
+
+.finding.warn {
+  border-left-color: #f0b72f;
+}
+
+.finding.critical {
+  border-left-color: var(--danger);
+}
+
+.finding.info {
+  border-left-color: var(--muted);
+}
+
+.code-block {
+  background: #0d1117;
+  border: 1px solid #2a2f3a;
+  border-radius: 6px;
+  padding: 0.7rem;
+  overflow: auto;
+  max-height: 45vh;
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+
+.metric-table tbody tr {
+  cursor: pointer;
+}
+
+.health-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 0.8rem;
+}
+
+.health-card {
+  border: 1px solid #2a2f3a;
+  border-left: 3px solid var(--accent);
+  border-radius: 6px;
+  padding: 0.7rem 0.8rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  background: #ffffff05;
+}
+
+.health-card.warn {
+  border-left-color: #f0b72f;
+}
+
+.health-card.critical {
+  border-left-color: var(--danger);
+}
+
+.health-card header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.health-numbers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  font-size: 0.85rem;
+}
+
+.sparkline {
+  display: block;
+}
+
+.metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 0.5rem;
+}
+
+.metric-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  border: 1px solid #2a2f3a;
+  border-radius: 6px;
+  padding: 0.45rem 0.6rem;
+}
+
+.metric-cell strong {
+  font-variant-numeric: tabular-nums;
+}

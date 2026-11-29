@@ -303,6 +303,12 @@ rows, dead letters); they do not scan documents.
 | `nonodb_stream_dead_letters_total` | Events dead-lettered by a nack or an expired lease that exhausted `max_attempts`; the `nonodb_stream_dead_events` gauge carries the current backlog |
 | `nonodb_stream_pruned_events_total` | Events dropped by offset retention |
 | `nonodb_stream_lease_recoveries_total` | Expired leases requeued or dead-lettered |
+| `nonodb_stream_paused{database,stream,group}` | 1 while the group is paused (claims and commits refused) |
+| `nonodb_stream_pause_ops_total` / `nonodb_stream_resume_ops_total` | Operator pause and resume calls |
+
+`nonodb_stream_claims_total` counts every batch handed to a member, whether the
+caller used `claim_stream_group` or the `watch` long-poll. Until this release only
+the long-poll incremented it, so a console-driven group showed zero claims.
 
 How to read them:
 

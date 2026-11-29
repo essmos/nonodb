@@ -76,4 +76,8 @@ pub enum Error {
     /// A commit moved a group offset backwards or past the stream head.
     #[error("commit out of order: {0}")]
     CommitOutOfOrder(String),
+
+    /// The group is paused: claims and commits wait for a resume.
+    #[error("stream paused: {0}")]
+    StreamPaused(String),
 }

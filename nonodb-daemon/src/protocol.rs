@@ -641,6 +641,25 @@ pub enum Request {
         coll: String,
         group: String,
     },
+    /// Stop or resume delivery for a group. In-flight leases are kept.
+    PauseStreamGroup {
+        coll: String,
+        group: String,
+        paused: bool,
+    },
+    /// Change a group's attempt budget. Applies to ranges claimed afterwards.
+    UpdateStreamGroup {
+        coll: String,
+        group: String,
+        #[serde(default)]
+        max_attempts: Option<u32>,
+    },
+    /// Move a paused group's offset, discarding its in-flight leases.
+    SeekStreamGroup {
+        coll: String,
+        group: String,
+        to: nonodb_core::streams::ResetTo,
+    },
     /// Per-group offsets, lag, and lease state.
     StreamStats {
         #[serde(default)]
@@ -678,6 +697,17 @@ pub enum Request {
         coll: Option<String>,
         #[serde(default)]
         group: Option<String>,
+        /// Page size; omitted returns everything.
+        #[serde(default)]
+        limit: Option<usize>,
+        #[serde(default)]
+        offset: Option<usize>,
+    },
+    /// Health verdict per group: stalled consumers, retention past the committed
+    /// offset, dead-letter ratio, and the rate at which lag grows.
+    StreamHealth {
+        #[serde(default)]
+        coll: Option<String>,
     },
     /// Move a dead letter back into the redelivery queue.
     /// Runs one retention pass over a stream.
@@ -1059,6 +1089,21 @@ pub enum WriteReq {
         coll: String,
         group: String,
     },
+    PauseStreamGroup {
+        coll: String,
+        group: String,
+        paused: bool,
+    },
+    UpdateStreamGroup {
+        coll: String,
+        group: String,
+        max_attempts: Option<u32>,
+    },
+    SeekStreamGroup {
+        coll: String,
+        group: String,
+        to: nonodb_core::streams::ResetTo,
+    },
     CommitStreamGroup {
         coll: String,
         group: String,
@@ -1339,8 +1384,12 @@ impl Request {
             Self::ListStreams => "list_streams",
             Self::CreateStreamGroup { .. } => "create_stream_group",
             Self::ResetStreamGroup { .. } => "reset_stream_group",
+            Self::PauseStreamGroup { .. } => "pause_stream_group",
+            Self::UpdateStreamGroup { .. } => "update_stream_group",
+            Self::SeekStreamGroup { .. } => "seek_stream_group",
             Self::DeleteStreamGroup { .. } => "delete_stream_group",
             Self::StreamStats { .. } => "stream_stats",
+            Self::StreamHealth { .. } => "stream_health",
             Self::CommitStreamGroup { .. } => "commit_stream_group",
             Self::ClaimStreamGroup { .. } => "claim_stream_group",
             Self::NackStreamGroup { .. } => "nack_stream_group",
@@ -1435,6 +1484,7 @@ impl Request {
             | Self::GetStream { .. }
             | Self::ListStreams
             | Self::StreamStats { .. }
+            | Self::StreamHealth { .. }
             | Self::StreamDead { .. }
             | Self::ListDatabases => true,
             Self::Aggregate { pipeline, .. } => nonodb_core::aggregate::write_stage_spec(pipeline)
@@ -1521,6 +1571,9 @@ impl Request {
             | Self::CreateStreamGroup { coll, .. }
             | Self::ResetStreamGroup { coll, .. }
             | Self::DeleteStreamGroup { coll, .. }
+            | Self::PauseStreamGroup { coll, .. }
+            | Self::UpdateStreamGroup { coll, .. }
+            | Self::SeekStreamGroup { coll, .. }
             | Self::CommitStreamGroup { coll, .. }
             | Self::ClaimStreamGroup { coll, .. }
             | Self::NackStreamGroup { coll, .. }
@@ -1529,7 +1582,9 @@ impl Request {
             | Self::DropStreamDead { coll, .. } => vec![coll.clone()],
             Self::StreamDead { coll, .. } => coll.iter().cloned().collect(),
             Self::ListStreams => Vec::new(),
-            Self::StreamStats { coll } => coll.iter().cloned().collect(),
+            Self::StreamStats { coll } | Self::StreamHealth { coll } => {
+                coll.iter().cloned().collect()
+            }
             Self::SetGraph { coll, def } => {
                 if def.edge_collection == *coll {
                     vec![coll.clone()]
@@ -1701,6 +1756,7 @@ impl From<nonodb_core::Error> for ApiError {
             E::StreamTruncated(_) => "stream_truncated",
             E::StaleLease(_) => "stale_lease",
             E::CommitOutOfOrder(_) => "commit_out_of_order",
+            E::StreamPaused(_) => "stream_paused",
         };
         Self {
             code: code.to_string(),

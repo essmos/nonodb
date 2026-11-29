@@ -767,6 +767,46 @@ groups that retention crossed.
 | `nonodb_stream_nacks_total` | batches released with nack |
 | `nonodb_stream_dead_letters_total` | events dead-lettered by a nack |
 | `nonodb_stream_pruned_events_total` | events dropped by retention |
+| `nonodb_stream_paused` | 1 while a group is paused, per `{database, stream, group}` |
+| `nonodb_stream_pause_ops_total` / `nonodb_stream_resume_ops_total` | operator pause/resume calls |
+
+### Pausing and seeking
+
+A group can be stopped without losing work:
+
+```bash
+nonodb-cli streams pause _events order-sync     # claims and commits -> 409 stream_paused
+nonodb-cli streams seek  _events order-sync 412000
+nonodb-cli streams resume _events order-sync
+```
+
+`pause_stream_group` refuses claims and commits with `stream_paused` but keeps the
+leases, so resuming redelivers exactly the ranges that were in flight — nothing is
+lost and nothing is replayed twice. Nacks still work, which is how a member
+releases a range it cannot finish while the group is stopped. The flag replicates
+with the group row, so a promoted replica stays paused.
+
+`seek_stream_group` rewinds the offset (`earliest`, `latest`, `{"seq": N}`) and
+discards the group's leases and dead letters. It **requires** the pause; a live
+group gets `stream_paused` (409) instead, because dropping leases under running
+members loses their work silently. `reset_stream_group` is the unguarded version
+for scripts.
+
+`update_stream_group` changes `max_attempts`. The new budget applies to ranges
+claimed afterwards; in-flight leases keep the budget they were claimed with, so a
+policy change never retroactively kills a batch.
+
+### Health
+
+`stream_health` turns the counters into a verdict per group — `ok`, `warn` or
+`critical` — with a list of findings: `truncated_below_committed` (retention
+removed events the group never committed), `group_stalled` (no commit for 60 s,
+then 300 s, with work waiting), `expired_leases`, `lag_growing`,
+`redelivery_storm`, `dead_letter_ratio`, and `paused`. Rates come from comparing
+consecutive calls, because the server keeps no history: poll every few seconds and
+`rates` appears; a single call still returns state and findings. Thresholds are
+returned with the response. See
+[`api.md`](api.md#health) for the full table.
 
 ### Current limits
 

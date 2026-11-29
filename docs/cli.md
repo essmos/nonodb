@@ -382,12 +382,24 @@ nonodb-cli streams dead _events order-sync
 nonodb-cli streams retry _events order-sync 412901
 nonodb-cli streams drop _events order-sync 412901
 nonodb-cli streams reset _events order-sync earliest|latest|<seq>
+nonodb-cli streams pause _events order-sync
+nonodb-cli streams resume _events order-sync
+nonodb-cli streams set _events order-sync max-attempts 3
+nonodb-cli streams seek _events order-sync earliest|latest|<seq>
 nonodb-cli streams prune _events [batch]
 ```
 
 `streams groups` prints the committed offset, stream head, lag, in-flight
 events, dead-lettered **events** (`DEAD_EV`), dead-lettered **ranges**
-(`DEAD_RNG`), redeliveries, truncations, and the attempt budget per group. `streams create`
+(`DEAD_RNG`), redeliveries, truncations, the attempt budget, and `paused` when the
+group is not delivering.
+
+`streams pause` stops claims and commits while keeping the leases, so
+`streams resume` redelivers exactly the ranges that were in flight.
+`streams set ... max-attempts` changes the budget for ranges claimed afterwards;
+in-flight leases keep the budget they were claimed with. `streams seek` moves the
+offset and discards leases and dead letters, and refuses to run on a live group —
+pause it first (`stream_paused`). `streams create`
 accepts `--max-events`, `--max-age-ms`, and `--min-seq-keep`;
 `retention.max_bytes` is not enforced. Pruning only moves when a group commits,
 so `streams prune` is a no-op while a consumer with no commits exists. See

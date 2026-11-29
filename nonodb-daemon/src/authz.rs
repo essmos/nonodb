@@ -182,6 +182,9 @@ pub fn authorize_request(
         | Request::CreateStreamGroup { coll, .. }
         | Request::ResetStreamGroup { coll, .. }
         | Request::DeleteStreamGroup { coll, .. }
+        | Request::PauseStreamGroup { coll, .. }
+        | Request::UpdateStreamGroup { coll, .. }
+        | Request::SeekStreamGroup { coll, .. }
         | Request::PruneStream { coll, .. }
         | Request::RetryStreamDead { coll, .. }
         | Request::DropStreamDead { coll, .. } => allow(
@@ -200,6 +203,16 @@ pub fn authorize_request(
         }
         Request::ListStreams => Ok(()),
         Request::StreamDead { coll, .. } => match coll {
+            Some(coll) => allow(principal, Action::Read, database, coll, req.op_name()),
+            None => {
+                if principal.allows_database_admin(database) {
+                    Ok(())
+                } else {
+                    Err(ApiError::forbidden())
+                }
+            }
+        },
+        Request::StreamHealth { coll } => match coll {
             Some(coll) => allow(principal, Action::Read, database, coll, req.op_name()),
             None => {
                 if principal.allows_database_admin(database) {

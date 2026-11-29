@@ -2077,6 +2077,87 @@ impl Store {
     }
 
     /// Moves a group and clears its in-flight batch.
+    /// Pauses or resumes delivery for one group.
+    ///
+    /// The committed offset is left alone: resuming redelivers exactly the ranges
+    /// that were in flight, which is why `seek` requires a paused group.
+    pub fn set_stream_group_paused_in(
+        &self,
+        wtxn: &mut RwTxn<'_>,
+        stream: &str,
+        group: &str,
+        paused: bool,
+    ) -> Result<StreamGroup> {
+        let mut current = self
+            .stream_group_in_rw(wtxn, stream, group)?
+            .ok_or_else(|| {
+                Error::Query(format!("stream group `{stream}:{group}` does not exist"))
+            })?;
+        if current.paused != paused {
+            current.paused = paused;
+            current.touch();
+            self.put_stream_group_in(wtxn, &current)?;
+        }
+        Ok(current)
+    }
+
+    /// Changes the attempt budget of an existing group.
+    ///
+    /// In-flight leases keep the budget they were claimed with; the new value
+    /// applies to ranges claimed afterwards.
+    pub fn update_stream_group_in(
+        &self,
+        wtxn: &mut RwTxn<'_>,
+        stream: &str,
+        group: &str,
+        max_attempts: Option<u32>,
+    ) -> Result<StreamGroup> {
+        let mut current = self
+            .stream_group_in_rw(wtxn, stream, group)?
+            .ok_or_else(|| {
+                Error::Query(format!("stream group `{stream}:{group}` does not exist"))
+            })?;
+        if let Some(max_attempts) = max_attempts {
+            if max_attempts == 0 {
+                return Err(Error::Query("max_attempts must be positive".into()));
+            }
+            if current.max_attempts != max_attempts {
+                current.max_attempts = max_attempts;
+                current.touch();
+                self.put_stream_group_in(wtxn, &current)?;
+            }
+        }
+        Ok(current)
+    }
+
+    /// Moves a paused group's offset, discarding its in-flight leases.
+    ///
+    /// `reset_stream_group_in` does the same thing without the pause requirement;
+    /// `seek` is the operator-facing verb and refuses to run on a live group,
+    /// because dropping leases underneath running members loses their work
+    /// silently.
+    pub fn seek_stream_group_in(
+        &self,
+        wtxn: &mut RwTxn<'_>,
+        stream: &str,
+        group: &str,
+        to: ResetTo,
+    ) -> Result<StreamGroup> {
+        let current = self
+            .stream_group_in_rw(wtxn, stream, group)?
+            .ok_or_else(|| {
+                Error::Query(format!("stream group `{stream}:{group}` does not exist"))
+            })?;
+        if !current.paused {
+            // Same code as a paused group refusing work: both mean "the group's
+            // lifecycle is controlled by an operator right now".
+            return Err(Error::StreamPaused(format!(
+                "group `{stream}:{group}` must be paused before seeking"
+            )));
+        }
+        self.reset_stream_group_in(wtxn, stream, group, to)
+    }
+
     pub fn reset_stream_group_in(
         &self,
         wtxn: &mut RwTxn<'_>,
@@ -2642,6 +2723,11 @@ impl Store {
             .ok_or_else(|| {
                 Error::Query(format!("stream group `{stream}:{group}` does not exist"))
             })?;
+        if group_row.paused {
+            return Err(Error::StreamPaused(format!(
+                "group `{stream}:{group}` is paused"
+            )));
+        }
         if let Some(below) = group_row.truncated_below {
             if group_row.committed_seq < below {
                 return Err(Error::StreamTruncated(format!(
@@ -2744,6 +2830,15 @@ impl Store {
             .ok_or_else(|| {
                 Error::Query(format!("stream group `{stream}:{group}` does not exist"))
             })?;
+        // A paused group finishes nothing: the operator asked for it to stop, and
+        // accepting the commit anyway would let a batch land between the pause and
+        // the seek that follows it. The lease survives, so resuming (or seeking)
+        // decides what happens to the work.
+        if group_row.paused {
+            return Err(Error::StreamPaused(format!(
+                "group `{stream}:{group}` is paused"
+            )));
+        }
         let mut lease = self
             .stream_leases_in_rw(wtxn, stream, group)?
             .into_iter()

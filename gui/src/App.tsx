@@ -3084,11 +3084,15 @@ function CollectionView({
   connection,
   name,
   initialTab = 'documents',
+  initialFilter,
   onOpenEventing,
 }: {
   connection: Connection;
   name: string;
   initialTab?: CollectionTab;
+  /// Filter handed over from another view (the streams console) for a one-shot
+  /// deep link; the caller bumps its key so the state is actually re-seeded.
+  initialFilter?: string;
   onOpenEventing?: () => void;
 }) {
   const [tab, setTab] = useState<CollectionTab>(initialTab);
@@ -3106,7 +3110,7 @@ function CollectionView({
   });
   const [viewName, setViewName] = useState('');
   const [count, setCount] = useState<number | null>(null);
-  const [filterText, setFilterText] = useState('{}');
+  const [filterText, setFilterText] = useState(initialFilter ?? '{}');
   const [projectionText, setProjectionText] = useState('');
   const [limit, setLimit] = useState(50);
   const [skip, setSkip] = useState(0);
@@ -5717,6 +5721,7 @@ function Shell({
   const [collections, setCollections] = useState<string[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [tab, setTab] = useState<'dashboard' | 'storage' | 'playground' | 'database' | 'backups' | 'import' | 'replication' | 'cluster' | 'network' | 'auth' | 'eventing' | 'streams' | 'graph'>('dashboard');
+  const [rangeFilter, setRangeFilter] = useState<{ filter: string; nonce: number } | null>(null);
   const [showNewCollection, setShowNewCollection] = useState(false);
   const [showPalette, setShowPalette] = useState(false);
   const [paletteQuery, setPaletteQuery] = useState('');
@@ -5978,7 +5983,18 @@ function Shell({
             onOpenCollection={(name, eventingTab) => openCollection(name, eventingTab ?? 'events')}
           />
         ) : tab === 'streams' ? (
-          <StreamsPage connection={connection} />
+          <StreamsPage
+            connection={connection}
+            onOpenRange={(coll, from, to) => {
+              // Land on the documents view with the unread range prefiltered, so
+              // "what is this group behind on" is one click from the console.
+              setRangeFilter({
+                filter: JSON.stringify({ _seq: { $gte: from, $lte: to } }, null, 2),
+                nonce: Date.now(),
+              });
+              openCollection(coll, 'documents');
+            }}
+          />
         ) : tab === 'graph' ? (
           <GraphPage connection={connection} collections={collections} />
         ) : tab === 'replication' ? (
@@ -5991,10 +6007,11 @@ function Shell({
           <AuthView connection={connection} />
         ) : selected ? (
           <CollectionView
-            key={`${selected}:${collectionTab}`}
+            key={`${selected}:${collectionTab}:${rangeFilter?.nonce ?? 0}`}
             connection={connection}
             name={selected}
             initialTab={collectionTab}
+            initialFilter={rangeFilter?.filter}
             onOpenEventing={() => setTab('eventing')}
           />
         ) : (

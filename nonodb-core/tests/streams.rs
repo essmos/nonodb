@@ -200,6 +200,286 @@ fn expired_lease_is_redelivered_and_dead_letters_after_max_attempts() {
 }
 
 #[test]
+fn pausing_stops_claims_and_commits_without_losing_the_batch() {
+    let (_dir, store) = stream_store();
+    let events = store.collection("_events").unwrap();
+    for n in 0..4 {
+        events.insert_one(json!({"n": n})).unwrap();
+    }
+    store
+        .create_stream_group("_events", "ops", StartAt::Earliest)
+        .unwrap();
+    let lease = store
+        .claim_stream_lease("_events", "ops", "worker", 2, 60_000)
+        .unwrap()
+        .unwrap();
+
+    let mut wtxn = store.write_txn().unwrap();
+    store
+        .set_stream_group_paused_in(&mut wtxn, "_events", "ops", true)
+        .unwrap();
+    wtxn.commit().unwrap();
+
+    // Claims and commits are refused while paused, with a code a client can
+    // branch on rather than a generic query error.
+    let mut wtxn = store.write_txn().unwrap();
+    let claim = store
+        .claim_stream_lease_in(&mut wtxn, "_events", "ops", "worker", 2, 60_000)
+        .unwrap_err();
+    assert!(
+        matches!(claim, nonodb_core::Error::StreamPaused(_)),
+        "{claim:?}"
+    );
+    let commit = store
+        .ack_stream_lease_in(
+            &mut wtxn,
+            "_events",
+            "ops",
+            lease.lease_id.as_deref().unwrap(),
+            2,
+        )
+        .unwrap_err();
+    assert!(
+        matches!(commit, nonodb_core::Error::StreamPaused(_)),
+        "{commit:?}"
+    );
+    wtxn.commit().unwrap();
+
+    // Nothing moved: the lease is still there and the offset is untouched.
+    let paused = store.stream_group("_events", "ops").unwrap().unwrap();
+    assert!(paused.paused);
+    assert_eq!(paused.committed_seq, 0);
+    assert_eq!(store.stream_leases("_events", "ops").unwrap().len(), 1);
+
+    // Resuming lets the same batch finish.
+    let mut wtxn = store.write_txn().unwrap();
+    store
+        .set_stream_group_paused_in(&mut wtxn, "_events", "ops", false)
+        .unwrap();
+    wtxn.commit().unwrap();
+    store
+        .ack_stream_lease("_events", "ops", lease.lease_id.as_deref().unwrap(), 2)
+        .unwrap();
+    assert_eq!(
+        store
+            .stream_group("_events", "ops")
+            .unwrap()
+            .unwrap()
+            .committed_seq,
+        2
+    );
+}
+
+#[test]
+fn a_paused_group_replicates_and_survives_reopen() {
+    let (_dir, store) = stream_store();
+    let events = store.collection("_events").unwrap();
+    events.insert_one(json!({"n": 0})).unwrap();
+    store
+        .create_stream_group("_events", "ops", StartAt::Earliest)
+        .unwrap();
+    let paused = {
+        let mut wtxn = store.write_txn().unwrap();
+        let group = store
+            .set_stream_group_paused_in(&mut wtxn, "_events", "ops", true)
+            .unwrap();
+        wtxn.commit().unwrap();
+        group
+    };
+    assert!(paused.paused);
+
+    // The replication payload is the group row itself, so the flag travels with
+    // the same `StreamGroupSet` the rest of the state uses.
+    let replicated: nonodb_core::streams::StreamGroup =
+        serde_json::from_value(serde_json::to_value(&paused).unwrap()).unwrap();
+    assert!(replicated.paused);
+
+    store
+        .put_stream_group_in(
+            &mut store.write_txn().unwrap(),
+            &nonodb_core::streams::StreamGroup::new("_events", "ops", 0),
+        )
+        .unwrap();
+    let mut wtxn = store.write_txn().unwrap();
+    store.put_stream_group_in(&mut wtxn, &replicated).unwrap();
+    wtxn.commit().unwrap();
+    assert!(
+        store
+            .stream_group("_events", "ops")
+            .unwrap()
+            .unwrap()
+            .paused
+    );
+}
+
+#[test]
+fn updating_the_attempt_budget_applies_to_new_claims_only() {
+    let (_dir, store) = stream_store();
+    let events = store.collection("_events").unwrap();
+    for n in 0..8 {
+        events.insert_one(json!({"n": n})).unwrap();
+    }
+    store
+        .create_stream_group("_events", "ops", StartAt::Earliest)
+        .unwrap();
+    let first = store
+        .claim_stream_lease("_events", "ops", "w", 2, 60_000)
+        .unwrap()
+        .unwrap();
+    assert_eq!(first.max_attempts, 5, "default budget before the update");
+
+    let mut wtxn = store.write_txn().unwrap();
+    let updated = store
+        .update_stream_group_in(&mut wtxn, "_events", "ops", Some(2))
+        .unwrap();
+    wtxn.commit().unwrap();
+    assert_eq!(updated.max_attempts, 2);
+    // An in-flight lease keeps the budget it was claimed with, so a policy change
+    // cannot retroactively kill work already in progress.
+    let in_flight = store.stream_leases("_events", "ops").unwrap();
+    assert_eq!(in_flight[0].max_attempts, 5);
+    let second = store
+        .claim_stream_lease("_events", "ops", "w", 2, 60_000)
+        .unwrap()
+        .unwrap();
+    assert_eq!((second.from_seq, second.to_seq), (3, 4));
+    assert_eq!(second.max_attempts, 2);
+
+    let mut wtxn = store.write_txn().unwrap();
+    let err = store
+        .update_stream_group_in(&mut wtxn, "_events", "ops", Some(0))
+        .unwrap_err();
+    assert!(err.to_string().contains("max_attempts"), "{err}");
+}
+
+#[test]
+fn seeking_requires_a_paused_group_and_clears_leases() {
+    let (_dir, store) = stream_store();
+    let events = store.collection("_events").unwrap();
+    for n in 0..6 {
+        events.insert_one(json!({"n": n})).unwrap();
+    }
+    store
+        .create_stream_group("_events", "ops", StartAt::Latest)
+        .unwrap();
+    store
+        .claim_stream_lease("_events", "ops", "w", 2, 60_000)
+        .unwrap();
+
+    let mut wtxn = store.write_txn().unwrap();
+    let err = store
+        .seek_stream_group_in(&mut wtxn, "_events", "ops", ResetTo::Earliest)
+        .unwrap_err();
+    assert!(err.to_string().contains("paused"), "{err}");
+    wtxn.abort();
+
+    let mut wtxn = store.write_txn().unwrap();
+    store
+        .set_stream_group_paused_in(&mut wtxn, "_events", "ops", true)
+        .unwrap();
+    wtxn.commit().unwrap();
+    let mut wtxn = store.write_txn().unwrap();
+    let moved = store
+        .seek_stream_group_in(&mut wtxn, "_events", "ops", ResetTo::Seq(3))
+        .unwrap();
+    wtxn.commit().unwrap();
+    assert_eq!(moved.committed_seq, 3);
+    assert_eq!(moved.next_seq, 3);
+    assert!(moved.paused, "seeking does not resume the group");
+    assert!(store.stream_leases("_events", "ops").unwrap().is_empty());
+    assert!(store
+        .stream_dead_letters(Some("_events"), Some("ops"))
+        .unwrap()
+        .is_empty());
+
+    // Past the head is rejected, and the group stays where it was.
+    let mut wtxn = store.write_txn().unwrap();
+    assert!(store
+        .seek_stream_group_in(&mut wtxn, "_events", "ops", ResetTo::Seq(99))
+        .is_err());
+}
+
+#[test]
+fn leases_expose_the_member_range_and_expiry_per_group() {
+    let (_dir, store) = stream_store();
+    let events = store.collection("_events").unwrap();
+    for n in 0..6 {
+        events.insert_one(json!({"n": n})).unwrap();
+    }
+    store
+        .create_stream_group("_events", "a", StartAt::Earliest)
+        .unwrap();
+    let now = nonodb_core::streams::now_ms();
+    let claimed = store
+        .claim_stream_lease("_events", "a", "worker-1", 4, 60_000)
+        .unwrap()
+        .unwrap();
+
+    let leases = store.stream_leases("_events", "a").unwrap();
+    assert_eq!(leases.len(), 1);
+    let lease = &leases[0];
+    assert_eq!(lease.member.as_deref(), Some("worker-1"));
+    assert_eq!((lease.from_seq, lease.to_seq), (1, 4));
+    assert_eq!(lease.status, nonodb_core::streams::LeaseStatus::Leased);
+    assert_eq!(lease.lease_id.as_deref(), claimed.lease_id.as_deref());
+    // The expiry the dashboard shows is the one the claim gate uses, not a
+    // re-derivation from `updated_at`.
+    assert!(lease.lease_until >= now, "expiry must be in the future");
+    assert!(!lease.is_expired(now));
+    assert!(lease.is_expired(lease.lease_until + 1));
+    assert_eq!(lease.events(), 4);
+
+    // Another group sees nothing of this one.
+    store
+        .create_stream_group("_events", "b", StartAt::Earliest)
+        .unwrap();
+    assert!(store.stream_leases("_events", "b").unwrap().is_empty());
+}
+
+#[test]
+fn dead_letters_are_filtered_by_group() {
+    let (_dir, store) = stream_store();
+    let events = store.collection("_events").unwrap();
+    for n in 0..2 {
+        events.insert_one(json!({"n": n})).unwrap();
+    }
+    for group in ["one", "two"] {
+        let mut def = store
+            .create_stream_group("_events", group, StartAt::Earliest)
+            .unwrap();
+        def.max_attempts = 1;
+        let mut wtxn = store.write_txn().unwrap();
+        store.put_stream_group_in(&mut wtxn, &def).unwrap();
+        wtxn.commit().unwrap();
+        store
+            .claim_stream_lease("_events", group, "w", 2, 1_000)
+            .unwrap()
+            .unwrap();
+    }
+    std::thread::sleep(std::time::Duration::from_millis(1_200));
+    for group in ["one", "two"] {
+        // Attempts run out on re-claim, so both groups dead-letter their range.
+        assert!(store
+            .claim_stream_lease("_events", group, "w", 2, 1_000)
+            .unwrap()
+            .is_none());
+    }
+
+    let all = store.stream_dead_letters(Some("_events"), None).unwrap();
+    assert_eq!(all.len(), 2, "one dead range per group");
+    let one = store
+        .stream_dead_letters(Some("_events"), Some("one"))
+        .unwrap();
+    assert_eq!(one.len(), 1);
+    assert_eq!(one[0].group, "one");
+    let two = store
+        .stream_dead_letters(Some("_events"), Some("two"))
+        .unwrap();
+    assert_eq!(two.len(), 1);
+    assert_eq!(two[0].group, "two");
+}
+
+#[test]
 fn nack_releases_a_batch_before_attempts_run_out() {
     let (_dir, store) = stream_store();
     let events = store.collection("_events").unwrap();

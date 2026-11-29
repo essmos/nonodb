@@ -167,6 +167,13 @@ pub struct StreamGroup {
     /// Redelivery attempts before a batch is dead-lettered.
     #[serde(default = "default_max_attempts")]
     pub max_attempts: u32,
+    /// New claims and commits are refused while the group is paused.
+    ///
+    /// Pausing stops delivery without touching the committed offset, so resuming
+    /// redelivers exactly the ranges that were in flight. It replicates with the
+    /// rest of the group row, so a promoted replica stays paused.
+    #[serde(default)]
+    pub paused: bool,
     /// Oldest offset still available, set when retention crossed the group.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub truncated_below: Option<u64>,
@@ -193,6 +200,7 @@ impl StreamGroup {
             committed_seq,
             next_seq: committed_seq,
             max_attempts: default_max_attempts(),
+            paused: false,
             truncated_below: None,
             redeliveries: 0,
             truncations: 0,

@@ -1081,6 +1081,99 @@ def main() -> int:
             == "invalid_query"
         ), "a time-series collection must not accept a stream"
 
+        # --- read-only console: leases in stats, paged dead letters, health ---
+        api.call({"op": "create_stream", "coll": "console_events"})
+        for n in range(4):
+            api.call({"op": "insert", "coll": "console_events", "doc": {"n": n}})
+        api.call(
+            {
+                "op": "create_stream_group",
+                "coll": "console_events",
+                "group": "ops",
+                "start": "earliest",
+                "max_attempts": 1,
+            }
+        )
+        claim = api.call(
+            {
+                "op": "claim_stream_group",
+                "coll": "console_events",
+                "group": "ops",
+                "member": "worker-a",
+                "limit": 4,
+                "lease_ms": 1000,
+            }
+        )
+        assert claim and claim["member"] == "worker-a", claim
+
+        stats = api.call({"op": "stream_stats", "coll": "console_events"})
+        group_stats = stats["streams"][0]["groups"][0]
+        assert group_stats["inflight"] == 4, group_stats
+        assert group_stats["leases_total"] == 1, group_stats
+        assert group_stats["leases_truncated"] is False, group_stats
+        lease = group_stats["leases"][0]
+        assert lease["member"] == "worker-a", lease
+        assert (lease["from_seq"], lease["to_seq"]) == (1, 4), lease
+        assert lease["status"] == "leased", lease
+        assert lease["expires_at"] > int(time.time() * 1000) - 5000, lease
+        assert lease["expired"] is False, lease
+        assert group_stats["expired_leases"] == 0, group_stats
+
+        health = api.call({"op": "stream_health", "coll": "console_events"})
+        verdict = health["streams"][0]["groups"][0]
+        assert verdict["state"] == "ok", verdict
+        assert verdict["findings"] == [], verdict
+        assert health["thresholds"]["stall_warn_ms"] > 0, health
+        # The first sample has no rate yet; the second one does.
+        assert "rates" not in verdict, verdict
+
+        # Expire the lease and re-claim: attempts=1 is exhausted, so the range
+        # becomes a dead letter for one group only.
+        time.sleep(1.3)
+        api.call(
+            {
+                "op": "create_stream_group",
+                "coll": "console_events",
+                "group": "other",
+                "start": "latest",
+            }
+        )
+        # Nothing is left after the dead letter is acknowledged past the head, so
+        # the claim returns null rather than a new lease.
+        assert (
+            api.call(
+                {
+                    "op": "claim_stream_group",
+                    "coll": "console_events",
+                    "group": "ops",
+                    "member": "worker-b",
+                    "limit": 4,
+                }
+            )
+            is None
+        )
+        dead = api.call({"op": "stream_dead", "coll": "console_events"})
+        assert dead["total"] == 1, dead
+        page = api.call(
+            {"op": "stream_dead", "coll": "console_events", "limit": 1, "offset": 1}
+        )
+        assert page["total"] == 1 and page["dead"] == [], page
+        filtered = api.call(
+            {"op": "stream_dead", "coll": "console_events", "group": "other"}
+        )
+        assert filtered["total"] == 0, filtered
+
+        # A dead range does not put the group into a warning state on its own,
+        # but an unknown collection is an empty page rather than an error.
+        assert api.call({"op": "stream_dead", "coll": "no_such_stream"})["total"] == 0
+
+        time.sleep(1.1)
+        health = api.call({"op": "stream_health", "coll": "console_events"})
+        states = {g["group"]: g for g in health["streams"][0]["groups"]}
+        assert states["ops"]["dead"] == 4, states["ops"]
+        assert states["ops"]["state"] in ("ok", "warn"), states["ops"]
+        assert "rates" in states["ops"], states["ops"]
+
         api.close()
         print("streams/groups: ok")
         return 0

@@ -205,6 +205,8 @@ python3 scripts/auth_api_test.py             # auth API, Prometheus, disk/snapsh
 python3 scripts/backup_api_test.py           # backups, exclusions, keygen, age, local restore, S3/R2, restic
 python3 scripts/replication_test.py         # replication log, snapshot bootstrap, pull, read-only
 python3 scripts/replication_failover_test.py # quorum promotion fences and demotes the old source
+python3 scripts/streams_groups_test.py       # offsets, groups, leases, health, dead-letter paging
+python3 scripts/streams_console_test.py      # the operations the GUI Streams console issues
 python3 scripts/replication_lease_test.py    # primary self-demotes after losing quorum lease
 python3 scripts/replication_election_test.py # candidate wins auto-election after primary failure
 python3 scripts/replication_partition_test.py # partition, failover, and multi-database catalog rejoin
@@ -317,6 +319,8 @@ scripts are:
 | `scripts/backup_api_test.py` | multi-database backups, backup-info, excluded collections, age keygen, local/S3 import, restore, SigV4, and restic command flow |
 | `scripts/restore_in_place_test.py` | verified API restore, typed confirmation, safety snapshot, and post-restore contents |
 | `scripts/replication_test.py` | writer log capture, snapshot bootstrap, manual and automatic prune with replica acks, ack age, pull apply, local applied log, global sequence, read-only replica, promote/demote epoch, stale-epoch rejection, source reload, successor source switch, graceful restart on runtime gap, startup auto-resync, apply metrics, and lag |
+| `scripts/streams_groups_test.py` | writer-assigned offsets, group creation, two members sharing a group without duplicates, stale-lease rejection, resume after restart, leases and `paused` in `stream_stats`, `stream_health` findings, dead-letter group filters and paging |
+| `scripts/streams_console_test.py` | the GUI Streams console end to end: 30 health/stats polls with changing lag, in-flight and leases, rate calculation, dead-letter filter/paging/retry, retention replace, `drop_stream`, pause/seek/attempts with `stream_paused`, `find` by `_seq`, `/metrics` counters, and the embedded page plus API proxy served by `nonodb-cli gui` |
 | `scripts/replication_failover_test.py` | quorum promotion demotes and fences the old source, exposes the new `write_url`, validates `/readyz/write` and `Location` routing, persists votes, and rejects writes on the demoted node |
 | `scripts/replication_lease_test.py` | primary renews a quorum lease and self-demotes after losing voter majority |
 | `scripts/replication_election_test.py` | preferred candidate wins a quorum election after the primary disappears, exposes `write_url`/`readyz/write`, while a delayed candidate and followers switch source |
