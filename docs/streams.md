@@ -839,10 +839,8 @@ range, so an aborted batch does not leave holes.
 ### Reproducing the numbers
 
 The table above comes from `scripts/loadgen.rs`, which emits an explicit `_id` for
-the "before" side and lets the writer derive it for the "after" side. The harness
-lands in the interval-durability PR (#27), so this branch is measured with it but
-does not contain it; the ordered-id change and the two id modes are what this PR
-adds to the picture. Merge this after #27.
+the "before" side and lets the writer derive it for the "after" side (`seq` sends a
+hand-made monotonic 16-hex id, which the table shows for comparison).
 
 ```bash
 rustc -O -o /tmp/loadgen scripts/loadgen.rs
