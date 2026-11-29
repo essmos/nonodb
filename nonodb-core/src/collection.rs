@@ -2312,6 +2312,44 @@ impl<'e> Collection<'e> {
         Ok(())
     }
 
+    /// Returns false when an update operator provably leaves every indexed
+    /// field unchanged (for example `$inc: {qty: 1}` with only `status`
+    /// indexed). Avoiding per-row index maintenance is important for large
+    /// indexed multi updates.
+    fn update_touches_indexes(update: &Value, defs: &[IndexDef]) -> bool {
+        let Some(object) = update.as_object() else {
+            return true;
+        };
+        if object.keys().any(|key| !key.starts_with('$')) {
+            return true;
+        }
+        let mut touched = Vec::new();
+        for (operator, argument) in object {
+            let Some(fields) = argument.as_object() else {
+                return true;
+            };
+            if operator == "$rename" {
+                for (old, new) in fields {
+                    touched.push(old.clone());
+                    if let Some(new) = new.as_str() {
+                        touched.push(new.to_string());
+                    }
+                }
+                continue;
+            }
+            touched.extend(fields.keys().cloned());
+        }
+        defs.iter().any(|def| {
+            def.effective_fields().iter().any(|field| {
+                touched.iter().any(|path| {
+                    path == field
+                        || path.starts_with(&format!("{field}."))
+                        || field.starts_with(&format!("{path}."))
+                })
+            })
+        })
+    }
+
     /// Updates index entries for an `old -> new` change (insert: `old=None`,
     /// delete: `new=None`).
     fn compact_index_ids(&self, def: &IndexDef) -> bool {
@@ -2334,7 +2372,18 @@ impl<'e> Collection<'e> {
         id: &str,
     ) -> Result<()> {
         let defs = self.index_defs(&*wtxn)?;
-        for mut def in defs {
+        self.apply_index_entries_with_defs(wtxn, &defs, old, new, id)
+    }
+
+    fn apply_index_entries_with_defs(
+        &self,
+        wtxn: &mut RwTxn<'_>,
+        defs: &[IndexDef],
+        old: Option<&Value>,
+        new: Option<&Value>,
+        id: &str,
+    ) -> Result<()> {
+        for mut def in defs.iter().cloned() {
             if self.profile.is_timeseries() && def.postings && !def.geo {
                 self.apply_timeseries_posting_entries(wtxn, &def, old, new, id)?;
                 continue;
@@ -2475,13 +2524,17 @@ impl<'e> Collection<'e> {
         // An index that omits documents cannot be used for a residual scan:
         // those documents would never be visited. A full index scan is safe
         // only when every document has at least one entry.
-        let document_count = self.db.stat(rtxn)?.entries;
+        let document_count = if self.profile.is_columnar() {
+            crate::columnar::stats(rtxn, self.env, &self.name)?.rows
+        } else {
+            self.db.stat(rtxn)?.entries as u64
+        };
         let covers_all = !def.sparse
             && def.partial_filter_expression.is_none()
             && if def.is_multikey() {
                 def.multikey_all_docs
             } else {
-                db.stat(rtxn)?.entries == document_count
+                db.stat(rtxn)?.entries as u64 == document_count
             };
         if !covers_all {
             return Err(Error::Query(format!(
@@ -2999,6 +3052,71 @@ impl<'e> Collection<'e> {
             return Ok(None);
         }
         Ok(Some(ids.into_iter().collect()))
+    }
+
+    /// True when the index key order already satisfies the requested sort
+    /// after the equality-prefix fields in the filter.
+    fn index_covers_sort(def: &IndexDef, filter: &Value, sort: &[(String, i32)]) -> bool {
+        if sort.is_empty() || sort.iter().any(|(_, direction)| *direction < 0) {
+            return false;
+        }
+        let fields = def.effective_fields();
+        let Some(object) = filter.as_object() else {
+            return false;
+        };
+        let mut prefix = 0usize;
+        for field in &fields {
+            let equality = object.get(field).is_some_and(|value| {
+                !value.is_object()
+                    || value
+                        .as_object()
+                        .is_some_and(|inner| inner.len() == 1 && inner.contains_key("$eq"))
+            });
+            if !equality {
+                break;
+            }
+            prefix += 1;
+        }
+        let remaining = &fields[prefix..];
+        remaining.len() == sort.len()
+            && remaining
+                .iter()
+                .zip(sort.iter())
+                .all(|(field, (sort_field, _))| field == sort_field)
+    }
+
+    /// Builds a tight range for the equality prefix of a compound index.
+    /// The generic planner only builds a range when every index field is
+    /// constrained, which makes `(status, ts)` scans start at the beginning of
+    /// the entire index even for `{status: "paid"}`.
+    fn index_prefix_bounds(def: &IndexDef, filter: &Value) -> Option<index::RangeBytes> {
+        let object = filter.as_object()?;
+        let mut prefix = Vec::new();
+        for field in def.effective_fields() {
+            let Some(value) = object.get(&field) else {
+                break;
+            };
+            let equality = if value.is_object() {
+                value
+                    .as_object()
+                    .filter(|inner| inner.len() == 1)
+                    .and_then(|inner| inner.get("$eq"))
+            } else {
+                Some(value)
+            }?;
+            let mut encoded = index::encode_value(equality)?;
+            if def.storage_directions().first().copied().unwrap_or(1) < 0 {
+                // Descending compound prefixes are uncommon; fall back to the
+                // planner rather than risk an incorrect range.
+                return None;
+            }
+            prefix.append(&mut encoded);
+        }
+        if prefix.is_empty() {
+            return None;
+        }
+        let upper = index::after_value(&prefix.clone());
+        Some((Bound::Included(prefix), Bound::Excluded(upper)))
     }
 
     fn index_plan_candidates(
@@ -5641,7 +5759,9 @@ impl<'e> Collection<'e> {
             Ok((doc, ttl_at))
         };
         let workers = scan_workers().min(docs.len()).max(1);
-        if workers <= 1 || docs.len() < 64 {
+        // Small batches are faster serially; thread startup dominates and
+        // competes with the writer for CPU.
+        if workers <= 1 || docs.len() < 4096 {
             return docs.iter().map(normalize).collect();
         }
         let chunk_size = docs.len().div_ceil(workers);
@@ -5670,10 +5790,13 @@ impl<'e> Collection<'e> {
 
     pub fn insert_many_txn(&self, wtxn: &mut RwTxn<'_>, docs: &[Value]) -> Result<Vec<String>> {
         if self.profile.is_columnar() {
+            let profile = std::env::var("NONODB_PROFILE_INSERT").ok().as_deref() == Some("1");
+            let started = std::time::Instant::now();
             let settings = self.columnar_settings_in(&*wtxn)?.unwrap_or_default();
             let ttl_field = self.ttl_field.as_deref().zip(self.ttl_default_seconds);
             let normalized =
                 Self::normalize_columnar_batch(docs, self.ttl_default_seconds, ttl_field)?;
+            let normalized_at = started.elapsed();
             let mut prepared = Vec::with_capacity(normalized.len());
             let mut ttls = Vec::with_capacity(normalized.len());
             for (mut doc, ttl_at) in normalized {
@@ -5702,23 +5825,41 @@ impl<'e> Collection<'e> {
                     return Err(Error::DuplicateKey(id));
                 }
             }
+            let validated_at = started.elapsed();
             self.validate_unique_batch(&*wtxn, &prepared)?;
+            let unique_at = started.elapsed();
             let inserted =
                 crate::columnar::insert_batch(wtxn, self.env, &self.name, &settings, prepared)?;
+            let inserted_at = started.elapsed();
             let index_defs = self.index_defs(&*wtxn)?;
             let has_unique = index_defs.iter().any(|def| def.unique);
-            let has_indexes = !index_defs.is_empty()
-                || !self.text_defs(&*wtxn)?.is_empty()
-                || !self.fuzzy_defs(&*wtxn)?.is_empty()
-                || !self.vector_defs(&*wtxn)?.is_empty();
+            let has_plain_indexes = !index_defs.is_empty();
+            let has_text = !self.text_defs(&*wtxn)?.is_empty();
+            let has_fuzzy = !self.fuzzy_defs(&*wtxn)?.is_empty();
+            let has_vectors = !self.vector_defs(&*wtxn)?.is_empty();
             let has_graph = self.edge_graph_def_in(&*wtxn)?.is_some();
             let mut ids = Vec::with_capacity(inserted.len());
             for ((id, stored), ttl_at) in inserted.into_iter().zip(ttls) {
                 if has_unique {
                     self.validate_unique(&*wtxn, &stored, &id)?;
                 }
-                if has_indexes {
-                    self.apply_all_index_entries(wtxn, None, Some(&stored), &id)?;
+                if has_plain_indexes {
+                    self.apply_index_entries_with_defs(
+                        wtxn,
+                        &index_defs,
+                        None,
+                        Some(&stored),
+                        &id,
+                    )?;
+                }
+                if has_text {
+                    self.apply_text_entries(wtxn, None, Some(&stored), &id)?;
+                }
+                if has_fuzzy {
+                    self.apply_fuzzy_entries(wtxn, None, Some(&stored), &id)?;
+                }
+                if has_vectors {
+                    self.apply_vector_entries(wtxn, None, Some(&stored), &id)?;
                 }
                 if has_graph {
                     self.apply_graph_entries(wtxn, None, Some(&stored))?;
@@ -5728,6 +5869,18 @@ impl<'e> Collection<'e> {
                 }
                 self.record_history(wtxn, &id, "insert", Some(stored))?;
                 ids.push(id);
+            }
+            if profile {
+                eprintln!(
+                    "columnar insert_many docs={} normalize={:?} prep={:?} unique={:?} rows={:?} indexes={:?} total={:?}",
+                    ids.len(),
+                    normalized_at,
+                    validated_at - normalized_at,
+                    unique_at - validated_at,
+                    inserted_at - unique_at,
+                    started.elapsed() - inserted_at,
+                    started.elapsed()
+                );
             }
             return Ok(ids);
         }
@@ -6641,20 +6794,69 @@ impl<'e> Collection<'e> {
                 self.validate_unique(&*wtxn, &doc, &id)?;
             }
         }
-        let (outcome, changed) = crate::columnar::update_with_changes(
-            wtxn,
-            self.env,
-            &self.name,
-            &settings,
-            filter,
-            update,
-            multi,
-            array_filters,
-            upsert,
-            default_id,
-        )?;
+        let mut indexed_update = None;
+        if multi
+            && !upsert
+            && array_filters.is_empty()
+            && !self.index_defs(&*wtxn)?.iter().any(|def| def.unique)
+        {
+            if let Some(plan) = self.query_index_plan(&*wtxn, filter, None)? {
+                let ids = self.index_plan_candidates(&*wtxn, &plan, Some(10_001))?;
+                if ids.len() <= 10_000 {
+                    let (matched, changed) = crate::columnar::update_ids_with_changes(
+                        wtxn,
+                        self.env,
+                        &self.name,
+                        &ids,
+                        update,
+                        array_filters,
+                    )?;
+                    indexed_update = Some((
+                        UpdateOutcome {
+                            matched,
+                            modified: changed.len(),
+                            upserted_id: None,
+                            moved: Vec::new(),
+                        },
+                        changed,
+                    ));
+                }
+            }
+        }
+        let (outcome, changed) = match indexed_update {
+            Some(result) => result,
+            None => crate::columnar::update_with_changes(
+                wtxn,
+                self.env,
+                &self.name,
+                &settings,
+                filter,
+                update,
+                multi,
+                array_filters,
+                upsert,
+                default_id,
+            )?,
+        };
+        let index_defs = self.index_defs(&*wtxn)?;
+        let unique_indexes = index_defs.iter().any(|def| def.unique);
+        let indexes_touched = Self::update_touches_indexes(update, &index_defs);
+        let has_vectors = !self.vector_defs(&*wtxn)?.is_empty();
+        let search_defs = self.search_index_defs_in(&*wtxn)?;
+        let has_text = search_defs
+            .iter()
+            .any(|def| def.kind == crate::search::SearchKind::Text);
+        let has_fuzzy = search_defs
+            .iter()
+            .any(|def| def.kind == crate::search::SearchKind::Fuzzy);
+        let has_graph = self.edge_graph_def_in(&*wtxn)?.is_some();
+        let ttl_active = self.ttl_db.stat(&*wtxn)?.entries > 0;
         for (id, old, new) in changed {
-            let old_ttl = self.ttl_at(&*wtxn, &id)?;
+            let old_ttl = if ttl_active {
+                self.ttl_at(&*wtxn, &id)?
+            } else {
+                None
+            };
             let old = Value::Object(old);
             let mut new = Value::Object(new);
             let directive = ttl::take_update_ttl_with_field(&mut new, self.ttl_field_pair())?;
@@ -6672,11 +6874,28 @@ impl<'e> Collection<'e> {
                 ttl::TtlUpdate::Clear => None,
                 ttl::TtlUpdate::Set(at) => Some(at),
             };
-            self.validate_unique(&*wtxn, &new, &id)?;
-            self.apply_all_index_entries(wtxn, Some(&old), Some(&new), &id)?;
+            if unique_indexes && indexes_touched {
+                self.validate_unique(&*wtxn, &new, &id)?;
+            }
+            if indexes_touched {
+                self.apply_index_entries(wtxn, Some(&old), Some(&new), &id)?;
+            }
+            if has_text {
+                self.apply_text_entries(wtxn, Some(&old), Some(&new), &id)?;
+            }
+            if has_fuzzy {
+                self.apply_fuzzy_entries(wtxn, Some(&old), Some(&new), &id)?;
+            }
+            if has_vectors {
+                self.apply_vector_entries(wtxn, Some(&old), Some(&new), &id)?;
+            }
             crate::columnar::failpoint("update_after_index")?;
-            self.apply_graph_entries(wtxn, Some(&old), Some(&new))?;
-            self.set_ttl(wtxn, &id, ttl_at)?;
+            if has_graph {
+                self.apply_graph_entries(wtxn, Some(&old), Some(&new))?;
+            }
+            if ttl_active || !matches!(directive, ttl::TtlUpdate::Preserve) {
+                self.set_ttl(wtxn, &id, ttl_at)?;
+            }
             crate::columnar::failpoint("update_after_ttl")?;
             self.record_history(wtxn, &id, "update", Some(new))?;
             crate::columnar::failpoint("update_after_history")?;
@@ -6707,13 +6926,52 @@ impl<'e> Collection<'e> {
         filter: &Value,
         multi: bool,
     ) -> Result<usize> {
-        let removed = crate::columnar::delete_with_docs(wtxn, self.env, &self.name, filter, multi)?;
+        let removed = if multi {
+            if let Some(plan) = self.query_index_plan(&*wtxn, filter, None)? {
+                let ids = self.index_plan_candidates(&*wtxn, &plan, Some(10_001))?;
+                if ids.len() <= 10_000 {
+                    crate::columnar::delete_ids_with_docs(wtxn, self.env, &self.name, &ids)?
+                } else {
+                    crate::columnar::delete_with_docs(wtxn, self.env, &self.name, filter, multi)?
+                }
+            } else {
+                crate::columnar::delete_with_docs(wtxn, self.env, &self.name, filter, multi)?
+            }
+        } else {
+            crate::columnar::delete_with_docs(wtxn, self.env, &self.name, filter, multi)?
+        };
+        let index_defs = self.index_defs(&*wtxn)?;
+        let has_vectors = !self.vector_defs(&*wtxn)?.is_empty();
+        let search_defs = self.search_index_defs_in(&*wtxn)?;
+        let has_text = search_defs
+            .iter()
+            .any(|def| def.kind == crate::search::SearchKind::Text);
+        let has_fuzzy = search_defs
+            .iter()
+            .any(|def| def.kind == crate::search::SearchKind::Fuzzy);
+        let has_graph = self.edge_graph_def_in(&*wtxn)?.is_some();
+        let ttl_active = self.ttl_db.stat(&*wtxn)?.entries > 0;
         for (id, old) in &removed {
             let old = Value::Object(old.clone());
-            self.apply_all_index_entries(wtxn, Some(&old), None, id)?;
+            if !index_defs.is_empty() {
+                self.apply_index_entries_with_defs(wtxn, &index_defs, Some(&old), None, id)?;
+            }
+            if has_text {
+                self.apply_text_entries(wtxn, Some(&old), None, id)?;
+            }
+            if has_fuzzy {
+                self.apply_fuzzy_entries(wtxn, Some(&old), None, id)?;
+            }
+            if has_vectors {
+                self.apply_vector_entries(wtxn, Some(&old), None, id)?;
+            }
             crate::columnar::failpoint("delete_after_index")?;
-            self.apply_graph_entries(wtxn, Some(&old), None)?;
-            self.set_ttl(wtxn, id, None)?;
+            if has_graph {
+                self.apply_graph_entries(wtxn, Some(&old), None)?;
+            }
+            if ttl_active {
+                self.set_ttl(wtxn, id, None)?;
+            }
             crate::columnar::failpoint("delete_after_ttl")?;
             self.record_history(wtxn, id, "delete", None)?;
             crate::columnar::failpoint("delete_after_history")?;
@@ -10941,6 +11199,36 @@ impl<'e> Collection<'e> {
             .collect())
     }
 
+    /// Streams every document through a callback without materializing the
+    /// result. Used by full-scan benchmarks and bounded maintenance jobs.
+    pub fn for_each_document_in<F>(&self, rtxn: &RoTxn<'_>, mut emit: F) -> Result<()>
+    where
+        F: FnMut(Value) -> Result<()>,
+    {
+        if self.profile.is_columnar() {
+            return crate::columnar::for_each(rtxn, self.env, &self.name, emit);
+        }
+        for item in self.db.iter(rtxn)? {
+            let (_, raw) = item?;
+            let doc: Value = serde_json::from_slice(raw)?;
+            emit(doc)?;
+        }
+        Ok(())
+    }
+
+    /// Counts a full streaming scan. The result itself is never materialized.
+    pub fn scan_count_in(&self, rtxn: &RoTxn<'_>) -> Result<u64> {
+        if self.profile.is_columnar() {
+            return crate::columnar::scan_count(rtxn, self.env, &self.name);
+        }
+        let mut rows = 0u64;
+        self.for_each_document_in(rtxn, |_| {
+            rows += 1;
+            Ok(())
+        })?;
+        Ok(rows)
+    }
+
     pub fn find_in(&self, rtxn: &RoTxn<'_>, query: &FindQuery) -> Result<Vec<Value>> {
         if self.profile.is_timeseries() {
             return self.find_timeseries_in(rtxn, query);
@@ -10985,6 +11273,52 @@ impl<'e> Collection<'e> {
                     .take(limit)
                     .map(|(_, doc)| project_document(&doc, query.projection.as_ref()))
                     .collect());
+            }
+            if let Some(plan) = &plan {
+                if !query.sort.is_empty()
+                    && Self::index_covers_sort(&plan.def, &query.filter, &query.sort)
+                {
+                    let full_range = matches!(plan.bounds.0, Bound::Unbounded)
+                        && matches!(plan.bounds.1, Bound::Unbounded);
+                    let bounds = if full_range {
+                        Self::index_prefix_bounds(&plan.def, &query.filter)
+                            .unwrap_or_else(|| plan.bounds.clone())
+                    } else {
+                        plan.bounds.clone()
+                    };
+                    let range = (as_bound(&bounds.0), as_bound(&bounds.1));
+                    let limit = query.limit.unwrap_or(usize::MAX);
+                    let strict_ttl = self.ttl_filter_active(rtxn)?;
+                    let now = ttl::now_ms();
+                    let mut seen = 0usize;
+                    let mut out = Vec::with_capacity(limit.min(1024));
+                    for item in plan.db.range(rtxn, &range)? {
+                        let (key, value) = item?;
+                        let Some((id, _)) = index::decode_index_entry(key, value) else {
+                            continue;
+                        };
+                        let Some(doc) =
+                            crate::columnar::find_by_id(rtxn, self.env, &self.name, &id)?
+                        else {
+                            continue;
+                        };
+                        if !crate::query::matcher::matches(&doc, &query.filter) {
+                            continue;
+                        }
+                        if strict_ttl && !self.ttl_doc_visible(rtxn, &doc, now)? {
+                            continue;
+                        }
+                        if seen < query.skip {
+                            seen += 1;
+                            continue;
+                        }
+                        out.push(project_document(&doc, query.projection.as_ref()));
+                        if out.len() >= limit {
+                            break;
+                        }
+                    }
+                    return Ok(out);
+                }
             }
             if let Some(plan) = plan {
                 let ids = self.index_plan_candidates(rtxn, &plan, None)?;

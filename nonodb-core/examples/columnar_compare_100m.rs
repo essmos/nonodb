@@ -96,6 +96,32 @@ fn run_profile(
     let coll = store.collection(name)?;
     let mut metrics = Metrics::default();
 
+    if let Ok(codec) = std::env::var("BENCH_COMPRESSION") {
+        if let Some(mut settings) = store.columnar_settings(name)? {
+            settings.set_compression(&codec)?;
+            store.set_columnar_settings(name, &settings)?;
+            println!("{label} compression={codec}");
+        }
+    }
+
+    if let Ok(index) = std::env::var("BENCH_DROP_INDEX") {
+        coll.drop_index(&index)?;
+        println!("{label} drop_index {index}");
+        if std::env::var("BENCH_DROP_ONLY").ok().as_deref() == Some("1") {
+            return Ok(metrics);
+        }
+    }
+
+    if let Ok(fields) = std::env::var("BENCH_CREATE_INDEX") {
+        let fields: Vec<String> = fields.split(',').map(str::to_string).collect();
+        let started = Instant::now();
+        coll.create_index_fields(&fields, false, &[])?;
+        println!(
+            "{label} create_index fields={fields:?} ms={:.3}",
+            ms(started.elapsed())
+        );
+    }
+
     let txn = store.read_txn()?;
     let stats = coll.storage_stats(&txn)?;
     drop(txn);
@@ -196,12 +222,20 @@ fn run_profile(
     if let Ok(index) = std::env::var("BENCH_INDEX") {
         let indexes = coll.list_indexes()?;
         if indexes.iter().any(|(name, _)| name == &index) {
+            let index_fields: Vec<&str> = index.split('+').collect();
+            let filter_field = index_fields.first().copied().unwrap_or("status");
+            let hint = Value::Object(
+                index_fields
+                    .iter()
+                    .map(|field| (field.to_string(), json!(1)))
+                    .collect(),
+            );
             let started = Instant::now();
             let rows = coll.find(&FindQuery {
-                filter: json!({index.clone(): "paid"}),
+                filter: json!({filter_field: "paid"}),
                 sort: vec![("ts".into(), 1)],
                 limit: Some(100),
-                hint: Some(json!({index.clone(): 1})),
+                hint: Some(hint),
                 ..Default::default()
             })?;
             let elapsed = started.elapsed();
@@ -230,7 +264,38 @@ fn run_profile(
     );
     metrics.values.insert("aggregate_ms".into(), ms(elapsed));
 
+    if std::env::var("BENCH_ALLOW_FULL_SCAN").ok().as_deref() == Some("1") {
+        let txn = store.read_txn()?;
+        let started = Instant::now();
+        let rows = coll.scan_count_in(&txn)?;
+        let elapsed = started.elapsed();
+        txn.commit()?;
+        println!("{label} full_scan rows={} ms={:.3}", rows, ms(elapsed));
+        metrics.values.insert("full_scan_ms".into(), ms(elapsed));
+    }
+
     if allow_writes {
+        // Remove leftovers from earlier benchmark runs before inserting new rows.
+        coll.delete(&json!({"status": "bench"}), true)?;
+        if std::env::var("BENCH_SEAL_BEFORE_WRITES").ok().as_deref() == Some("1") {
+            store.seal_columnar(name)?;
+        }
+        if std::env::var("BENCH_WARM_WRITES").ok().as_deref() == Some("1") {
+            let warm: Vec<Value> = (0..1_000)
+                .map(|i| {
+                    let mut doc = bench_doc("bench-warm", i);
+                    doc["status"] = json!("bench-warm");
+                    doc
+                })
+                .collect();
+            {
+                let mut wtxn = store.write_txn()?;
+                let tx_coll = store.collection_in(&mut wtxn, name)?;
+                tx_coll.insert_many_txn(&mut wtxn, &warm)?;
+                wtxn.commit()?;
+            }
+            coll.delete(&json!({"status": "bench-warm"}), true)?;
+        }
         let started = Instant::now();
         let single_id = coll.insert_one(bench_doc("bench-single", 0))?;
         let elapsed = started.elapsed();
@@ -244,7 +309,16 @@ fn run_profile(
         let mut wtxn = store.write_txn()?;
         let tx_coll = store.collection_in(&mut wtxn, name)?;
         tx_coll.insert_many_txn(&mut wtxn, &docs)?;
+        let staged = started.elapsed();
+        let commit_started = Instant::now();
         wtxn.commit()?;
+        if std::env::var("BENCH_PROFILE_COMMIT").ok().as_deref() == Some("1") {
+            println!(
+                "{label} insert_batch staged_us={:.3} commit_us={:.3}",
+                us(staged),
+                us(commit_started.elapsed())
+            );
+        }
         let elapsed = started.elapsed();
         println!("{label} insert_batch_1000_us={:.3}", us(elapsed));
         metrics
