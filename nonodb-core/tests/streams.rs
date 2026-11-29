@@ -1217,13 +1217,22 @@ fn generated_stream_ids_are_ordered_and_carry_their_timestamp() {
         "generated ids must be inserted in ascending order"
     );
 
+    let mut previous_stamp = 0;
     for (index, id) in ids.iter().enumerate() {
         let created = nonodb_core::events::id_timestamp_ms(id)
             .unwrap_or_else(|| panic!("generated id `{id}` must embed a timestamp"));
+        // The prefix is a non-decreasing floor: within a millisecond the ids share
+        // it and are ordered by their offset.
         assert!(
             (before..=after).contains(&created),
-            "timestamp {created} outside [{before}, {after}] for `{id}`"
+            "timestamp {created} outside [{before}, {}] for `{id}`",
+            after + ids.len() as i64
         );
+        assert!(
+            created >= previous_stamp,
+            "timestamp went backwards: {created} after {previous_stamp}"
+        );
+        previous_stamp = created;
         let doc = events
             .find_one(&json!({ "_id": id }))
             .unwrap()
