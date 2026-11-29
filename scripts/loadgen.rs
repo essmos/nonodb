@@ -157,16 +157,27 @@ fn main() {
                             format!("\"_id\":\"{serial:016x}\",")
                         }
                         _ => {
-                            // A UUID-shaped random id, so the measurement can
-                            // show what random keys cost the B-tree even after
-                            // the writer stopped generating them.
-                            counter = counter.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-                            let mut value = counter ^ (thread as u64).wrapping_mul(0x9E3779B97F4A7C15);
-                            value ^= value >> 33;
-                            value = value.wrapping_mul(0xFF51AFD7ED558CCD);
-                            value ^= value >> 33;
-                            let other = value.rotate_left(17) ^ (i as u64);
-                            format!("\"_id\":\"{:08x}-{:04x}-4{:03x}-a{:03x}-{:012x}\",", (value >> 32) as u32, (value >> 16) as u16, value as u16 & 0x0fff, (other >> 36) as u16 & 0x0fff, other & 0xffff_ffff_ffff)
+                            // UUID-shaped and unique per document (the tail is
+                            // the serial, the head is scrambled), so the run keeps
+                            // going while every key still lands in a random leaf.
+                            let serial = (thread as u64) * 1_000_000_000
+                                + (request as u64) * (batch as u64)
+                                + i as u64;
+                            counter = counter
+                                .wrapping_mul(6364136223846793005)
+                                .wrapping_add(1442695040888963407);
+                            let mut seed = counter ^ (serial.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+                            seed ^= seed >> 33;
+                            seed = seed.wrapping_mul(0xFF51_AFD7_ED55_8CCD);
+                            seed ^= seed >> 33;
+                            format!(
+                                "\"_id\":\"{:08x}-{:04x}-4{:03x}-a{:03x}-{:012x}\",",
+                                (seed >> 32) as u32,
+                                (seed >> 16) as u16,
+                                seed as u16 & 0x0fff,
+                                (seed >> 48) as u16 & 0x0fff,
+                                serial & 0xffff_ffff_ffff
+                            )
                         }
                     }
                 };

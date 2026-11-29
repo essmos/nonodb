@@ -3,6 +3,8 @@
 //! Change events are ordinary documents in the `_events` outbox collection, so
 //! they use the normal indexes, TTL tools, `watch`, and `stream` APIs.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -234,6 +236,52 @@ pub fn id_timestamp_ms(id: &str) -> Option<i64> {
     Some(timestamp as i64)
 }
 
+/// Event id for a stream document, ordered by the writer-assigned offset.
+///
+/// LMDB keys are ordered, so a random UUID `_id` makes every insert land in a
+/// random leaf page: on ZFS that costs ~4 KiB of copy-on-write traffic per event.
+/// Deriving the id from `_seq` keeps the keys monotonic, so inserts append to the
+/// same leaf and the same batch amortizes the page copies. The 48-bit timestamp
+/// prefix keeps [`id_timestamp_ms`] working, which is what age retention uses when
+/// a document has no `created_at`.
+pub fn new_stream_event_id(seq: u64) -> String {
+    const CROCKFORD: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    let timestamp = monotonic_id_ms() & ((1u64 << 48) - 1);
+    // Low 80 bits: the offset. Monotonic in insertion order, and unique per
+    // stream because the counter only ever moves forward.
+    let value = ((timestamp as u128) << 80) | ((seq as u128) & ((1u128 << 80) - 1));
+    let mut chars = [b'0'; 26];
+    let mut rest = value;
+    for index in (0..26).rev() {
+        chars[index] = CROCKFORD[(rest & 31) as usize];
+        rest >>= 5;
+    }
+    String::from_utf8(chars.to_vec()).expect("crockford alphabet is ascii")
+}
+
+static LAST_ID_MS: AtomicU64 = AtomicU64::new(0);
+
+/// Timestamp for generated ids, never going backwards.
+///
+/// Ids are stored as keys, so a wall clock that steps back would give a later
+/// `_seq` an earlier prefix and make `_id` order disagree with offset order. A
+/// process-wide floor keeps the high bits non-decreasing. It deliberately does not
+/// count upwards when the clock stands still: ids written in the same millisecond
+/// share the prefix and are ordered by the `_seq` in their low bits, so a fast
+/// writer does not push its own clock into the future.
+///
+/// Across restarts the floor starts empty, so a clock that is behind the last
+/// written id can still invert the order of ids written before and after it.
+#[cfg(test)]
+pub(crate) fn set_floor_for_test(value: u64) {
+    LAST_ID_MS.store(value, Ordering::SeqCst);
+}
+
+fn monotonic_id_ms() -> u64 {
+    let now = now_ms();
+    LAST_ID_MS.fetch_max(now, Ordering::SeqCst).max(now)
+}
+
 /// Creation time of a document in epoch milliseconds.
 ///
 /// Prefers an explicit numeric `created_at` and falls back to the timestamp
@@ -266,5 +314,45 @@ mod id_tests {
         assert_eq!(a.len(), 26);
         assert_eq!(b.len(), 26);
         assert!(a < b);
+    }
+
+    #[test]
+    fn stream_ids_follow_the_offset_and_never_go_backwards() {
+        // The low bits carry the offset, so ids written in the same millisecond
+        // still sort by `_seq` while their prefix stays a real timestamp.
+        let ids: Vec<String> = (1..=64).map(new_stream_event_id).collect();
+        for pair in ids.windows(2) {
+            assert!(pair[0] < pair[1], "{} !< {}", pair[0], pair[1]);
+        }
+        let mut sorted = ids.clone();
+        sorted.sort();
+        assert_eq!(sorted, ids, "lexicographic order matches offset order");
+
+        // The embedded time is still a plausible creation time.
+        let stamp = id_timestamp_ms(&ids[0]).expect("id carries a timestamp");
+        assert!(stamp > 0);
+    }
+
+    #[test]
+    fn the_id_timestamp_floor_is_non_decreasing() {
+        let stamps: Vec<u64> = (0..32).map(|_| monotonic_id_ms()).collect();
+        for pair in stamps.windows(2) {
+            assert!(pair[0] <= pair[1], "{:?}", pair);
+        }
+        // It tracks the clock rather than drifting away from it. The bound is
+        // loose because the floor is process-wide and `the_floor_holds_after_a
+        // _clock_step_back` may be running at the same time, deliberately pushing
+        // it into the future.
+        let now = now_ms();
+        assert!(stamps[31] <= now + 10_000, "{:?} > {now}", stamps[31]);
+    }
+
+    #[test]
+    fn the_floor_holds_after_a_clock_step_back() {
+        // Simulate the clock going backwards by planting a floor far in the
+        // future: the next id must reuse it instead of returning a smaller value.
+        crate::events::set_floor_for_test(now_ms() + 5_000);
+        let stamp = monotonic_id_ms();
+        assert!(stamp >= now_ms() + 5_000, "{stamp}");
     }
 }

@@ -1167,20 +1167,18 @@ fn max_age_retention_never_drops_a_fresh_event_behind_an_out_of_order_one() {
 fn max_age_retention_stops_at_a_missing_timestamp() {
     let (_dir, store) = stream_store();
     let events = store.collection("_events").unwrap();
-    let ids: Vec<String> = (0..3)
-        .map(|n| events.insert_one(json!({ "n": n })).unwrap())
-        .collect();
+    // The middle event carries an explicit id, so nothing about it is provably
+    // old: generated stream ids embed their creation time, a caller-supplied one
+    // does not.
+    let first = events.insert_one(json!({ "n": 0 })).unwrap();
     events
-        .update(
-            &json!({ "_id": &ids[0] }),
-            &json!({ "$set": { "created_at": 1_000i64 } }),
-            false,
-        )
+        .insert_one(json!({ "_id": "caller-supplied", "n": 1 }))
         .unwrap();
+    events.insert_one(json!({ "n": 2 })).unwrap();
     events
         .update(
-            &json!({ "_id": &ids[1] }),
-            &json!({ "$unset": { "created_at": "" } }),
+            &json!({ "_id": &first }),
+            &json!({ "$set": { "created_at": 1_000i64 } }),
             false,
         )
         .unwrap();
@@ -1197,6 +1195,145 @@ fn max_age_retention_stops_at_a_missing_timestamp() {
         dropped.len(),
         1,
         "an event without `created_at` is not known to be old, so nothing after it may be dropped"
+    );
+}
+
+#[test]
+fn generated_stream_ids_are_ordered_and_carry_their_timestamp() {
+    let (_dir, store) = stream_store();
+    let events = store.collection("_events").unwrap();
+    let before = nonodb_core::streams::now_ms() as i64;
+    let ids: Vec<String> = (0..5)
+        .map(|n| events.insert_one(json!({ "n": n })).unwrap())
+        .collect();
+    let after = nonodb_core::streams::now_ms() as i64;
+
+    // Monotonic with the offset: LMDB stores documents by `_id`, so unordered
+    // keys would scatter every insert over the B-tree.
+    let mut sorted = ids.clone();
+    sorted.sort();
+    assert_eq!(
+        sorted, ids,
+        "generated ids must be inserted in ascending order"
+    );
+
+    let mut previous_stamp = 0;
+    for (index, id) in ids.iter().enumerate() {
+        let created = nonodb_core::events::id_timestamp_ms(id)
+            .unwrap_or_else(|| panic!("generated id `{id}` must embed a timestamp"));
+        // The prefix is a non-decreasing floor: within a millisecond the ids share
+        // it and are ordered by their offset.
+        assert!(
+            (before..=after).contains(&created),
+            "timestamp {created} outside [{before}, {}] for `{id}`",
+            after + ids.len() as i64
+        );
+        assert!(
+            created >= previous_stamp,
+            "timestamp went backwards: {created} after {previous_stamp}"
+        );
+        previous_stamp = created;
+        let doc = events
+            .find_one(&json!({ "_id": id }))
+            .unwrap()
+            .unwrap_or_else(|| panic!("missing document {id}"));
+        assert_eq!(
+            doc.get("_seq").and_then(Value::as_u64),
+            Some(index as u64 + 1)
+        );
+    }
+}
+
+#[test]
+fn caller_supplied_and_plain_collection_ids_are_untouched() {
+    let (_dir, store) = stream_store();
+    let events = store.collection("_events").unwrap();
+    assert_eq!(
+        events.insert_one(json!({ "_id": "my-event-id" })).unwrap(),
+        "my-event-id"
+    );
+
+    let plain = store.collection("plain").unwrap();
+    let id = plain.insert_one(json!({ "n": 1 })).unwrap();
+    assert_eq!(id.len(), 36, "a non-stream collection keeps UUID ids: {id}");
+    assert!(id.contains('-'), "expected a UUID, got {id}");
+}
+
+#[test]
+fn batched_stream_inserts_reserve_one_contiguous_range() {
+    let (_dir, store) = stream_store();
+    let events = store.collection("_events").unwrap();
+    events.insert_one(json!({ "n": "before" })).unwrap();
+    let docs: Vec<Value> = (0..100).map(|n| json!({ "n": n })).collect();
+    let ids = {
+        let mut wtxn = store.write_txn().unwrap();
+        let ids = events.insert_many_txn(&mut wtxn, &docs).unwrap();
+        wtxn.commit().unwrap();
+        ids
+    };
+    assert_eq!(ids.len(), 100);
+
+    let mut sorted = ids.clone();
+    sorted.sort();
+    assert_eq!(sorted, ids, "batch ids must stay in offset order");
+
+    let seqs: Vec<u64> = ids
+        .iter()
+        .map(|id| {
+            events
+                .find_one(&json!({ "_id": id }))
+                .unwrap()
+                .unwrap()
+                .get("_seq")
+                .and_then(Value::as_u64)
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(seqs, (2..=101).collect::<Vec<u64>>(), "no gaps, no repeats");
+
+    // One document keeps the next offset: the batch allocated a range once.
+    assert_eq!(
+        events
+            .find_one(&json!({ "n": "before" }))
+            .unwrap()
+            .unwrap()
+            .get("_seq")
+            .and_then(Value::as_u64),
+        Some(1)
+    );
+    let next = events.insert_one(json!({ "n": "after" })).unwrap();
+    assert_eq!(
+        events
+            .find_one(&json!({ "_id": next }))
+            .unwrap()
+            .unwrap()
+            .get("_seq")
+            .and_then(Value::as_u64),
+        Some(102)
+    );
+}
+
+#[test]
+fn a_failed_batch_does_not_consume_offsets() {
+    let (_dir, store) = stream_store();
+    let events = store.collection("_events").unwrap();
+    events.insert_one(json!({ "n": 0 })).unwrap();
+    let mut wtxn = store.write_txn().unwrap();
+    let bad = vec![json!({ "n": 1 }), json!({ "_id": "x", "_seq": 5 })];
+    let err = events.insert_many_txn(&mut wtxn, &bad).unwrap_err();
+    assert!(err.to_string().contains("reserved"), "{err}");
+    drop(wtxn);
+
+    let id = events.insert_one(json!({ "n": 2 })).unwrap();
+    assert_eq!(
+        events
+            .find_one(&json!({ "_id": id }))
+            .unwrap()
+            .unwrap()
+            .get("_seq")
+            .and_then(Value::as_u64),
+        Some(2),
+        "an aborted batch must not leave a hole behind"
     );
 }
 

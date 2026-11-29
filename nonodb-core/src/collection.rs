@@ -5350,15 +5350,46 @@ impl<'e> Collection<'e> {
             }
             return Ok(ids);
         }
+        // A stream batch reserves its offsets in one meta write and derives each
+        // `_id` from them, so the keys stay ordered inside the batch.
+        let mut stream_offsets = match (self.store, docs.is_empty()) {
+            (Some(store), false) => match store.collection_stream_in_rw(&*wtxn, &self.name)? {
+                Some(def) => {
+                    let first =
+                        store.allocate_stream_seq_range_in(wtxn, &def.name, docs.len() as u64)?;
+                    Some((def, first))
+                }
+                _ => None,
+            },
+            _ => None,
+        };
         let mut ids = Vec::with_capacity(docs.len());
         for doc in docs {
-            ids.push(self.insert_one_txn(wtxn, doc.clone())?);
+            let seq = stream_offsets.as_mut().map(|(_, next)| {
+                let seq = *next;
+                *next += 1;
+                seq
+            });
+            ids.push(self.insert_one_txn_with_seq(wtxn, doc.clone(), seq)?);
         }
         Ok(ids)
     }
 
     /// Inserts a document in the given transaction. Assigns `_id` (UUID v4) if missing.
-    pub fn insert_one_txn(&self, wtxn: &mut RwTxn<'_>, mut doc: Value) -> Result<String> {
+    pub fn insert_one_txn(&self, wtxn: &mut RwTxn<'_>, doc: Value) -> Result<String> {
+        self.insert_one_txn_with_seq(wtxn, doc, None)
+    }
+
+    /// Inserts a document with a pre-reserved stream offset.
+    ///
+    /// `seq` is only used for stream collections and only when the batch already
+    /// reserved a range; `None` allocates one offset for this document.
+    pub fn insert_one_txn_with_seq(
+        &self,
+        wtxn: &mut RwTxn<'_>,
+        mut doc: Value,
+        seq: Option<u64>,
+    ) -> Result<String> {
         if self.profile.is_timeseries() {
             let settings = self.timeseries_settings_in(&*wtxn)?.unwrap_or_default();
             let mut check = doc.clone();
@@ -5393,17 +5424,11 @@ impl<'e> Collection<'e> {
             .as_object_mut()
             .ok_or_else(|| Error::Query("document must be an object".into()))?;
 
-        let id = match obj.get("_id") {
-            Some(value) => id::key_from_value(value).ok_or(Error::InvalidId)?,
-            None => {
-                let id = uuid::Uuid::new_v4().to_string();
-                obj.insert("_id".to_string(), Value::String(id.clone()));
-                id
-            }
-        };
-
         // Stream collections get a writer-assigned offset. The field is reserved:
-        // a user-supplied value would break group ordering.
+        // a user-supplied value would break group ordering. The offset comes
+        // first because a generated `_id` is derived from it, which keeps the
+        // B-tree keys monotonic instead of scattering random UUIDs over the tree.
+        let mut streamed_seq = None;
         if let Some(store) = self.store {
             if let Some(def) = store.collection_stream_in_rw(&*wtxn, &self.name)? {
                 if obj.contains_key(&def.seq_field) {
@@ -5412,10 +5437,26 @@ impl<'e> Collection<'e> {
                         def.seq_field
                     )));
                 }
-                let seq = store.allocate_stream_seq_in(wtxn, &def.name)?;
+                let seq = match seq {
+                    Some(seq) => seq,
+                    None => store.allocate_stream_seq_in(wtxn, &def.name)?,
+                };
                 obj.insert(def.seq_field.clone(), Value::from(seq));
+                streamed_seq = Some(seq);
             }
         }
+
+        let id = match obj.get("_id") {
+            Some(value) => id::key_from_value(value).ok_or(Error::InvalidId)?,
+            None => {
+                let id = match streamed_seq {
+                    Some(seq) => crate::events::new_stream_event_id(seq),
+                    None => uuid::Uuid::new_v4().to_string(),
+                };
+                obj.insert("_id".to_string(), Value::String(id.clone()));
+                id
+            }
+        };
 
         if self.db.get(&*wtxn, id.as_bytes())?.is_some() {
             return Err(Error::DuplicateKey(id));

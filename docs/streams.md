@@ -791,3 +791,74 @@ groups that retention crossed.
   mapping, semantics that change your consumer code, migration plan.
 - [Replacing Kafka](use-cases/replacing-kafka.md) — topics/partitions/groups as
   meta-mapping, atomic multi-stream publish, and when to keep Kafka.
+
+## Identifiers and ordering
+
+Stream documents get a writer-assigned `_seq`, and when the client does not supply
+an `_id` the writer derives one from that offset: a 26-character Crockford string
+with the same timestamp prefix as `_events` ids. The reason is storage, not
+aesthetics — LMDB stores documents by `_id`, so random UUID keys make every insert
+land in a random leaf page.
+
+Measured with `scripts/loadgen.rs` on a stream collection, 50k events of 159 bytes
+at 1 000 documents per batch, `durability: "full"` on ZFS (`fsync` 0.39 ms, load
+2.1 at the start of the run):
+
+| `_id` | Written per event | Written per 50k | Throughput, median of 5 |
+|---|---|---|---|
+| explicit random UUID (`uuid`) | 5.71 KB | 272 MB | 15 100 ev/s |
+| client-supplied monotonic 16-hex (`seq`) | 0.36 KB | 17 MB | 44 200 ev/s |
+| derived from `_seq` (`auto`, the default) | **0.41 KB** | **20 MB** | 47 600 ev/s |
+
+The byte figures are exact and repeat identically across runs; the throughput
+figures are not — the host was shared, individual `uuid` runs ranged 12 700–23 300
+ev/s while the ordered modes stayed in 41 000–53 600 ev/s. Read them as "random
+keys also cost ~3× throughput", not as three decimal places.
+
+Two things worth separating in that table: most of the win comes from *ordering*
+(14×), not from who generates the id — a client that makes up its own monotonic id
+gets 0.36 KB/event, and the writer-derived one costs 0.05 KB/event more because a
+26-character key is longer than a 16-character one. It is still the default,
+because it costs the client nothing and cannot be got wrong.
+
+Generated stream ids are ordered: while the writer runs, `_id` order matches `_seq`
+order, because the timestamp prefix comes from a process-wide floor that never steps
+backwards. When the clock jumps back, ids written until it catches up reuse the last
+prefix and are still ordered by the `_seq` in their low bits; ids written in the
+same millisecond share a prefix for the same reason. The guarantee is per process: a
+clock that is *behind* the last written id when the daemon restarts can still move a
+new id before an older one.
+Group delivery never depends on `_id` order — it uses `_seq` — and age retention
+treats a future timestamp as new rather than old, so neither is affected.
+
+`_id` still resolves to a creation timestamp, which is what age-based retention
+uses when a document has no `created_at`. Supplying your own `_id` is supported and
+keeps the document where you put it; a batch insert reserves one contiguous offset
+range, so an aborted batch does not leave holes.
+
+### Reproducing the numbers
+
+The table above comes from `scripts/loadgen.rs`, which emits an explicit `_id` for
+the "before" side and lets the writer derive it for the "after" side. The harness
+lands in the interval-durability PR (#27), so this branch is measured with it but
+does not contain it; the ordered-id change and the two id modes are what this PR
+adds to the picture. Merge this after #27.
+
+```bash
+rustc -O -o /tmp/loadgen scripts/loadgen.rs
+# 500 requests x 1 000 documents, 130-byte padding, durability "full"
+/tmp/loadgen $SOCK 1 500 130 full 1000 produce plain uuid  # explicit random UUID
+/tmp/loadgen $SOCK 1 500 130 full 1000 produce plain auto  # writer-derived id
+```
+
+`auto` omits `_id`, so in a stream collection the writer generates the 26-character
+offset-derived id this PR introduces; `uuid` sends an explicit random UUID, which is
+what the server generated before. Bytes come from `/proc/<pid>/io` (`write_bytes`)
+around each run, so the figures are the daemon's writes, not the harness's.
+
+That command line is 500 requests × 1 000 documents = **500 000 events**, ten times
+the 50 000 the table reports per row. The raw totals for the three modes were
+2 722 MB, 194 MB and 170 MB, which are the table's 272 MB, 20 MB and 17 MB per 50k
+(so 5.71, 0.41 and 0.36 KB per event). They are identical across the five runs of
+each mode; only the timings vary. Use `--events 50000`-sized runs (50 requests) if
+you want the table's column directly.

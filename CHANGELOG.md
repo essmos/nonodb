@@ -18,6 +18,17 @@ Full release notes: https://github.com/essmos/nonodb/releases
   `nonodb_sync_interval_ns_total`. `scripts/durability_test.py` verifies the ladder
   with `SIGKILL`, and `scripts/loadgen.rs` measures the server instead of the
   GIL-bound Python client.
+- **Stream documents get offset-ordered ids, cutting write amplification ~14x.**
+  LMDB keys documents by `_id`, so a generated UUID v4 scattered every insert over
+  a random leaf page: 50k events of 159 bytes at 1 000 per batch wrote 272 MB
+  (5.71 KB per event) and ran at 15 100 events/s. Generated ids are now derived from
+  the writer-assigned `_seq` (26-char Crockford, same timestamp prefix as `_events`,
+  kept non-decreasing so a backward clock step cannot invert the order), so inserts
+  append: the same run writes 20 MB (0.41 KB per event) at 47 600 events/s.
+  `insert_many` also reserves its offset range in a single meta write instead of one
+  per document. Supplied `_id`s and non-stream collections are unchanged; generated
+  stream ids still parse as their creation time, which is what age retention uses
+  when a document has no `created_at`.
 
 ## v0.35.0 - 2026-11-27
 
