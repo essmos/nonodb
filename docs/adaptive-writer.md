@@ -153,6 +153,56 @@ the interval syncer is what removes the `fsync` from the commit path, and it lan
 top of `unsafe` (3.3k vs 3.4k), which is the point of `SyncPolicy::Interval`: the same
 speed with a bounded loss window instead of none.
 
+## Where those 0.07-0.17 ms go
+
+`nonodb-core`'s example `write_path_stages` measures the library half of the write
+path directly, on two filesystems: tmpfs (`fsync` free, so the numbers are pure CPU)
+and ZFS (the production shape). Rows are the minimum over five rounds, because this
+host is shared and contention only ever makes a run slower.
+
+| Stage (per document) | tmpfs | ZFS |
+|---|---:|---:|
+| Parse the 159-byte request body | 0.8 us | 0.8 us |
+| `insert_one` (one transaction and commit per document) | 18.8 us | 918 us |
+| `insert_many_txn`, 100 per transaction | 7.3 us | 29.8 us |
+| +1 index | 10.6 | 38.2 |
+| +3 indexes | 22.9 | 49.7 |
+| +history (10 versions) | 8.6 | 38.8 |
+| on a stream (`_seq` + offset-derived `_id`) | 7.9 | **18.5** |
+
+Three things fall out of that table:
+
+1. **JSON parsing is not a cost.** 0.8 us of the ~80 us. Optimising the decoder, a
+   binary protocol, or a faster client-side serialiser buys nothing measurable here.
+2. **Each index is the expensive knob**, +3.3 us of CPU and up to +8 us on ZFS per
+   additional index on the inserted document — an order of magnitude more than the
+   stream offset machinery.
+3. **Ordered keys beat random ones by more than they cost.** The stream row is the
+   *cheapest* ZFS row, 11 us below the same insert without a stream: deriving `_id`
+   from `_seq` turns each batch into B-tree appends instead of 100 random leaves.
+   See `streams.md`.
+
+Filling in the daemon's end-to-end number from the section above (64 Rust
+connections, `durability: "full"`, 12 290 docs/s = 81 us/doc):
+
+| Component | Per document |
+|---|---:|
+| Store work on ZFS (row 3 above) | ~30 us |
+| Daemon plumbing (UDS, JSON, auth, quota, channel) | ~19 us |
+| Commit: one `fsync` per batch of 64 | ~32 us |
+
+With `durability: "unsafe"` the same shape runs at 20 424 docs/s (49 us/doc), which
+is the first two rows — i.e. the commit really is the ~32 us the arithmetic says.
+
+So the levers, in order of size, are: send fewer but larger requests (batching, which
+removes both the commit and the plumbing per document), avoid indexes you do not
+query, and only then look at the writer loop itself.
+
+```bash
+cargo run --release -p nonodb-core --example write_path_stages
+cargo run --release -p nonodb-core --example write_path_stages -- --rounds 9
+```
+
 ## Benchmark
 
 Build the release daemon and run:

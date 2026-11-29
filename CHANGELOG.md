@@ -11,7 +11,11 @@ Full release notes: https://github.com/essmos/nonodb/releases
   threads commits 1-2 documents per transaction at 1 337 docs/s, Rust with 16
   connections commits all 16 at 5 927 req/s. `docs/adaptive-writer.md` now carries
   that table, the 1/16/64-client scaling, and the measured durability ladder (`full`
-  929 -> `relaxed` 1 443 -> interval 3 310 docs/s for one client). No behaviour change.
+  929 -> `relaxed` 1 443 -> interval 3 310 docs/s for one client). A second harness,
+  `nonodb-core/examples/write_path_stages.rs`, splits the per-document cost on tmpfs
+  and ZFS: JSON parsing 0.8 us, batched store work 7.3/29.8 us, +3.3 us per index,
+  and ordered stream ids 11 us *cheaper* than random UUID keys on ZFS. No behaviour
+  change.
 
 - **`NONODB_SYNC_INTERVAL_MS` makes `relaxed` durability actually cheap.** LMDB sync
   flags are environment-wide, so the previous `MDB_NOMETASYNC` setup still synced
