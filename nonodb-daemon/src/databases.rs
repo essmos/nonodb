@@ -53,6 +53,7 @@ pub struct DatabaseRuntime {
     webhooks: Mutex<Option<std::thread::JoinHandle<()>>>,
     snapshots: Mutex<Option<std::thread::JoinHandle<()>>>,
     wal: Mutex<Option<std::thread::JoinHandle<()>>>,
+    sync: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 
 impl DatabaseRuntime {
@@ -82,7 +83,13 @@ impl Drop for DatabaseRuntime {
         if let Some(handle) = self.wal.lock().expect("wal lock").take() {
             let _ = handle.join();
         }
+        // The writer goes first: it can still be inside `run_batch` when `stop`
+        // is set, and a `relaxed` commit from that batch would otherwise land
+        // after the syncer's final pass and never reach the disk.
         if let Some(handle) = self.writer.lock().expect("writer lock").take() {
+            let _ = handle.join();
+        }
+        if let Some(handle) = self.sync.lock().expect("sync lock").take() {
             let _ = handle.join();
         }
     }
@@ -656,6 +663,7 @@ fn start_runtime(root: &Path, name: &str) -> Result<DatabaseRuntime, String> {
     let webhooks =
         crate::webhooks::start(store.clone(), write_tx.clone(), path.clone(), stop.clone());
     let wal = crate::wal::start(store.clone(), path.clone(), name.to_string(), stop.clone());
+    let sync = crate::sync::start(store.clone(), name.to_string(), stop.clone());
     let snapshot_dir = std::env::var_os("NONODB_SNAPSHOT_DIR")
         .map(|dir| PathBuf::from(dir).join(name))
         .or_else(|| crate::wal::enabled().then(|| path.join("snapshots")));
@@ -681,6 +689,7 @@ fn start_runtime(root: &Path, name: &str) -> Result<DatabaseRuntime, String> {
         webhooks: Mutex::new(Some(webhooks)),
         snapshots: Mutex::new(snapshots),
         wal: Mutex::new(wal),
+        sync: Mutex::new(sync),
     })
 }
 

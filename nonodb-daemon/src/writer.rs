@@ -188,6 +188,16 @@ fn window_config() -> (Duration, Duration, Duration, Duration) {
         .min(max);
     (idle, base, pressure, max)
 }
+/// Commits that returned without an explicit `force_sync`.
+///
+/// The count lives on the [`Store`] it belongs to. A process-global counter was
+/// wrong with more than one database: the syncer of database A could drain the
+/// obligation of database B, and B would then skip its `force_sync` and keep
+/// `relaxed` commits in the page cache until some later write happened.
+fn note_unsynced(store: &Store) {
+    store.note_unsynced();
+}
+
 pub struct WriteJob {
     pub req: WriteReq,
     pub resp: oneshot::Sender<Result<Value, ApiError>>,
@@ -379,6 +389,9 @@ fn run_batch(store: &Store, cache: &QueryCache, quota: &Quota, jobs: Vec<WriteJo
                 }
             }
             metrics::add(&metrics::COMMIT_NS, started.elapsed().as_nanos() as u64);
+            if !sync {
+                note_unsynced(store);
+            }
             cache.invalidate();
             live::after_commit();
             for (job, res) in jobs.into_iter().zip(results) {
@@ -460,6 +473,9 @@ fn run_single(store: &Store, cache: &QueryCache, quota: &Quota, job: WriteJob) {
                         }
                     }
                     metrics::add(&metrics::COMMIT_NS, started.elapsed().as_nanos() as u64);
+                    if !sync {
+                        note_unsynced(store);
+                    }
                     cache.invalidate();
                     live::after_commit();
                     let _ = job.resp.send(Ok(value));

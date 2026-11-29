@@ -2,6 +2,23 @@
 
 Full release notes: https://github.com/essmos/nonodb/releases
 
+## Unreleased
+
+- **`NONODB_SYNC_INTERVAL_MS` makes `relaxed` durability actually cheap.** LMDB sync
+  flags are environment-wide, so the previous `MDB_NOMETASYNC` setup still synced
+  data pages on every commit: `relaxed` measured within noise of `full` (~0.85 ms
+  per commit on ZFS, ~1.2k single-document writes/s). With the interval set, the
+  environment runs `MDB_NOSYNC` and a background syncer calls `mdb_env_sync` every
+  N ms - and once more on a clean shutdown - while `full` requests keep syncing
+  themselves per commit. One insert per request through `scripts/loadgen.rs`:
+  794 -> 1 280 req/s on a quiet disk (8 connections: 3 560 -> 4 762), and 22 -> 3 141
+  req/s when another job pushed `fsync` to ~40 ms. Batched ingestion is unaffected
+  (it is disk-bandwidth bound, not sync bound). The loss window is one interval and
+  is documented. New metrics: `nonodb_sync_interval_runs_total`,
+  `nonodb_sync_interval_ns_total`. `scripts/durability_test.py` verifies the ladder
+  with `SIGKILL`, and `scripts/loadgen.rs` measures the server instead of the
+  GIL-bound Python client.
+
 ## v0.35.0 - 2026-11-27
 
 Streams and consumer groups release: writer-assigned `_seq` offsets, durable
