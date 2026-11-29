@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::ops::{Deref, DerefMut};
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex};
 
 use heed::types::Bytes;
@@ -416,6 +417,15 @@ pub struct Store {
     history: Database<Bytes, Bytes>,
     ttl: Database<Bytes, Bytes>,
     txn_gate: TxnGate,
+    /// How this environment was opened, decided once at open time.
+    policy: SyncPolicy,
+    /// Commits that returned without their own `force_sync`.
+    ///
+    /// This is per environment, not per process: the interval syncer of one
+    /// database must never drain the count of another, or the other database
+    /// would skip its `force_sync` and keep `relaxed` commits in the page cache
+    /// indefinitely.
+    unsynced: AtomicU64,
 }
 
 impl Store {
@@ -450,10 +460,11 @@ impl Store {
         //   `force_sync` puts data on disk. This is what makes `relaxed`
         //   actually cheap, and it is why the daemon runs a syncer thread when
         //   `NONODB_SYNC_INTERVAL_MS` is set.
-        let flags = match sync_policy(
+        let policy = sync_policy(
             env_flag("NONODB_ALLOW_UNSAFE_WRITES"),
             env_u64("NONODB_SYNC_INTERVAL_MS"),
-        ) {
+        );
+        let flags = match policy {
             SyncPolicy::Unsafe => EnvFlags::NO_SYNC,
             SyncPolicy::Interval => EnvFlags::NO_SYNC,
             SyncPolicy::PerCommit => EnvFlags::NO_META_SYNC,
@@ -474,6 +485,8 @@ impl Store {
             history,
             ttl,
             txn_gate: TxnGate::default(),
+            policy,
+            unsynced: AtomicU64::new(0),
         };
         store.ensure_timeseries_bucket_indexes()?;
         Ok(store)
@@ -520,6 +533,8 @@ impl Store {
             history,
             ttl,
             txn_gate: TxnGate::default(),
+            policy: SyncPolicy::PerCommit,
+            unsynced: AtomicU64::new(0),
         })
     }
 
@@ -594,6 +609,29 @@ impl Store {
     pub fn force_sync(&self) -> Result<()> {
         self.env.force_sync()?;
         Ok(())
+    }
+
+    /// How this environment was opened: per commit, interval, or unsafe.
+    pub fn sync_policy(&self) -> SyncPolicy {
+        self.policy
+    }
+
+    /// Records one commit that did not `force_sync` itself.
+    pub fn note_unsynced(&self) {
+        self.unsynced.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Takes the pending count, so the caller owns the obligation to sync it.
+    pub fn take_unsynced_writes(&self) -> u64 {
+        self.unsynced.swap(0, Ordering::Relaxed)
+    }
+
+    /// Puts an obligation back after a failed sync, so the next attempt retries
+    /// instead of silently dropping the work.
+    pub fn restore_unsynced_writes(&self, count: u64) {
+        if count > 0 {
+            self.unsynced.fetch_add(count, Ordering::Relaxed);
+        }
     }
 
     /// Current LMDB map size in bytes.

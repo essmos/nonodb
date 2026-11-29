@@ -80,13 +80,16 @@ impl Drop for DatabaseRuntime {
         if let Some(handle) = self.snapshots.lock().expect("snapshots lock").take() {
             let _ = handle.join();
         }
-        if let Some(handle) = self.sync.lock().expect("sync lock").take() {
-            let _ = handle.join();
-        }
         if let Some(handle) = self.wal.lock().expect("wal lock").take() {
             let _ = handle.join();
         }
+        // The writer goes first: it can still be inside `run_batch` when `stop`
+        // is set, and a `relaxed` commit from that batch would otherwise land
+        // after the syncer's final pass and never reach the disk.
         if let Some(handle) = self.writer.lock().expect("writer lock").take() {
+            let _ = handle.join();
+        }
+        if let Some(handle) = self.sync.lock().expect("sync lock").take() {
             let _ = handle.join();
         }
     }

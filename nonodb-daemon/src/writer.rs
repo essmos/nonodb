@@ -191,25 +191,12 @@ fn window_config() -> (Duration, Duration, Duration, Duration) {
 }
 /// Commits that returned without an explicit `force_sync`.
 ///
-/// The interval syncer drains this counter: a commit in `Durability::Relaxed`
-/// (or `Unsafe`) is visible and crash-consistent but not yet on stable storage,
-/// so the syncer has work to do. Listening to writes instead of syncing on a
-/// timer keeps an idle daemon from touching the disk at all.
-static UNSYNCED_WRITES: AtomicU64 = AtomicU64::new(0);
-
-fn note_unsynced() {
-    UNSYNCED_WRITES.fetch_add(1, Ordering::Relaxed);
-}
-
-/// Marks a commit as not yet on stable storage. Test hook for the syncer.
-#[cfg(test)]
-pub fn note_unsynced_for_test() {
-    note_unsynced();
-}
-
-/// Number of commits since the last call that did not fsync, reset to zero.
-pub fn take_unsynced_writes() -> u64 {
-    UNSYNCED_WRITES.swap(0, Ordering::Relaxed)
+/// The count lives on the [`Store`] it belongs to. A process-global counter was
+/// wrong with more than one database: the syncer of database A could drain the
+/// obligation of database B, and B would then skip its `force_sync` and keep
+/// `relaxed` commits in the page cache until some later write happened.
+fn note_unsynced(store: &Store) {
+    store.note_unsynced();
 }
 
 pub struct WriteJob {
@@ -404,7 +391,7 @@ fn run_batch(store: &Store, cache: &QueryCache, quota: &Quota, jobs: Vec<WriteJo
             }
             metrics::add(&metrics::COMMIT_NS, started.elapsed().as_nanos() as u64);
             if !sync {
-                note_unsynced();
+                note_unsynced(store);
             }
             cache.invalidate();
             live::after_commit();
@@ -488,7 +475,7 @@ fn run_single(store: &Store, cache: &QueryCache, quota: &Quota, job: WriteJob) {
                     }
                     metrics::add(&metrics::COMMIT_NS, started.elapsed().as_nanos() as u64);
                     if !sync {
-                        note_unsynced();
+                        note_unsynced(store);
                     }
                     cache.invalidate();
                     live::after_commit();

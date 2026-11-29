@@ -233,6 +233,32 @@ def main() -> int:
     assert stored == 200, f"interval syncing lost durable-by-contract writes: {stored}/200"
     print(f"interval sync: {runs} background syncs, 200/200 relaxed writes survived SIGKILL")
 
+    # Clean shutdown: the interval is far longer than the test, so anything that
+    # survives came from the final sync, which must run *after* the writer has
+    # stopped. A writer still executing a batch at that point would otherwise
+    # commit into the page cache with nothing left to flush it.
+    shutdown_data = tmp / "shutdown"
+    shutdown_sock = tmp / "shutdown.sock"
+    proc = start(shutdown_data, shutdown_sock, unsafe=False, log=log, interval_ms=600_000)
+    try:
+        db = NonoDB(str(shutdown_sock), cache_ttl=0.0)
+        c = db.collection("shutdown")
+        c.insert({"i": 0, "payload": "x" * 64}, durability="relaxed")
+        runs_before = sync_runs(shutdown_sock)
+        assert runs_before == 0, f"the long interval must not have fired yet: {runs_before}"
+        db.close()
+    finally:
+        stop(proc)
+    proc = start(shutdown_data, shutdown_sock, unsafe=False, log=log, interval_ms=600_000)
+    try:
+        db = NonoDB(str(shutdown_sock), cache_ttl=0.0)
+        stored = db.collection("shutdown").count({})
+        db.close()
+    finally:
+        stop(proc)
+    assert stored == 1, f"the final sync must run after the writer stops: {stored}/1"
+    print("shutdown sync: the queued relaxed write reached the disk on a clean stop")
+
     print("durability test: ok")
     import shutil
 

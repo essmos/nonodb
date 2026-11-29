@@ -95,7 +95,7 @@ fn one_request(sock: &mut UnixStream, body: &str) -> Reply {
     reader.read_exact(&mut body).expect("read body");
     if find_subslice(&body, b"\"ok\":false").is_some() {
         let text = String::from_utf8_lossy(&body).to_string();
-        panic!("daemon rejected the request: {text}");
+        panic!("daemon rejected the request: {}", text);
     }
     Reply { text: body }
 }
@@ -116,9 +116,15 @@ fn main() {
     let batch: usize = args.get(6).map(|v| v.parse().expect("batch")).unwrap_or(1);
     let mode = args.get(7).cloned().unwrap_or_else(|| "produce".into());
     let group = args.get(8).cloned().unwrap_or_else(|| "loadgen".into());
-    // `seq` writes monotonic `_id`s instead of UUIDs, to show what random keys
-    // cost the B-tree (one dirty leaf per insert) versus appending.
-    let id_mode = args.get(9).cloned().unwrap_or_else(|| "uuid".into());
+    // How `_id` is produced:
+    //   `auto` (default) - omit it and let the writer decide: a UUID v4 for a
+    //           plain collection, an offset-derived 26-char id in a stream.
+    //   `uuid`  - send an explicit random UUID, i.e. what clients used to get
+    //           and what the server used to generate; the reproducible "before"
+    //           for write-amplification measurements.
+    //   `seq`   - send an explicit monotonic 16-hex id, i.e. a client doing the
+    //           right thing by hand.
+    let id_mode = args.get(9).cloned().unwrap_or_else(|| "auto".into());
 
     let durability = Arc::new(durability);
     let mode = Arc::new(mode);
@@ -140,14 +146,28 @@ fn main() {
             // `seq` mode needs a unique `_id` per document across the whole run,
             // so the body is built per request instead of once per thread.
             let body_for = |request: usize, docs_in_request: usize| -> String {
-                let id_of = |i: usize| -> String {
-                    if id_mode.as_str() == "seq" {
-                        let serial = (thread as u64) * 1_000_000_000
-                            + (request as u64) * (batch as u64)
-                            + i as u64;
-                        format!("\"_id\":\"{serial:016x}\",")
-                    } else {
-                        String::new()
+                let mut counter = thread as u64 + 1;
+                let mut id_of = |i: usize| -> String {
+                    match id_mode.as_str() {
+                        "auto" => String::new(),
+                        "seq" => {
+                            let serial = (thread as u64) * 1_000_000_000
+                                + (request as u64) * (batch as u64)
+                                + i as u64;
+                            format!("\"_id\":\"{serial:016x}\",")
+                        }
+                        _ => {
+                            // A UUID-shaped random id, so the measurement can
+                            // show what random keys cost the B-tree even after
+                            // the writer stopped generating them.
+                            counter = counter.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                            let mut value = counter ^ (thread as u64).wrapping_mul(0x9E3779B97F4A7C15);
+                            value ^= value >> 33;
+                            value = value.wrapping_mul(0xFF51AFD7ED558CCD);
+                            value ^= value >> 33;
+                            let other = value.rotate_left(17) ^ (i as u64);
+                            format!("\"_id\":\"{:08x}-{:04x}-4{:03x}-a{:03x}-{:012x}\",", (value >> 32) as u32, (value >> 16) as u16, value as u16 & 0x0fff, (other >> 36) as u16 & 0x0fff, other & 0xffff_ffff_ffff)
+                        }
                     }
                 };
                 if docs_in_request > 1 {
@@ -190,7 +210,7 @@ fn main() {
                         one_request(&mut stream, &commit);
                     }
                     done.fetch_add(claimed as u64, Ordering::Relaxed);
-                } else if id_mode.as_str() == "seq" {
+                } else if id_mode.as_str() != "auto" {
                     one_request(&mut stream, &body_for(request, batch));
                     done.fetch_add(batch as u64, Ordering::Relaxed);
                 } else {

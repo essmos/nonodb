@@ -65,6 +65,8 @@ pub static COMMIT_NS: AtomicU64 = AtomicU64::new(0);
 /// Interval-durability syncs performed and the time they took.
 pub static SYNC_INTERVAL_RUNS: AtomicU64 = AtomicU64::new(0);
 pub static SYNC_INTERVAL_NS: AtomicU64 = AtomicU64::new(0);
+/// Interval syncs that failed and left their work queued for the next tick.
+pub static SYNC_INTERVAL_FAILURES: AtomicU64 = AtomicU64::new(0);
 /// TTL sweeps, expired documents, errors, and the last due backlog.
 pub static TTL_SWEEPS: AtomicU64 = AtomicU64::new(0);
 pub static TTL_EXPIRED: AtomicU64 = AtomicU64::new(0);
@@ -826,6 +828,7 @@ pub fn snapshot() -> Value {
         "commit_ns_total": commit_ns,
         "sync_interval_runs_total": SYNC_INTERVAL_RUNS.load(Relaxed),
         "sync_interval_ns_total": SYNC_INTERVAL_NS.load(Relaxed),
+        "sync_interval_failures_total": SYNC_INTERVAL_FAILURES.load(Relaxed),
         "ttl_sweeps_total": TTL_SWEEPS.load(Relaxed),
         "ttl_expired_total": TTL_EXPIRED.load(Relaxed),
         "ttl_sweep_errors_total": TTL_SWEEP_ERRORS.load(Relaxed),
@@ -1494,6 +1497,11 @@ pub fn prometheus() -> String {
             "nonodb_sync_interval_runs_total",
             "sync_interval_runs_total",
             "Background syncs performed for interval durability.",
+        ),
+        (
+            "nonodb_sync_interval_failures_total",
+            "sync_interval_failures_total",
+            "Interval syncs that failed and left their work queued for the next tick.",
         ),
         (
             "nonodb_sync_interval_ns_total",
