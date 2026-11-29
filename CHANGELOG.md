@@ -2,7 +2,9 @@
 
 Full release notes: https://github.com/essmos/nonodb/releases
 
-## Unreleased
+## v0.36.0 - 2026-11-29
+
+Streams operations and durability release: an operable streams console, pause/seek/health, cheaper interval-synced `relaxed` durability, offset-ordered stream ids with ~14x less write amplification, and a Redis Streams/Kafka comparison benchmark.
 
 - **`NONODB_SYNC_INTERVAL_MS` makes `relaxed` durability actually cheap.** LMDB sync
   flags are environment-wide, so the previous `MDB_NOMETASYNC` setup still synced
@@ -58,11 +60,12 @@ Full release notes: https://github.com/essmos/nonodb/releases
   leases and dead letters, and **requires** a paused group — a live group gets
   `stream_paused` instead of silently losing the batch it was processing. All three
   replicate with the group row, so a promoted replica keeps the pause and the new
-  position; all three need `admin:<coll>`. CLI: `streams pause|resume|set|seek`.
+  position; all three need `admin:<coll>`. CLI: `streams pause|resume|set|seek`. A paused group never dead-letters on a nack; an exhausted parked range is dead-lettered by the first recovery after resume.
 - **Metrics.** `nonodb_stream_paused{database,stream,group}`,
   `nonodb_stream_pause_ops_total` and `nonodb_stream_resume_ops_total` are new, and
   `nonodb_stream_claims_total` now counts batches claimed through
   `claim_stream_group`, not only through the `watch` long-poll.
+- **Streams benchmark and positioning.** `scripts/streams_bench.py` compares streams and consumer groups with Redis Streams 7 and Kafka 3.9 at matched durability, and `docs/streams-comparison.md` separates functional coverage from migration caveats. The README now presents event streams as the seventh everyday role, explicitly bounded to work queues and fan-out rather than a full broker.
 
 ## v0.35.0 - 2026-11-27
 
