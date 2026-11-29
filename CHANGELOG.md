@@ -4,6 +4,15 @@ Full release notes: https://github.com/essmos/nonodb/releases
 
 ## Unreleased
 
+- **Group commit is measured, and the report that it "rarely batches" was a client
+  artefact.** `scripts/group_commit_test.py` runs the same single-document workload
+  through a Python client and a Rust one against one daemon, and reports the writer's
+  own `writer_last_batch_size` and `queue_len` beside the throughput: Python with 16
+  threads commits 1-2 documents per transaction at 1 337 docs/s, Rust with 16
+  connections commits all 16 at 5 927 req/s. `docs/adaptive-writer.md` now carries
+  that table, the 1/16/64-client scaling, and the measured durability ladder (`full`
+  929 -> `relaxed` 1 443 -> interval 3 310 docs/s for one client). No behaviour change.
+
 - **`NONODB_SYNC_INTERVAL_MS` makes `relaxed` durability actually cheap.** LMDB sync
   flags are environment-wide, so the previous `MDB_NOMETASYNC` setup still synced
   data pages on every commit: `relaxed` measured within noise of `full` (~0.85 ms

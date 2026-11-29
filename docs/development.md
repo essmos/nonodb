@@ -337,6 +337,7 @@ scripts are:
 | `scripts/tls_reload_test.py` | server certificate rotation picked up without restarting the daemon |
 | `scripts/security_check.py` | isolated auth gates, database-qualified scopes, CORS, malformed input, security headers, lockout |
 | `scripts/writer_window_bench.py` | adaptive/fixed group-commit window latency and throughput comparison |
+| `scripts/group_commit_test.py` | client-versus-writer throughput with the writer's own batch and queue size, plus the durability ladder (harness name says "test" but it is a benchmark; it refuses busy hosts) |
 | `scripts/ttl_test.py` | TTL defaults, overrides, update semantics, sweeper, vault |
 | `scripts/ttl_strict_test.py` | Strict read-time visibility before sweep across find/count/aggregate/SQL/search/cursor/wire |
 | `scripts/ttl_strict_disabled_test.py` | Emergency `NONODB_TTL_STRICT_READS=0` compatibility path |

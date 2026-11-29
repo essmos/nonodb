@@ -104,6 +104,55 @@ Interpretation:
 - Reads were measured in the same mixed runs and are shown here only to make the
   trade-off visible; they are not a pure read benchmark.
 
+## Where the bottleneck actually is
+
+A report that single-document inserts stay near 1.2k/s "because group commit rarely
+batches" is measuring the client, not the writer. The same daemon, same collection,
+same `insert` operation, 16 concurrent clients, `durability: "full"`:
+
+| Client | Throughput | Per document | `writer_last_batch_size` | `queue_len` |
+|---|---:|---:|---:|---:|
+| Python, 16 threads over `httpx` | 1 337 docs/s | 0.75 ms | p50 **1-2** | p50 0-1, max 6 |
+| Rust, 16 connections | 5 927 req/s | 0.17 ms | p50 **16** | p50 2, max 16 |
+
+(Ranges over three runs each; host `fsync` 0.40-0.68 ms, load 1.95-2.4.)
+
+Both rows use the same daemon and the same adaptive window. In the Rust row every
+client has the next request in the queue the moment its previous one returns, so the
+writer consistently finds 16 jobs waiting and commits them in one transaction — the
+batch size column is 16, exactly the number of clients. In the Python row the
+interpreter takes longer to build and send the next request than the writer needs to
+commit, so the queue is empty most of the time and the batch is 1-2. The writer is
+idle in that row; the GIL-bound client is the ceiling.
+
+Concurrency does keep paying, because the writer's per-document work is serial:
+
+| Clients (`full`) | Rust | Python |
+|---|---:|---:|
+| 1 | 929 docs/s | 596 docs/s |
+| 16 | 5 927 | 1 337 |
+| 64 | 13 988 | 1 320 |
+
+So the practical rule is unchanged and now measurable: **batch the writes, do not add
+connections.** Sixteen Rust connections beat sixteen Python ones by 4.4x on the same
+daemon, and 64 Python threads are no faster than 16.
+
+## The durability ladder, measured
+
+One client, so batching cannot hide anything; the whole cost is one commit:
+
+| Mode | Rust | Python | Per commit (Rust) |
+|---|---:|---:|---:|
+| `full` | 929 docs/s | 596 docs/s | 1.08 ms |
+| `relaxed` | 1 443 docs/s | 792 | 0.69 ms |
+| `relaxed` + `NONODB_SYNC_INTERVAL_MS=50` | 3 310 docs/s | 1 175 | 0.30 ms |
+| `unsafe` | 3 359 docs/s | 1 154 | 0.30 ms |
+
+`relaxed` alone is a 1.5x step because LMDB's `NO_META_SYNC` still syncs data pages;
+the interval syncer is what removes the `fsync` from the commit path, and it lands on
+top of `unsafe` (3.3k vs 3.4k), which is the point of `SyncPolicy::Interval`: the same
+speed with a bounded loss window instead of none.
+
 ## Benchmark
 
 Build the release daemon and run:
@@ -115,6 +164,21 @@ python3 scripts/writer_window_bench.py
 
 The benchmark compares the old fixed-window behavior with adaptive idle values
 and reports p50, p95, and aggregate throughput.
+
+For the client-versus-writer question and the durability ladder above:
+
+```bash
+rustc -O -o /tmp/loadgen scripts/loadgen.rs
+python3 scripts/group_commit_test.py --threads 16 --per-thread 250 --reps 3
+python3 scripts/group_commit_test.py --threads 1 --per-thread 400 --durability full
+python3 scripts/group_commit_test.py --threads 1 --per-thread 400 --sync-interval-ms 50
+```
+
+That script reports the writer's own `writer_last_batch_size` and `queue_len` next to
+the throughput, so a batch of 1 with an empty queue is visible as what it is — a
+client that cannot keep up — instead of a writer that refuses to batch. It refuses to
+report numbers when the filesystem is slow or the box is loaded, and prints the
+`fsync`/load values it saw.
 
 ## Limitations
 
