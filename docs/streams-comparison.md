@@ -12,19 +12,19 @@ external service), **✗** not available.
 
 | Capability | nonodb | Redis Streams | Kafka |
 |---|---|---|---|
-| Group members | ✓ leases, any number | ✓ consumer names | ✓ but members ≤ partitions |
+| Group members | ✓ leases, any number | ✓ consumer names | ✓ members beyond the partition count just sit idle |
 | Claims are ranges, not entries | ✓ one commit per 100 events | ✗ one `XACK` per element | ~ whole partition per consumer |
-| Member liveness | ✓ lease expiry, `stale_lease` on a fenced write | ✗ `XAUTOCLAIM` by idle time, no fencing | ✓ coordinator with generation epoch |
+| Member liveness | ✓ lease expiry, `stale_lease` on a fenced write | ~ `XAUTOCLAIM` reclaims by idle time, so a crashed consumer's entries come back, but there is no fencing: a slow consumer that is still alive keeps its claim | ✓ coordinator with generation epoch |
 | In-flight visibility | ✓ `stream_stats`: in-flight events, dead events, dead ranges, redeliveries | ~ `XPENDING` counters per consumer | ✗ lag per partition only, no per-record state |
 | Redelivery is bounded | ✓ attempt budget per group, then dead | ~ you implement the counter | ~ you implement it in the consumer |
-| Commit is idempotent and ordered | ✓ `commit_out_of_order` / `stale_lease` rejected | ✗ late `XACK` silently accepted | ✓ offset commits are monotonic per partition |
+| Commits are fenced and ordered | ~ a repeat of the **same** commit is accepted (the batch is fitted back from `_seq` to its lease), but a commit whose lease is gone fails `stale_lease`, and one that skips the range end fails `commit_out_of_order` — so a retry after a redelivery is rejected, not silently applied | ✗ late `XACK` silently accepted | ✓ offset commits are monotonic per partition |
 
 ## Failure handling
 
 | Capability | nonodb | Redis Streams | Kafka |
 |---|---|---|---|
-| Dead letters | ✓ per event and per range, replicated, capped attempts | ✗ build it | ~ Kafka Connect DLQ only |
-| Retry a dead event | ✓ `retry_stream_dead`, replicated | ~ `XCLAIM` by hand | ~ republish by hand |
+| Dead letters | ✓ stored as **ranges** of `_seq` with a capped attempt budget, replicated; `stream_stats` counts the events inside them | ✗ build it | ~ Kafka Connect DLQ only |
+| Retry a dead range | ✓ `retry_stream_dead` takes a `from_seq` and requeues its whole range, replicated | ~ `XCLAIM` by hand | ~ republish by hand |
 | Drop a dead range | ✓ `drop_stream_dead` | ✗ | ✗ |
 | Poison pill isolation | ✓ a dead range stops being claimable, the rest of the stream moves on | ✗ blocks its consumer | ✗ blocks its partition |
 | Redelivery after failover | ✓ leases and dead ranges replicate | ✓ replica has the stream | ✓ ISR |
@@ -53,7 +53,7 @@ external service), **✗** not available.
 | Group and dead-letter administration from a CLI | ✓ `streams groups/dead/retry/drop/reset/prune` | ~ `XINFO` / `XPENDING`, no dead-letter verbs | ~ `kafka-consumer-groups.sh`, offsets only |
 | Admin GUI | ✓ Streams page | ✗ | ✗ |
 | Metrics for lag, in-flight, dead, redeliveries, truncations | ✓ `/metrics` and JSON | ~ `XLEN`/`XINFO`, scrape your own | ~ lag per partition |
-| Mixed durability per write | ✓ `full` / interval / unsafe, chosen per request | ✗ one AOF policy for the server | ~ `acks` per producer |
+| Durability knobs | ~ `full` / `relaxed` / `unsafe` per request; `interval` (batching `mdb_env_sync`) is a **daemon setting**, not a per-request one | ~ one AOF policy for the server (`appendfsync`) | ~ `acks` per producer |
 
 ## What the ✓ column is worth in practice
 

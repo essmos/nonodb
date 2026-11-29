@@ -17,8 +17,8 @@ filesystem, page cache, and client overhead all affect the result.
 | 100M ANN sidecar | 16 vCPU Xeon D-2141I, 31 GiB RAM | ZFS, 438 GB | `v0.28.0`, 2026-11-22 |
 | 500k engine comparison | 16 vCPU Xeon D-2141I, 31 GiB RAM | ZFS, 438 GB | `v0.28.0`, 2026-11-22 |
 | Graph vs Neo4j Community | 8 vCPU Haswell, 22 GiB RAM | ext4 (`/var/tmp`) | `v0.32.0`, 2026-11-24 |
-| Streams vs Redis/Kafka | 4 vCPU, 14 GiB RAM | ZFS (`/var/tmp`) | `v0.35.0`, 2026-11-28 |
-| Same box under load (`fsync` 28-45 ms) | shared host, load 4.5 | ZFS | `v0.35.0`, 2026-11-28 |
+| Streams vs Redis/Kafka | 4 vCPU, 14 GiB RAM | ZFS (`/var/tmp`) | see [Provenance](#provenance-and-reproduction) |
+| Same box under load (`fsync` 28-45 ms) | shared host, load 4.5 | ZFS | see [Provenance](#provenance-and-reproduction) |
 
 Do not compare rows from different hosts as if they came from one controlled
 run. The 100M dense comparator in the 1B table comes from an older ext4 host.
@@ -401,14 +401,60 @@ Each run measures:
 - **resources** — peak RSS, CPU seconds used, block-level bytes written, on-disk
   data directory size, sampled during each phase.
 
+Two of the figures here depend on changes that are in their own PRs, so this page
+merges **after** them: the native `loadgen` row in Table 2 needs
+`scripts/loadgen.rs` (interval-durability, #27), and the 0.35 KB-per-event figure
+needs ids derived from `_seq` (ordered stream ids, #29). Both PRs carry the exact
+commands as well; nothing in Table 1 depends on either.
+
+### Provenance and reproduction
+
+| Item | Value |
+|---|---|
+| nonodb | built from `bench/streams-compare` on top of upstream `main` at `64ab5c8`, `cargo build --release -p nonodb-daemon`; the binary reports workspace `version 0.35.0` |
+| Host | 4 vCPU, 14 GiB RAM, ZFS on `/var/tmp`, data directory freshly created per backend |
+| Redis | `redis:7-alpine`, `redis-server --save '' --appendonly yes --appendfsync always` (default `appendfsync` for the "fast" column) |
+| Kafka | `apache/kafka:3.9.0`, KRaft, single node, one partition, `acks=all`, `log.flush.interval.messages=1` |
+| Clients | Python 3.13.5, `httpx` 0.29.0, `redis` (redis-py) 8.2.0, `kafka-python` 3.0.13; `redis-benchmark` and `kafka-*-perf-test.sh` from the two images; Rust harness compiled with `rustc -O` |
+| Guard | the harness refuses to report a run when `/proc/loadavg` is above 6 or a 20×-`fsync` probe on the data filesystem exceeds 2 ms; the accepted runs recorded `fsync` 0.37-0.59 ms at load 3.3-4.6, and the busy runs below are labelled with the `fsync` they saw |
+
+Reproducing Table 1:
+
+```bash
+docker run -d --name bench-redis -p 6379:6379 redis:7-alpine \
+    redis-server --save '' --appendonly yes --appendfsync always
+# Kafka 3.9, KRaft, single node on 127.0.0.1:9092
+cargo build --release -p nonodb-daemon
+python3 scripts/streams_bench.py --backend nonodb --events 50000 --durability full
+python3 scripts/streams_bench.py --backend redis  --events 50000
+python3 scripts/streams_bench.py --backend kafka  --events 50000
+```
+
+Table 2 uses each engine's own client, so it is not one script. The nonodb row is
+`scripts/loadgen.rs`, which lands in the interval-durability PR (#27) — this branch
+does not contain it yet, and the table is not reproducible from this branch alone:
+
+```bash
+rustc -O -o /tmp/loadgen scripts/loadgen.rs
+/tmp/loadgen $SOCK 16 500 130 full 100    # produce, 16 connections
+/tmp/loadgen $SOCK 8 0 130 full 100 drain # 8 consumers
+```
+
+The Redis row is `redis-benchmark -n 1000000 -c 8 -P 100 xadd`, and the Kafka row
+is `kafka-producer-perf-test.sh --num-records 1000000 --throughput -1` over the
+matching topic. Both use their images' default durability settings, which is why
+they are the "ceiling" column and not directly comparable to Table 1's matched
+settings.
+
 ### Matched durability
 
 Comparing "fast mode" against "safe mode" across engines is meaningless: Redis
 without AOF loses everything on restart, Kafka on one node with `acks=1` cannot
 lose acked records but has nothing to replicate to, and nonodb's
-`durability: "relaxed"` still `fsync`s data pages unless interval syncing is
-enabled. So the table below puts all three in their durable configuration —
-median of three runs each, 50k events, batch 100, one process per backend.
+`durability: "relaxed"` commits with the LMDB flags the environment was opened
+with, so it is *not* a per-request dial that makes the disk wait less. So the table
+below puts all three in their durable configuration — median of three runs each,
+50k events, batch 100, one process per backend.
 
 Two tables, because "same client" and "engine capability" are different
 questions and they give different answers.
