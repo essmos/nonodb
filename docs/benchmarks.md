@@ -426,6 +426,17 @@ group and ~2.9× faster than Kafka, using a third of Kafka's memory. Kafka's num
 are limited by the pure-Python client, not by the broker — do not read them as a
 Kafka ceiling.
 
+With offset-ordered stream ids (#29) the same workload changes materially, because
+the writes stop scattering over random B-tree leaves:
+
+| nonodb, same workload, #29 | Produce | Drain ×1 | ×2 | ×4 | Round trip p50 / p99 | Peak RSS | Written |
+|---|---|---|---|---|---|---|---|
+| offset-ordered `_id` | 25 200 ev/s | 20 800 ev/s | 36 100 ev/s | 42 100 ev/s | 5.7 / 13.1 ms | 81 MB | **38 MB** |
+
+Ingest lands within ~18% of Redis then, and the run writes 7.7× fewer bytes
+(38 MB against 291 MB for the same 50k events). That is the cost of random UUID
+keys, not of the storage layer.
+
 nonodb also has a bounded-loss mode that neither Redis nor Kafka has an exact
 equivalent for: `NONODB_SYNC_INTERVAL_MS=50` with `durability: "relaxed"` removes
 the `fsync` from the commit path and syncs on a timer. It does **not** change
@@ -475,12 +486,15 @@ requests/s on a quiet disk, and 22 → 3 141 when the disk is contended.
   for the containers on this host (overlayfs on ZFS), so only the data-directory
   growth is shown for Redis and Kafka. nonodb runs as a host process, so its
   block-level bytes come from `/proc/<pid>/io`.
-- **Variance and neighbours.** One run each on a shared 4 vCPU box; expect
-  ±10–20% on a quiet host, and far more when another job is using the disk:
-  a competing build/import job on the same ZFS pool moved `produce` from 14 700
-  to 950 ev/s and round trip from 5.6 ms to 240 ms in a repeat run, which is a
-  property of the box, not of the engine. Re-measure on an idle host before
-  quoting these numbers for capacity planning.
+- **Variance and neighbours.** Three repeats, median reported. Expect ±10–20% on a
+  quiet host, and far more when another job is using the disk: a competing
+  build/import job on the same ZFS pool moved `produce` from 14 700 to 950 ev/s and
+  round trip from 5.6 ms to 240 ms, which is a property of the box, not of the
+  engine. The harness now refuses to start in that state: it samples the 1-minute
+  load average and times twenty 4 KiB `fsync`s, aborts if either is out of range
+  (`--max-load`, `--max-fsync-ms`), and records both before and after each run in
+  the JSON output (`--ignore-load` forces it, tagging the result `host_busy`).
+  Re-measure before quoting these numbers for capacity planning.
   The payload is also small enough that JSON encoding is a real share of the cost.
 - **Medians, not best runs.** `--repeat N` runs the whole workload N times and
   reports the median of each metric; the tables above use three repeats. On this
@@ -497,6 +511,7 @@ docker run -d --name bench-redis -p 6379:6379 redis:7-alpine \
 python3 scripts/streams_bench.py --backend nonodb --events 50000 --consumers 1,2,4
 python3 scripts/streams_bench.py --backend redis  --events 50000 --consumers 1,2,4
 python3 scripts/streams_bench.py --backend kafka  --events 50000 --consumers 1,2,4
+# each run prints/records the host load and fsync latency; add --repeat 3 for medians
 ```
 
 ---
