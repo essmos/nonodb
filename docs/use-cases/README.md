@@ -8,6 +8,7 @@ operational checklist.
 |---|---|---|
 | [Financial ledger and payment processing](financial-ledger.md) | money movement, double-entry bookkeeping, order of execution | server-side offsets, contiguous commits, lease fencing, idempotent handlers, dead letters, offset retention |
 | [Replacing Redis Streams](replacing-redis-streams.md) | moving an existing `XADD`/`XREADGROUP`/`XACK` pipeline | offsets instead of a PEL, range acks, consumer-pinned retention, durable dead letters |
+| [Comparing with Redis Streams and Kafka](../streams-comparison.md) | choosing a primitive before writing the migration | capability matrix, guarantees, and what each system makes you build yourself |
 | [Replacing Kafka](replacing-kafka.md) | topics/partitions/consumer groups where a single-writer log is enough | per-key streams, durable group offsets, atomic multi-stream publish, replay by reset |
 
 ## Common building blocks

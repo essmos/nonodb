@@ -40,6 +40,7 @@ quick-start instructions, and a feature overview.
 | [Read-only Cypher](cypher.md) | Application developers, evaluators | Cypher API, supported clauses, GDS procedures, limits, pinned TCK baseline |
 | [Streams and consumer groups](streams.md) | Application developers | Server-side offsets, consumer groups, range leases, redelivery, dead letters, offset retention, long-poll `watch`, NDJSON/SSE streams, and client examples |
 | [Streams design notes](streams-groups-plan.md) | Maintainers | Historical design notes for consumer groups, leases, and offset-based retention |
+| [Streams vs Redis Streams vs Kafka](streams-comparison.md) | Evaluators, architects | Functional comparison: consumer groups, failure handling, data model, operations |
 | [Use cases](use-cases/README.md) | Application developers, architects | Task-oriented patterns built from the primitives, with guarantees, limits and checklists |
 | [Financial ledger and payment processing](use-cases/financial-ledger.md) | Application developers, architects | Double-entry ledger, atomic transfers, ordering of execution, idempotent handlers, dead letters, retention, reconciliation |
 | [Replacing Redis Streams](use-cases/replacing-redis-streams.md) | Application developers, architects | Concept mapping from `XADD`/`XREADGROUP`/`XACK`, semantics that change your consumer code, migration plan, checklist |
