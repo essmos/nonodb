@@ -17,7 +17,7 @@ external service), **✗** not available.
 | Member liveness | ✓ lease expiry, `stale_lease` on a fenced write | ~ `XAUTOCLAIM` reclaims by idle time, so a crashed consumer's entries come back, but there is no fencing: a slow consumer that is still alive keeps its claim | ✓ coordinator with generation epoch |
 | In-flight visibility | ✓ `stream_stats`: in-flight events, dead events, dead ranges, redeliveries | ~ `XPENDING` counters per consumer | ✗ lag per partition only, no per-record state |
 | Redelivery is bounded | ✓ attempt budget per group, then dead | ~ you implement the counter | ~ you implement it in the consumer |
-| Commits are fenced and ordered | ~ a repeat of the **same** commit is accepted (the batch is fitted back from `_seq` to its lease), but a commit whose lease is gone fails `stale_lease`, and one that skips the range end fails `commit_out_of_order` — so a retry after a redelivery is rejected, not silently applied | ✗ late `XACK` silently accepted | ✓ offset commits are monotonic per partition |
+| Commits are fenced and ordered | ~ a commit carries its `lease_id` and must name the end of the leased range (`commit_out_of_order`); a repeat of an already-committed batch fails `stale_lease`, because the lease is gone, so a retrying client has to read `stale_lease` as "already committed" | ✗ late `XACK` silently accepted | ✓ offset commits are monotonic per partition |
 
 ## Failure handling
 
