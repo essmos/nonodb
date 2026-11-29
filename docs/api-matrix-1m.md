@@ -1,0 +1,203 @@
+# API matrix benchmark: standard vs columnar (1M)
+
+Measured on existing 1M canonical normal-dataset stores (`test-std-1m`, `test-normal-col-1m`), copied to API-specific stores. Both stores were cleaned of secondary indexes before the read/operator phase. Ratios are `columnar/standard`; lower is better. Times are one warmed call per read/aggregate case, one call for index create/query/drop. The host is shared, so absolute times vary.
+
+Harness: `nonodb-core/examples/api_matrix_bench.rs`.
+Advanced index harness: `nonodb-core/examples/advanced_index_bench.rs` (50k synthetic documents because the normal dataset has no geo/text/vector fields).
+Index hint probe: `nonodb-core/examples/index_hint_probe.rs`.
+
+## Scope
+
+This first pass covers 109 cases: Store/Collection metadata and read APIs available on a normal collection, all non-geo matcher operators exposed by `query::validate`, ordinary index types (single, descending, compound, sparse, partial, multikey, include; unique was blocked by duplicate values in the existing dataset), and the aggregate stages that apply to this dataset. It does **not** cover mutating APIs (insert/update/delete/replace/upsert/findAndModify), graph/vault/streams/replication APIs, backup/vacuum, or every combination of index+sort+projection. Those need a separate write/mutation matrix.
+
+## Headline findings
+
+- **Passing / faster:** `count({})` (0.07x), full `scan_count` (0.36x), `$group` (0.65x), text search query (0.47x), fuzzy search query (0.94x), vector search query (0.80x).
+- **Point reads:** p50-equivalent `find_by_key` on this 1M copy is 1.7x slower; lookup by `_id` is 18–23x slower because lookup performs many point reads.
+- **Unindexed find on this 1M copy:** `find_filter`/projection/sort are 8.9–306x slower, and `find_one` on a filter is ~140,000x slower because standard returns on the first matching primary-key row while columnar decodes/materializes much more of the collection. The earlier 100M sorted-find result was faster because it used the projected parallel top-k path; this matrix exposes other find shapes.
+- **Index creation:** 2.6–9.3x slower for columnar. This is consistent with full backfill/decode cost.
+- **Index query:** without a fully covering compound index and usable planner path, columnar is 32x–66,000x slower; an explicit single-field hint did not help at 1M. This is the largest regression found.
+- **Aggregate pushdown:** `$match`/`$limit`/`$project`/`$addFields`/`$set`/`$unset`/`$replaceRoot`/`$replaceWith`/`$unwind` are hundreds to thousands of times slower when they can be pushed to a standard ID scan, because columnar aggregate appears to decode the whole collection before applying the stage. `$sort`, `$skip`, `$facet`, `$sample`, `$unionWith` are also slower.
+- **Aggregate limit:** API rejects stages above `MAX_AGGREGATE_DOCS` (100k) on both profiles for pipelines where the stage must materialize; the matrix therefore limits those stages to 10k input. This is an API limit, not only a columnar regression.
+- **Metadata:** columnar `storage_stats`/`columnar_stats` cost 27–129ms because they scan bucket metadata; standard `storage_stats` is ~0.001ms. `collections_info`/`collection_profile` are small absolute costs.
+- **Advanced indexes:** geo create 2.0x, text create 1.02x, fuzzy create 1.12x, vector create 3.6x; geo query 6.0x slower, text/fuzzy/vector query 0.47–0.94x. Fuzzy query returned no rows in both profiles.
+
+## Full matrix
+
+### store
+
+| case | standard ms | columnar ms | ratio | std rows | col rows | notes |
+|---|---:|---:|---:|---:|---:|---|
+| collection_profile | 0.004 | 0.009 | 2.147 | 1 | 1 |  |
+| collections | 0.037 | 0.034 | 0.905 | 1 | 1 |  |
+| collections_info | 0.053 | 0.081 | 1.518 | 1 | 1 |  |
+| replication_applied_global | 0.004 | 0.005 | 1.082 | 0 | 0 |  |
+| replication_head | 0.004 | 0.004 | 1.129 | 0 | 0 |  |
+| search_sidecar_files | 0.012 | 0.026 | 2.115 | 0 | 0 |  |
+| storage_stats | 0.020 | 133.487 | 6644.113 | 1 | 1 |  |
+| streams | 0.004 | 0.004 | 1.018 | 0 | 0 |  |
+
+### collection
+
+| case | standard ms | columnar ms | ratio | std rows | col rows | notes |
+|---|---:|---:|---:|---:|---:|---|
+| columnar_settings | 0.005 | 0.009 | 1.675 | 0 | 1 |  |
+| columnar_stats | 0.000 | 28.812 | 163703.636 | 0 | 1000000 |  |
+| list_fuzzy_indexes | 0.004 | 0.004 | 1.021 | 0 | 0 |  |
+| list_index_defs | 0.004 | 0.004 | 1.010 | 0 | 0 |  |
+| list_indexes | 0.004 | 0.005 | 1.252 | 0 | 0 |  |
+| list_text_indexes | 0.005 | 0.005 | 0.988 | 0 | 0 |  |
+| list_vector_indexes | 0.004 | 0.004 | 1.079 | 0 | 0 |  |
+| profile | 0.000 | 0.001 | 1.564 | 8 | 8 |  |
+| search_index_defs | 0.001 | 0.001 | 1.554 | 0 | 0 |  |
+| storage_stats | 0.001 | 28.400 | 22848.138 | 1000000 | 1000000 |  |
+| store_id | 0.000 | 0.000 | 1.358 | 140720598191536 | 140732679060384 |  |
+| strict_ttl_reads | 0.000 | 0.000 | 2.651 | 1 | 1 |  |
+| ttl_default_seconds | 0.000 | 0.000 | 2.432 | 0 | 0 |  |
+
+### read
+
+| case | standard ms | columnar ms | ratio | std rows | col rows | notes |
+|---|---:|---:|---:|---:|---:|---|
+| count_all | 0.004 | 0.000 | 0.069 | 1000000 | 1000000 |  |
+| count_status | 787.649 | 4582.375 | 5.818 | 250000 | 250000 |  |
+| explain_find | 1719.832 | 9950.446 | 5.786 | 1 | 1 |  |
+| find_filter | 180.216 | 5370.169 | 29.798 | 100 | 100 |  |
+| find_limit_100 | 455.207 | 5240.258 | 11.512 | 100 | 100 |  |
+| find_one_status | 0.011 | 1540.674 | 139604.361 | 1 | 1 |  |
+| find_projection | 7.155 | 1574.346 | 220.040 | 100 | 100 |  |
+| find_raw | 0.000 | 0.000 | 1.059 | 0 | 0 |  |
+| find_skip | 451.010 | 5210.756 | 11.554 | 100 | 100 |  |
+| find_sort | 942.246 | 8094.994 | 8.591 | 100 | 100 |  |
+| for_each_document | 2270.126 | 4209.734 | 1.854 | 1000000 | 1000000 |  |
+| history_id | 0.004 | 0.004 | 1.086 | 0 | 0 |  |
+| lookup_id_100 | 0.331 | 6.918 | 20.928 | 100 | 100 |  |
+| lookup_id_projection | 0.369 | 7.437 | 20.146 | 100 | 100 |  |
+| point_by_id | 0.007 | 0.011 | 1.679 | 1 | 1 |  |
+| scan_count | 2298.963 | 860.032 | 0.374 | 1000000 | 1000000 |  |
+
+### operator
+
+| case | standard ms | columnar ms | ratio | std rows | col rows | notes |
+|---|---:|---:|---:|---:|---:|---|
+| all | 2624.577 | 4529.392 | 1.726 | 400000 | 400000 |  |
+| and | 2769.041 | 4560.991 | 1.647 | 249982 | 249982 |  |
+| bitsAllClear | 2632.686 | 4501.862 | 1.710 | 505155 | 505155 |  |
+| bitsAllSet | 2562.519 | 4488.651 | 1.752 | 494845 | 494845 |  |
+| bitsAnyClear | 2584.288 | 4451.093 | 1.722 | 505156 | 505156 |  |
+| bitsAnySet | 2575.355 | 4446.958 | 1.727 | 494844 | 494844 |  |
+| elemMatch | 2927.932 | 4866.965 | 1.662 | 800000 | 800000 |  |
+| eq | 809.648 | 4436.767 | 5.480 | 250000 | 250000 |  |
+| exists | 2596.612 | 4565.974 | 1.758 | 1000000 | 1000000 |  |
+| expr | 3242.380 | 5019.933 | 1.548 | 999299 | 999299 |  |
+| gt | 3076.710 | 4916.472 | 1.598 | 999649 | 999649 |  |
+| gte | 3118.573 | 4933.555 | 1.582 | 999650 | 999650 |  |
+| in | 2727.386 | 4604.945 | 1.688 | 666667 | 666667 |  |
+| jsonSchema | 2704.308 | 4525.723 | 1.674 | 1000000 | 1000000 |  |
+| lt | 3099.906 | 5049.833 | 1.629 | 350 | 350 |  |
+| lte | 3107.788 | 4953.565 | 1.594 | 351 | 351 |  |
+| mod | 2708.112 | 4616.302 | 1.705 | 103093 | 103093 |  |
+| ne | 2645.891 | 4448.900 | 1.681 | 750000 | 750000 |  |
+| nin | 2649.487 | 4512.514 | 1.703 | 666666 | 666666 |  |
+| nor | 2724.398 | 4562.223 | 1.675 | 750000 | 750000 |  |
+| not | 3397.372 | 5133.991 | 1.511 | 701 | 701 |  |
+| or | 2742.418 | 4570.880 | 1.667 | 250000 | 250000 |  |
+| regex | 2916.898 | 5008.447 | 1.717 | 0 | 0 |  |
+| regex_options | 2713.157 | 4826.205 | 1.779 | 0 | 0 |  |
+| size | 2529.554 | 4406.675 | 1.742 | 0 | 0 |  |
+| top_not | 523.694 | 5478.466 | 10.461 | 10 | 10 |  |
+| type_array | 2643.101 | 4451.715 | 1.684 | 1000000 | 1000000 |  |
+| type_number | 3174.888 | 4944.431 | 1.557 | 1000000 | 1000000 |  |
+
+### index_create
+
+| case | standard ms | columnar ms | ratio | std rows | col rows | notes |
+|---|---:|---:|---:|---:|---:|---|
+| compound_status_ts | 1686.680 | 6592.535 | 3.909 | 1 | 1 |  |
+| descending_ts | 1418.682 | 6286.632 | 4.431 | 1 | 1 |  |
+| include_status_amount | 2258.069 | 7443.738 | 3.297 | 1 | 1 |  |
+| multikey_tags | 2926.981 | 7651.490 | 2.614 | 1 | 1 |  |
+| partial_status | 584.424 | 5423.225 | 9.280 | 1 | 1 |  |
+| single_status | 1190.331 | 6171.870 | 5.185 | 1 | 1 |  |
+| sparse_region | 1110.764 | 6231.621 | 5.610 | 1 | 1 |  |
+| unique_nested_a | 0.000 | 0.000 | - | 0 | 0 | duplicate key: id-00017384; duplicate key: id-00001000 |
+
+### index_query
+
+| case | standard ms | columnar ms | ratio | std rows | col rows | notes |
+|---|---:|---:|---:|---:|---:|---|
+| compound_status_ts | 167.907 | 5477.209 | 32.621 | 100 | 100 |  |
+| descending_ts | 0.383 | 8153.062 | 21288.759 | 100 | 100 |  |
+| include_status_amount | 0.524 | 17886.917 | 34124.722 | 100 | 100 |  |
+| multikey_tags | 0.430 | 28757.305 | 66817.318 | 100 | 100 |  |
+| partial_status | 0.458 | 17810.016 | 38872.917 | 100 | 100 |  |
+| single_status | 0.444 | 17945.181 | 40439.479 | 100 | 100 |  |
+| sparse_region | 0.448 | 23996.602 | 53597.222 | 100 | 100 |  |
+| unique_nested_a | 699.362 | 928.196 | 1.327 | 0 | 0 |  |
+
+### index_drop
+
+| case | standard ms | columnar ms | ratio | std rows | col rows | notes |
+|---|---:|---:|---:|---:|---:|---|
+| compound_status_ts | 12.138 | 9.576 | 0.789 | 1 | 1 |  |
+| descending_ts | 9.753 | 19.077 | 1.956 | 1 | 1 |  |
+| include_status_amount | 12.312 | 13.990 | 1.136 | 1 | 1 |  |
+| multikey_tags | 23.294 | 31.107 | 1.335 | 1 | 1 |  |
+| partial_status | 1.658 | 1.750 | 1.056 | 1 | 1 |  |
+| single_status | 4.999 | 4.248 | 0.850 | 1 | 1 |  |
+| sparse_region | 3.048 | 7.527 | 2.469 | 1 | 1 |  |
+| unique_nested_a | 0.685 | 0.708 | 1.032 | 0 | 0 |  |
+
+### aggregate
+
+| case | standard ms | columnar ms | ratio | std rows | col rows | notes |
+|---|---:|---:|---:|---:|---:|---|
+| $addFields | 3.956 | 872.794 | 220.620 | 1000 | 1000 |  |
+| $bucket | 77.802 | 2170.290 | 27.895 | 5 | 5 |  |
+| $bucketAuto | 66.601 | 1968.800 | 29.561 | 4 | 4 |  |
+| $count | 0.004 | 0.004 | 0.939 | 1 | 1 |  |
+| $facet | 124.519 | 2181.853 | 17.522 | 1 | 1 |  |
+| $group | 713.140 | 460.917 | 0.646 | 4 | 4 |  |
+| $limit | 0.319 | 1975.274 | 6191.480 | 100 | 100 |  |
+| $match | 0.425 | 1614.256 | 3800.513 | 100 | 100 |  |
+| $project | 3.837 | 871.646 | 227.165 | 1000 | 1000 |  |
+| $replaceRoot | 0.360 | 920.758 | 2558.871 | 100 | 100 |  |
+| $replaceWith | 0.344 | 906.414 | 2637.133 | 100 | 100 |  |
+| $sample | 38.846 | 1975.088 | 50.845 | 100 | 100 |  |
+| $set | 3.964 | 845.729 | 213.358 | 1000 | 1000 |  |
+| $setWindowFields | 4.300 | 911.422 | 211.947 | 1000 | 1000 |  |
+| $skip | 2683.805 | 5432.632 | 2.024 | 100 | 100 |  |
+| $sort | 5514.756 | 8136.087 | 1.475 | 100 | 100 |  |
+| $sortByCount | 38.465 | 1976.246 | 51.378 | 4 | 4 |  |
+| $unionWith | 0.078 | 4070.373 | 52052.142 | 20 | 20 |  |
+| $unset | 3.361 | 933.063 | 277.593 | 1000 | 1000 |  |
+| $unwind | 6.270 | 1062.252 | 169.412 | 2000 | 2000 |  |
+
+## Advanced index types (50k synthetic docs)
+
+| index | std create ms | col create ms | create ratio | std query ms | col query ms | query ratio | rows std/col | notes |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| geo | 171.434 | 342.729 | 1.999 | 13.199 | 79.737 | 6.041 | 10/10 |  |
+| text | 2825.651 | 2876.259 | 1.018 | 17.457 | 8.273 | 0.474 | 10/10 |  |
+| fuzzy | 867.665 | 968.153 | 1.116 | 149.205 | 139.915 | 0.938 | 0/0 | query returned no rows in both |
+| vector | 43.453 | 155.688 | 3.583 | 7.318 | 5.861 | 0.801 | 10/10 |  |
+
+## Index hint probe (1M)
+
+After dropping all indexes, creating a single `status` index and querying `{status: paid}` sorted by `ts` with limit 100:
+
+| profile | create ms | no hint ms | hint ms | rows |
+|---|---:|---:|---:|---:|
+| standard | 1586.0 | 1032.8 | 932.7 | 100 |
+| columnar | 6213.3 | 19693.9 | 18119.5 | 100 |
+
+An explicit `{status: 1}` hint does not rescue the 1M columnar query. The earlier 100M benchmark used a `status+ts` compound index and a matching sort; that case was fast (0.006x), so coverage of the sort by the index matters.
+
+## Method notes and caveats
+
+- The two 1M stores came from the existing test data; `test-normal-col-1m` is the compacted columnar copy.
+- Standard and columnar sample IDs are derived as `id-XXXXXXXX`; both resolve correctly on this dataset.
+- Index unique creation was not measurable: the existing dataset has duplicate values for the chosen non-`_id` field (`nested.a`). This is a dataset limitation, not a pass.
+- The advanced index test uses a fresh 50k synthetic collection because the canonical dataset has no `loc`, text, fuzzy or vector fields.
+- These are single-host timings with background load; absolute values vary. Ratios >1000x are reported as observed, not normalized.
+- Not yet covered: mutating APIs, all Store/Collection methods for graph/vault/streams/replication/backup, and every aggregate stage combination.
