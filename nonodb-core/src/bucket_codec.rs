@@ -836,7 +836,8 @@ pub(crate) fn encode_column_fast(
         }
     };
 
-    let (codec, payload) = if payload.len() > 48 {
+    let allow_deflate = std::env::var("NONODB_COLUMNAR_NO_DEFLATE").ok().as_deref() != Some("1");
+    let (codec, payload) = if allow_deflate && payload.len() > 48 {
         let packed = deflate(&payload, compression.level())?;
         if packed.len() + 2 < payload.len() {
             (codec | CODEC_DEFLATE, packed)

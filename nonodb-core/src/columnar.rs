@@ -42,6 +42,7 @@ const KEY_POINTER: u8 = 0x03;
 const KEY_OVERLAY: u8 = 0x04;
 const KEY_DELETED: u8 = 0x05;
 const KEY_OPEN_ID: u8 = 0x06;
+const KEY_STATS: u8 = 0x07;
 
 const DEFAULT_BUCKET_MAX_DOCS: usize = 512;
 const DEFAULT_BUCKET_MAX_BYTES: usize = 512 * 1024;
@@ -171,6 +172,32 @@ fn id_key(hash: u64) -> Vec<u8> {
     key.push(KEY_ID);
     key.extend_from_slice(&hash.to_be_bytes());
     key
+}
+
+fn stats_key() -> [u8; 1] {
+    [KEY_STATS]
+}
+
+fn read_visible_stats(db: &Database<Bytes, Bytes>, txn: &RoTxn<'_>) -> Result<Option<u64>> {
+    let Some(raw) = db.get(txn, &stats_key())? else {
+        return Ok(None);
+    };
+    let Some(bytes) = raw.get(..8) else {
+        return Err(corrupt("malformed row-count cache"));
+    };
+    Ok(Some(u64::from_be_bytes(bytes.try_into().expect("8 bytes"))))
+}
+
+fn write_visible_stats(db: &Database<Bytes, Bytes>, txn: &mut RwTxn<'_>, rows: u64) -> Result<()> {
+    db.put(txn, &stats_key(), &rows.to_be_bytes())?;
+    Ok(())
+}
+
+fn decrement_visible(db: &Database<Bytes, Bytes>, txn: &mut RwTxn<'_>) -> Result<()> {
+    if let Some(rows) = read_visible_stats(db, &*txn)? {
+        write_visible_stats(db, txn, rows.saturating_sub(1))?;
+    }
+    Ok(())
 }
 
 fn pointer_key() -> [u8; 1] {
@@ -325,10 +352,6 @@ fn flatten_rows(rows: &[Map<String, Value>]) -> (Vec<Vec<Option<Value>>>, Vec<St
     (columns, interner.names)
 }
 
-fn encode_bucket(rows: &[Map<String, Value>], settings: &Settings) -> Result<Vec<u8>> {
-    encode_bucket_with(rows, settings, false)
-}
-
 fn encode_bucket_compact(rows: &[Map<String, Value>], settings: &Settings) -> Result<Vec<u8>> {
     encode_bucket_with(rows, settings, true)
 }
@@ -338,22 +361,24 @@ fn encode_bucket_with(
     settings: &Settings,
     compact: bool,
 ) -> Result<Vec<u8>> {
-    if !compact {
-        return encode_bucket_raw(rows);
-    }
+    let block_rows = std::env::var("NONODB_COLUMNAR_BLOCK_ROWS")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .filter(|rows| *rows > 0 && *rows <= HARD_MAX_COLUMN_ROWS)
+        .unwrap_or(BLOCK_ROWS);
     let (columns, names) = flatten_rows(rows);
     let mut out = Vec::with_capacity(256);
     out.extend_from_slice(MAGIC);
     out.push(FORMAT_VERSION);
-    put_uvarint(&mut out, BLOCK_ROWS as u64);
+    put_uvarint(&mut out, block_rows as u64);
     put_uvarint(&mut out, rows.len() as u64);
     put_uvarint(&mut out, names.len().saturating_sub(1) as u64);
     for (name_id, name) in names.iter().enumerate().skip(1) {
         put_bytes(&mut out, name.as_bytes());
         let values = &columns[name_id];
-        let blocks = values.len().div_ceil(BLOCK_ROWS).max(1);
+        let blocks = values.len().div_ceil(block_rows).max(1);
         put_uvarint(&mut out, blocks as u64);
-        for chunk in values.chunks(BLOCK_ROWS) {
+        for chunk in values.chunks(block_rows) {
             let blob = if compact {
                 encode_column_fast(name, chunk, settings.compression)?
             } else {
@@ -365,22 +390,15 @@ fn encode_bucket_with(
     Ok(out)
 }
 
-fn encode_bucket_raw(rows: &[Map<String, Value>]) -> Result<Vec<u8>> {
-    let mut parts = Vec::with_capacity(rows.len());
-    for row in rows {
-        parts.push(encode_json_fast(row)?);
+fn encode_bucket_compact_parts(parts: &[Vec<u8>], settings: &Settings) -> Result<Vec<u8>> {
+    let mut rows = Vec::with_capacity(parts.len());
+    for raw in parts {
+        rows.push(
+            sonic_rs::from_slice::<Map<String, Value>>(raw)
+                .map_err(|e| Error::JsonFast(e.to_string()))?,
+        );
     }
-    Ok(encode_bucket_raw_parts(&parts))
-}
-
-fn encode_bucket_raw_parts(parts: &[Vec<u8>]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(parts.iter().map(|part| part.len() + 4).sum());
-    out.extend_from_slice(WRITE_MAGIC);
-    put_uvarint(&mut out, parts.len() as u64);
-    for part in parts {
-        put_bytes(&mut out, part);
-    }
-    out
+    encode_bucket_compact(&rows, settings)
 }
 
 fn decode_bucket_raw(data: &[u8]) -> Result<Vec<Map<String, Value>>> {
@@ -619,10 +637,18 @@ fn delete_doc_at(
         // row between the pointer and the end. The tombstone hides it now.
         let doc: Map<String, Value> = serde_json::from_slice(raw)?;
         db.delete(&mut *wtxn, &open_id_key(&doc_id(&doc)?))?;
+        let newly_deleted = db.get(&*wtxn, &deleted_key(bucket, row))?.is_none();
         db.put(&mut *wtxn, &deleted_key(bucket, row), b"")?;
+        if newly_deleted {
+            decrement_visible(db, wtxn)?;
+        }
     } else {
         db.delete(&mut *wtxn, &overlay_key(bucket, row))?;
+        let newly_deleted = db.get(&*wtxn, &deleted_key(bucket, row))?.is_none();
         db.put(&mut *wtxn, &deleted_key(bucket, row), b"")?;
+        if newly_deleted {
+            decrement_visible(db, wtxn)?;
+        }
     }
     Ok(())
 }
@@ -926,6 +952,11 @@ pub fn insert_batch(
 ) -> Result<Vec<(String, Value)>> {
     settings.validate()?;
     let db = env.create_database::<Bytes, Bytes>(wtxn, Some(&db_name(name)))?;
+    let visible_before = match read_visible_stats(&db, &*wtxn)? {
+        Some(rows) => rows,
+        None => visible_rows(&*wtxn, env, name)? as u64,
+    };
+    let new_rows = docs.len() as u64;
     let mut pointer = read_pointer_rw(&*wtxn, &db)?.unwrap_or((1, 0, 0));
     let mut disk_rows = pointer.1;
     let mut open: Vec<Vec<u8>> = Vec::with_capacity(pointer.1 as usize + docs.len());
@@ -1000,7 +1031,7 @@ pub fn insert_batch(
             || pointer.2 as usize + encoded.len() > settings.bucket_max_bytes
         {
             if !open.is_empty() {
-                let payload = encode_bucket_raw_parts(&open);
+                let payload = encode_bucket_compact_parts(&open, settings)?;
                 db.put(&mut *wtxn, &bucket_key(pointer.0), &payload)?;
                 for row in 0..disk_rows {
                     db.delete(&mut *wtxn, &open_row_key(pointer.0, row))?;
@@ -1032,7 +1063,7 @@ pub fn insert_batch(
         if pointer.1 >= settings.bucket_max_docs as u32
             || pointer.2 as usize >= settings.bucket_max_bytes
         {
-            let payload = encode_bucket_raw_parts(&open);
+            let payload = encode_bucket_compact_parts(&open, settings)?;
             db.put(&mut *wtxn, &bucket_key(pointer.0), &payload)?;
             for row in 0..disk_rows {
                 db.delete(&mut *wtxn, &open_row_key(pointer.0, row))?;
@@ -1061,7 +1092,7 @@ pub fn insert_batch(
         // re-reading and re-encoding those rows on the next batch, and keeps
         // the next writer transaction on an empty active bucket.
         if pointer.1 >= (settings.bucket_max_docs as u32 / 2).max(1) {
-            let payload = encode_bucket_raw_parts(&open);
+            let payload = encode_bucket_compact_parts(&open, settings)?;
             db.put(&mut *wtxn, &bucket_key(pointer.0), &payload)?;
             for row in 0..disk_rows {
                 db.delete(&mut *wtxn, &open_row_key(pointer.0, row))?;
@@ -1084,6 +1115,7 @@ pub fn insert_batch(
         &pointer_key(),
         &encode_pointer(pointer.0, pointer.1, pointer.2),
     )?;
+    write_visible_stats(&db, wtxn, visible_before.saturating_add(new_rows))?;
     Ok(out)
 }
 
@@ -1108,7 +1140,7 @@ fn seal_current(
             .ok_or_else(|| corrupt("missing open row"))?;
         rows.push(serde_json::from_slice(raw)?);
     }
-    let payload = encode_bucket(&rows, settings)?;
+    let payload = encode_bucket_compact(&rows, settings)?;
     db.put(&mut *wtxn, &bucket_key(bucket), &payload)?;
     failpoint("seal_after_bucket")?;
     for row in &rows {
@@ -2471,7 +2503,7 @@ pub fn compact_overlays(
             *slot = doc;
             keys.push(overlay_key(bucket, row));
         }
-        let payload = encode_bucket(&rows, settings)?;
+        let payload = encode_bucket_compact(&rows, settings)?;
         db.put(&mut *wtxn, &bucket_key(bucket), &payload)?;
         for key in keys {
             db.delete(&mut *wtxn, &key)?;
@@ -2511,9 +2543,29 @@ fn visible_rows(rtxn: &RoTxn<'_>, env: &Env, name: &str) -> Result<usize> {
     Ok(rows.saturating_sub(deleted))
 }
 
+/// Reads the persisted visible row count, if present.
+pub fn cached_count(rtxn: &RoTxn<'_>, db: &Database<Bytes, Bytes>) -> Result<Option<usize>> {
+    Ok(read_visible_stats(db, rtxn)?.map(|rows| rows as usize))
+}
+
+/// Recomputes and persists the visible row count cache.
+pub fn refresh_stats(wtxn: &mut RwTxn<'_>, env: &Env, name: &str) -> Result<u64> {
+    let Some(db) = env.open_database::<Bytes, Bytes>(wtxn, Some(&db_name(name)))? else {
+        return Ok(0);
+    };
+    let rows = visible_rows(&*wtxn, env, name)? as u64;
+    write_visible_stats(&db, wtxn, rows)?;
+    Ok(rows)
+}
+
 /// Counts documents matching a filter. The filter uses the normal matcher.
 pub fn count(rtxn: &RoTxn<'_>, env: &Env, name: &str, filter: &Value) -> Result<usize> {
     if filter.is_null() || filter.as_object().is_some_and(|object| object.is_empty()) {
+        if let Some(db) = env.open_database::<Bytes, Bytes>(rtxn, Some(&db_name(name)))? {
+            if let Some(rows) = read_visible_stats(&db, rtxn)? {
+                return Ok(rows as usize);
+            }
+        }
         return visible_rows(rtxn, env, name);
     }
     let mut count = 0;
@@ -2574,6 +2626,16 @@ pub fn stats(rtxn: &RoTxn<'_>, env: &Env, name: &str) -> Result<Stats> {
     Ok(stats)
 }
 
+/// Returns whether a full compaction is needed to remove tombstones or
+/// update overlays. Append-only collections can use bounded re-encoding.
+pub fn needs_full_compact(wtxn: &RwTxn<'_>, env: &Env, name: &str) -> Result<bool> {
+    let Some(db) = env.open_database::<Bytes, Bytes>(wtxn, Some(&db_name(name)))? else {
+        return Ok(false);
+    };
+    Ok(db.prefix_iter(wtxn, &[KEY_DELETED][..])?.next().is_some()
+        || db.prefix_iter(wtxn, &[KEY_OVERLAY][..])?.next().is_some())
+}
+
 /// Re-encodes sealed buckets in place with the compact column format.
 ///
 /// Unlike [`compact`], this keeps bucket row positions and the locator map
@@ -2608,6 +2670,8 @@ pub fn reencode_compact(
         db.put(&mut *wtxn, &key, &payload)?;
         reencoded += 1;
     }
+    let rows = visible_rows(&*wtxn, env, name)? as u64;
+    write_visible_stats(&db, wtxn, rows)?;
     Ok(reencoded)
 }
 
@@ -2643,6 +2707,7 @@ pub fn compact(wtxn: &mut RwTxn<'_>, env: &Env, name: &str, settings: &Settings)
         bucket += 1;
     }
     db.put(&mut *wtxn, &pointer_key(), &encode_pointer(bucket, 0, 0))?;
+    write_visible_stats(&db, wtxn, rows as u64)?;
     // Rebuild the locator map for the rewritten rows.
     for (row, doc) in all_docs(&*wtxn, env, name)?.into_iter().enumerate() {
         let object = doc

@@ -23,8 +23,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         before.rows, before.data_bytes, before.id_bytes, before.buckets
     );
     let started = std::time::Instant::now();
-    let compacted = if std::env::var("MODE").ok().as_deref() == Some("reencode") {
+    let mode = std::env::var("MODE").unwrap_or_default();
+    let compacted = if mode == "reencode" {
         store.reencode_compact_columnar(name)?
+    } else if mode == "refresh" {
+        let rows = store.refresh_columnar_stats(name)?;
+        println!("refreshed rows={rows}");
+        rows as usize
     } else {
         store.compact_columnar(name)?
     };

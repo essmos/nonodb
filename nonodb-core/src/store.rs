@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::ops::{Deref, DerefMut};
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex};
 
 use heed::types::Bytes;
@@ -364,6 +365,7 @@ pub struct Store {
     history: Database<Bytes, Bytes>,
     ttl: Database<Bytes, Bytes>,
     txn_gate: TxnGate,
+    write_generation: AtomicU64,
 }
 
 impl Store {
@@ -416,6 +418,7 @@ impl Store {
             history,
             ttl,
             txn_gate: TxnGate::default(),
+            write_generation: AtomicU64::new(1),
         };
         store.ensure_timeseries_bucket_indexes()?;
         Ok(store)
@@ -462,6 +465,7 @@ impl Store {
             history,
             ttl,
             txn_gate: TxnGate::default(),
+            write_generation: AtomicU64::new(1),
         })
     }
 
@@ -515,8 +519,17 @@ impl Store {
         Ok(ReadTxn::new(self.env.read_txn()?, guard))
     }
 
+    pub(crate) fn write_generation(&self) -> u64 {
+        self.write_generation.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn bump_write_generation(&self) {
+        self.write_generation.fetch_add(1, Ordering::AcqRel);
+    }
+
     pub fn write_txn(&self) -> Result<WriteTxn<'_>> {
         let guard = self.txn_gate.enter();
+        self.write_generation.fetch_add(1, Ordering::AcqRel);
         Ok(WriteTxn::new(self.env.write_txn()?, guard, &self.env, true))
     }
 
@@ -524,6 +537,7 @@ impl Store {
     /// caller. Used by group commit to implement per-request durability.
     pub fn write_txn_unsynced(&self) -> Result<WriteTxn<'_>> {
         let guard = self.txn_gate.enter();
+        self.write_generation.fetch_add(1, Ordering::AcqRel);
         Ok(WriteTxn::new(
             self.env.write_txn()?,
             guard,
@@ -926,7 +940,20 @@ impl Store {
         let Some(settings) = collection.columnar_settings_in(&wtxn)? else {
             return Ok(0);
         };
-        let rows = crate::columnar::compact(&mut wtxn, &self.env, name, &settings)?;
+        let rows = if crate::columnar::needs_full_compact(&wtxn, &self.env, name)? {
+            crate::columnar::compact(&mut wtxn, &self.env, name, &settings)?
+        } else {
+            crate::columnar::reencode_compact(&mut wtxn, &self.env, name, &settings)?;
+            crate::columnar::refresh_stats(&mut wtxn, &self.env, name)? as usize
+        };
+        wtxn.commit()?;
+        Ok(rows)
+    }
+
+    /// Recomputes the columnar visible-row count cache.
+    pub fn refresh_columnar_stats(&self, name: &str) -> Result<u64> {
+        let mut wtxn = self.write_txn()?;
+        let rows = crate::columnar::refresh_stats(&mut wtxn, &self.env, name)?;
         wtxn.commit()?;
         Ok(rows)
     }
