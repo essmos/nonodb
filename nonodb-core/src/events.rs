@@ -234,6 +234,29 @@ pub fn id_timestamp_ms(id: &str) -> Option<i64> {
     Some(timestamp as i64)
 }
 
+/// Event id for a stream document, ordered by the writer-assigned offset.
+///
+/// LMDB keys are ordered, so a random UUID `_id` makes every insert land in a
+/// random leaf page: on ZFS that costs ~4 KiB of copy-on-write traffic per event.
+/// Deriving the id from `_seq` keeps the keys monotonic, so inserts append to the
+/// same leaf and the same batch amortizes the page copies. The 48-bit timestamp
+/// prefix keeps [`id_timestamp_ms`] working, which is what age retention uses when
+/// a document has no `created_at`.
+pub fn new_stream_event_id(seq: u64) -> String {
+    const CROCKFORD: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    let timestamp = now_ms() & ((1u64 << 48) - 1);
+    // Low 80 bits: the offset. Monotonic in insertion order, and unique per
+    // stream because the counter only ever moves forward.
+    let value = ((timestamp as u128) << 80) | ((seq as u128) & ((1u128 << 80) - 1));
+    let mut chars = [b'0'; 26];
+    let mut rest = value;
+    for index in (0..26).rev() {
+        chars[index] = CROCKFORD[(rest & 31) as usize];
+        rest >>= 5;
+    }
+    String::from_utf8(chars.to_vec()).expect("crockford alphabet is ascii")
+}
+
 /// Creation time of a document in epoch milliseconds.
 ///
 /// Prefers an explicit numeric `created_at` and falls back to the timestamp

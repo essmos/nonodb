@@ -1890,6 +1890,40 @@ impl Store {
         Ok(next)
     }
 
+    /// Reserves `count` offsets at once and returns the first one.
+    ///
+    /// A batch insert allocates its offsets in one meta write instead of one per
+    /// document: the counter key is a hot page, and dirtying it once per batch
+    /// instead of once per event removes a full page copy from every commit.
+    pub fn allocate_stream_seq_range_in(
+        &self,
+        wtxn: &mut RwTxn<'_>,
+        name: &str,
+        count: u64,
+    ) -> Result<u64> {
+        if count == 0 {
+            return Err(Error::Query("stream offset range must be non-empty".into()));
+        }
+        let meta = self
+            .env
+            .create_database::<Bytes, Bytes>(&mut *wtxn, Some(META_DB))?;
+        let key = Self::stream_seq_key(name);
+        let current = meta
+            .get(&*wtxn, key.as_bytes())?
+            .and_then(|raw| {
+                std::str::from_utf8(raw)
+                    .ok()
+                    .and_then(|text| text.parse::<u64>().ok())
+            })
+            .unwrap_or(0);
+        let first = current + 1;
+        let last = current
+            .checked_add(count)
+            .ok_or_else(|| Error::Query("stream offset overflow".into()))?;
+        meta.put(&mut *wtxn, key.as_bytes(), last.to_string().as_bytes())?;
+        Ok(first)
+    }
+
     /// Raises the stream counter to at least `seq`.
     ///
     /// Replicas apply the primary's `_seq` values verbatim, so the local counter

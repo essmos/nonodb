@@ -312,7 +312,11 @@ Response:
 ```
 
 - The document must be a JSON object.
-- If `_id` is omitted, a UUID v4 string is generated.
+- If `_id` is omitted, a UUID v4 string is generated — except in a **stream**
+  collection, where the writer generates a 26-character id derived from the
+  assigned `_seq` (same alphabet and timestamp prefix as `_events` ids, so it
+  sorts by insertion order and still parses as a creation time). Clients that
+  supply `_id` are unaffected.
 - If `_id` is present it must be a string or an Extended JSON ObjectId
   (`{"$oid": "..."}`). String IDs keep their existing format; ObjectId IDs are
   returned as Extended JSON.

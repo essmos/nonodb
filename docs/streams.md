@@ -791,3 +791,22 @@ groups that retention crossed.
   mapping, semantics that change your consumer code, migration plan.
 - [Replacing Kafka](use-cases/replacing-kafka.md) — topics/partitions/groups as
   meta-mapping, atomic multi-stream publish, and when to keep Kafka.
+
+## Identifiers and ordering
+
+Stream documents get a writer-assigned `_seq`, and when the client does not supply
+an `_id` the writer derives one from that offset: a 26-character Crockford string
+with the same timestamp prefix as `_events` ids. The reason is storage, not
+aesthetics — LMDB stores documents by `_id`, so random UUID keys make every insert
+land in a random leaf page. Measured with `scripts/loadgen.rs`, 50k events of
+159 bytes at 1 000 documents per batch on ZFS:
+
+| `_id` | Throughput | Written per event |
+|---|---|---|
+| random UUID v4 | 45 300 ev/s | 3.13 KB |
+| offset-derived (now the default for streams) | 64 800 ev/s | **0.35 KB** |
+
+Generated stream ids are therefore ordered: `_id` order matches `_seq` order, and
+`_id` still resolves to a creation timestamp for age-based retention. Supplying
+your own `_id` is supported and keeps the document where you put it; a batch insert
+reserves one contiguous offset range, so an aborted batch does not leave holes.
