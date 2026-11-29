@@ -854,6 +854,11 @@ rustc -O -o /tmp/loadgen scripts/loadgen.rs
 `auto` omits `_id`, so in a stream collection the writer generates the 26-character
 offset-derived id this PR introduces; `uuid` sends an explicit random UUID, which is
 what the server generated before. Bytes come from `/proc/<pid>/io` (`write_bytes`)
-around each run, so the figures are the daemon's writes, not the harness's; every
-run in the table wrote exactly 2 722 MB, 194 MB and 170 MB respectively, so only
-the timings vary between runs.
+around each run, so the figures are the daemon's writes, not the harness's.
+
+That command line is 500 requests × 1 000 documents = **500 000 events**, ten times
+the 50 000 the table reports per row. The raw totals for the three modes were
+2 722 MB, 194 MB and 170 MB, which are the table's 272 MB, 20 MB and 17 MB per 50k
+(so 5.71, 0.41 and 0.36 KB per event). They are identical across the five runs of
+each mode; only the timings vary. Use `--events 50000`-sized runs (50 requests) if
+you want the table's column directly.
