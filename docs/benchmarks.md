@@ -403,9 +403,10 @@ Each run measures:
 
 Two of the figures here depend on changes that are in their own PRs, so this page
 merges **after** them: the native `loadgen` row in Table 2 needs
-`scripts/loadgen.rs` (interval-durability, #27), and the 0.35 KB-per-event figure
+`scripts/loadgen.rs` (interval-durability, #27), and the 0.41 KB-per-event figure
 needs ids derived from `_seq` (ordered stream ids, #29). Both PRs carry the exact
-commands as well; nothing in Table 1 depends on either.
+commands as well; nothing in Table 1 depends on either — its figures were measured
+before either change landed, so they are a lower bound for nonodb.
 
 ### Provenance and reproduction
 
@@ -505,7 +506,7 @@ a tuning knob.
 | Win | nonodb | What it is compared against | Why |
 |---|---|---|---|
 | **Group drain** | 114 800 events/s | Redis ~47 700, Kafka 78 900 | Claims are range leases: one commit moves the offset for a batch of 100, where Redis writes one `XACK` entry per element to the AOF |
-| **Disk written** | 0.35 KB per event (1 000/batch), 38 MB per 50k | 291 MB for the same 50k before ordered ids; Redis dir 30 MB for 50k | Stream ids are derived from `_seq`, so inserts append to the B-tree instead of scattering over random leaves |
+| **Disk written** | 0.41 KB per event (1 000/batch), 20 MB per 50k | 272 MB for the same 50k with random UUID ids; Redis dir 30 MB for 50k | Stream ids are derived from `_seq`, so inserts append to the B-tree instead of scattering over random leaves |
 | **Memory** | 23 MB RSS | 143 MB (Redis, dataset in RAM), 507 MB (Kafka JVM) | Data lives in an mmapped LMDB, not in the heap; there is no JVM and no second offset store |
 | **Atomic state** | offsets, dead letters and retention in one transaction | separate offset store (Kafka `__consumer_offsets`, Redis consumer groups) | The group position is a key in the same database as the events, written in the same `wtxn` |
 
@@ -555,9 +556,12 @@ nonodb out-drains Redis 114 800 to ~47 700. Neither number is wrong; they answer
 different questions. Quote Table 1 for an application budget, Table 2 for engine
 capability, and never mix them.
 
-With offset-ordered stream ids (#29, +9 000 ev/s and 8× less disk in Table 1) the
-write volume of the same workload drops from 291 MB to 38 MB — the random-UUID key
-cost, not the storage layer.
+Stream ids are derived from `_seq` since #29, and that is a storage effect rather
+than a tuning knob: 50k events at 1 000 per batch write **272 MB with random UUID
+keys and 20 MB with ordered ones**, and the same run goes from 15 100 to
+47 600 events/s (`docs/streams.md` has the three-way table and the harness). The
+38 MB in Table 1 is a different workload — batch 100, full durability — so do not
+compare the two columns directly.
 
 nonodb also has a bounded-loss mode that neither Redis nor Kafka has an exact
 equivalent for: `NONODB_SYNC_INTERVAL_MS=50` with `durability: "relaxed"` removes
