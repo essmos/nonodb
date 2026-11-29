@@ -451,6 +451,44 @@ Redis produce (median of three).
 `redis-py` processes acknowledging every batch; the fetch half alone measured
 280 000 msg/s. It is the weakest number in the table.
 
+#### Where nonodb wins
+
+Four things, all measured here, and each one has a mechanism behind it rather than
+a tuning knob.
+
+| Win | nonodb | What it is compared against | Why |
+|---|---|---|---|
+| **Group drain** | 114 800 events/s | Redis ~47 700, Kafka 78 900 | Claims are range leases: one commit moves the offset for a batch of 100, where Redis writes one `XACK` entry per element to the AOF |
+| **Disk written** | 0.35 KB per event (1 000/batch), 38 MB per 50k | 291 MB for the same 50k before ordered ids; Redis dir 30 MB for 50k | Stream ids are derived from `_seq`, so inserts append to the B-tree instead of scattering over random leaves |
+| **Memory** | 23 MB RSS | 143 MB (Redis, dataset in RAM), 507 MB (Kafka JVM) | Data lives in an mmapped LMDB, not in the heap; there is no JVM and no second offset store |
+| **Atomic state** | offsets, dead letters and retention in one transaction | separate offset store (Kafka `__consumer_offsets`, Redis consumer groups) | The group position is a key in the same database as the events, written in the same `wtxn` |
+
+The fourth one is not a throughput number, so it is easy to skip — but it is the
+one that changes operations:
+
+- **No reconcile step.** A committed batch has moved the offset, recorded dead
+  letters and advanced retention together. There is no window between "data is
+  durable" and "the group position is durable", so a crash cannot reprocess a batch
+  whose offset was already stored, and a restore from a snapshot cannot lose an
+  offset that was never in the same snapshot.
+- **One backup.** `backup`/`restore` carries the stream and every group's position.
+  With Redis you need `BGREWRITEAOF` plus the group state, with Kafka you need the
+  log plus `__consumer_offsets`.
+- **Retention follows consumption.** `max_age_ms`, `max_events` and `min_seq_keep`
+  are evaluated against the *committed* offsets, so a trimmed prefix is one no group
+  can still claim — with a `stream_truncated` error instead of silent data loss.
+- **The log is queryable.** The same documents are a normal collection: indexes,
+  `find`, aggregation, `watch`, TTL and the replication stream all apply to stream
+  events, so "replay the events for customer 42" and "how many events by status"
+  do not need a second system.
+- **Members and rebalancing are leases.** A member that dies mid-batch loses only
+  its lease, and the range is re-claimable by whoever polls next after the lease
+  expires — no coordinator, no rebalance protocol, no stop-the-world.
+
+Groups are also not capped by a partition count: `4 consumers` drained 42 100 ev/s
+against Redis's 31 800 and Kafka's 15 500 in Table 1, because splitting a range is
+a metadata write rather than repartitioning a log.
+
 #### Why the tables disagree
 
 Because the client's own cost differs by almost an order of magnitude per event,
