@@ -410,32 +410,70 @@ lose acked records but has nothing to replicate to, and nonodb's
 enabled. So the table below puts all three in their durable configuration —
 median of three runs each, 50k events, batch 100, one process per backend.
 
+Two tables, because "same client" and "engine capability" are different
+questions and they give different answers.
+
+#### Table 1 — same Python client (`scripts/streams_bench.py`)
+
+One Python process per backend (`httpx`, `redis-py`, `kafka-python`), 50k events,
+batch 100, medians of three runs on a host the harness accepted as idle
+(`fsync` 0.37-0.59 ms, load 3.3-4.6). This answers: *what does a Python
+application get from each engine on one box?*
+
 | Backend | Durable configuration | Produce | Drain ×1 | Drain ×2 | Drain ×4 | Round trip p50 / p99 | Peak RSS | Written |
 |---|---|---|---|---|---|---|---|---|
-| nonodb streams | `durability: "full"` | 16 500 ev/s | 20 200 ev/s | 38 600 ev/s | 47 000 ev/s | 5.8 / 7.0 ms | 147 MB | 291 MB |
-| Redis Streams 7 | `appendonly yes`, `appendfsync always` | 27 700 ev/s | 27 000 ev/s | 31 700 ev/s | 40 800 ev/s | 1.7 / 9.1 ms | 52 MB * | 30 MB dir |
-| Kafka 3.9 | `acks=all`, `log.flush.interval.messages=1` | 10 500 ev/s | 14 800 ev/s | 16 300 ev/s | 16 200 ev/s | 5.4 / 16.6 ms | 391 MB | n/a † |
+| nonodb streams | `durability: "full"` | 25 200 ev/s | 20 800 ev/s | 36 100 ev/s | 42 100 ev/s | 5.7 / 13.1 ms | 81 MB | 38 MB |
+| Redis Streams 7 | `appendonly yes`, `appendfsync always` | 30 500 ev/s | 28 100 ev/s | 37 400 ev/s | 31 800 ev/s | 1.7 / 9.2 ms | 143 MB * | 30 MB dir |
+| Kafka 3.9 | `acks=all`, `log.flush.interval.messages=1` | 9 000 ev/s | 10 100 ev/s | 11 200 ev/s | 15 500 ev/s | 4.8 / 16.5 ms | 507 MB | n/a † |
 
 \* Redis keeps the whole stream in RAM; RSS does not include the dataset.
 † Container `cgroup` I/O counters read zero on this host (overlayfs on ZFS), so
 only the data-directory size is shown for the containers.
 
-Under the same durability, nonodb is ~1.7× slower than Redis on ingest and ~3×
-worse on single-event round trip, but it drains 1.15-1.5× faster than Redis with a
-group and ~2.9× faster than Kafka, using a third of Kafka's memory. Kafka's numbers
-are limited by the pure-Python client, not by the broker — do not read them as a
-Kafka ceiling.
+Plain reading: with the same client, nonodb ingests within ~18% of Redis and
+drains 1.3× faster with four consumers; Kafka trails both, and its memory is the
+JVM.
 
-With offset-ordered stream ids (#29) the same workload changes materially, because
-the writes stop scattering over random B-tree leaves:
+#### Table 2 — each engine's own client
 
-| nonodb, same workload, #29 | Produce | Drain ×1 | ×2 | ×4 | Round trip p50 / p99 | Peak RSS | Written |
-|---|---|---|---|---|---|---|---|
-| offset-ordered `_id` | 25 200 ev/s | 20 800 ev/s | 36 100 ev/s | 42 100 ev/s | 5.7 / 13.1 ms | 81 MB | **38 MB** |
+Measured separately (not through `streams_bench.py`), so treat these as the
+ceiling each engine reaches with a client that is not the bottleneck. They come
+from different sessions on the same host, single runs per figure except nonodb and
+Redis produce (median of three).
 
-Ingest lands within ~18% of Redis then, and the run writes 7.7× fewer bytes
-(38 MB against 291 MB for the same 50k events). That is the cost of random UUID
-keys, not of the storage layer.
+| Backend | Client | Produce | Consume | Peak RSS |
+|---|---|---|---|---|
+| nonodb streams | Rust `scripts/loadgen.rs`, batch 100, 16 conns | 81 400 ev/s | 114 800 ev/s (8 consumers) | 23 MB |
+| Redis Streams 7 | `redis-benchmark`, 8 conns, pipeline 100 | 157 700 ev/s | ~47 700 ev/s ‡ | 10 MB |
+| Kafka 3.9 | Java `kafka-producer-perf-test.sh` / `kafka-consumer-perf-test.sh` | 45 700 rec/s | 78 900 msg/s | 507 MB |
+
+‡ `redis-benchmark` cannot express `XREADGROUP` + `XACK`, so this figure is eight
+`redis-py` processes acknowledging every batch; the fetch half alone measured
+280 000 msg/s. It is the weakest number in the table.
+
+#### Why the tables disagree
+
+Because the client's own cost differs by almost an order of magnitude per event,
+and every one of those microseconds is taken from the same CPU budget as the
+server:
+
+| Backend | Client | **Client CPU per event** | Cores the client holds at the measured rate |
+|---|---|---|---|
+| nonodb | `httpx` over UDS | 9.0 µs | 0.23 |
+| Redis | `redis-py` pipeline | 14.5 µs | 0.44 |
+| Kafka | `kafka-python` | 79.5 µs | 0.72 |
+
+`kafka-python` spends 79 µs of CPU encoding a 159-byte message — 8.8× nonodb's
+whole HTTP+JSON round trip — which is most of the reason Kafka looks 5× slower
+than its own Java client here, not the broker. And the ranking flips between the
+tables: in Python, Redis out-drains nonodb 28 100 to 20 800 ev/s; natively,
+nonodb out-drains Redis 114 800 to ~47 700. Neither number is wrong; they answer
+different questions. Quote Table 1 for an application budget, Table 2 for engine
+capability, and never mix them.
+
+With offset-ordered stream ids (#29, +9 000 ev/s and 8× less disk in Table 1) the
+write volume of the same workload drops from 291 MB to 38 MB — the random-UUID key
+cost, not the storage layer.
 
 nonodb also has a bounded-loss mode that neither Redis nor Kafka has an exact
 equivalent for: `NONODB_SYNC_INTERVAL_MS=50` with `durability: "relaxed"` removes
@@ -449,9 +487,10 @@ requests/s on a quiet disk, and 22 → 3 141 when the disk is contended.
 ### What the numbers mean
 
 - **These are client-bound, not engine-bound.** One Python process saturates
-  before any of the three servers does: `kafka-python` is pure Python, and the
-  nonodb client pays one HTTP round trip per request. A Rust or Go producer
-  reaches far higher rates on all three. Use the ratios, not the absolutes.
+  before any of the three servers does, and by different amounts: 9 µs of client
+  CPU per event for nonodb, 14.5 for Redis, 79.5 for Kafka. A Rust or Go producer
+  reaches far higher rates on all three (see Table 2). Use the ratios within a
+  table, never across.
 - **Batching is the whole story for nonodb.** A single-document `insert` costs
   about 0.6–0.9 ms (HTTP + one write transaction), which caps a naive
   one-request-per-event producer at roughly 1.2k events/s no matter how many
