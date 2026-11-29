@@ -352,6 +352,113 @@ def main() -> int:
         else:
             raise AssertionError(f"reset did not replicate: {rows}")
 
+        # --- pause replicates, and a paused group refuses claims and commits ---
+        def group_row(client, coll, group):
+            for candidate in stats_on(client, coll)["groups"]:
+                if candidate["group"] == group:
+                    return candidate
+            return None
+
+        # A live group cannot be rewound: seeking needs the pause, because
+        # dropping leases under running members loses their work silently.
+        live_seek = primary.post(
+            "/v1/exec",
+            headers=headers,
+            json={
+                "op": "seek_stream_group",
+                "coll": "admin_stream",
+                "group": "ops",
+                "to": {"seq": 1},
+            },
+        )
+        assert live_seek.status_code == 409, live_seek.text
+        assert live_seek.json()["error"]["code"] == "stream_paused", live_seek.text
+
+        exec_on(
+            primary,
+            {
+                "op": "pause_stream_group",
+                "coll": "admin_stream",
+                "group": "ops",
+                "paused": True,
+            },
+        )
+        blocked = primary.post(
+            "/v1/exec",
+            headers=headers,
+            json={
+                "op": "watch",
+                "coll": "admin_stream",
+                "mode": "group",
+                "group": "ops",
+                "member": "blocked",
+                "limit": 10,
+                "timeout_ms": 100,
+            },
+        )
+        assert blocked.status_code == 409, blocked.text
+        assert blocked.json()["error"]["code"] == "stream_paused", blocked.text
+
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            row = group_row(replica, "admin_stream", "ops")
+            if row and row.get("paused"):
+                break
+            time.sleep(0.2)
+        else:
+            raise AssertionError(f"pause did not replicate: {row}")
+
+        # --- seek moves the position and drops the leases, on both nodes ---
+        seeked = exec_on(
+            primary,
+            {
+                "op": "seek_stream_group",
+                "coll": "admin_stream",
+                "group": "ops",
+                "to": {"seq": 1},
+            },
+        )
+        assert seeked["committed_seq"] == 1, seeked
+        assert seeked["paused"] is True, seeked
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            row = group_row(replica, "admin_stream", "ops")
+            if row and row["committed_seq"] == 1 and row.get("paused"):
+                break
+            time.sleep(0.2)
+        else:
+            raise AssertionError(f"seek did not replicate: {row}")
+
+        # Update the attempt budget while paused, then resume for the rest of the
+        # run: both changes have to reach the replica.
+        updated = exec_on(
+            primary,
+            {
+                "op": "update_stream_group",
+                "coll": "admin_stream",
+                "group": "ops",
+                "max_attempts": 3,
+            },
+        )
+        assert updated["max_attempts"] == 3, updated
+        exec_on(
+            primary,
+            {
+                "op": "pause_stream_group",
+                "coll": "admin_stream",
+                "group": "ops",
+                "paused": False,
+            },
+        )
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            row = group_row(replica, "admin_stream", "ops")
+            if row and row["max_attempts"] == 3 and not row.get("paused"):
+                break
+            time.sleep(0.2)
+        else:
+            raise AssertionError(f"resume/max_attempts did not replicate: {row}")
+
         # --- prune replicates, and a late group sees the same truncation ---
         exec_on(
             primary,
@@ -478,6 +585,10 @@ def main() -> int:
         assert still_dead["dead"], still_dead
         # The administration paths on the promoted node see the replicated state.
         assert dead_count(replica, "admin_stream", "ops") == 0
+        promoted_row = group_row(replica, "admin_stream", "ops")
+        assert promoted_row["committed_seq"] == 1, promoted_row
+        assert promoted_row["max_attempts"] == 3, promoted_row
+        assert not promoted_row.get("paused"), promoted_row
         probe = replica.post("/v1/exec", headers=headers, json=truncation_probe)
         assert probe.status_code == 410, probe.text
         assert probe.json()["error"]["code"] == "stream_truncated", probe.text

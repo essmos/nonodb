@@ -2077,6 +2077,87 @@ impl Store {
     }
 
     /// Moves a group and clears its in-flight batch.
+    /// Pauses or resumes delivery for one group.
+    ///
+    /// The committed offset is left alone: resuming redelivers exactly the ranges
+    /// that were in flight, which is why `seek` requires a paused group.
+    pub fn set_stream_group_paused_in(
+        &self,
+        wtxn: &mut RwTxn<'_>,
+        stream: &str,
+        group: &str,
+        paused: bool,
+    ) -> Result<StreamGroup> {
+        let mut current = self
+            .stream_group_in_rw(wtxn, stream, group)?
+            .ok_or_else(|| {
+                Error::Query(format!("stream group `{stream}:{group}` does not exist"))
+            })?;
+        if current.paused != paused {
+            current.paused = paused;
+            current.touch();
+            self.put_stream_group_in(wtxn, &current)?;
+        }
+        Ok(current)
+    }
+
+    /// Changes the attempt budget of an existing group.
+    ///
+    /// In-flight leases keep the budget they were claimed with; the new value
+    /// applies to ranges claimed afterwards.
+    pub fn update_stream_group_in(
+        &self,
+        wtxn: &mut RwTxn<'_>,
+        stream: &str,
+        group: &str,
+        max_attempts: Option<u32>,
+    ) -> Result<StreamGroup> {
+        let mut current = self
+            .stream_group_in_rw(wtxn, stream, group)?
+            .ok_or_else(|| {
+                Error::Query(format!("stream group `{stream}:{group}` does not exist"))
+            })?;
+        if let Some(max_attempts) = max_attempts {
+            if max_attempts == 0 {
+                return Err(Error::Query("max_attempts must be positive".into()));
+            }
+            if current.max_attempts != max_attempts {
+                current.max_attempts = max_attempts;
+                current.touch();
+                self.put_stream_group_in(wtxn, &current)?;
+            }
+        }
+        Ok(current)
+    }
+
+    /// Moves a paused group's offset, discarding its in-flight leases.
+    ///
+    /// `reset_stream_group_in` does the same thing without the pause requirement;
+    /// `seek` is the operator-facing verb and refuses to run on a live group,
+    /// because dropping leases underneath running members loses their work
+    /// silently.
+    pub fn seek_stream_group_in(
+        &self,
+        wtxn: &mut RwTxn<'_>,
+        stream: &str,
+        group: &str,
+        to: ResetTo,
+    ) -> Result<StreamGroup> {
+        let current = self
+            .stream_group_in_rw(wtxn, stream, group)?
+            .ok_or_else(|| {
+                Error::Query(format!("stream group `{stream}:{group}` does not exist"))
+            })?;
+        if !current.paused {
+            // Same code as a paused group refusing work: both mean "the group's
+            // lifecycle is controlled by an operator right now".
+            return Err(Error::StreamPaused(format!(
+                "group `{stream}:{group}` must be paused before seeking"
+            )));
+        }
+        self.reset_stream_group_in(wtxn, stream, group, to)
+    }
+
     pub fn reset_stream_group_in(
         &self,
         wtxn: &mut RwTxn<'_>,
@@ -2322,6 +2403,11 @@ impl Store {
             // of silently reporting a caught-up group.
             return Ok(true);
         };
+        if group_row.paused {
+            // A long-poll must not wake, open a write transaction and run
+            // recovery just to be told the group is paused.
+            return Ok(false);
+        }
         let now = crate::streams::now_ms();
         let leases = self.stream_leases_in(&rtxn, stream, group)?;
         let ready = leases.iter().any(|lease| {
@@ -2558,23 +2644,41 @@ impl Store {
         stream: &str,
         group: &str,
     ) -> Result<(usize, Vec<StreamLease>)> {
+        // A paused group is frozen: the operator asked for it to stop, and
+        // recovering (or dead-lettering) an expired lease behind their back would
+        // move the committed offset and make "resume redelivers exactly the
+        // in-flight ranges" false. The lease stays expired and is dealt with on
+        // resume, by the same recovery pass.
+        if self
+            .stream_group_in_rw(wtxn, stream, group)?
+            .is_some_and(|group| group.paused)
+        {
+            return Ok((0, Vec::new()));
+        }
         let now = crate::streams::now_ms();
         let mut recovered = 0;
         let mut dead_leases = Vec::new();
         let mut dead_range: Option<(u64, u64)> = None;
         for mut lease in self.stream_leases_in_rw(wtxn, stream, group)? {
-            if !lease.is_expired(now) {
+            // An `Available` range whose budget is spent can never be delivered
+            // again — claiming it would only add an attempt that is already over
+            // the limit. That state is reachable: a nack on a paused group requeues
+            // without dead-lettering, so the budget has to be judged here, when
+            // the group is no longer frozen.
+            let parked_and_exhausted = lease.status == crate::streams::LeaseStatus::Available
+                && lease.attempts >= lease.max_attempts;
+            if !lease.is_expired(now) && !parked_and_exhausted {
                 continue;
             }
             recovered += 1;
             if lease.attempts >= lease.max_attempts {
                 dead_range = Some((lease.from_seq, lease.to_seq));
-                self.finish_stream_lease_in(
-                    wtxn,
-                    &mut lease,
-                    true,
-                    Some("lease expired".to_string()),
-                )?;
+                let reason = if parked_and_exhausted {
+                    "attempts exhausted"
+                } else {
+                    "lease expired"
+                };
+                self.finish_stream_lease_in(wtxn, &mut lease, true, Some(reason.to_string()))?;
                 dead_leases.push(lease.clone());
             } else {
                 lease.status = crate::streams::LeaseStatus::Available;
@@ -2632,6 +2736,17 @@ impl Store {
                 "stream group `{stream}:{group}` does not exist"
             )));
         }
+        // Refuse before recovery, not after: recovery can dead-letter an expired
+        // lease and advance the offset, which is exactly what a paused group must
+        // not do while it is frozen.
+        if self
+            .stream_group_in_rw(wtxn, stream, group)?
+            .is_some_and(|group| group.paused)
+        {
+            return Err(Error::StreamPaused(format!(
+                "group `{stream}:{group}` is paused"
+            )));
+        }
         // Recover first: it can advance the committed offset across freshly
         // dead-lettered ranges, and this claim must not write a stale group row
         // back over that advance.
@@ -2642,6 +2757,11 @@ impl Store {
             .ok_or_else(|| {
                 Error::Query(format!("stream group `{stream}:{group}` does not exist"))
             })?;
+        if group_row.paused {
+            return Err(Error::StreamPaused(format!(
+                "group `{stream}:{group}` is paused"
+            )));
+        }
         if let Some(below) = group_row.truncated_below {
             if group_row.committed_seq < below {
                 return Err(Error::StreamTruncated(format!(
@@ -2744,6 +2864,15 @@ impl Store {
             .ok_or_else(|| {
                 Error::Query(format!("stream group `{stream}:{group}` does not exist"))
             })?;
+        // A paused group finishes nothing: the operator asked for it to stop, and
+        // accepting the commit anyway would let a batch land between the pause and
+        // the seek that follows it. The lease survives, so resuming (or seeking)
+        // decides what happens to the work.
+        if group_row.paused {
+            return Err(Error::StreamPaused(format!(
+                "group `{stream}:{group}` is paused"
+            )));
+        }
         let mut lease = self
             .stream_leases_in_rw(wtxn, stream, group)?
             .into_iter()
@@ -2812,6 +2941,21 @@ impl Store {
             .into_iter()
             .find(|lease| lease.lease_id.as_deref() == Some(lease_id))
             .ok_or_else(|| Error::StaleLease(format!("no batch is leased under `{lease_id}`")))?;
+        // A paused group can still be nacked: a member that cannot finish a batch
+        // must be able to hand it back. It must not be *dead-lettered* though,
+        // because that advances the committed offset while the operator believes
+        // the group is stopped. The range goes back to the queue and is judged on
+        // resume.
+        if group_row.paused {
+            lease.status = crate::streams::LeaseStatus::Available;
+            lease.lease_id = None;
+            lease.member = None;
+            lease.lease_until = crate::streams::now_ms().saturating_add(retry_in_ms);
+            lease.error = Some("nacked while paused".to_string());
+            lease.touch();
+            self.put_stream_lease_in(wtxn, &lease)?;
+            return Ok(lease);
+        }
         if lease.attempts >= lease.max_attempts {
             self.finish_stream_lease_in(
                 wtxn,

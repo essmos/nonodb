@@ -1122,8 +1122,13 @@ fn streams_cmd(args: &[String]) -> Result<(), String> {
                         .and_then(Value::as_u64)
                         .map(|value| format!(" truncated_below={value}"))
                         .unwrap_or_default();
+                    let paused = if group.get("paused").and_then(Value::as_bool).unwrap_or(false) {
+                        " paused"
+                    } else {
+                        ""
+                    };
                     println!(
-                        "{:<20} {:<20} {:>12} {:>12} {:>8} {:>9} {:>9} {:>7} {:>7} {:>6}{}",
+                        "{:<20} {:<20} {:>12} {:>12} {:>8} {:>9} {:>9} {:>7} {:>7} {:>6}{}{}",
                         name,
                         group.get("group").and_then(Value::as_str).unwrap_or("?"),
                         group
@@ -1147,6 +1152,7 @@ fn streams_cmd(args: &[String]) -> Result<(), String> {
                             .and_then(Value::as_u64)
                             .unwrap_or(0),
                         truncated,
+                        paused,
                     );
                 }
             }
@@ -1206,6 +1212,79 @@ fn streams_cmd(args: &[String]) -> Result<(), String> {
             )?;
             print_result(&res);
         }
+        "pause" | "resume" => {
+            let coll = args
+                .get(1)
+                .ok_or("użycie: nonodb-cli streams pause|resume <coll> <group>")?;
+            let group = args
+                .get(2)
+                .ok_or("użycie: nonodb-cli streams pause|resume <coll> <group>")?;
+            let res = http_post(
+                "/v1/exec",
+                &json!({
+                    "op": "pause_stream_group",
+                    "coll": coll,
+                    "group": group,
+                    "paused": action == "pause",
+                }),
+            )?;
+            print_result(&res);
+        }
+        "set" => {
+            let coll = args
+                .get(1)
+                .ok_or("użycie: nonodb-cli streams set <coll> <group> max-attempts <n>")?;
+            let group = args
+                .get(2)
+                .ok_or("użycie: nonodb-cli streams set <coll> <group> max-attempts <n>")?;
+            let field = args
+                .get(3)
+                .ok_or("użycie: nonodb-cli streams set <coll> <group> max-attempts <n>")?;
+            let value = args
+                .get(4)
+                .ok_or("użycie: nonodb-cli streams set <coll> <group> max-attempts <n>")?;
+            let res = match field.as_str() {
+                "max-attempts" | "max_attempts" => {
+                    let max_attempts: u32 = value.parse().map_err(|e| format!("max-attempts: {e}"))?;
+                    http_post(
+                        "/v1/exec",
+                        &json!({
+                            "op": "update_stream_group",
+                            "coll": coll,
+                            "group": group,
+                            "max_attempts": max_attempts,
+                        }),
+                    )?
+                }
+                other => {
+                    return Err(format!(
+                        "nieznane pole `{other}` (dostępne: max-attempts)"
+                    ))
+                }
+            };
+            print_result(&res);
+        }
+        "seek" => {
+            let coll = args
+                .get(1)
+                .ok_or("użycie: nonodb-cli streams seek <coll> <group> [earliest|latest|<seq>]")?;
+            let group = args
+                .get(2)
+                .ok_or("użycie: nonodb-cli streams seek <coll> <group> [earliest|latest|<seq>]")?;
+            let to = match args.get(3).map(String::as_str) {
+                None | Some("latest") => json!("latest"),
+                Some("earliest") => json!("earliest"),
+                Some(raw) => {
+                    let seq: u64 = raw.parse().map_err(|e| format!("seq: {e}"))?;
+                    json!({"seq": seq})
+                }
+            };
+            let res = http_post(
+                "/v1/exec",
+                &json!({"op": "seek_stream_group", "coll": coll, "group": group, "to": to}),
+            )?;
+            print_result(&res);
+        }
         "prune" => {
             let coll = args
                 .get(1)
@@ -1220,7 +1299,7 @@ fn streams_cmd(args: &[String]) -> Result<(), String> {
         }
         other => {
             return Err(format!(
-                "nieznana akcja streams: {other} (list/create/groups/reset/dead/retry/drop/prune)"
+                "nieznana akcja streams: {other} (list/create/groups/pause/resume/set/seek/reset/dead/retry/drop/prune)"
             ))
         }
     }

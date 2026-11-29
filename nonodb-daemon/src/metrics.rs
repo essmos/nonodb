@@ -36,6 +36,19 @@ pub static STREAM_NACKS: AtomicU64 = AtomicU64::new(0);
 pub static STREAM_DEAD_LETTERS: AtomicU64 = AtomicU64::new(0);
 pub static STREAM_PRUNED_EVENTS: AtomicU64 = AtomicU64::new(0);
 pub static STREAM_LEASE_RECOVERIES: AtomicU64 = AtomicU64::new(0);
+/// Pause and resume operations, so a paused group is visible in rate terms.
+pub static STREAM_PAUSE_OPS: AtomicU64 = AtomicU64::new(0);
+pub static STREAM_RESUME_OPS: AtomicU64 = AtomicU64::new(0);
+
+/// Records an operator pause or resume of a consumer group.
+pub fn note_stream_group_paused(paused: bool) {
+    let counter = if paused {
+        &STREAM_PAUSE_OPS
+    } else {
+        &STREAM_RESUME_OPS
+    };
+    counter.fetch_add(1, Relaxed);
+}
 /// SQL statement counters and total execution time.
 pub static SQL_SELECT: AtomicU64 = AtomicU64::new(0);
 pub static SQL_INSERT: AtomicU64 = AtomicU64::new(0);
@@ -756,6 +769,8 @@ pub fn snapshot() -> Value {
         "stream_dead_letters_total": STREAM_DEAD_LETTERS.load(Relaxed),
         "stream_pruned_events_total": STREAM_PRUNED_EVENTS.load(Relaxed),
         "stream_lease_recoveries_total": STREAM_LEASE_RECOVERIES.load(Relaxed),
+        "stream_pause_ops_total": STREAM_PAUSE_OPS.load(Relaxed),
+        "stream_resume_ops_total": STREAM_RESUME_OPS.load(Relaxed),
         "watch_heartbeats_total": WATCH_HEARTBEATS.load(Relaxed),
         "watch_threshold_emitted_total": WATCH_THRESHOLD_EMITTED.load(Relaxed),
         "watch_threshold_suppressed_total": WATCH_THRESHOLD_SUPPRESSED.load(Relaxed),
@@ -1093,6 +1108,7 @@ pub struct StreamMetricRow {
     pub dead: u64,
     pub redeliveries: u64,
     pub truncations: u64,
+    pub paused: bool,
 }
 
 type StreamGroupKey = (String, String, String);
@@ -1177,6 +1193,11 @@ pub fn append_stream_metrics(out: &mut String, rows: &[StreamMetricRow]) {
             "nonodb_stream_truncated_total",
             "Retention passes that crossed this consumer group.",
             |row: &StreamMetricRow| row.truncations,
+        ),
+        (
+            "nonodb_stream_paused",
+            "1 when the consumer group is paused and refuses claims and commits.",
+            |row: &StreamMetricRow| u64::from(row.paused),
         ),
     ] {
         prom_header(

@@ -338,22 +338,66 @@ in the writer. See [Asynchronous webhooks](webhooks.md).
 
 ### Streams
 
-The **Streams** tab manages server-side offsets and consumer groups:
+The **Streams** tab is the console for server-side offsets and consumer groups.
+It polls, so the numbers move without a reload.
 
-- **Consumer groups** — committed offset, stream head, lag, in-flight events,
-  dead letters in both units (`ev / rng`), attempt budget, and a truncation
-  marker; reset a group to `earliest`/`latest`, or delete it. Resetting,
-  deleting, and pruning ask for confirmation because they move or drop
-  unprocessed events;
-- **Streams** — stream name, collection, head offset, group count, retention
-  settings, and **Prune now** for one retention pass;
-- **Dead letters** — list a collection's dead-lettered batches, retry one (the
-  attempt counter resets) or drop it;
-- **Define a stream** and **Create a group** forms, including `max_events`,
-  `max_age_ms`, `min_seq_keep`, start position, and `max_attempts`.
+**Refreshing.** Pick `off`, `2 s`, `5 s` or `15 s` in the header, or use **Pause
+polling** to freeze the view without losing it. Rows whose committed offset, lag,
+in-flight count, dead letters or paused flag changed since the last poll are
+highlighted for a moment; the header shows when the data was last refreshed and
+whether polling is paused.
+
+**Overview.** Totals for lag, in-flight events, dead letters, paused groups, and
+how many groups are `warn`/`critical`. The **Stream** selector narrows every panel
+below to one stream, and **Search** filters rows by stream, collection or group.
+
+**Consumer groups** — one row per group: committed offset, stream head, lag,
+in-flight, dead letters in both units (`ev / rng`), redeliveries, attempt budget,
+and the health state as a badge (hover it for the findings). Clicking a row opens
+the group panel below. Per row: **Pause**/**Resume**, **Snippet** (copies a working
+claim/commit loop for that group), and **Open range**, which jumps to the
+collection's documents view filtered to `_seq >= committed+1 <= head`.
+
+**Group panel** — findings with severities, last-commit age, lag and redelivery
+rates, and the leases table: member, range, status, attempts, and expiry
+(`12s left` / `expired 40s ago`) for every range the group currently holds. From
+here: change **Max attempts** for future claims, **Seek** (the group must be
+paused), **Reset earliest**/**latest**, and **Delete group**.
+
+**Trends** — lag, in-flight, dead and redeliveries per group as sparklines over
+the last 120 polls of this tab. The history is kept in the browser; the server
+stores none, so a reload starts a new series.
+
+**Group health** — one card per group with the state, numbers, rates and findings,
+plus **Pause**/**Resume**, **Seek earliest** (enabled only while paused), **Retry
+dead** for that group, and **Open range**. A group that fell behind retention shows
+as `critical` with `truncated_below_committed`.
+
+**Streams** — stream name, collection, head offset, group count and retention.
+**Edit retention** replaces the stored limits with the form prefilled from the
+current values, **Prune now** runs one retention pass, and **Delete stream**
+removes the definition, its groups and offsets while leaving the documents in the
+collection. All three ask for confirmation.
+
+**Dead letters** — pick a stream and optionally a group, sort by range or by
+attempts, page through the backlog (`total` is the full count), retry or drop one,
+**Retry all shown**/**Drop all shown**, and export the page as JSON or CSV.
+
+**Event preview** — read one document by `_seq`, step with **← Previous**/ **Next →**,
+and **Copy curl** to reproduce the request in a shell. This is how you inspect what
+a paused group would deliver next.
+
+**Server counters** — the `stream_*` and `sync_*` counters from `/metrics`,
+refreshed with the console. If the principal lacks the metrics scope, the panel
+says so instead of failing the page.
+
+**Define a stream** and **Create a group** forms complete the tab, including
+`max_events`, `max_age_ms`, `min_seq_keep`, start position, and `max_attempts`.
 
 A group that stops committing pins retention, so lag is also a disk-growth
-signal. See [Streams](streams.md).
+signal. See [Streams](streams.md) for the semantics and
+[`scripts/streams_console_test.py`](../scripts/streams_console_test.py) for the
+smoke test that drives the same operations this tab issues.
 
 ### Graph
 
@@ -837,6 +881,8 @@ runs.
 ## Limitations
 
 - Whole-collection deletion is not exposed yet.
+- Stream trends are per tab session: they reset on reload and are not shared
+  between browsers.
 - Import currently supports full-database import from native local/S3 backups
   and verified restore-in-place for non-default databases; selective collection
   import and restic repository import are not exposed in the GUI.

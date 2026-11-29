@@ -42,6 +42,7 @@ mod retention;
 mod revocation;
 mod s3_import;
 mod server_info;
+mod stream_health;
 mod stream_retention;
 mod sync;
 mod wal;
@@ -1718,6 +1719,7 @@ async fn prometheus_handler(
                             dead,
                             redeliveries: group.redeliveries,
                             truncations: group.truncations,
+                            paused: group.paused,
                         });
                     }
                 }
@@ -3201,7 +3203,6 @@ async fn exec_inner(
                         };
                         metrics::inc(&metrics::READ_OPS);
                         metrics::add(&metrics::WATCH_EVENTS, events.len() as u64);
-                        metrics::add(&metrics::STREAM_CLAIMS, 1);
                         if events.is_empty() {
                             // Everything in this range was filtered out for this
                             // member; acknowledge so the group advances instead
@@ -4190,11 +4191,24 @@ async fn exec_inner(
             read_result(joined).await
         }
 
-        Request::StreamDead { coll, group } => {
+        Request::StreamHealth { coll } => {
+            let store = state.store.clone();
+            let database = database.clone();
+            let joined = tokio::task::spawn_blocking(move || {
+                crate::stream_health::stream_health_value(&store, coll.as_deref(), &database)
+            });
+            read_result(joined).await
+        }
+
+        Request::StreamDead {
+            coll,
+            group,
+            limit,
+            offset,
+        } => {
             let store = state.store.clone();
             let joined = tokio::task::spawn_blocking(move || {
-                let dead = store.stream_dead_letters(coll.as_deref(), group.as_deref())?;
-                Ok::<Value, ApiError>(json!({ "dead": dead }))
+                stream_dead_value(&store, coll.as_deref(), group.as_deref(), limit, offset)
             });
             read_result(joined).await
         }
@@ -4606,6 +4620,30 @@ async fn exec_inner(
                 }
                 Request::DeleteStreamGroup { coll, group } => {
                     WriteReq::DeleteStreamGroup { coll, group }
+                }
+                Request::PauseStreamGroup {
+                    coll,
+                    group,
+                    paused,
+                } => {
+                    metrics::note_stream_group_paused(paused);
+                    WriteReq::PauseStreamGroup {
+                        coll,
+                        group,
+                        paused,
+                    }
+                }
+                Request::UpdateStreamGroup {
+                    coll,
+                    group,
+                    max_attempts,
+                } => WriteReq::UpdateStreamGroup {
+                    coll,
+                    group,
+                    max_attempts,
+                },
+                Request::SeekStreamGroup { coll, group, to } => {
+                    WriteReq::SeekStreamGroup { coll, group, to }
                 }
                 Request::CommitStreamGroup {
                     coll,
@@ -5055,44 +5093,30 @@ fn list_streams_value(store: &Store) -> Result<Value, ApiError> {
 }
 
 /// Builds `stream_stats` output for one database.
+///
+/// Counters come with the leases behind them (capped at
+/// [`stream_health::MAX_LEASES`] per group), so an operator can see which member
+/// holds which range and when it expires without a second request.
 fn stream_stats_value(store: &Store, coll: Option<&str>) -> Result<Value, ApiError> {
+    let now = nonodb_core::streams::now_ms();
     let mut out = Vec::new();
     for def in store.streams()? {
-        if coll.is_some_and(|want| want != def.coll) {
+        if coll.is_some_and(|want| want != def.coll && want != def.name) {
             continue;
         }
         let head = store.stream_head(&def.name)?;
         let mut groups = Vec::new();
         for group in store.stream_groups(Some(&def.name))? {
             let leases = store.stream_leases(&def.name, &group.group)?;
-            let inflight: u64 = leases
-                .iter()
-                .filter(|lease| lease.status == nonodb_core::streams::LeaseStatus::Leased)
-                .map(|lease| lease.events())
-                .sum();
             let dead_letters = store.stream_dead_letters(Some(&def.name), Some(&group.group))?;
-            // Events, not ranges: the same unit as `inflight`, the dead-letter
-            // metrics, and what an operator would retry.
-            let dead: u64 = dead_letters.iter().map(|lease| lease.events()).sum();
-            let leased_through = leases.iter().map(|lease| lease.to_seq).max().unwrap_or(0);
-            groups.push(json!({
-                "group": group.group,
-                "committed_seq": group.committed_seq,
-                // Derived, not the cached watermark: after a failover the next
-                // claim resumes at the committed offset, not at a claim the old
-                // primary never committed.
-                "next_seq": group.committed_seq.max(leased_through),
-                "head_seq": head,
-                "lag": nonodb_core::streams::lag(head, group.committed_seq),
-                "inflight": inflight,
-                "dead": dead,
-                "dead_ranges": dead_letters.len() as u64,
-                "max_attempts": group.max_attempts,
-                "redeliveries": group.redeliveries,
-                "truncations": group.truncations,
-                "truncated_below": group.truncated_below,
-                "updated_at": group.updated_at,
-            }));
+            groups.push(crate::stream_health::stats_group_value(
+                &def,
+                &group,
+                head,
+                &leases,
+                &dead_letters,
+                now,
+            ));
         }
         out.push(json!({
             "stream": def.name,
@@ -5103,6 +5127,41 @@ fn stream_stats_value(store: &Store, coll: Option<&str>) -> Result<Value, ApiErr
         }));
     }
     Ok(json!({ "streams": out }))
+}
+
+/// Dead letters, sorted and optionally paged.
+///
+/// `total` is the count before paging, so a client can show "showing 50 of 812".
+fn stream_dead_value(
+    store: &Store,
+    coll: Option<&str>,
+    group: Option<&str>,
+    limit: Option<usize>,
+    offset: Option<usize>,
+) -> Result<Value, ApiError> {
+    let stream = match coll {
+        Some(coll) => crate::stream_health::resolve_stream(store, coll)?,
+        None => None,
+    };
+    if coll.is_some() && stream.is_none() {
+        // An unknown collection is an empty page, not an error: the GUI polls
+        // this while a stream is being deleted.
+        return Ok(
+            json!({ "dead": [], "total": 0, "limit": limit, "offset": offset.unwrap_or(0) }),
+        );
+    }
+    let mut dead = store.stream_dead_letters(stream.as_deref(), group)?;
+    crate::stream_health::sort_dead(&mut dead);
+    let total = dead.len();
+    let offset = offset.unwrap_or(0).min(total);
+    let end = limit.map_or(total, |limit| offset.saturating_add(limit).min(total));
+    let page = dead[offset..end].to_vec();
+    Ok(json!({
+        "dead": page,
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+    }))
 }
 
 fn watch_filter(after: &str, types: &[String], filter: Option<&Value>) -> Value {
@@ -5461,7 +5520,6 @@ async fn watch_group_stream_loop(
         }
         let claim = claim_lease(&state, &coll, &group, &member, limit, lease_ms).await?;
         if let Some(claim) = claim {
-            metrics::add(&metrics::STREAM_CLAIMS, 1);
             // Read first: a range that is entirely filtered out must be
             // acknowledged, not held under a lease the client never sees.
             let store_now = state.store.clone();
@@ -6108,9 +6166,15 @@ fn execute_read(
         }
         Request::ListStreams => list_streams_value(store),
         Request::StreamStats { coll } => stream_stats_value(store, coll.as_deref()),
-        Request::StreamDead { coll, group } => Ok(json!({
-            "dead": store.stream_dead_letters(coll.as_deref(), group.as_deref())?
-        })),
+        Request::StreamHealth { coll } => {
+            crate::stream_health::stream_health_value(store, coll.as_deref(), database)
+        }
+        Request::StreamDead {
+            coll,
+            group,
+            limit,
+            offset,
+        } => stream_dead_value(store, coll.as_deref(), group.as_deref(), limit, offset),
         Request::GetCollectionMetrics { coll } => Ok(metrics::collection_snapshot(database, &coll)),
         Request::DatabaseStats => Err(ApiError {
             code: "invalid_query".into(),
@@ -6423,7 +6487,7 @@ pub(crate) fn error_status(err: &ApiError) -> StatusCode {
         | "invalid_collection_profile" => StatusCode::BAD_REQUEST,
         "not_found" => StatusCode::NOT_FOUND,
         // Expected consumer-protocol outcomes, not server faults.
-        "stale_lease" | "commit_out_of_order" => StatusCode::CONFLICT,
+        "stale_lease" | "commit_out_of_order" | "stream_paused" => StatusCode::CONFLICT,
         "stream_truncated" => StatusCode::GONE,
         "database_limit" => StatusCode::SERVICE_UNAVAILABLE,
         "database_busy" => StatusCode::CONFLICT,

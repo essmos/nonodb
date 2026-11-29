@@ -463,6 +463,9 @@ impl Growth {
             | CreateStreamGroup { .. }
             | ResetStreamGroup { .. }
             | DeleteStreamGroup { .. }
+            | PauseStreamGroup { .. }
+            | UpdateStreamGroup { .. }
+            | SeekStreamGroup { .. }
             | CommitStreamGroup { .. }
             | ClaimStreamGroup { .. }
             | NackStreamGroup { .. }

@@ -1323,6 +1323,35 @@ fn execute(
             replication.capture_op(ReplicationOp::StreamGroupSet { group: out.clone() });
             Ok(serde_json::to_value(out).map_err(nonodb_core::Error::from)?)
         }
+        WriteReq::PauseStreamGroup {
+            coll,
+            group,
+            paused,
+        } => {
+            let out = store.set_stream_group_paused_in(wtxn, coll, group, *paused)?;
+            replication.capture_op(ReplicationOp::StreamGroupSet { group: out.clone() });
+            Ok(serde_json::to_value(out).map_err(nonodb_core::Error::from)?)
+        }
+        WriteReq::UpdateStreamGroup {
+            coll,
+            group,
+            max_attempts,
+        } => {
+            let out = store.update_stream_group_in(wtxn, coll, group, *max_attempts)?;
+            replication.capture_op(ReplicationOp::StreamGroupSet { group: out.clone() });
+            Ok(serde_json::to_value(out).map_err(nonodb_core::Error::from)?)
+        }
+        WriteReq::SeekStreamGroup { coll, group, to } => {
+            let out = store.seek_stream_group_in(wtxn, coll, group, *to)?;
+            // Seeking drops the leases, so the replica must drop them too before
+            // it takes the new position.
+            replication.capture_op(ReplicationOp::StreamGroupClear {
+                stream: coll.clone(),
+                group: group.clone(),
+            });
+            replication.capture_op(ReplicationOp::StreamGroupSet { group: out.clone() });
+            Ok(serde_json::to_value(out).map_err(nonodb_core::Error::from)?)
+        }
         WriteReq::DeleteStreamGroup { coll, group } => {
             let deleted = store.delete_stream_group_in(wtxn, coll, group)?;
             if deleted {
@@ -1364,6 +1393,12 @@ fn execute(
             let out = store.claim_stream_lease_in_with_dead(
                 wtxn, coll, group, member, *limit, *lease_ms, &mut dead,
             )?;
+            // Count here rather than in each caller: `claim_stream_group` and the
+            // `watch` long-poll both hand out leases through this arm, and counting
+            // in the callers left the plain operation invisible in `/metrics`.
+            if out.is_some() {
+                crate::metrics::inc(&crate::metrics::STREAM_CLAIMS);
+            }
             // A lease is node-local ownership: only replicate the group row when
             // the claim actually moved something. An idle long-poll must not
             // append a replication entry every few milliseconds.

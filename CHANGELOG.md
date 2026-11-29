@@ -29,6 +29,40 @@ Full release notes: https://github.com/essmos/nonodb/releases
   per document. Supplied `_id`s and non-stream collections are unchanged; generated
   stream ids still parse as their creation time, which is what age retention uses
   when a document has no `created_at`.
+- **Streams console.** The GUI's Streams tab is now a console you can operate from:
+  auto-refresh (2/5/15 s) with a pause switch and highlighted changes, stream and
+  group selectors, group health cards with findings, in-memory trend lines for lag,
+  in-flight, dead letters and redeliveries, a leases table (member, range, expiry),
+  dead-letter paging with group filter, bulk retry/drop and JSON/CSV export,
+  one-event preview by `_seq` with copy-as-curl, retention editing on an existing
+  stream, stream deletion, and a panel for the `stream_*`/`sync_*` counters. Group
+  rows deep-link to the documents view filtered to the unread `_seq` range.
+- **`stream_stats` lists leases.** Each group now carries the ranges behind its
+  `inflight` counter — member, `from_seq`/`to_seq`, attempts and `expires_at`
+  (capped at 200 ranges with `leases_total`/`leases_truncated`) — plus
+  `expired_leases` and `paused`. Read scope, no extra request.
+- **`stream_dead` filters and pages.** It accepts `group`, `limit` and `offset`,
+  sorts by stream/group/offset for a stable page, and returns `total` before
+  paging. An unknown collection answers an empty page instead of `not_found`.
+- **`stream_health`.** A read-only verdict per group (`ok`/`warn`/`critical`) with
+  findings: `truncated_below_committed` (critical), `group_stalled` (warn at 60 s,
+  critical at 300 s), `expired_leases`, `lag_growing`, `redelivery_storm`,
+  `dead_letter_ratio`, `paused`. Rates compare consecutive calls because the server
+  keeps no history: the first call reports state only, and `window_ms` says over how
+  long a rate was measured.
+- **Consumer group lifecycle.** `pause_stream_group` stops claims and commits
+  (`stream_paused`, HTTP 409) while keeping leases, so resuming redelivers exactly
+  the in-flight ranges; nacks still work. `update_stream_group` changes
+  `max_attempts` for ranges claimed afterwards (in-flight leases keep their
+  budget). `seek_stream_group` rewinds `earliest`/`latest`/`{"seq":N}` and discards
+  leases and dead letters, and **requires** a paused group — a live group gets
+  `stream_paused` instead of silently losing the batch it was processing. All three
+  replicate with the group row, so a promoted replica keeps the pause and the new
+  position; all three need `admin:<coll>`. CLI: `streams pause|resume|set|seek`.
+- **Metrics.** `nonodb_stream_paused{database,stream,group}`,
+  `nonodb_stream_pause_ops_total` and `nonodb_stream_resume_ops_total` are new, and
+  `nonodb_stream_claims_total` now counts batches claimed through
+  `claim_stream_group`, not only through the `watch` long-poll.
 
 ## v0.35.0 - 2026-11-27
 

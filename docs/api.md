@@ -237,7 +237,8 @@ client timeout with `NONODB_TIMEOUT` or the `timeout=` argument.
 | [`create_stream`](#streams) | Define a stream over an append-only collection |
 | [`create_stream_group`](#streams) | Create a consumer group at earliest, latest, or an offset |
 | [`commit_stream_group`](#streams) | Commit a group offset with lease fencing |
-| [`stream_stats`](#streams) | Per-group offsets, lag, and lease state |
+| [`stream_stats`](#streams) | Per-group offsets, lag, lease state, and the leases behind them |
+| [`stream_health`](#health) | Verdict per group: stalled, truncated, dead-heavy, lag growth |
 | [`explain`](#explain) | Show the selected plan, bounds, and actual counts |
 | [`update`](#update) | Update or upsert documents |
 | [`find_and_modify`](#find_and_modify) | Atomically update/remove one document and return it |
@@ -3964,13 +3965,16 @@ Read, commit, and nack:
   when its own earlier attempt succeeded, or re-check `committed_seq` with
   `stream_stats`.
 - `nack_stream_group` releases the range (optionally after `retry_in_ms`) and
-  keeps the attempt counter.
+  keeps the attempt counter. On a paused group it always requeues: it never
+  dead-letters and never advances the offset, even when the attempt budget is
+  spent (see the lifecycle section) — the resume does that, before the range would
+  be delivered again.
 - Delivery is at-least-once; handlers must be idempotent.
 
 Dead letters:
 
 ```json
-{"op":"stream_dead","coll":"_events","group":"order-sync"}
+{"op":"stream_dead","coll":"_events","group":"order-sync","limit":50,"offset":0}
 {"op":"retry_stream_dead","coll":"_events","group":"order-sync","from_seq":412901}
 {"op":"drop_stream_dead","coll":"_events","group":"order-sync","from_seq":412901}
 ```
@@ -3981,6 +3985,7 @@ Administration:
 {"op":"get_stream","coll":"_events"}
 {"op":"list_streams"}
 {"op":"stream_stats","coll":"_events"}
+{"op":"stream_health","coll":"_events"}
 {"op":"reset_stream_group","coll":"_events","group":"order-sync","to":"earliest"}
 {"op":"delete_stream_group","coll":"_events","group":"order-sync"}
 {"op":"drop_stream","coll":"_events"}
@@ -3988,7 +3993,25 @@ Administration:
 
 `stream_stats` returns `committed_seq`, `next_seq`, `head_seq`, `lag`,
 `inflight`, `dead` (dead-lettered events), `dead_ranges`, `redeliveries`,
-`truncations`, `max_attempts`, and `truncated_below` per group. `next_seq` is
+`truncations`, `max_attempts`, `paused`, `expired_leases`, and `truncated_below`
+per group. Each group also carries the leases behind those counters, ascending by
+`from_seq`, capped at 200 ranges:
+
+```json
+{"streams":[{"stream":"_events","coll":"_events","head_seq":412901,
+  "retention":{"max_events":1000000},"groups":[{"group":"order-sync",
+  "committed_seq":412800,"next_seq":412900,"lag":101,"inflight":100,
+  "dead":0,"dead_ranges":0,"max_attempts":5,"paused":false,
+  "expired_leases":0,"leases_total":1,"leases_truncated":false,
+  "leases":[{"lease_id":"01J...","member":"worker-1","from_seq":412801,
+  "to_seq":412900,"events":100,"status":"leased","attempts":1,
+  "max_attempts":5,"expires_at":1795947147407,"expired":false,
+  "retried":false,"error":null,"updated_at":1795947087407}]}]}]}
+```
+
+`member`, `from_seq`, `to_seq` and `expires_at` are what the console shows as "who
+holds what until when"; `expired` is the same test the claim gate applies, so an
+expired lease here means the range is claimable again on the next poll. `next_seq` is
 derived from `committed_seq` plus this node's leases: after a failover the claims
 that were never committed are delivered again rather than skipped.
 `delete_stream_group` removes the offset together with the group's leases and
@@ -3997,6 +4020,13 @@ dead letters, so recreating a group with the same name starts clean.
 Automatic change events (collection event configs and subscriptions) are written
 into `_events` by the daemon through the same path, so they also receive `_seq`
 and are delivered by groups.
+
+`stream_dead` lists dead-lettered ranges sorted by stream, group and `from_seq`,
+and accepts `group`, `limit` and `offset` so a large backlog can be paged:
+`{"dead":[...],"total":812,"limit":50,"offset":100}`. `total` is the count before
+paging. An unknown or already-deleted collection returns an empty page with
+`total: 0` rather than `not_found`, because the console polls this while a stream
+is being removed.
 
 `retry_stream_dead` requeues the range with a reset attempt counter; if the group
 already moved past it, committing the replay does not move the offset backwards.
@@ -4024,3 +4054,87 @@ claim and shows `truncated_below` in `stream_stats`:
 `prune_stream` runs one retention pass (the daemon can also run it in the
 background with `NONODB_STREAM_PRUNE_INTERVAL`). Scopes: `admin:<coll>` for
 mutations, `read:<coll>` for reads.
+
+### Consumer group lifecycle
+
+```json
+{"op":"pause_stream_group","coll":"_events","group":"order-sync","paused":true}
+{"op":"update_stream_group","coll":"_events","group":"order-sync","max_attempts":3}
+{"op":"seek_stream_group","coll":"_events","group":"order-sync","to":{"seq":412000}}
+```
+
+`pause_stream_group` takes `paused: true` to pause and `false` to resume. A paused
+group refuses **claims and commits** with `stream_paused` (HTTP 409) but keeps its
+leases, so resuming delivers exactly the ranges that were in flight and nothing is
+lost or replayed twice. Nacks are still accepted, because releasing a range the
+member cannot process is how a stalled pause drains; while paused it never
+dead-letters, so the offset cannot move behind the operator's back. A range parked
+that way with a spent attempt budget is dead-lettered by the first recovery pass
+after the resume, never delivered one extra time. Expired leases
+are not recovered while the group is paused either — the janitor skips it, and
+`stream_claim_ready` returns `false` so long-polls sleep instead of waking to a
+`stream_paused` error. On resume the first recovery pass handles whatever expired
+meanwhile. The flag replicates with the rest of the group row, so a promoted
+replica stays paused. Scopes: `admin:<coll>`.
+
+`update_stream_group` changes `max_attempts` for ranges claimed afterwards; leases
+already in flight keep the budget they were claimed with, so a policy change never
+retroactively kills work in progress. `max_attempts` must be positive
+(`invalid_query`). Scopes: `admin:<coll>`.
+
+`seek_stream_group` moves the offset to `earliest` (oldest surviving event),
+`latest` (stream head) or `{"seq": N}`, and discards the group's leases and dead
+letters. It **requires a paused group** and fails with `stream_paused` (409)
+otherwise: dropping leases underneath running members loses their work silently,
+which is why rewinding is an explicit two-step. `reset_stream_group` does the same
+without that guard and is the right call for tests and scripts.
+
+It reports the same `truncated_below` as `reset_stream_group`; a `seq` past the
+stream head is rejected with `invalid_query` and leaves the group unchanged.
+
+### Health
+
+`stream_health` answers "is anything wrong right now" with a verdict instead of
+raw counters. It needs `read:<coll>` (or database admin when `coll` is omitted) and
+never writes.
+
+```json
+{"op":"stream_health","coll":"_events"}
+```
+
+```json
+{"streams":[{"stream":"_events","coll":"_events","head_seq":412901,
+  "summary":{"ok":0,"warn":0,"critical":1},
+  "groups":[{"group":"order-sync","committed_seq":412800,"head_seq":412901,
+    "lag":101,"inflight":100,"dead":0,"dead_ranges":0,"max_attempts":5,
+    "paused":false,"redeliveries":12,"truncations":0,"truncated_below":null,
+    "seconds_since_commit":4,"expired_leases":0,"state":"warn",
+    "findings":[{"code":"lag_growing","severity":"warn",
+      "message":"lag grows by 18.4 events/s (368 over 20 s)","value":18.4}],
+    "rates":{"window_ms":20000,"lag_per_s":18.4,"dead_per_s":0.0,
+      "redeliveries_per_s":0.6}}]}],
+ "thresholds":{"stall_warn_ms":60000,"stall_critical_ms":300000,
+   "dead_ratio_warn":0.05,"lag_growth_warn":1.0,"redelivery_warn":0.5},
+ "sampled_at":1795947147407}
+```
+
+| Finding | Severity | Condition |
+|---|---|---|
+| `truncated_below_committed` | critical | `truncated_below > committed_seq`: retention removed events the group never committed |
+| `group_stalled` | warn, critical | lag > 0 and no commit for 60 s, then 300 s |
+| `expired_leases` | warn | leases expired more than 5 s ago and still not reclaimed |
+| `lag_growing` | warn | lag grew by more than 1 event/s since the previous call |
+| `redelivery_storm` | warn | more than 0.5 redeliveries/s: members keep failing batches |
+| `dead_letter_ratio` | warn | more than 5% of a group's history is dead (only after 100 events) |
+| `paused` | info | the group is paused with work waiting |
+
+`state` is `critical` if any finding is critical, `warn` if any is a warning, `ok`
+otherwise.
+
+**Rates need two calls.** The server stores no history: `rates` compares this call
+with the previous one for the same `{database, stream, coll, group}` and is absent
+on the first call, when the two are less than a second apart, or when
+`redeliveries` went backwards (a recreated group). `lag_per_s` is signed — a
+negative value means the group is catching up — and `window_ms` says over how long
+the rate was measured. Polling every few seconds is what makes it useful; a single
+call still returns state and findings.
