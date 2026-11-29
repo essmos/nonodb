@@ -401,18 +401,17 @@ Each run measures:
 - **resources** — peak RSS, CPU seconds used, block-level bytes written, on-disk
   data directory size, sampled during each phase.
 
-One figure here depends on a change that is in its own PR: the 0.41 KB-per-event
-number needs ids derived from `_seq` (ordered stream ids, #29), so this page merges
-**after** it. That PR carries the same three-way table and the exact commands.
-Nothing in Table 1 depends on it — those figures were measured before the change
-landed, so they are a lower bound for nonodb. The native harness
-`scripts/loadgen.rs` arrived with interval syncing (#27, already in `main`).
+Two notes on what these rows are worth. Table 1 was measured before stream ids
+became offset-derived (#29) and before interval syncing (#27), so its nonodb numbers
+are a **lower bound**: the same workload now writes less and runs faster, and
+`streams.md` has the three-way id table. The native harness `scripts/loadgen.rs`
+arrived with #27 and is in `main`.
 
 ### Provenance and reproduction
 
 | Item | Value |
 |---|---|
-| nonodb | built from `bench/streams-compare` on top of upstream `main` at `64ab5c8`, `cargo build --release -p nonodb-daemon`; the binary reports workspace `version 0.35.0` |
+| nonodb | measured on `bench/streams-compare` on top of `main` at `64ab5c8` (before #27 and #29 merged, hence the lower-bound note above); `cargo build --release -p nonodb-daemon`, binary reports workspace `version 0.35.0` |
 | Host | 4 vCPU, 14 GiB RAM, ZFS on `/var/tmp`, data directory freshly created per backend |
 | Redis | `redis:7-alpine`, `redis-server --save '' --appendonly yes --appendfsync always` (default `appendfsync` for the "fast" column) |
 | Kafka | `apache/kafka:3.9.0`, KRaft, single node, one partition, `acks=all`, `log.flush.interval.messages=1` |
