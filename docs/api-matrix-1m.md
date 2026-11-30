@@ -173,7 +173,7 @@ This first pass covers 109 cases: Store/Collection metadata and read APIs availa
 | $unset | 3.361 | 933.063 | 277.593 | 1000 | 1000 |  |
 | $unwind | 6.270 | 1062.252 | 169.412 | 2000 | 2000 |  |
 
-## Advanced index types (50k synthetic docs)
+## Advanced index types (initial 50k synthetic fixture)
 
 | index | std create ms | col create ms | create ratio | std query ms | col query ms | query ratio | rows std/col | notes |
 |---|---:|---:|---:|---:|---:|---:|---:|---|
@@ -259,9 +259,10 @@ The multi-row update/delete cost is the known sealed-bucket overlay/tombstone pa
 
 ### Fixtures, repeatability and 100M spot check
 
-- `unique_ts` and the fuzzy query now produce non-zero, correct rows (unique 1/1; fuzzy 10/10; fuzzy ratio 1.16×, text 0.49×, vector 0.80×, geo 1.14×).
+- `unique_ts` and the fuzzy query now produce non-zero, correct rows (unique 1/1; fuzzy 10/10).
+- Advanced indexes were rerun at **1M documents** (`ADV_ONLY` one index per process to bound memory): geo create 1.49×/query 1.06×, text create 1.05×/query 1.02×, fuzzy create 1.11×/query 0.96×, vector create 2.22×/query 0.99×; all query rows 10/10. Raw table: `docs/api-matrix-artifacts/advanced-1m.txt`.
 - `api_repeatability` cold/warm + concurrency 1/4/16 completed without errors. Cold `find_filter` 282 ms, warm 200 ms; warm `count_status` 51 ms; 16 concurrent mixed clients completed 80 operations in 3.78 s.
-- 100M spot check (`api_100m_spot`, `vac-std-100m` vs `final-col-100m`): `find_filter` 67.06 s standard vs 17.76 s columnar (0.265×), `find_limit_100` 0.045×, `count_status` 0.152×, `find_one_warm` 0.603×, `aggregate_limit_warm` 0.447×. Cold first-call `find_one` was 6.5 ms columnar vs 0.64 ms standard; warmed repeated calls are 0.008 ms vs 0.013 ms. The initial 100M projected filter run exposed an unbounded candidate buffer; it was fixed by flushing top-k in 10k-document chunks, and the rerun completed without OOM.
+- 100M spot check (`api_100m_spot`, `vac-std-100m` vs `final-col-100m`): `find_filter` 67.06 s standard vs 17.76 s columnar (0.265×), `find_limit_100` 0.057×, `count_status` 0.142×, `find_one_warm` 0.870×, `aggregate_limit_warm` 0.368×. Raw outputs are in `docs/api-matrix-artifacts/100m-*.txt`. Cold first-call `find_one` was 6.5 ms columnar vs 0.64 ms standard; warmed repeated calls are 0.008 ms vs 0.013 ms. The initial 100M projected filter run exposed an unbounded candidate buffer; it was fixed by flushing top-k in 10k-document chunks, and the rerun completed without OOM.
 
 ### Validation
 

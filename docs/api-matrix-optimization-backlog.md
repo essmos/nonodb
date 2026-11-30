@@ -197,7 +197,7 @@ poprawność.
 - **COL-META-01 — done.** generacyjny cache, warm <0.01 ms.
 - **COL-GEO-01 / COL-MATCH-01 / COL-EXPLAIN-01 — done.** geo 1.14×, mediana operatorów 0.07×, explain 0.16×.
 - **TEST-01 — done.** `mutation_matrix` na kopiach; multi update/delete 3.1–3.4× jawnie zaraportowane.
-- **TEST-02 — done.** unique_ts i fuzzy mają niezerowe, poprawne wyniki; advanced indexes 10/10.
+- **TEST-02 — done.** unique_ts i fuzzy mają niezerowe, poprawne wyniki; advanced indexes uruchomione na 1M (osobno per indeks), query 0.96–1.06×, artifact `docs/api-matrix-artifacts/advanced-1m.txt`.
 - **TEST-03 — done.** 3 przebiegi mediany, cold/warm, concurrency 1/4/16, spot 100M.
 
 Definition of done: progi ≤1.5× spełnione dla objętych przypadków P0/P1 oraz większości P2; wymienione wyjątki są jawnie opisane. Brak OOM po poprawce strumieniowego top-k.
