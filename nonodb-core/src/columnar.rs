@@ -1716,19 +1716,47 @@ fn encode_json_fast<T: Serialize + ?Sized>(value: &T) -> Result<Vec<u8>> {
     sonic_rs::to_vec(value).map_err(|error| Error::JsonFast(error.to_string()))
 }
 
+fn encode_json_serde(value: &Value) -> Result<Vec<u8>> {
+    serde_json::to_vec(value).map_err(Into::into)
+}
+
 fn encode_batch_parallel(docs: &[Value]) -> Result<Vec<Vec<u8>>> {
     let workers = crate::collection::scan_workers().min(docs.len()).max(1);
     // Small batches are dominated by thread startup and cache contention; a
     // serial pass is faster and more predictable for them.
     if workers <= 1 || docs.len() < 4096 {
-        return docs.iter().map(encode_json_fast).collect();
+        let mut out = Vec::with_capacity(docs.len());
+        let Some((first, rest)) = docs.split_first() else {
+            return Ok(out);
+        };
+        let encoded = encode_json_serde(first)?;
+        // Sonic wins for large payloads; serde_json wins for small nested
+        // CRUD documents. The first encoded row chooses the codec, avoiding a
+        // recursive size scan over every value.
+        let large = encoded.len() >= RAW_ROW_THRESHOLD;
+        out.push(encoded);
+        if large {
+            for doc in rest {
+                out.push(encode_json_fast(doc)?);
+            }
+        } else {
+            for doc in rest {
+                out.push(encode_json_serde(doc)?);
+            }
+        }
+        return Ok(out);
     }
+    let large = encode_json_serde(&docs[0])?.len() >= RAW_ROW_THRESHOLD;
     let chunk_size = docs.len().div_ceil(workers);
     let results = std::thread::scope(|scope| {
         let mut handles = Vec::new();
         for chunk in docs.chunks(chunk_size) {
             handles.push(scope.spawn(move || -> Result<Vec<Vec<u8>>> {
-                chunk.iter().map(encode_json_fast).collect()
+                if large {
+                    chunk.iter().map(encode_json_fast).collect()
+                } else {
+                    chunk.iter().map(encode_json_serde).collect()
+                }
             }));
         }
         handles
@@ -1882,11 +1910,92 @@ pub fn insert_batch(
     // Default batch writes land as one raw bucket. This makes insertion
     // independent of the column encoder; maintenance re-encodes raw buckets.
     // Bulk import sets NONODB_COLUMNAR_COMPACT_BATCH=1 to keep compact-on-seal.
-    let mut raw_batch = defer_seal
-        || !std::env::var("NONODB_COLUMNAR_COMPACT_BATCH")
-            .ok()
-            .as_deref()
-            .is_some_and(|value| matches!(value, "1" | "true" | "yes" | "on"));
+    let compact_batch = std::env::var("NONODB_COLUMNAR_COMPACT_BATCH")
+        .ok()
+        .as_deref()
+        .is_some_and(|value| matches!(value, "1" | "true" | "yes" | "on"));
+    let force_raw = defer_seal || compact_batch;
+    let mut raw_batch = force_raw || !compact_batch;
+    let mut direct_batch = false;
+    let mut precomputed_encoded: Option<Vec<Vec<u8>>> = None;
+    if !force_raw {
+        let encoded_docs = encode_batch_parallel(&docs)?;
+        let encoded_bytes: usize = encoded_docs.iter().map(Vec::len).sum();
+        if encoded_bytes <= settings.bucket_max_bytes
+            && encoded_docs
+                .iter()
+                .all(|encoded| encoded.len() < RAW_ROW_THRESHOLD)
+        {
+            let mut ids = Vec::with_capacity(docs.len());
+            let mut fast_out: Vec<(String, Value)> = Vec::with_capacity(docs.len());
+            for doc in docs.iter_mut() {
+                let object = doc
+                    .as_object_mut()
+                    .ok_or_else(|| Error::Query("document must be an object".into()))?;
+                let id = match object.get("_id") {
+                    Some(value) => {
+                        if let Some(raw) = value.as_str() {
+                            crate::id::validate_string_key(raw)?;
+                        }
+                        crate::id::key_from_value(value).ok_or(Error::InvalidId)?
+                    }
+                    None => {
+                        let id = uuid::Uuid::new_v4().to_string();
+                        object.insert("_id".into(), Value::String(id.clone()));
+                        id
+                    }
+                };
+                ids.push(id);
+            }
+            let checks = existing_batch_entries(env, name, &ids)?;
+            let mut seen = std::collections::HashSet::with_capacity(ids.len());
+            for (id, (_, _, duplicate)) in ids.iter().zip(checks) {
+                if !seen.insert(id.as_str()) || duplicate {
+                    return Err(Error::DuplicateKey(id.clone()));
+                }
+            }
+            let mut pointer = read_pointer_rw(&*wtxn, &db)?.unwrap_or((1, 0, 0));
+            let (open_rows, open_bytes) = cached_open_tail(&*wtxn, env, name, &db, pointer)?;
+            pointer.1 = open_rows;
+            pointer.2 = open_bytes;
+            if pointer.1 as usize + ids.len() > settings.bucket_max_docs {
+                // Fall through to the general path; the fast path only appends
+                // within the current direct bucket.
+            } else {
+                for (row, ((id, encoded), doc)) in ids
+                    .iter()
+                    .zip(encoded_docs.iter())
+                    .zip(docs.drain(..))
+                    .enumerate()
+                {
+                    db.put(
+                        &mut *wtxn,
+                        &open_doc_key(id),
+                        &encode_open_doc((pointer.0, pointer.1 + row as u32), encoded),
+                    )?;
+                    fast_out.push((id.clone(), doc));
+                }
+                pointer.1 += fast_out.len() as u32;
+                pointer.2 = pointer.2.saturating_add(encoded_bytes as u32);
+                db.put(
+                    &mut *wtxn,
+                    &pointer_key(),
+                    &encode_pointer(pointer.0, pointer.1, pointer.2),
+                )?;
+                write_visible_stats(&db, wtxn, visible_before.saturating_add(new_rows))?;
+                set_cached_open_tail(
+                    env,
+                    name,
+                    (pointer.0, pointer.1, pointer.2),
+                    pointer.1,
+                    pointer.2,
+                );
+                mark_sealed(env, name);
+                return Ok(fast_out);
+            }
+        }
+        precomputed_encoded = Some(encoded_docs);
+    }
     // Batch writes amortize sealing across several calls: the active bucket
     // may grow to the hard limit, then the next insert compacts it. This avoids
     // charging a full compact encode to every small batch.
@@ -1966,7 +2075,10 @@ pub fn insert_batch(
             entry.insert(entries);
         }
     }
-    let encoded_docs = encode_batch_parallel(&docs)?;
+    let encoded_docs = match precomputed_encoded.take() {
+        Some(encoded) => encoded,
+        None => encode_batch_parallel(&docs)?,
+    };
     let encoded_bytes: usize = encoded_docs.iter().map(Vec::len).sum();
     if encoded_bytes > settings.bucket_max_bytes {
         if encoded_docs
@@ -1985,6 +2097,26 @@ pub fn insert_batch(
             seal_limit = settings.bucket_max_docs as u32;
             seal_bytes = settings.bucket_max_bytes;
         }
+    }
+    if !force_raw
+        && encoded_bytes <= settings.bucket_max_bytes
+        && encoded_docs
+            .iter()
+            .all(|encoded| encoded.len() < RAW_ROW_THRESHOLD)
+    {
+        // Small batches use the same direct open-document representation as
+        // single inserts: one write per row instead of a raw bucket plus one
+        // locator per row. Sealing later converts them to compact columns.
+        direct_batch = true;
+        raw_batch = false;
+        seal_limit = settings.bucket_max_docs as u32;
+        seal_bytes = settings.bucket_max_bytes;
+        // Already-persisted open documents stay in place; only append the new
+        // rows. Without this the batch rewrites the whole open tail on every
+        // call (quadratic write amplification for many small chunks).
+        disk_rows = pointer.1;
+        open.clear();
+        open_ids.clear();
     }
     let mut encoded_iter = encoded_docs.into_iter();
     let mut ids_iter = ids.into_iter();
@@ -2010,16 +2142,27 @@ pub fn insert_batch(
                             &encode_raw_locator((pointer.0, row as u32)),
                         )?;
                     }
+                } else if direct_batch {
+                    let base = pointer.1.saturating_sub(open.len() as u32);
+                    for (row, (id, encoded)) in open_ids.iter().zip(open.iter()).enumerate() {
+                        db.put(
+                            &mut *wtxn,
+                            &open_doc_key(id),
+                            &encode_open_doc((pointer.0, base + row as u32), encoded),
+                        )?;
+                    }
                 } else {
                     let payload = encode_bucket_compact_parts(&open, settings)?;
                     db.put(&mut *wtxn, &bucket_key(pointer.0), &payload)?;
                 }
-                for row in 0..disk_rows {
-                    db.delete(&mut *wtxn, &open_row_key(pointer.0, row))?;
-                }
-                for id in &open_ids {
-                    db.delete(&mut *wtxn, &open_id_key(id))?;
-                    db.delete(&mut *wtxn, &open_doc_key(id))?;
+                if !direct_batch {
+                    for row in 0..disk_rows {
+                        db.delete(&mut *wtxn, &open_row_key(pointer.0, row))?;
+                    }
+                    for id in &open_ids {
+                        db.delete(&mut *wtxn, &open_id_key(id))?;
+                        db.delete(&mut *wtxn, &open_doc_key(id))?;
+                    }
                 }
                 open.clear();
                 open_ids.clear();
@@ -2043,7 +2186,7 @@ pub fn insert_batch(
         out.push((id, doc));
     }
 
-    if !raw_batch {
+    if !raw_batch && !direct_batch {
         for (hash, entries) in known {
             let mut locators = Vec::with_capacity(entries.len());
             for (id, locator) in entries {
@@ -2079,6 +2222,15 @@ pub fn insert_batch(
             open.clear();
             open_ids.clear();
             pointer = (pointer.0 + 1, 0, 0);
+        } else if direct_batch {
+            let base = pointer.1.saturating_sub(open.len() as u32);
+            for (row, (id, encoded)) in open_ids.iter().zip(open.iter()).enumerate() {
+                db.put(
+                    &mut *wtxn,
+                    &open_doc_key(id),
+                    &encode_open_doc((pointer.0, base + row as u32), encoded),
+                )?;
+            }
         } else {
             for (row, encoded) in open.iter().enumerate().skip(disk_rows as usize) {
                 db.put(&mut *wtxn, &open_row_key(pointer.0, row as u32), encoded)?;
@@ -4455,7 +4607,11 @@ pub(crate) fn update_ids_with_changes(
     let mut buckets: std::collections::HashMap<u64, BucketRows> = std::collections::HashMap::new();
     for id in ids {
         let mut found = None;
-        for locator in read_id_locators(&*wtxn, &db, id)? {
+        let __locs = read_id_locators(&*wtxn, &db, id)?;
+        if std::env::var("DEBUG_DEL").ok().is_some() {
+            eprintln!("  id={} locators={:?}", id, __locs);
+        }
+        for locator in __locs {
             let (bucket, row) = locator;
             let doc = if let Some(raw) = db.get(&*wtxn, &open_row_key(bucket, row))? {
                 if db.get(&*wtxn, &deleted_key(bucket, row))?.is_some() {
@@ -4467,6 +4623,13 @@ pub(crate) fn update_ids_with_changes(
                 Some(serde_json::from_slice(raw)?)
             } else if db.get(&*wtxn, &deleted_key(bucket, row))?.is_some() {
                 None
+            } else if let Some(raw) = db.get(&*wtxn, &open_doc_key(id))? {
+                let (open_locator, encoded) = decode_open_doc(raw)?;
+                if open_locator == locator {
+                    Some(serde_json::from_slice(encoded)?)
+                } else {
+                    None
+                }
             } else {
                 if let std::collections::hash_map::Entry::Vacant(entry) = buckets.entry(bucket) {
                     if let Some(rows) = load_point_bucket(&*wtxn, &db, bucket)? {
@@ -4541,6 +4704,13 @@ pub(crate) fn delete_ids_with_docs(
                 Some(serde_json::from_slice(raw)?)
             } else if db.get(&*wtxn, &deleted_key(bucket, row))?.is_some() {
                 None
+            } else if let Some(raw) = db.get(&*wtxn, &open_doc_key(id))? {
+                let (open_locator, encoded) = decode_open_doc(raw)?;
+                if open_locator == locator {
+                    Some(serde_json::from_slice(encoded)?)
+                } else {
+                    None
+                }
             } else {
                 if let std::collections::hash_map::Entry::Vacant(entry) = buckets.entry(bucket) {
                     if let Some(rows) = load_point_bucket(&*wtxn, &db, bucket)? {
@@ -5085,6 +5255,7 @@ pub fn stats(rtxn: &RoTxn<'_>, env: &Env, name: &str) -> Result<Stats> {
                 stats.rows += 1;
                 stats.data_bytes += encoded.len() as u64;
                 stats.open_bytes += encoded.len() as u64;
+                stats.id_bytes += 12;
             }
             Some(&KEY_RAW_DOC) => {
                 stats.rows += 1;

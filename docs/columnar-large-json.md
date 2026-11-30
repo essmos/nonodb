@@ -48,8 +48,8 @@ call per 8-document chunk; `insert single p50` is the median of individual
 
 | metric | 1 KiB | 64 KiB | 256 KiB | 900 KiB |
 |---|---:|---:|---:|---:|
-| insert batch | 1.50× | 0.79× | 0.67× | 0.59× |
-| insert single p50 | 0.99× | 0.78× | 1.07× | 1.03× |
+| insert batch | 1.50× | 0.82× | 0.65× | 0.62× |
+| insert single p50 | 0.99× | 0.76× | 1.06× | 1.02× |
 | seal + compact | 25 ms | 0.13 ms | 0.14 ms | 0.22 ms |
 | point read p50 | 0.54× | 0.20× | 0.15× | 0.11× |
 | projected scan | 0.73× | 0.73× | 0.31× | 0.39× |
@@ -64,12 +64,17 @@ the already-encoded JSON directly into a raw sidecar keyed by the document hash,
 so they no longer copy the payload into an open-row header. Point reads resolve
 that sidecar through the same locator path as small documents.
 
+Small batches now use the same direct open-document representation as single
+inserts: one ID-keyed write per row, appended to the current open bucket, with
+no separate raw bucket or per-row guard. Sealing/compaction later converts them
+to compact columns. This keeps point reads direct and avoids rebuilding the
+whole open tail on every small chunk.
+
 The remaining large-row gap is the one extra small locator write and the random
-raw-key insert; 256 KiB single inserts are about 7% slower than standard while
-900 KiB is within noise. Small-row batch insertion still pays one guard/locator
-write per document instead of standard's single primary write; the 1 KiB batch
-case is the one metric above the parity target and is tracked by the ongoing
-fast-write work.
+raw-key insert; 256 KiB single inserts are about 6% slower than standard while
+900 KiB is within noise. The 1 KiB batch case is dominated by collection-side
+normalization/encoding and remains the one metric above the parity target; it is
+tracked by the ongoing fast-write work.
 
 ## Interpretation
 
