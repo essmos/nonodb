@@ -1096,6 +1096,15 @@ fn clear_decoded_bucket_cache() {
         cache.0.clear();
         cache.1.clear();
     }
+    if let Ok(mut cache) = bucket_compaction_cache().lock() {
+        cache.clear();
+    }
+}
+
+fn bucket_compaction_cache() -> &'static std::sync::Mutex<std::collections::HashMap<u64, bool>> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<u64, bool>>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
 fn decoded_bucket_cache() -> &'static std::sync::Mutex<DecodedBucketCache> {
@@ -1120,6 +1129,10 @@ fn cached_bucket_rows(data: &[u8], bucket: u64) -> Result<std::sync::Arc<BucketR
     const MAX_BUCKETS: usize = 64;
     if let Some(rows) = cached_bucket_lookup(bucket) {
         return Ok(rows);
+    }
+    let compact = !data.starts_with(WRITE_MAGIC);
+    if let Ok(mut cache) = bucket_compaction_cache().lock() {
+        cache.insert(bucket, compact);
     }
     let rows = std::sync::Arc::new(
         decode_bucket(data)?
@@ -1235,9 +1248,18 @@ fn write_encoded_doc_at(
 }
 
 fn bucket_is_compact(txn: &RoTxn<'_>, db: &Database<Bytes, Bytes>, bucket: u64) -> Result<bool> {
-    Ok(db
+    if let Ok(cache) = bucket_compaction_cache().lock() {
+        if let Some(compact) = cache.get(&bucket) {
+            return Ok(*compact);
+        }
+    }
+    let compact = db
         .get(txn, &bucket_key(bucket))?
-        .is_some_and(|value| !value.starts_with(WRITE_MAGIC)))
+        .is_some_and(|value| !value.starts_with(WRITE_MAGIC));
+    if let Ok(mut cache) = bucket_compaction_cache().lock() {
+        cache.insert(bucket, compact);
+    }
+    Ok(compact)
 }
 
 fn write_encoded_doc_at_sealed(

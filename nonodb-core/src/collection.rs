@@ -700,6 +700,14 @@ pub struct Collection<'e> {
     columnar_find_cache: std::sync::Mutex<crate::columnar::FindBucketCache>,
     columnar_stats_cache: std::sync::Mutex<Option<(u64, crate::columnar::Stats)>>,
     columnar_settings_cache: std::sync::Mutex<Option<(u64, crate::columnar::Settings)>>,
+    columnar_search_cache: std::sync::Mutex<Option<ColumnarSearchFeatures>>,
+}
+
+#[derive(Clone, Copy)]
+struct ColumnarSearchFeatures {
+    has_vectors: bool,
+    has_text: bool,
+    has_fuzzy: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -731,6 +739,34 @@ fn strict_reads_enabled() -> bool {
 }
 
 impl<'e> Collection<'e> {
+    fn columnar_search_features_in(&self, txn: &RoTxn<'_>) -> Result<ColumnarSearchFeatures> {
+        if let Ok(cache) = self.columnar_search_cache.lock() {
+            if let Some(features) = *cache {
+                return Ok(features);
+            }
+        }
+        let search_defs = self.search_index_defs_in(txn)?;
+        let features = ColumnarSearchFeatures {
+            has_vectors: !self.vector_defs(txn)?.is_empty(),
+            has_text: search_defs
+                .iter()
+                .any(|def| def.kind == crate::search::SearchKind::Text),
+            has_fuzzy: search_defs
+                .iter()
+                .any(|def| def.kind == crate::search::SearchKind::Fuzzy),
+        };
+        if let Ok(mut cache) = self.columnar_search_cache.lock() {
+            *cache = Some(features);
+        }
+        Ok(features)
+    }
+
+    fn invalidate_columnar_search_cache(&self) {
+        if let Ok(mut cache) = self.columnar_search_cache.lock() {
+            *cache = None;
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         store: Option<&'e crate::store::Store>,
@@ -774,6 +810,7 @@ impl<'e> Collection<'e> {
             columnar_find_cache: std::sync::Mutex::new(crate::columnar::FindBucketCache::default()),
             columnar_stats_cache: std::sync::Mutex::new(None),
             columnar_settings_cache: std::sync::Mutex::new(None),
+            columnar_search_cache: std::sync::Mutex::new(None),
         }
     }
 
@@ -3475,6 +3512,7 @@ impl<'e> Collection<'e> {
         dims: usize,
         metric: VectorMetric,
     ) -> Result<()> {
+        self.invalidate_columnar_search_cache();
         self.ensure_standard()?;
         if field.is_empty() || field.contains('+') {
             return Err(Error::Query(
@@ -3644,6 +3682,7 @@ impl<'e> Collection<'e> {
     }
 
     pub fn drop_vector_index_txn(&self, wtxn: &mut RwTxn<'_>, field: &str) -> Result<bool> {
+        self.invalidate_columnar_search_cache();
         let def_key = vector::def_key(&self.name, field);
         let existed = self.meta.delete(&mut *wtxn, def_key.as_bytes())?;
         if existed {
@@ -4976,6 +5015,7 @@ impl<'e> Collection<'e> {
     }
 
     pub fn create_text_index_txn(&self, wtxn: &mut RwTxn<'_>, field: &str) -> Result<()> {
+        self.invalidate_columnar_search_cache();
         self.create_search_index_txn(wtxn, &SearchIndexDef::single(SearchKind::Text, field))
     }
 
@@ -4985,6 +5025,7 @@ impl<'e> Collection<'e> {
     }
 
     pub fn drop_text_index_txn(&self, wtxn: &mut RwTxn<'_>, field: &str) -> Result<bool> {
+        self.invalidate_columnar_search_cache();
         self.drop_search_index_txn(wtxn, SearchKind::Text, field)
     }
 
@@ -5038,6 +5079,7 @@ impl<'e> Collection<'e> {
     }
 
     pub fn create_fuzzy_index_txn(&self, wtxn: &mut RwTxn<'_>, field: &str) -> Result<()> {
+        self.invalidate_columnar_search_cache();
         self.create_search_index_txn(wtxn, &SearchIndexDef::single(SearchKind::Fuzzy, field))
     }
 
@@ -5047,6 +5089,7 @@ impl<'e> Collection<'e> {
     }
 
     pub fn drop_fuzzy_index_txn(&self, wtxn: &mut RwTxn<'_>, field: &str) -> Result<bool> {
+        self.invalidate_columnar_search_cache();
         self.drop_search_index_txn(wtxn, SearchKind::Fuzzy, field)
     }
 
@@ -7159,14 +7202,10 @@ impl<'e> Collection<'e> {
             crate::columnar::delete_with_docs(wtxn, self.env, &self.name, filter, multi)?
         };
         let index_defs = self.index_defs(&*wtxn)?;
-        let has_vectors = !self.vector_defs(&*wtxn)?.is_empty();
-        let search_defs = self.search_index_defs_in(&*wtxn)?;
-        let has_text = search_defs
-            .iter()
-            .any(|def| def.kind == crate::search::SearchKind::Text);
-        let has_fuzzy = search_defs
-            .iter()
-            .any(|def| def.kind == crate::search::SearchKind::Fuzzy);
+        let features = self.columnar_search_features_in(&*wtxn)?;
+        let has_vectors = features.has_vectors;
+        let has_text = features.has_text;
+        let has_fuzzy = features.has_fuzzy;
         let has_graph = self.edge_graph_def_in(&*wtxn)?.is_some();
         let ttl_active = self.ttl_db.stat(&*wtxn)?.entries > 0;
         for (id, old) in &removed {
