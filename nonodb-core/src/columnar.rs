@@ -1794,7 +1794,7 @@ pub fn insert_with_db(
         }
         None => return Err(Error::InvalidId),
     };
-    let encoded = serde_json::to_vec(doc)?;
+    let encoded = encode_json_fast(doc)?;
     if encoded.len() > crate::store::MAX_DOCUMENT_BYTES {
         return Err(Error::DocumentTooLarge(
             encoded.len(),
@@ -1949,6 +1949,44 @@ fn encode_batch_parallel(docs: &[Value]) -> Result<Vec<Vec<u8>>> {
 
 type BatchIdCheck = (u64, Vec<(String, Locator)>, bool);
 
+fn existing_batch_entries_txn(
+    txn: &RoTxn<'_>,
+    db: &Database<Bytes, Bytes>,
+    ids: &[String],
+) -> Result<Vec<BatchIdCheck>> {
+    let mut out = Vec::with_capacity(ids.len());
+    for id in ids {
+        let hash = fnv1a64(id.as_bytes());
+        let mut entries = Vec::new();
+        let mut duplicate = false;
+        if let Some(raw) = db.get(txn, &guard_key(id))? {
+            duplicate = true;
+            entries.push((id.clone(), decode_raw_locator(raw)?));
+        } else if let Some(raw) = db.get(txn, &open_doc_key(id))? {
+            duplicate = true;
+            entries.push((id.clone(), decode_open_doc(raw)?.0));
+        } else {
+            let bucket = fnv1a64(id.as_bytes()) | RAW_BUCKET_BIT;
+            if db.get(txn, &raw_doc_key(bucket))?.is_some() {
+                duplicate = true;
+                entries.push((id.clone(), (bucket, 0)));
+            } else if db.get(txn, &stats_key())?.is_some() {
+                for locator in read_locators(txn, db, hash)? {
+                    if let Some(row) = read_doc_at(txn, db, locator)? {
+                        let existing = doc_id(&row)?;
+                        if existing == *id {
+                            duplicate = true;
+                        }
+                        entries.push((existing, locator));
+                    }
+                }
+            }
+        }
+        out.push((hash, entries, duplicate));
+    }
+    Ok(out)
+}
+
 fn existing_batch_entries(env: &Env, name: &str, ids: &[String]) -> Result<Vec<BatchIdCheck>> {
     let sequential = || -> Result<Vec<BatchIdCheck>> {
         let rtxn = env.read_txn()?;
@@ -2064,6 +2102,126 @@ fn existing_batch_entries(env: &Env, name: &str, ids: &[String]) -> Result<Vec<B
 
 /// Inserts a batch of already-normalized documents, buffering the active
 /// bucket in memory. Returns the assigned ids and the stored documents.
+/// Fast path for already-normalised small batches with no indexes, TTL,
+/// history, text/fuzzy/vector indexes or graph. Encodes borrowed documents and
+/// writes the same direct open-document representation, without cloning the
+/// whole batch or returning stored documents the caller does not need.
+pub(crate) fn insert_batch_borrowed(
+    wtxn: &mut RwTxn<'_>,
+    env: &Env,
+    name: &str,
+    settings: &Settings,
+    docs: &[Value],
+) -> Result<Option<Vec<String>>> {
+    if docs.is_empty() {
+        return Ok(Some(Vec::new()));
+    }
+    let db = env.create_database::<Bytes, Bytes>(wtxn, Some(&db_name(name)))?;
+    let visible_before = match read_visible_stats(&db, &*wtxn)? {
+        Some(rows) => rows,
+        None => visible_rows(&*wtxn, env, name)? as u64,
+    };
+    let encoded_docs = encode_batch_parallel(docs)?;
+    let encoded_bytes: usize = encoded_docs.iter().map(Vec::len).sum();
+    let all_raw = encoded_docs
+        .iter()
+        .all(|encoded| encoded.len() >= RAW_ROW_THRESHOLD);
+    let all_open = encoded_docs
+        .iter()
+        .all(|encoded| encoded.len() < RAW_ROW_THRESHOLD);
+    if !all_raw && !all_open || encoded_bytes > crate::store::MAX_DOCUMENT_BYTES * docs.len() {
+        return Ok(None);
+    }
+    if all_open && encoded_bytes > settings.bucket_max_bytes {
+        return Ok(None);
+    }
+    let mut ids = Vec::with_capacity(docs.len());
+    for doc in docs {
+        let object = doc
+            .as_object()
+            .ok_or_else(|| Error::Query("document must be an object".into()))?;
+        let Some(value) = object.get("_id") else {
+            return Ok(None);
+        };
+        if let Some(raw) = value.as_str() {
+            crate::id::validate_string_key(raw)?;
+        }
+        let Some(id) = crate::id::key_from_value(value) else {
+            return Ok(None);
+        };
+        ids.push(id);
+    }
+    let checks = existing_batch_entries_txn(&*wtxn, &db, &ids)?;
+    let mut seen = std::collections::HashSet::with_capacity(ids.len());
+    for (id, (_, _, duplicate)) in ids.iter().zip(checks) {
+        if !seen.insert(id.as_str()) || duplicate {
+            return Err(Error::DuplicateKey(id.clone()));
+        }
+    }
+    if all_raw {
+        for (id, encoded) in ids.iter().zip(encoded_docs.iter()) {
+            if encoded.len() > crate::store::MAX_DOCUMENT_BYTES {
+                return Err(Error::DocumentTooLarge(
+                    encoded.len(),
+                    crate::store::MAX_DOCUMENT_BYTES,
+                ));
+            }
+            let bucket = fnv1a64(id.as_bytes()) | RAW_BUCKET_BIT;
+            match db.put_with_flags(
+                &mut *wtxn,
+                PutFlags::NO_OVERWRITE,
+                &raw_doc_key(bucket),
+                encoded,
+            ) {
+                Ok(()) => {}
+                Err(heed::Error::Mdb(heed::MdbError::KeyExist)) => {
+                    return Err(Error::DuplicateKey(id.clone()));
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+        mark_raw(env, name, &db, wtxn)?;
+        write_visible_stats(&db, wtxn, visible_before.saturating_add(ids.len() as u64))?;
+        return Ok(Some(ids));
+    }
+    let mut pointer = read_pointer_rw(&*wtxn, &db)?.unwrap_or((1, 0, 0));
+    let (open_rows, open_bytes) = cached_open_tail(&*wtxn, env, name, &db, pointer)?;
+    pointer.1 = open_rows;
+    pointer.2 = open_bytes;
+    if pointer.1 as usize + ids.len() > settings.bucket_max_docs {
+        return Ok(None);
+    }
+    for (row, ((id, encoded), _doc)) in ids
+        .iter()
+        .zip(encoded_docs.iter())
+        .zip(docs.iter())
+        .enumerate()
+    {
+        db.put(
+            &mut *wtxn,
+            &open_doc_key(id),
+            &encode_open_doc((pointer.0, pointer.1 + row as u32), encoded),
+        )?;
+    }
+    pointer.1 += ids.len() as u32;
+    pointer.2 = pointer.2.saturating_add(encoded_bytes as u32);
+    db.put(
+        &mut *wtxn,
+        &pointer_key(),
+        &encode_pointer(pointer.0, pointer.1, pointer.2),
+    )?;
+    write_visible_stats(&db, wtxn, visible_before.saturating_add(ids.len() as u64))?;
+    set_cached_open_tail(
+        env,
+        name,
+        (pointer.0, pointer.1, pointer.2),
+        pointer.1,
+        pointer.2,
+    );
+    mark_sealed(env, name);
+    Ok(Some(ids))
+}
+
 pub fn insert_batch(
     wtxn: &mut RwTxn<'_>,
     env: &Env,
@@ -2119,7 +2277,7 @@ pub fn insert_batch(
                 };
                 ids.push(id);
             }
-            let checks = existing_batch_entries(env, name, &ids)?;
+            let checks = existing_batch_entries_txn(&*wtxn, &db, &ids)?;
             let mut seen = std::collections::HashSet::with_capacity(ids.len());
             for (id, (_, _, duplicate)) in ids.iter().zip(checks) {
                 if !seen.insert(id.as_str()) || duplicate {

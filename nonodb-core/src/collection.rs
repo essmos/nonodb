@@ -699,7 +699,7 @@ pub struct Collection<'e> {
     columnar_point_generation: std::sync::atomic::AtomicU64,
     columnar_find_cache: std::sync::Mutex<crate::columnar::FindBucketCache>,
     columnar_stats_cache: std::sync::Mutex<Option<(u64, crate::columnar::Stats)>>,
-    columnar_settings_cache: std::sync::Mutex<Option<(u64, crate::columnar::Settings)>>,
+    columnar_settings_cache: std::sync::Mutex<Option<crate::columnar::Settings>>,
     columnar_search_cache: std::sync::Mutex<Option<ColumnarSearchFeatures>>,
 }
 
@@ -888,15 +888,9 @@ impl<'e> Collection<'e> {
         if !self.profile.is_columnar() {
             return Ok(None);
         }
-        let generation = self
-            .store
-            .map(|store| store.write_generation())
-            .unwrap_or(0);
         if let Ok(cache) = self.columnar_settings_cache.lock() {
-            if let Some((cached_generation, settings)) = cache.as_ref() {
-                if *cached_generation == generation {
-                    return Ok(Some(settings.clone()));
-                }
+            if let Some(settings) = cache.as_ref() {
+                return Ok(Some(settings.clone()));
             }
         }
         let key = format!("{}{}", crate::columnar::SETTINGS_META_PREFIX, self.name);
@@ -905,7 +899,7 @@ impl<'e> Collection<'e> {
             None => crate::columnar::Settings::default(),
         };
         if let Ok(mut cache) = self.columnar_settings_cache.lock() {
-            *cache = Some((generation, settings.clone()));
+            *cache = Some(settings.clone());
         }
         Ok(Some(settings))
     }
@@ -926,6 +920,9 @@ impl<'e> Collection<'e> {
         let key = format!("{}{}", crate::columnar::SETTINGS_META_PREFIX, self.name);
         let bytes = serde_json::to_vec(settings)?;
         self.meta.put(&mut *wtxn, key.as_bytes(), &bytes)?;
+        if let Ok(mut cache) = self.columnar_settings_cache.lock() {
+            *cache = None;
+        }
         Ok(())
     }
 
@@ -6007,6 +6004,17 @@ impl<'e> Collection<'e> {
         Ok(id)
     }
 
+    fn needs_extended_normalization(value: &Value) -> bool {
+        match value {
+            Value::Object(object) => {
+                object.keys().any(|key| key.starts_with('$'))
+                    || object.values().any(Self::needs_extended_normalization)
+            }
+            Value::Array(items) => items.iter().any(Self::needs_extended_normalization),
+            _ => false,
+        }
+    }
+
     /// Inserts many documents in one writer transaction. Time-series
     /// collections resolve each open bucket once and flush pointers at the end.
     fn normalize_columnar_batch(
@@ -6017,9 +6025,11 @@ impl<'e> Collection<'e> {
         let normalize = |doc: &Value| -> Result<(Value, Option<u64>)> {
             let mut doc = doc.clone();
             let ttl_at = ttl::take_insert_ttl_with_field(&mut doc, default_seconds, ttl_field)?;
-            date::normalize_document(&mut doc)?;
-            numeric::normalize_document(&mut doc)?;
-            bson_types::normalize_document(&mut doc)?;
+            if Self::needs_extended_normalization(&doc) {
+                date::normalize_document(&mut doc)?;
+                numeric::normalize_document(&mut doc)?;
+                bson_types::normalize_document(&mut doc)?;
+            }
             Ok((doc, ttl_at))
         };
         let workers = scan_workers().min(docs.len()).max(1);
@@ -6054,6 +6064,34 @@ impl<'e> Collection<'e> {
 
     pub fn insert_many_txn(&self, wtxn: &mut RwTxn<'_>, docs: &[Value]) -> Result<Vec<String>> {
         if self.profile.is_columnar() {
+            if docs.len() <= 2048
+                && self.ttl_default_seconds.is_none()
+                && self.ttl_field.is_none()
+                && self.history_max_versions == 0
+                && docs.iter().all(|doc| {
+                    doc.get("_id").is_some()
+                        && doc
+                            .as_object()
+                            .is_some_and(|object| !object.contains_key("_ttl"))
+                        && !Self::needs_extended_normalization(doc)
+                })
+            {
+                let settings = self.columnar_settings_in(&*wtxn)?.unwrap_or_default();
+                let index_defs = self.index_defs(&*wtxn)?;
+                let features = self.columnar_search_features_in(&*wtxn)?;
+                if index_defs.is_empty()
+                    && !features.has_text
+                    && !features.has_fuzzy
+                    && !features.has_vectors
+                    && self.edge_graph_def_in(&*wtxn)?.is_none()
+                {
+                    if let Some(ids) = crate::columnar::insert_batch_borrowed(
+                        wtxn, self.env, &self.name, &settings, docs,
+                    )? {
+                        return Ok(ids);
+                    }
+                }
+            }
             let profile = std::env::var("NONODB_PROFILE_INSERT").ok().as_deref() == Some("1");
             let started = std::time::Instant::now();
             let settings = self.columnar_settings_in(&*wtxn)?.unwrap_or_default();
@@ -6098,9 +6136,10 @@ impl<'e> Collection<'e> {
             let index_defs = self.index_defs(&*wtxn)?;
             let has_unique = index_defs.iter().any(|def| def.unique);
             let has_plain_indexes = !index_defs.is_empty();
-            let has_text = !self.text_defs(&*wtxn)?.is_empty();
-            let has_fuzzy = !self.fuzzy_defs(&*wtxn)?.is_empty();
-            let has_vectors = !self.vector_defs(&*wtxn)?.is_empty();
+            let features = self.columnar_search_features_in(&*wtxn)?;
+            let has_text = features.has_text;
+            let has_fuzzy = features.has_fuzzy;
+            let has_vectors = features.has_vectors;
             let has_graph = self.edge_graph_def_in(&*wtxn)?.is_some();
             let mut ids = Vec::with_capacity(inserted.len());
             for ((id, stored), ttl_at) in inserted.into_iter().zip(ttls) {
@@ -6189,9 +6228,11 @@ impl<'e> Collection<'e> {
                 self.ttl_default_seconds,
                 self.ttl_field_pair(),
             )?;
-            date::normalize_document(&mut doc)?;
-            numeric::normalize_document(&mut doc)?;
-            bson_types::normalize_document(&mut doc)?;
+            if Self::needs_extended_normalization(&doc) {
+                date::normalize_document(&mut doc)?;
+                numeric::normalize_document(&mut doc)?;
+                bson_types::normalize_document(&mut doc)?;
+            }
             self.validate_graph_edge_txn(&*wtxn, &doc)?;
             let id = match doc.get("_id") {
                 Some(value) => id::key_from_value(value).ok_or(Error::InvalidId)?,

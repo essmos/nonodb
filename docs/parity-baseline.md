@@ -13,6 +13,7 @@ standard and where more work is required before standard can be deprecated.
 | `docs/api-matrix-artifacts/query-final-1m/` | query-pass rerun: three raw 1M matrices plus medians |
 | `docs/parity-baseline/ops.tsv` | TTL, history, text/fuzzy/vector search, graph, backup, replication |
 | `docs/parity-baseline/large-{1,64,256,900}kb.md` | large nested/array/text documents |
+| `docs/parity-baseline/fast-write/` | 1 KiB–900 KiB insert/single/seal runs and medians |
 | `docs/parity-baseline/mutation-1m.txt` | optional mutation run (`PARITY_RUN_MUTATION=1`) |
 | `docs/parity-baseline/100m-*.txt` | optional 100M spot checks (`PARITY_RUN_100M=1`) |
 

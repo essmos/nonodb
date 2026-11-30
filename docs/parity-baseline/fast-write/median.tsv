@@ -1,1 +1,37 @@
-size_kb	insert_batch_ratio	insert_single_p50_ratio	point_read_ratio
+size_kb	docs	metric	standard_median	columnar_median	ratio_median
+1	128	insert	8.476	5.467	0.645
+1	128	insert single p50	0.081	0.064	0.790
+1	128	maintenance	0.000	42.626	nan
+1	128	point read p50	0.068	0.039	0.574
+1	128	projected scan	14.088	10.685	0.758
+1	128	nested filter	11.691	12.627	1.080
+1	128	aggregate unwind	164.005	157.179	0.958
+1	128	backup copy	10.204	0.689	0.068
+1	128	backup reopen	0.460	8.887	19.320
+64	128	insert	29.842	15.208	0.510
+64	128	insert single p50	0.249	0.145	0.582
+64	128	maintenance	0.000	0.050	nan
+64	128	point read p50	0.197	0.159	0.807
+64	128	projected scan	30.779	13.310	0.432
+64	128	nested filter	23.558	14.726	0.625
+64	128	aggregate unwind	307.764	148.908	0.484
+64	128	backup copy	6.618	6.762	1.022
+64	128	backup reopen	0.480	0.529	1.102
+256	128	insert	93.192	45.426	0.487
+256	128	insert single p50	0.513	0.380	0.741
+256	128	maintenance	0.000	0.055	nan
+256	128	point read p50	0.384	0.434	1.130
+256	128	projected scan	80.358	21.861	0.272
+256	128	nested filter	62.796	27.600	0.440
+256	128	aggregate unwind	755.434	233.927	0.310
+256	128	backup copy	19.417	27.236	1.403
+256	128	backup reopen	1.380	0.899	0.651
+900	48	insert	114.768	56.471	0.492
+900	48	insert single p50	1.641	1.310	0.798
+900	48	maintenance	0.000	0.130	nan
+900	48	point read p50	1.239	1.395	1.126
+900	48	projected scan	87.330	64.947	0.744
+900	48	nested filter	67.265	69.795	1.038
+900	48	aggregate unwind	821.054	249.725	0.304
+900	48	backup copy	28.386	134.767	4.748
+900	48	backup reopen	1.727	14.683	8.502

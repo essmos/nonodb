@@ -287,3 +287,33 @@ fn large_documents_support_ttl_and_history() {
     assert!(coll.find_by_key("ttl-large").unwrap().is_none());
     assert_eq!(coll.find_by_key("ttl-live").unwrap().unwrap()["n"], 9);
 }
+
+#[test]
+fn large_batch_insert_matches_standard_before_and_after_seal() {
+    let sd = tempfile::tempdir().unwrap();
+    let cd = tempfile::tempdir().unwrap();
+    let ss = Store::open(sd.path()).unwrap();
+    let cs = Store::open(cd.path()).unwrap();
+    let sc = standard(&ss, "docs");
+    let cc = columnar(&cs, "docs");
+    let docs = vec![
+        make_doc("batch-large-0", 64 * 1024, 0),
+        make_doc("batch-large-1", 256 * 1024, 1),
+        make_doc("batch-large-2", 700 * 1024, 2),
+        make_doc("batch-small", 16 * 1024, 3),
+    ];
+
+    let mut sw = ss.write_txn().unwrap();
+    let ids_s = sc.insert_many_txn(&mut sw, &docs).unwrap();
+    sw.commit().unwrap();
+    let mut cw = cs.write_txn().unwrap();
+    let ids_c = cc.insert_many_txn(&mut cw, &docs).unwrap();
+    cw.commit().unwrap();
+    assert_eq!(ids_s, ids_c);
+    assert_eq!(find(&sc, json!({}), None), find(&cc, json!({}), None));
+    assert_eq!(sc.count(&json!({})).unwrap(), cc.count(&json!({})).unwrap());
+
+    cs.seal_columnar("docs").unwrap();
+    assert_eq!(find(&sc, json!({}), None), find(&cc, json!({}), None));
+    assert_eq!(sc.count(&json!({})).unwrap(), cc.count(&json!({})).unwrap());
+}
