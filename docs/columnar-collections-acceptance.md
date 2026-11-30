@@ -45,6 +45,7 @@ Every row below points at concrete files. The primary columnar suites are:
 | Area | Executable evidence |
 |---|---|
 | CRUD, BSON, id round-trip, history | `cargo test -p nonodb-core --test columnar_crud` |
+| Large nested/array/text documents (~1 MiB), backup, replication | `cargo test -p nonodb-core --test columnar_large_json` |
 | Write operators, batch ids/atomicity, ObjectId findAndModify | `cargo test -p nonodb-core --test columnar_writes --test columnar_parity` |
 | Filters, projection, sort, paging, lookup, explain | `cargo test -p nonodb-core --test columnar_query --test columnar_parity` |
 | Aggregation and SQL | `cargo test -p nonodb-core --test columnar_aggregation` |

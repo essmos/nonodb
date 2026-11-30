@@ -310,7 +310,8 @@ NONODB_AGGREGATE_MAX_DOCS=200000 ./target/release/examples/columnar_bench
 
 Measured evidence, including storage with indexes, batch insert, point reads,
 updates, scans, aggregation, and compaction reclaim, is recorded in
-[columnar performance evidence](columnar-performance.md). The write path uses
+[columnar performance evidence](columnar-performance.md). Large nested/array/text
+documents are covered separately in [large JSON documents](columnar-large-json.md). The write path uses
 row-oriented staging buckets and parallel serialization; scans and
 order-independent `$group` stages decode document-count-balanced chunks in
 parallel.
