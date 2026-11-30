@@ -12361,6 +12361,7 @@ impl<'e> Collection<'e> {
         let mut unique_out = Vec::with_capacity(unique_values.len());
         let mut unique_sizes = Vec::with_capacity(unique_values.len());
         let mut unique_bytes = 0usize;
+        let mut size_counter = ByteCounter(0);
         let id_only = projection_is_id_only(projection);
         stats.unique_keys = unique_values.len();
 
@@ -12404,10 +12405,11 @@ impl<'e> Collection<'e> {
                                     (Some(serde_json::json!({"_id": id})), id.len())
                                 } else {
                                     stats.documents_read = stats.documents_read.saturating_add(1);
-                                    let bytes = serde_json::to_vec(&doc)?;
+                                    size_counter.0 = 0;
+                                    serde_json::to_writer(&mut size_counter, &doc)?;
                                     stats.bytes_read =
-                                        stats.bytes_read.saturating_add(bytes.len() as u64);
-                                    let size = bytes.len();
+                                        stats.bytes_read.saturating_add(size_counter.0 as u64);
+                                    let size = size_counter.0;
                                     let doc = match projection {
                                         Some(projection) => project(&doc, projection, None),
                                         None => doc,
@@ -14320,7 +14322,7 @@ fn compare_scalar_values(a: &Value, b: &Value) -> Ordering {
     }
 }
 
-fn compare_values(a: Option<&Value>, b: Option<&Value>, descending: bool) -> Ordering {
+pub(crate) fn compare_values(a: Option<&Value>, b: Option<&Value>, descending: bool) -> Ordering {
     let a = sort_value(a, descending);
     let b = sort_value(b, descending);
     match (a, b) {
@@ -14339,6 +14341,19 @@ fn projection_is_id_only(projection: Option<&Value>) -> bool {
         .is_some_and(|projection| {
             projection.len() == 1 && projection.get("_id").is_some_and(truthy)
         })
+}
+
+struct ByteCounter(usize);
+
+impl std::io::Write for ByteCounter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0 = self.0.saturating_add(buf.len());
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 #[derive(Hash, PartialEq, Eq)]

@@ -266,13 +266,36 @@ Documented aggregate exceptions (not equivalent-work scan regressions):
 
 The multi-row update/delete cost is the known sealed-bucket overlay/tombstone path; it is reported here for visibility and is not claimed as equivalent to the standard primary-tree rewrite. No correctness mismatch was observed.
 
+### Query execution refresh
+
+The matcher/count/lookup pass removed full-document fallbacks for logical
+operators and nested filters, added projection-aware filtered counts, bounded
+projected top-k for sort+limit, parallel sealed-bucket `for_each`, and a
+guard/negative point-lookup cache. Three fresh 1M runs are summarized here;
+all row counts matched the standard profile.
+
+| case | std ms | col ms | ratio |
+|---|---:|---:|---:|
+| operator/and | 2771.810 | 221.333 | 0.080 |
+| operator/or | 2683.726 | 131.905 | 0.049 |
+| operator/nor | 2727.227 | 135.259 | 0.050 |
+| operator/exists (nested) | 2637.403 | 244.222 | 0.093 |
+| operator/expr | 3617.568 | 255.827 | 0.071 |
+| operator/jsonSchema | 3004.887 | 879.557 | 0.293 |
+| read/find_filter (sort+limit) | 155.900 | 115.328 | 0.740 |
+| read/for_each_document | 2374.625 | 1867.326 | 0.786 |
+| read/lookup_id_100 | 0.339 | 0.300 | 0.883 |
+| read/lookup_id_projection | 0.375 | 0.335 | 0.894 |
+| read/find_projection | 10.327 | 0.178 | 0.017 |
+
 ### Fixtures, repeatability and 100M spot check
 
 - `unique_ts` and the fuzzy query now produce non-zero, correct rows (unique 1/1; fuzzy 10/10).
 - Advanced indexes were rerun at **1M documents** (`ADV_ONLY` one index per process to bound memory): geo create 1.49×/query 1.06×, text create 1.05×/query 1.02×, fuzzy create 1.11×/query 0.96×. Vector create after projected backfill was 1.74× (3-run median; query 0.90×); raw tables are `docs/api-matrix-artifacts/advanced-1m.txt` and `advanced-1m-vector-run{1,2,3}.txt`. All query rows 10/10.
 - `api_repeatability` cold/warm + concurrency 1/4/16 completed without errors. Cold `find_filter` 282 ms, warm 200 ms; warm `count_status` 51 ms; 16 concurrent mixed clients completed 80 operations in 3.78 s.
-- 100M spot check (`api_100m_spot`, `vac-std-100m` vs `final-col-100m` for unindexed reads): `find_filter` 0.265×, `find_limit_100` 0.057×, `count_status` 0.142×, `find_one_warm` 0.870×, `aggregate_limit_warm` 0.368×, `find_skip_100` 0.282×, `lookup_id_100` 1.235× (warm batch lookup; first cold call is 3–4× at ~3 ms absolute), `aggregate_group_10k` 3.67× at ~216 ms absolute (documented full-scan group overhead). Index paths on the indexed 100M write copies (`write-std-clean` vs `write-col-clean`, explicit `{status:1}` hint): query 1.20× and backfill 1.40×. Raw outputs are in `docs/api-matrix-artifacts/100m-*.txt`. The initial 100M projected filter run exposed an unbounded candidate buffer; it was fixed by flushing top-k in 10k-document chunks, and the rerun completed without OOM.
+- Query pass on the 1M matrix (`query-final-1m`, three fresh runs): every `operator/*` row is now below standard, including `$and` 0.080×, `$or` 0.049×, `$nor` 0.050×, `$exists` 0.093×, `$expr` 0.071×, `$jsonSchema` 0.293×. `read/find_filter` 0.740×, `read/find_limit_100` 0.594×, `read/find_skip` 0.576×, `read/for_each_document` 0.786×, `read/lookup_id_100` 0.883×, projection 0.017×. Row counts match on every case. Raw matrices and medians are in `docs/api-matrix-artifacts/query-final-1m/`.
+- 100M spot check (`api_100m_spot`, `vac-std-100m` vs `final-col-100m` for unindexed reads): `find_filter` 0.191×, `find_skip_100` 0.182×, `count_status` 0.155×, `find_one_warm` 0.875×, `aggregate_limit_warm` 0.391×, `lookup_id_100` 0.843×. All returned row counts match (100/100, 1/1, 25,000,000/25,000,000). Raw outputs are `docs/api-matrix-artifacts/100m-*-query.txt`. Index paths on the indexed open-heavy 100M write copies remain tracked by the index/write tasks; the unindexed query contract passes.
 
 ### Validation
 
-`cargo fmt`, `cargo clippy -D warnings` and the full columnar test set are run before the final commit. The only intentional deviations from ≤1.5× are the documented `$sample`, `$unionWith`, multi-row mutation, advanced vector index backfill (1.74×, within the explicit ≤2× index-build budget), metadata micro-calls, full-document streaming/boolean-operator scans, and the 100M cold/full-scan cases above.
+`cargo fmt`, `cargo clippy -D warnings` and the full columnar test set are run before the final commit. The remaining intentional deviations are the documented `$sample`, `$unionWith`, multi-row mutation, advanced vector index backfill, metadata micro-calls, and the indexed open-heavy 100M write-copy paths tracked by the write/index tasks.

@@ -31,7 +31,8 @@ niektórych kształtów dekoduje/materializuje całą kolekcję.
 - nie dekodować kolumn spoza filtra/projekcji, jeśli to możliwe.
 
 **Done:** `find_one`, `find_limit`, `find_filter`, `find_projection` ≤1.5×
-standardu na 1M; brak OOM; 100M spot-check.
+standardu na 1M; brak OOM; 100M spot-check. Final 1M: `find_filter` 0.740×,
+`find_projection` 0.017×; 100M `find_filter` 0.191×, `find_skip` 0.182×.
 
 ### COL-AGG-01: pushdown prefiksu agregacji
 
@@ -77,7 +78,7 @@ standardu; 100M `status+ts` bez regresji.
 
 **Kierunek:** grupować ID po buckecie, współdzielić dekodowanie bucketów,
 zachować kolejność i deduplikację; unikać 100 niezależnych pełnych punktowych
-ścieżek. **Done:** ≤1.5× standardu.
+ścieżek. **Done:** ≤1.5× standardu. Final 1M 0.883×; 100M spot 0.843×.
 
 ### COL-COUNT-01: filtrowany `count`
 
@@ -85,7 +86,7 @@ zachować kolejność i deduplikację; unikać 100 niezależnych pełnych punkto
 
 **Kierunek:** count powinien dekodować tylko kolumny potrzebne przez filtr,
 korzystać z indeksu, gdy dostępny, i unikać budowania pełnych map JSON.
-**Done:** ≤1.5× standardu.
+**Done:** ≤1.5× standardu. Final 1M `count_status` 0.063×; 100M 0.155×.
 
 ### COL-IDX-02: szybszy backfill indeksów
 

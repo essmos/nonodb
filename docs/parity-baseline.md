@@ -10,6 +10,7 @@ standard and where more work is required before standard can be deprecated.
 |---|---|
 | `docs/parity-baseline/api-1m/std{1,2,3}.tsv`, `col{1,2,3}.tsv` | 1M API matrix, three runs per profile |
 | `docs/parity-baseline/api-1m/summary.tsv` | per-case 3-run medians and ratios |
+| `docs/api-matrix-artifacts/query-final-1m/` | query-pass rerun: three raw 1M matrices plus medians |
 | `docs/parity-baseline/ops.tsv` | TTL, history, text/fuzzy/vector search, graph, backup, replication |
 | `docs/parity-baseline/large-{1,64,256,900}kb.md` | large nested/array/text documents |
 | `docs/parity-baseline/mutation-1m.txt` | optional mutation run (`PARITY_RUN_MUTATION=1`) |
@@ -34,11 +35,11 @@ The full table is in `api-1m/summary.tsv`. Representative values:
 |---|---:|---:|---:|
 | read/find_one_status | 0.009 | 0.007 | 0.813 |
 | read/find_limit_100 | 448.352 | 271.899 | 0.606 |
-| read/find_filter | 161.105 | 182.764 | 1.134 |
-| read/find_projection | 10.082 | 0.276 | 0.027 |
-| read/find_sort | 861.520 | 620.337 | 0.720 |
-| read/find_skip | 435.847 | 283.229 | 0.650 |
-| read/lookup_id_100 | 0.349 | 0.369 | 1.057 |
+| read/find_filter | 155.900 | 115.328 | 0.740 |
+| read/find_projection | 10.327 | 0.178 | 0.017 |
+| read/find_sort | 840.564 | 603.023 | 0.717 |
+| read/find_skip | 440.993 | 254.070 | 0.576 |
+| read/lookup_id_100 | 0.339 | 0.300 | 0.883 |
 | read/count_status | 872.948 | 57.316 | 0.066 |
 | read/explain_find | 1851.693 | 269.670 | 0.146 |
 | aggregate/$match | 0.445 | 0.281 | 0.631 |
