@@ -435,6 +435,7 @@ impl Growth {
             | CancelGraphRebuild { .. }
             | PruneSubscriptions
             | PruneHistory { .. }
+            | MaintainColumnar { .. }
             | Expire { .. }
             | DeleteSubscription { .. }
             | DeleteWebhook { .. }

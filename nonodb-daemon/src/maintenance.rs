@@ -34,6 +34,7 @@ struct Config {
     ts_retention_interval: Duration,
     ts_compact_threshold: u64,
     graph_rebuild_limit: usize,
+    columnar_interval: Duration,
 }
 
 impl Config {
@@ -49,6 +50,9 @@ impl Config {
             ts_compact_threshold: env_u64("NONODB_TS_COMPACT_THRESHOLD_MB", 256)
                 .saturating_mul(1024 * 1024),
             graph_rebuild_limit: env_usize("NONODB_GRAPH_REBUILD_CHUNK", 1000).clamp(1, 10_000),
+            columnar_interval: Duration::from_secs(
+                env_u64("NONODB_COLUMNAR_MAINTENANCE_INTERVAL_SECS", 60).max(1),
+            ),
         }
     }
 }
@@ -96,6 +100,7 @@ fn run(
     let mut last_ts_retention: Option<Instant> = None;
     let mut ts_deletions_seen = false;
     let mut last_graph_rebuild: Option<Instant> = None;
+    let mut last_columnar: Option<Instant> = None;
 
     loop {
         let deadline = Instant::now() + config.interval;
@@ -172,8 +177,34 @@ fn run(
             }
         }
 
+        if last_columnar.is_none_or(|at| at.elapsed() >= config.columnar_interval) {
+            last_columnar = Some(Instant::now());
+            if let Err(e) = maintain_columnar(&store, &write_tx) {
+                tracing::warn!(?e, "columnar maintenance failed");
+            }
+        }
+
         auto_index.tick_due();
     }
+}
+
+/// Re-encodes sealed columnar buckets one collection per tick. The writer
+/// channel is the bounded backpressure point: while a maintenance job is in
+/// flight, the worker blocks and does not enqueue more jobs.
+fn maintain_columnar(store: &Store, write_tx: &mpsc::Sender<WriteJob>) -> Result<(), String> {
+    // Leave the writer queue free for foreground requests.
+    if metrics::QUEUE_LEN.load(std::sync::atomic::Ordering::Relaxed) > 32 {
+        return Ok(());
+    }
+    for name in store.collections().map_err(|e| e.to_string())? {
+        let Some(_settings) = store.columnar_settings(&name).map_err(|e| e.to_string())? else {
+            continue;
+        };
+        submit(write_tx, WriteReq::MaintainColumnar { coll: name }, true)?;
+        // One collection per tick keeps each maintenance transaction bounded.
+        break;
+    }
+    Ok(())
 }
 
 /// Runs one automatic time-series retention pass over every collection that

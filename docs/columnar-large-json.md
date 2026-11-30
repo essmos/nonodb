@@ -46,7 +46,8 @@ on a shared host.
 
 | metric | 64 KiB / 24 docs | 256 KiB / 24 docs | 900 KiB / 16 docs |
 |---|---:|---:|---:|
-| insert | 0.91× | 0.65× | 0.54× |
+| insert batch | 0.91× | 0.65× | 0.54× |
+| insert single p50 | 1.66× (1 KB) | 1.07× | 0.58× |
 | seal + compact | 0.05 ms | 0.06 ms | 0.08 ms |
 | point read p50 | 0.26× | 0.11× | 0.12× |
 | projected scan | 0.73× | 0.31× | 0.39× |
@@ -56,6 +57,8 @@ on a shared host.
 | backup reopen + count | 2.30× | 2.82× | 3.36× |
 | data bytes | 0.97× | 0.99× | 1.00× |
 
+The single-insert row uses 16–256 calls; the 1 KB case is still dominated by
+the extra open-row/locator writes and is tracked by the fast-write task.
 Adaptive raw layout is active for rows ≥32 KiB. It intentionally gives up
 cross-row compression for those rows: storage is close to standard, while
 insert, maintenance and point reads no longer pay for column reconstruction.

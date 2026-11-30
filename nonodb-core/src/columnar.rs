@@ -1283,7 +1283,7 @@ pub fn insert(
         }
     }
 
-    let encoded = serde_json::to_vec(&doc)?;
+    let encoded = encode_json_fast(&doc)?;
     if encoded.len() > crate::store::MAX_DOCUMENT_BYTES {
         return Err(Error::DocumentTooLarge(
             encoded.len(),
@@ -1291,6 +1291,31 @@ pub fn insert(
         ));
     }
     let mut pointer = read_pointer_rw(&*wtxn, &db)?.unwrap_or((1, 0, 0));
+    if encoded.len() >= RAW_ROW_THRESHOLD {
+        // Single large inserts use a raw single-row bucket. They bypass the
+        // column encoder and keep point reads on the direct JSON path.
+        if pointer.1 > 0 {
+            seal_current(wtxn, env, name, settings, &db)?;
+            pointer = read_pointer_rw(&*wtxn, &db)?.unwrap_or((pointer.0 + 1, 0, 0));
+        }
+        let bucket = pointer.0;
+        let payload = encode_bucket_raw_parts(std::slice::from_ref(&encoded));
+        db.put(&mut *wtxn, &bucket_key(bucket), &payload)?;
+        failpoint("insert_after_row")?;
+        db.put(
+            &mut *wtxn,
+            &raw_id_key(&id),
+            &encode_raw_locator((bucket, 0)),
+        )?;
+        db.put(
+            &mut *wtxn,
+            &pointer_key(),
+            &encode_pointer(bucket + 1, 0, 0),
+        )?;
+        increment_visible(&db, wtxn)?;
+        failpoint("insert_after_id")?;
+        return Ok(id);
+    }
     if pointer.1 >= settings.bucket_max_docs as u32
         || pointer.2 as usize >= settings.bucket_max_bytes
     {

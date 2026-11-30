@@ -1618,6 +1618,14 @@ fn execute(
             let deleted = store.prune_history_in(wtxn, *limit)?;
             Ok(json!({ "pruned": deleted }))
         }
+        WriteReq::MaintainColumnar { coll } => {
+            let Some(settings) = store.columnar_settings(coll)? else {
+                return Ok(json!({ "buckets": 0 }));
+            };
+            let buckets =
+                nonodb_core::columnar::reencode_compact(wtxn, store.env(), coll, &settings)?;
+            Ok(json!({ "buckets": buckets }))
+        }
         WriteReq::Insert { coll, doc, vault } => {
             let c = write_collection(store, wtxn, coll, vault.as_ref())?;
             let config = event_config(store, wtxn, coll)?;

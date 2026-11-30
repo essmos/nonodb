@@ -1132,6 +1132,10 @@ pub enum WriteReq {
     PruneHistory {
         limit: usize,
     },
+    /// Bounded background re-encode of a columnar collection's sealed buckets.
+    MaintainColumnar {
+        coll: String,
+    },
     CreateIndex {
         coll: String,
         fields: Vec<String>,

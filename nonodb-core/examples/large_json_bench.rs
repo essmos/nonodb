@@ -66,6 +66,7 @@ fn ms(duration: Duration) -> f64 {
 
 struct Row {
     insert_ms: f64,
+    insert_single_ms: f64,
     maintenance_ms: f64,
     point_ms: f64,
     scan_projected_ms: f64,
@@ -103,6 +104,32 @@ fn run(
         wtxn.commit()?;
     }
     let insert_ms = ms(started.elapsed());
+
+    let single = if columnar {
+        store
+            .create_columnar_collection("single_docs", &nonodb_core::columnar::Settings::default())
+            .unwrap()
+    } else {
+        store
+            .create_collection("single_docs", CollectionProfile::Standard)
+            .unwrap()
+    };
+    let single_count = std::env::var("LARGE_JSON_SINGLE_DOCS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(16usize);
+    let single_docs: Vec<&Value> = docs.iter().take(docs.len().min(single_count)).collect();
+    let mut single_times = Vec::with_capacity(single_docs.len());
+    for doc in &single_docs {
+        let started = Instant::now();
+        single.insert_one((*doc).clone()).unwrap();
+        single_times.push(ms(started.elapsed()));
+    }
+    single_times.sort_by(f64::total_cmp);
+    let insert_single_ms = single_times
+        .get(single_times.len() / 2)
+        .copied()
+        .unwrap_or_default();
 
     let started = Instant::now();
     if columnar {
@@ -172,6 +199,7 @@ fn run(
 
     Ok(Row {
         insert_ms,
+        insert_single_ms,
         maintenance_ms,
         point_ms,
         scan_projected_ms,
@@ -220,6 +248,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
     }
     row!("insert", insert_ms, "ms");
+    row!("insert single p50", insert_single_ms, "ms");
     println!(
         "| maintenance | {:.3} ms | {:.3} ms | n/a |",
         std.maintenance_ms, col.maintenance_ms
