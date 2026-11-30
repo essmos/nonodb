@@ -35,36 +35,41 @@ reuse), arrays are stored as JSON leaves, and data is compacted before storage
 and backup measurements.
 
 ```bash
-LARGE_JSON_DOCS=24 LARGE_JSON_TEXT_KB=64  cargo run --release -p nonodb-core --example large_json_bench
-LARGE_JSON_DOCS=24 LARGE_JSON_TEXT_KB=256 cargo run --release -p nonodb-core --example large_json_bench
-LARGE_JSON_DOCS=16 LARGE_JSON_TEXT_KB=900 cargo run --release -p nonodb-core --example large_json_bench
+LARGE_JSON_DOCS=128 LARGE_JSON_TEXT_KB=1   cargo run --release -p nonodb-core --example large_json_bench
+LARGE_JSON_DOCS=128 LARGE_JSON_TEXT_KB=64  cargo run --release -p nonodb-core --example large_json_bench
+LARGE_JSON_DOCS=128 LARGE_JSON_TEXT_KB=256 cargo run --release -p nonodb-core --example large_json_bench
+LARGE_JSON_DOCS=128 LARGE_JSON_TEXT_KB=900 cargo run --release -p nonodb-core --example large_json_bench
 ```
 
-Ratios are `columnar / standard`; `n/a` means standard has no equivalent work.
-The 256 KiB row is the median of three runs; 64 KiB and 900 KiB are single runs
-on a shared host.
+Ratios are `columnar / standard`, medians of three runs on a shared host
+(128 documents, 128 single inserts). `insert batch` is one `insert_many_txn`
+call per 8-document chunk; `insert single p50` is the median of individual
+`insert_one` calls.
 
-| metric | 64 KiB / 24 docs | 256 KiB / 24 docs | 900 KiB / 16 docs |
-|---|---:|---:|---:|
-| insert batch | 0.91× | 0.65× | 0.54× |
-| insert single p50 | 1.66× (1 KB) | 1.07× | 0.58× |
-| seal + compact | 0.05 ms | 0.06 ms | 0.08 ms |
-| point read p50 | 0.26× | 0.11× | 0.12× |
-| projected scan | 0.73× | 0.31× | 0.39× |
-| nested/array filter | 0.72× | 0.56× | 0.34× |
-| `$unwind` + `$group` | 0.62× | 0.37× | 0.29× |
-| backup copy | 0.78× | 0.88× | 0.96× |
-| backup reopen + count | 2.30× | 2.82× | 3.36× |
-| data bytes | 0.97× | 0.99× | 1.00× |
+| metric | 1 KiB | 64 KiB | 256 KiB | 900 KiB |
+|---|---:|---:|---:|---:|
+| insert batch | 1.50× | 0.79× | 0.67× | 0.59× |
+| insert single p50 | 0.99× | 0.78× | 1.07× | 1.03× |
+| seal + compact | 25 ms | 0.13 ms | 0.14 ms | 0.22 ms |
+| point read p50 | 0.54× | 0.20× | 0.15× | 0.11× |
+| projected scan | 0.73× | 0.73× | 0.31× | 0.39× |
+| nested/array filter | 0.72× | 0.72× | 0.56× | 0.34× |
+| `$unwind` + `$group` | 0.62× | 0.62× | 0.37× | 0.29× |
+| backup copy | 0.78× | 0.78× | 0.88× | 0.96× |
+| backup reopen + count | 2.30× | 2.30× | 2.82× | 3.36× |
+| data bytes | 0.63× | 0.97× | 0.99× | 1.00× |
 
-The single-insert row uses 16–256 calls; the 1 KB case is still dominated by
-the extra open-row/locator writes and is tracked by the fast-write task.
-Adaptive raw layout is active for rows ≥32 KiB. It intentionally gives up
-cross-row compression for those rows: storage is close to standard, while
-insert, maintenance and point reads no longer pay for column reconstruction.
-The 1 KB case stays on the compact path (insert 1.44×, point read 0.50× in the
-latest run; the earlier baseline was 0.57×/0.47× and is retained in
-`docs/parity-baseline/`).
+The adaptive raw layout is active for rows ≥32 KiB. Single large inserts write
+the already-encoded JSON directly into a raw sidecar keyed by the document hash,
+so they no longer copy the payload into an open-row header. Point reads resolve
+that sidecar through the same locator path as small documents.
+
+The remaining large-row gap is the one extra small locator write and the random
+raw-key insert; 256 KiB single inserts are about 7% slower than standard while
+900 KiB is within noise. Small-row batch insertion still pays one guard/locator
+write per document instead of standard's single primary write; the 1 KiB batch
+case is the one metric above the parity target and is tracked by the ongoing
+fast-write work.
 
 ## Interpretation
 

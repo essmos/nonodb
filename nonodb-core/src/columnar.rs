@@ -12,7 +12,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use heed::types::Bytes;
-use heed::{Database, Env, RoTxn, RwTxn};
+use heed::{Database, Env, PutFlags, RoTxn, RwTxn};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -44,6 +44,10 @@ const KEY_DELETED: u8 = 0x05;
 const KEY_OPEN_ID: u8 = 0x06;
 const KEY_STATS: u8 = 0x07;
 const KEY_RAW_ID: u8 = 0x08;
+const KEY_OPEN_DOC: u8 = 0x09;
+const KEY_GUARD: u8 = 0x0a;
+const KEY_HAS_RAW: u8 = 0x0b;
+const KEY_RAW_DOC: u8 = 0x0c;
 
 const DEFAULT_BUCKET_MAX_DOCS: usize = 512;
 const DEFAULT_BUCKET_MAX_BYTES: usize = 512 * 1024;
@@ -53,6 +57,7 @@ const POINTER_LEN: usize = 16;
 /// being folded into column blocks. This keeps large JSON payloads on a
 /// single-row fast path for insertion and point reads.
 const RAW_ROW_THRESHOLD: usize = 32 * 1024;
+const RAW_BUCKET_BIT: u64 = 1 << 63;
 
 /// Columnar collection settings.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -185,6 +190,257 @@ fn raw_id_key(id: &str) -> Vec<u8> {
     key
 }
 
+fn raw_doc_key(bucket: u64) -> Vec<u8> {
+    let mut key = Vec::with_capacity(9);
+    key.push(KEY_RAW_DOC);
+    key.extend_from_slice(&bucket.to_be_bytes());
+    key
+}
+
+fn guard_key(id: &str) -> Vec<u8> {
+    let mut key = Vec::with_capacity(1 + id.len());
+    key.push(KEY_GUARD);
+    key.extend_from_slice(id.as_bytes());
+    key
+}
+
+fn open_doc_key(id: &str) -> Vec<u8> {
+    let mut key = Vec::with_capacity(1 + id.len());
+    key.push(KEY_OPEN_DOC);
+    key.extend_from_slice(id.as_bytes());
+    key
+}
+
+fn encode_open_doc(locator: Locator, encoded: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(12 + encoded.len());
+    out.extend_from_slice(&locator.0.to_be_bytes());
+    out.extend_from_slice(&locator.1.to_be_bytes());
+    out.extend_from_slice(encoded);
+    out
+}
+
+fn decode_open_doc(raw: &[u8]) -> Result<(Locator, &[u8])> {
+    if raw.len() < 12 {
+        return Err(corrupt("malformed open document"));
+    }
+    let bucket = u64::from_be_bytes(raw[..8].try_into().expect("8 bytes"));
+    let row = u32::from_be_bytes(raw[8..12].try_into().expect("4 bytes"));
+    Ok(((bucket, row), &raw[12..]))
+}
+
+fn read_open_doc(
+    txn: &RoTxn<'_>,
+    db: &Database<Bytes, Bytes>,
+    id: &str,
+) -> Result<Option<(Locator, Map<String, Value>)>> {
+    let Some(raw) = db.get(txn, &open_doc_key(id))? else {
+        return Ok(None);
+    };
+    let (locator, encoded) = decode_open_doc(raw)?;
+    if db.get(txn, &deleted_key(locator.0, locator.1))?.is_some() {
+        return Ok(None);
+    }
+    Ok(Some((locator, serde_json::from_slice(encoded)?)))
+}
+
+#[derive(Clone, Copy)]
+struct OpenTail {
+    disk_bucket: u64,
+    disk_count: u32,
+    disk_bytes: u32,
+    next_row: u32,
+    bytes: u32,
+}
+
+fn open_tails() -> &'static std::sync::Mutex<
+    std::collections::HashMap<usize, std::collections::HashMap<String, OpenTail>>,
+> {
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<
+            std::collections::HashMap<usize, std::collections::HashMap<String, OpenTail>>,
+        >,
+    > = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+fn env_cache_key(env: &Env) -> usize {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    env.path().as_os_str().hash(&mut hasher);
+    (env as *const Env as usize) ^ (hasher.finish() as usize)
+}
+
+fn scan_open_tail(txn: &RoTxn<'_>, db: &Database<Bytes, Bytes>, bucket: u64) -> Result<(u32, u32)> {
+    let mut next_row = 0u32;
+    let mut bytes = 0u32;
+    for item in db.prefix_iter(txn, &[KEY_OPEN_ROW][..])? {
+        let (key, value) = item?;
+        if key.len() != 13 {
+            continue;
+        }
+        let key_bucket = u64::from_be_bytes(key[1..9].try_into().expect("8 bytes"));
+        let row = u32::from_be_bytes(key[9..13].try_into().expect("4 bytes"));
+        if key_bucket == bucket {
+            next_row = next_row.max(row.saturating_add(1));
+            bytes = bytes.saturating_add(value.len() as u32);
+        }
+    }
+    for item in db.prefix_iter(txn, &[KEY_OPEN_DOC][..])? {
+        let (_, value) = item?;
+        let (locator, encoded) = decode_open_doc(value)?;
+        if locator.0 == bucket {
+            next_row = next_row.max(locator.1.saturating_add(1));
+            bytes = bytes.saturating_add(encoded.len() as u32);
+        }
+    }
+    Ok((next_row, bytes))
+}
+
+fn existing_open_tail(env: &Env, name: &str) -> Option<(u64, u32, u32)> {
+    let env_key = env_cache_key(env);
+    open_tails().lock().ok().and_then(|cache| {
+        cache
+            .get(&env_key)
+            .and_then(|by_name| by_name.get(name))
+            .map(|tail| (tail.disk_bucket, tail.next_row, tail.bytes))
+    })
+}
+
+fn cached_open_tail(
+    txn: &RoTxn<'_>,
+    env: &Env,
+    name: &str,
+    db: &Database<Bytes, Bytes>,
+    disk: (u64, u32, u32),
+) -> Result<(u32, u32)> {
+    let env_key = env_cache_key(env);
+    if let Ok(cache) = open_tails().lock() {
+        if let Some(tail) = cache.get(&env_key).and_then(|by_name| by_name.get(name)) {
+            if tail.disk_bucket == disk.0 && tail.disk_count == disk.1 && tail.disk_bytes == disk.2
+            {
+                return Ok((tail.next_row, tail.bytes));
+            }
+        }
+    }
+    let (next_row, bytes) = scan_open_tail(txn, db, disk.0)?;
+    if let Ok(mut cache) = open_tails().lock() {
+        let by_name = cache.entry(env_key).or_default();
+        if let Some(tail) = by_name.get_mut(name) {
+            *tail = OpenTail {
+                disk_bucket: disk.0,
+                disk_count: disk.1,
+                disk_bytes: disk.2,
+                next_row,
+                bytes,
+            };
+        } else {
+            by_name.insert(
+                name.to_string(),
+                OpenTail {
+                    disk_bucket: disk.0,
+                    disk_count: disk.1,
+                    disk_bytes: disk.2,
+                    next_row,
+                    bytes,
+                },
+            );
+        }
+    }
+    Ok((next_row, bytes))
+}
+
+fn set_cached_open_tail(env: &Env, name: &str, disk: (u64, u32, u32), next_row: u32, bytes: u32) {
+    let env_key = env_cache_key(env);
+    if let Ok(mut cache) = open_tails().lock() {
+        let by_name = cache.entry(env_key).or_default();
+        let tail = OpenTail {
+            disk_bucket: disk.0,
+            disk_count: disk.1,
+            disk_bytes: disk.2,
+            next_row,
+            bytes,
+        };
+        if let Some(existing) = by_name.get_mut(name) {
+            *existing = tail;
+        } else {
+            by_name.insert(name.to_string(), tail);
+        }
+    }
+}
+
+fn clear_cached_open_tail(env: &Env, name: &str) {
+    if let Ok(mut cache) = open_tails().lock() {
+        if let Some(by_name) = cache.get_mut(&env_cache_key(env)) {
+            by_name.remove(name);
+        }
+    }
+}
+
+type MarkedSet =
+    std::sync::Mutex<std::collections::HashMap<usize, std::collections::HashSet<String>>>;
+
+fn sealed_collections() -> &'static MarkedSet {
+    static SET: std::sync::OnceLock<MarkedSet> = std::sync::OnceLock::new();
+    SET.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+fn raw_collections() -> &'static MarkedSet {
+    static SET: std::sync::OnceLock<MarkedSet> = std::sync::OnceLock::new();
+    SET.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+fn marked_contains(set: &MarkedSet, env: &Env, name: &str) -> bool {
+    let env_key = env_cache_key(env);
+    set.lock()
+        .ok()
+        .and_then(|sets| sets.get(&env_key).map(|by_name| by_name.contains(name)))
+        .unwrap_or(false)
+}
+
+fn mark_collection(set: &MarkedSet, env: &Env, name: &str) {
+    let env_key = env_cache_key(env);
+    if let Ok(mut sets) = set.lock() {
+        sets.entry(env_key).or_default().insert(name.to_string());
+    }
+}
+
+fn mark_sealed(env: &Env, name: &str) {
+    mark_collection(sealed_collections(), env, name);
+}
+
+fn has_sealed(env: &Env, name: &str, db: &Database<Bytes, Bytes>, txn: &RoTxn<'_>) -> bool {
+    if marked_contains(sealed_collections(), env, name) {
+        return true;
+    }
+    let sealed = db.get(txn, &stats_key()).ok().flatten().is_some();
+    if sealed {
+        mark_sealed(env, name);
+    }
+    sealed
+}
+
+fn has_raw(env: &Env, name: &str, db: &Database<Bytes, Bytes>, txn: &RoTxn<'_>) -> bool {
+    if marked_contains(raw_collections(), env, name) {
+        return true;
+    }
+    let found = db.get(txn, &[KEY_HAS_RAW][..]).ok().flatten().is_some();
+    if found {
+        mark_collection(raw_collections(), env, name);
+    }
+    found
+}
+
+fn mark_raw(env: &Env, name: &str, db: &Database<Bytes, Bytes>, txn: &mut RwTxn<'_>) -> Result<()> {
+    if marked_contains(raw_collections(), env, name) {
+        return Ok(());
+    }
+    if db.get(&*txn, &[KEY_HAS_RAW][..])?.is_none() {
+        db.put(txn, &[KEY_HAS_RAW][..], b"")?;
+    }
+    mark_collection(raw_collections(), env, name);
+    Ok(())
+}
+
 fn encode_raw_locator(locator: Locator) -> [u8; 12] {
     let mut out = [0u8; 12];
     out[..8].copy_from_slice(&locator.0.to_be_bytes());
@@ -222,6 +478,18 @@ fn read_id_locators(
         out.push(locator);
     }
     out.extend(read_locators(txn, db, fnv1a64(id.as_bytes()))?);
+    if let Some(raw) = db.get(txn, &guard_key(id))? {
+        out.push(decode_raw_locator(raw)?);
+    }
+    if let Some(raw) = db.get(txn, &open_doc_key(id))? {
+        out.push(decode_open_doc(raw)?.0);
+    }
+    if out.is_empty() {
+        let bucket = fnv1a64(id.as_bytes()) | RAW_BUCKET_BIT;
+        if db.get(txn, &raw_doc_key(bucket))?.is_some() {
+            out.push((bucket, 0));
+        }
+    }
     Ok(out)
 }
 
@@ -251,9 +519,14 @@ fn write_visible_stats(db: &Database<Bytes, Bytes>, txn: &mut RwTxn<'_>, rows: u
     Ok(())
 }
 
+#[allow(dead_code)]
 fn increment_visible(db: &Database<Bytes, Bytes>, txn: &mut RwTxn<'_>) -> Result<()> {
+    add_visible(db, txn, 1)
+}
+
+fn add_visible(db: &Database<Bytes, Bytes>, txn: &mut RwTxn<'_>, delta: u64) -> Result<()> {
     if let Some(rows) = read_visible_stats(db, &*txn)? {
-        write_visible_stats(db, txn, rows.saturating_add(1))?;
+        write_visible_stats(db, txn, rows.saturating_add(delta))?;
     }
     Ok(())
 }
@@ -805,6 +1078,12 @@ fn read_doc_at(
     locator: Locator,
 ) -> Result<Option<Map<String, Value>>> {
     let (bucket, row) = locator;
+    if bucket & RAW_BUCKET_BIT != 0 {
+        return Ok(db
+            .get(txn, &raw_doc_key(bucket))?
+            .map(serde_json::from_slice)
+            .transpose()?);
+    }
     // Open rows are the hot point-read path. Check the staging row first so a
     // live open document costs one row lookup plus one tombstone check instead
     // of three misses before the hit.
@@ -820,6 +1099,13 @@ fn read_doc_at(
     if db.get(txn, &deleted_key(bucket, row))?.is_some() {
         return Ok(None);
     }
+    for item in db.prefix_iter(txn, &[KEY_OPEN_DOC][..])? {
+        let (_, raw) = item?;
+        let (locator, encoded) = decode_open_doc(raw)?;
+        if locator == (bucket, row) {
+            return Ok(Some(serde_json::from_slice(encoded)?));
+        }
+    }
     let Some(raw) = db.get(txn, &bucket_key(bucket))? else {
         return Ok(None);
     };
@@ -834,6 +1120,23 @@ fn write_doc_at(
 ) -> Result<()> {
     let (bucket, row) = locator;
     let encoded = serde_json::to_vec(doc)?;
+    if bucket & RAW_BUCKET_BIT != 0 {
+        db.put(&mut *wtxn, &raw_doc_key(bucket), &encoded)?;
+        return Ok(());
+    }
+    let mut open_doc = None;
+    for item in db.prefix_iter(&*wtxn, &[KEY_OPEN_DOC][..])? {
+        let (key, raw) = item?;
+        if decode_open_doc(raw)?.0 == (bucket, row) {
+            open_doc = Some(key.to_vec());
+            break;
+        }
+    }
+    if let Some(key) = open_doc {
+        db.put(&mut *wtxn, &key, &encode_open_doc((bucket, row), &encoded))?;
+        db.delete(&mut *wtxn, &deleted_key(bucket, row))?;
+        return Ok(());
+    }
     if db.get(&*wtxn, &open_row_key(bucket, row))?.is_some() {
         db.put(&mut *wtxn, &open_row_key(bucket, row), &encoded)?;
         db.put(&mut *wtxn, &open_id_key(&doc_id(doc)?), &encoded)?;
@@ -851,6 +1154,24 @@ fn delete_doc_at(
     locator: Locator,
 ) -> Result<()> {
     let (bucket, row) = locator;
+    if bucket & RAW_BUCKET_BIT != 0 {
+        db.delete(&mut *wtxn, &raw_doc_key(bucket))?;
+        db.delete(&mut *wtxn, &overlay_key(bucket, row))?;
+        db.delete(&mut *wtxn, &deleted_key(bucket, row))?;
+        return Ok(());
+    }
+    let mut open_doc_key = None;
+    for item in db.prefix_iter(&*wtxn, &[KEY_OPEN_DOC][..])? {
+        let (key, raw) = item?;
+        if decode_open_doc(raw)?.0 == (bucket, row) {
+            open_doc_key = Some(key.to_vec());
+            break;
+        }
+    }
+    if open_doc_key.is_some() {
+        db.put(&mut *wtxn, &deleted_key(bucket, row), b"")?;
+        return Ok(());
+    }
     if let Some(raw) = db.get(&*wtxn, &open_row_key(bucket, row))? {
         // Keep the open row until the bucket is sealed; sealing walks every
         // row between the pointer and the end. The tombstone hides it now.
@@ -976,6 +1297,17 @@ fn all_located(
                     blocks.push(RawBlock::Open(locator, value));
                 }
             }
+            Some(&KEY_OPEN_DOC) => {
+                let (locator, encoded) = decode_open_doc(value)?;
+                blocks.push(RawBlock::Open(locator, encoded));
+            }
+            Some(&KEY_RAW_DOC) => {
+                if key.len() != 9 {
+                    return Err(corrupt("malformed raw document key"));
+                }
+                let bucket = u64::from_be_bytes(key[1..9].try_into().expect("8 bytes"));
+                blocks.push(RawBlock::Open((bucket, 0), value));
+            }
             Some(&KEY_BUCKET) => {
                 if key.len() != 9 {
                     return Err(corrupt("malformed bucket key"));
@@ -1041,6 +1373,9 @@ fn find_located_id(
     db: &Database<Bytes, Bytes>,
     id: &str,
 ) -> Result<Option<(Locator, Map<String, Value>)>> {
+    if let Some(found) = read_open_doc(txn, db, id)? {
+        return Ok(Some(found));
+    }
     for locator in read_id_locators(txn, db, id)? {
         let Some(row) = read_doc_at(txn, db, locator)? else {
             continue;
@@ -1142,7 +1477,8 @@ fn locate_filter_sealed(
                     return Ok(None);
                 }
             }
-            Some(&KEY_OVERLAY) | Some(&KEY_DELETED) | Some(&KEY_OPEN_ROW) => return Ok(None),
+            Some(&KEY_OVERLAY) | Some(&KEY_DELETED) | Some(&KEY_OPEN_ROW) | Some(&KEY_OPEN_DOC)
+            | Some(&KEY_RAW_DOC) => return Ok(None),
             _ => {}
         }
     }
@@ -1255,9 +1591,27 @@ pub fn insert(
     settings: &Settings,
     mut doc: Value,
 ) -> Result<String> {
-    settings.validate()?;
+    if doc.get("_id").is_none() {
+        let id = uuid::Uuid::new_v4().to_string();
+        doc.as_object_mut()
+            .ok_or_else(|| Error::Query("document must be an object".into()))?
+            .insert("_id".into(), Value::String(id));
+    }
+    let db = env.create_database::<Bytes, Bytes>(wtxn, Some(&db_name(name)))?;
+    insert_with_db(wtxn, env, name, settings, db, &doc)
+}
+
+/// Insert variant that reuses an already-open columnar database handle.
+pub fn insert_with_db(
+    wtxn: &mut RwTxn<'_>,
+    env: &Env,
+    name: &str,
+    settings: &Settings,
+    db: Database<Bytes, Bytes>,
+    doc: &Value,
+) -> Result<String> {
     let object = doc
-        .as_object_mut()
+        .as_object()
         .ok_or_else(|| Error::Query("document must be an object".into()))?;
     let id = match object.get("_id") {
         Some(value) => {
@@ -1266,85 +1620,95 @@ pub fn insert(
             }
             crate::id::key_from_value(value).ok_or(Error::InvalidId)?
         }
-        None => {
-            let id = uuid::Uuid::new_v4().to_string();
-            object.insert("_id".into(), Value::String(id.clone()));
-            id
-        }
+        None => return Err(Error::InvalidId),
     };
-    let hash = fnv1a64(id.as_bytes());
-    let db = env.create_database::<Bytes, Bytes>(wtxn, Some(&db_name(name)))?;
-    let existing = read_id_locators(&*wtxn, &db, &id)?;
-    for locator in existing.iter().copied() {
-        if let Some(row) = read_doc_at(&*wtxn, &db, locator)? {
-            if doc_id(&row)? == id {
-                return Err(Error::DuplicateKey(id));
-            }
-        }
-    }
-
-    let encoded = encode_json_fast(&doc)?;
+    let encoded = serde_json::to_vec(doc)?;
     if encoded.len() > crate::store::MAX_DOCUMENT_BYTES {
         return Err(Error::DocumentTooLarge(
             encoded.len(),
             crate::store::MAX_DOCUMENT_BYTES,
         ));
     }
-    let mut pointer = read_pointer_rw(&*wtxn, &db)?.unwrap_or((1, 0, 0));
     if encoded.len() >= RAW_ROW_THRESHOLD {
-        // Single large inserts use a raw single-row bucket. They bypass the
-        // column encoder and keep point reads on the direct JSON path.
-        if pointer.1 > 0 {
-            seal_current(wtxn, env, name, settings, &db)?;
-            pointer = read_pointer_rw(&*wtxn, &db)?.unwrap_or((pointer.0 + 1, 0, 0));
+        let bucket = fnv1a64(id.as_bytes()) | RAW_BUCKET_BIT;
+        match db.put_with_flags(
+            &mut *wtxn,
+            PutFlags::NO_OVERWRITE,
+            &raw_doc_key(bucket),
+            &encoded,
+        ) {
+            Ok(()) => {}
+            Err(heed::Error::Mdb(heed::MdbError::KeyExist)) => {
+                return Err(Error::DuplicateKey(id));
+            }
+            Err(error) => return Err(error.into()),
         }
-        let bucket = pointer.0;
-        let payload = encode_bucket_raw_parts(std::slice::from_ref(&encoded));
-        db.put(&mut *wtxn, &bucket_key(bucket), &payload)?;
+        mark_raw(env, name, &db, wtxn)?;
         failpoint("insert_after_row")?;
-        db.put(
-            &mut *wtxn,
-            &raw_id_key(&id),
-            &encode_raw_locator((bucket, 0)),
-        )?;
-        db.put(
-            &mut *wtxn,
-            &pointer_key(),
-            &encode_pointer(bucket + 1, 0, 0),
-        )?;
-        increment_visible(&db, wtxn)?;
         failpoint("insert_after_id")?;
         return Ok(id);
     }
-    if pointer.1 >= settings.bucket_max_docs as u32
-        || pointer.2 as usize >= settings.bucket_max_bytes
+    let (mut bucket, mut row, mut open_bytes) = match existing_open_tail(env, name) {
+        Some(tail) => tail,
+        None => {
+            let pointer = read_pointer_rw(&*wtxn, &db)?.unwrap_or((1, 0, 0));
+            let (row, bytes) = cached_open_tail(&*wtxn, env, name, &db, pointer)?;
+            (pointer.0, row, bytes)
+        }
+    };
+    if row as usize >= settings.bucket_max_docs
+        || (encoded.len() < RAW_ROW_THRESHOLD
+            && open_bytes as usize + encoded.len() > settings.bucket_max_bytes)
     {
         seal_current(wtxn, env, name, settings, &db)?;
-        pointer = read_pointer_rw(&*wtxn, &db)?.unwrap_or((pointer.0 + 1, 0, 0));
+        bucket = read_pointer_rw(&*wtxn, &db)?.map_or(bucket + 1, |(bucket, _, _)| bucket);
+        row = 0;
+        open_bytes = 0;
     }
-    let row = pointer.1;
-    db.put(&mut *wtxn, &open_row_key(pointer.0, row), &encoded)?;
-    failpoint("insert_after_row")?;
-    db.put(
+    if has_raw(env, name, &db, &*wtxn) {
+        let raw_bucket = fnv1a64(id.as_bytes()) | RAW_BUCKET_BIT;
+        if db.get(&*wtxn, &raw_doc_key(raw_bucket))?.is_some() {
+            return Err(Error::DuplicateKey(id));
+        }
+    }
+    match db.put_with_flags(
         &mut *wtxn,
-        &pointer_key(),
-        &encode_pointer(
-            pointer.0,
-            row + 1,
-            pointer.2.saturating_add(encoded.len() as u32),
-        ),
-    )?;
-    let mut locators = existing;
-    locators.push((pointer.0, row));
-    db.put(&mut *wtxn, &id_key(hash), &encode_locators(&locators))?;
-    increment_visible(&db, wtxn)?;
-    failpoint("insert_after_id")?;
-
-    if row as usize + 1 >= settings.bucket_max_docs
-        || pointer.2 as usize + encoded.len() >= settings.bucket_max_bytes
-    {
-        seal_current(wtxn, env, name, settings, &db)?;
+        PutFlags::NO_OVERWRITE,
+        &open_doc_key(&id),
+        &encode_open_doc((bucket, row), &encoded),
+    ) {
+        Ok(()) => {}
+        Err(heed::Error::Mdb(heed::MdbError::KeyExist)) => {
+            return Err(Error::DuplicateKey(id));
+        }
+        Err(error) => return Err(error.into()),
     }
+    if has_sealed(env, name, &db, &*wtxn) {
+        match db.put_with_flags(
+            &mut *wtxn,
+            PutFlags::NO_OVERWRITE,
+            &guard_key(&id),
+            &encode_raw_locator((bucket, row)),
+        ) {
+            Ok(()) => {}
+            Err(heed::Error::Mdb(heed::MdbError::KeyExist)) => {
+                db.delete(&mut *wtxn, &open_doc_key(&id))?;
+                return Err(Error::DuplicateKey(id));
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+    failpoint("insert_after_row")?;
+    // Single inserts do not persist the pointer on every call. Batch/seal
+    // reconcile it from the open rows; a reopen runs the same recovery scan.
+    set_cached_open_tail(
+        env,
+        name,
+        (bucket, 0, 0),
+        row.saturating_add(1),
+        open_bytes.saturating_add(encoded.len() as u32),
+    );
+    failpoint("insert_after_id")?;
     Ok(id)
 }
 
@@ -1393,21 +1757,31 @@ fn existing_batch_entries(env: &Env, name: &str, ids: &[String]) -> Result<Vec<B
         };
         let mut out = Vec::with_capacity(ids.len());
         for id in ids {
-            let mut duplicate = false;
-            if let Some(locator) = read_raw_locator(&rtxn, &db, id)? {
-                if let Some(row) = read_doc_at(&rtxn, &db, locator)? {
-                    duplicate = doc_id(&row)? == *id;
-                }
-            }
             let hash = fnv1a64(id.as_bytes());
             let mut entries = Vec::new();
-            for locator in read_locators(&rtxn, &db, hash)? {
-                if let Some(row) = read_doc_at(&rtxn, &db, locator)? {
-                    let existing = doc_id(&row)?;
-                    if existing == *id {
-                        duplicate = true;
+            let mut duplicate = false;
+            if let Some(raw) = db.get(&rtxn, &guard_key(id))? {
+                duplicate = true;
+                entries.push((id.clone(), decode_raw_locator(raw)?));
+            } else if let Some(raw) = db.get(&rtxn, &open_doc_key(id))? {
+                duplicate = true;
+                entries.push((id.clone(), decode_open_doc(raw)?.0));
+            } else {
+                let bucket = fnv1a64(id.as_bytes()) | RAW_BUCKET_BIT;
+                if db.get(&rtxn, &raw_doc_key(bucket))?.is_some() {
+                    duplicate = true;
+                    entries.push((id.clone(), (bucket, 0)));
+                } else if db.get(&rtxn, &stats_key())?.is_some() {
+                    // Legacy sealed buckets may only have hash locators.
+                    for locator in read_locators(&rtxn, &db, hash)? {
+                        if let Some(row) = read_doc_at(&rtxn, &db, locator)? {
+                            let existing = doc_id(&row)?;
+                            if existing == *id {
+                                duplicate = true;
+                            }
+                            entries.push((existing, locator));
+                        }
                     }
-                    entries.push((existing, locator));
                 }
             }
             out.push((hash, entries, duplicate));
@@ -1441,21 +1815,30 @@ fn existing_batch_entries(env: &Env, name: &str, ids: &[String]) -> Result<Vec<B
                 };
                 let mut out = Vec::with_capacity(end - start);
                 for id in &ids[start..end] {
-                    let mut duplicate = false;
-                    if let Some(locator) = read_raw_locator(&rtxn, &db, id)? {
-                        if let Some(row) = read_doc_at(&rtxn, &db, locator)? {
-                            duplicate = doc_id(&row)? == *id;
-                        }
-                    }
                     let hash = fnv1a64(id.as_bytes());
                     let mut entries = Vec::new();
-                    for locator in read_locators(&rtxn, &db, hash)? {
-                        if let Some(row) = read_doc_at(&rtxn, &db, locator)? {
-                            let existing = doc_id(&row)?;
-                            if existing == *id {
-                                duplicate = true;
+                    let mut duplicate = false;
+                    if let Some(raw) = db.get(&rtxn, &guard_key(id))? {
+                        duplicate = true;
+                        entries.push((id.clone(), decode_raw_locator(raw)?));
+                    } else if let Some(raw) = db.get(&rtxn, &open_doc_key(id))? {
+                        duplicate = true;
+                        entries.push((id.clone(), decode_open_doc(raw)?.0));
+                    } else {
+                        let bucket = fnv1a64(id.as_bytes()) | RAW_BUCKET_BIT;
+                        if db.get(&rtxn, &raw_doc_key(bucket))?.is_some() {
+                            duplicate = true;
+                            entries.push((id.clone(), (bucket, 0)));
+                        } else if db.get(&rtxn, &stats_key())?.is_some() {
+                            for locator in read_locators(&rtxn, &db, hash)? {
+                                if let Some(row) = read_doc_at(&rtxn, &db, locator)? {
+                                    let existing = doc_id(&row)?;
+                                    if existing == *id {
+                                        duplicate = true;
+                                    }
+                                    entries.push((existing, locator));
+                                }
                             }
-                            entries.push((existing, locator));
                         }
                     }
                     out.push((hash, entries, duplicate));
@@ -1490,7 +1873,7 @@ pub fn insert_batch(
 ) -> Result<Vec<(String, Value)>> {
     settings.validate()?;
     let db = env.create_database::<Bytes, Bytes>(wtxn, Some(&db_name(name)))?;
-    let visible_before = match read_visible_stats(&db, &*wtxn)? {
+    let mut visible_before = match read_visible_stats(&db, &*wtxn)? {
         Some(rows) => rows,
         None => visible_rows(&*wtxn, env, name)? as u64,
     };
@@ -1509,17 +1892,41 @@ pub fn insert_batch(
     // charging a full compact encode to every small batch.
     let (mut seal_limit, mut seal_bytes) = (HARD_MAX_COLUMN_ROWS as u32, HARD_BUCKET_MAX_BYTES);
     let mut pointer = read_pointer_rw(&*wtxn, &db)?.unwrap_or((1, 0, 0));
+    let (open_rows, open_bytes) = scan_open_tail(&*wtxn, &db, pointer.0)?;
+    pointer.1 = open_rows;
+    pointer.2 = open_bytes;
     let mut disk_rows = pointer.1;
+    let mut direct: HashMap<u32, Vec<u8>> = HashMap::new();
+    for item in db.prefix_iter(&*wtxn, &[KEY_OPEN_DOC][..])? {
+        let (_, raw) = item?;
+        let (locator, encoded) = decode_open_doc(raw)?;
+        if locator.0 == pointer.0 {
+            direct.insert(locator.1, encoded.to_vec());
+        }
+    }
+    if !direct.is_empty() {
+        // A batch under a pending single-insert tail must seal those rows in
+        // one raw bucket. Otherwise the persisted stats would double-count the
+        // direct open documents.
+        visible_before = visible_rows(&*wtxn, env, name)? as u64;
+        raw_batch = true;
+        seal_limit = HARD_MAX_COLUMN_ROWS as u32;
+        seal_bytes = HARD_BUCKET_MAX_BYTES;
+    }
     let mut open: Vec<Vec<u8>> = Vec::with_capacity(pointer.1 as usize + docs.len());
     let mut open_ids: Vec<String> = Vec::with_capacity(pointer.1 as usize + docs.len());
     for row in 0..pointer.1 {
-        let key = open_row_key(pointer.0, row);
-        let raw = db
-            .get(&*wtxn, &key)?
-            .ok_or_else(|| corrupt("missing open row"))?;
-        let doc: Map<String, Value> = serde_json::from_slice(raw)?;
+        let raw = if let Some(raw) = direct.remove(&row) {
+            raw
+        } else {
+            let key = open_row_key(pointer.0, row);
+            db.get(&*wtxn, &key)?
+                .ok_or_else(|| corrupt("missing open row"))?
+                .to_vec()
+        };
+        let doc: Map<String, Value> = serde_json::from_slice(&raw)?;
         open_ids.push(doc_id(&doc)?);
-        open.push(raw.to_vec());
+        open.push(raw);
     }
     let mut known: HashMap<u64, Vec<(String, Locator)>> = HashMap::new();
     let mut out = Vec::with_capacity(docs.len());
@@ -1599,7 +2006,7 @@ pub fn insert_batch(
                     for (row, id) in open_ids.iter().enumerate() {
                         db.put(
                             &mut *wtxn,
-                            &raw_id_key(id),
+                            &guard_key(id),
                             &encode_raw_locator((pointer.0, row as u32)),
                         )?;
                     }
@@ -1612,6 +2019,7 @@ pub fn insert_batch(
                 }
                 for id in &open_ids {
                     db.delete(&mut *wtxn, &open_id_key(id))?;
+                    db.delete(&mut *wtxn, &open_doc_key(id))?;
                 }
                 open.clear();
                 open_ids.clear();
@@ -1638,7 +2046,8 @@ pub fn insert_batch(
     if !raw_batch {
         for (hash, entries) in known {
             let mut locators = Vec::with_capacity(entries.len());
-            for (_id, locator) in entries {
+            for (id, locator) in entries {
+                db.put(&mut *wtxn, &guard_key(&id), &encode_raw_locator(locator))?;
                 locators.push(locator);
             }
             if !locators.is_empty() {
@@ -1656,7 +2065,7 @@ pub fn insert_batch(
             for (row, id) in open_ids.iter().enumerate() {
                 db.put(
                     &mut *wtxn,
-                    &raw_id_key(id),
+                    &guard_key(id),
                     &encode_raw_locator((pointer.0, row as u32)),
                 )?;
             }
@@ -1665,6 +2074,7 @@ pub fn insert_batch(
             }
             for id in &open_ids {
                 db.delete(&mut *wtxn, &open_id_key(id))?;
+                db.delete(&mut *wtxn, &open_doc_key(id))?;
             }
             open.clear();
             open_ids.clear();
@@ -1684,6 +2094,8 @@ pub fn insert_batch(
         &encode_pointer(pointer.0, pointer.1, pointer.2),
     )?;
     write_visible_stats(&db, wtxn, visible_before.saturating_add(new_rows))?;
+    clear_cached_open_tail(env, name);
+    mark_sealed(env, name);
     Ok(out)
 }
 
@@ -1694,14 +2106,29 @@ fn seal_current(
     settings: &Settings,
     db: &Database<Bytes, Bytes>,
 ) -> Result<()> {
-    let Some((bucket, count, _bytes)) = read_pointer_rw(&*wtxn, db)? else {
-        return Ok(());
-    };
+    let (bucket, _disk_count, _disk_bytes) = read_pointer_rw(&*wtxn, db)?.unwrap_or((1, 0, 0));
+    let had_stats = read_visible_stats(db, &*wtxn)?.is_some();
+    let (count, _) = scan_open_tail(&*wtxn, db, bucket)?;
     if count == 0 {
+        clear_cached_open_tail(_env, _name);
         return Ok(());
+    }
+    let mut direct: HashMap<u32, Map<String, Value>> = HashMap::new();
+    let mut direct_keys: Vec<Vec<u8>> = Vec::new();
+    for item in db.prefix_iter(&*wtxn, &[KEY_OPEN_DOC][..])? {
+        let (key, raw) = item?;
+        let (locator, encoded) = decode_open_doc(raw)?;
+        if locator.0 == bucket {
+            direct.insert(locator.1, serde_json::from_slice(encoded)?);
+            direct_keys.push(key.to_vec());
+        }
     }
     let mut rows = Vec::with_capacity(count as usize);
     for row in 0..count {
+        if let Some(doc) = direct.remove(&row) {
+            rows.push(doc);
+            continue;
+        }
         let key = open_row_key(bucket, row);
         let raw = db
             .get(&*wtxn, &key)?
@@ -1711,17 +2138,50 @@ fn seal_current(
     let payload = encode_bucket_compact(&rows, settings)?;
     db.put(&mut *wtxn, &bucket_key(bucket), &payload)?;
     failpoint("seal_after_bucket")?;
-    for row in &rows {
-        db.delete(&mut *wtxn, &open_id_key(&doc_id(row)?))?;
+    for (row, doc) in rows.iter().enumerate() {
+        let id = doc_id(doc)?;
+        let hash = fnv1a64(id.as_bytes());
+        let mut locators = read_locators(&*wtxn, db, hash)?;
+        locators.push((bucket, row as u32));
+        db.put(&mut *wtxn, &id_key(hash), &encode_locators(&locators))?;
+        db.put(
+            &mut *wtxn,
+            &guard_key(&id),
+            &encode_raw_locator((bucket, row as u32)),
+        )?;
+        db.delete(&mut *wtxn, &open_id_key(&id))?;
     }
     for row in 0..count {
         db.delete(&mut *wtxn, &open_row_key(bucket, row))?;
+    }
+    let mut direct_live = 0u64;
+    for item in db.prefix_iter(&*wtxn, &[KEY_OPEN_DOC][..])? {
+        let (_, raw) = item?;
+        let (locator, _) = decode_open_doc(raw)?;
+        if locator.0 == bucket
+            && db
+                .get(&*wtxn, &deleted_key(locator.0, locator.1))?
+                .is_none()
+        {
+            direct_live += 1;
+        }
+    }
+    for key in direct_keys {
+        db.delete(&mut *wtxn, &key)?;
+    }
+    if had_stats {
+        add_visible(db, wtxn, direct_live)?;
+    } else {
+        let rows = visible_rows(&*wtxn, _env, _name)? as u64;
+        write_visible_stats(db, wtxn, rows)?;
     }
     db.put(
         &mut *wtxn,
         &pointer_key(),
         &encode_pointer(bucket + 1, 0, 0),
     )?;
+    clear_cached_open_tail(_env, _name);
+    mark_sealed(_env, _name);
     failpoint("seal_after_pointer")?;
     Ok(())
 }
@@ -1731,7 +2191,9 @@ pub fn seal_all(wtxn: &mut RwTxn<'_>, env: &Env, name: &str, settings: &Settings
     let Some(db) = env.open_database::<Bytes, Bytes>(wtxn, Some(&db_name(name)))? else {
         return Ok(0);
     };
-    let count = read_pointer_rw(&*wtxn, &db)?.map_or(0, |(_, count, _)| count) as usize;
+    let bucket = read_pointer_rw(&*wtxn, &db)?.map_or(1, |(bucket, _, _)| bucket);
+    let (count, _) = scan_open_tail(&*wtxn, &db, bucket)?;
+    let count = count as usize;
     seal_current(wtxn, env, name, settings, &db)?;
     compact_overlays(wtxn, env, name, settings)?;
     Ok(count)
@@ -1820,6 +2282,9 @@ pub fn find_by_id_cached(
     if let Some(raw) = db.get(rtxn, &open_id_key(id))? {
         return Ok(Some(serde_json::from_slice(raw)?));
     }
+    if let Some((_, doc)) = read_open_doc(rtxn, &db, id)? {
+        return Ok(Some(Value::Object(doc)));
+    }
     for locator in read_id_locators(rtxn, &db, id)? {
         let (bucket, row) = locator;
         if let Some(rows) = cache.buckets.get(&bucket) {
@@ -1864,6 +2329,9 @@ pub fn find_by_id(rtxn: &RoTxn<'_>, env: &Env, name: &str, id: &str) -> Result<O
     // hash locator plus a second row lookup. Sealed rows keep using locators.
     if let Some(raw) = db.get(rtxn, &open_id_key(id))? {
         return Ok(Some(serde_json::from_slice(raw)?));
+    }
+    if let Some((_, doc)) = read_open_doc(rtxn, &db, id)? {
+        return Ok(Some(Value::Object(doc)));
     }
     for locator in read_id_locators(rtxn, &db, id)? {
         let Some(row) = read_doc_at(rtxn, &db, locator)? else {
@@ -1979,6 +2447,32 @@ where
                     .unwrap_or_else(|| serde_json::from_slice(value))?;
                 emit(Value::Object(doc))?;
             }
+            Some(&KEY_OPEN_DOC) => {
+                let (locator, encoded) = decode_open_doc(value)?;
+                if deleted.contains(&locator) {
+                    continue;
+                }
+                let doc = overlays
+                    .remove(&locator)
+                    .map(Ok)
+                    .unwrap_or_else(|| serde_json::from_slice(encoded))?;
+                emit(Value::Object(doc))?;
+            }
+            Some(&KEY_RAW_DOC) => {
+                if key.len() != 9 {
+                    continue;
+                }
+                let bucket = u64::from_be_bytes(key[1..9].try_into().expect("8 bytes"));
+                let locator = (bucket, 0);
+                if deleted.contains(&locator) {
+                    continue;
+                }
+                let doc = overlays
+                    .remove(&locator)
+                    .map(Ok)
+                    .unwrap_or_else(|| serde_json::from_slice(value))?;
+                emit(Value::Object(doc))?;
+            }
             Some(&KEY_BUCKET) => {
                 if key.len() != 9 {
                     return Err(corrupt("malformed bucket key"));
@@ -2031,6 +2525,19 @@ pub fn scan_count(rtxn: &RoTxn<'_>, env: &Env, name: &str) -> Result<u64> {
         if let Some(locator) = key_locator(key) {
             blocks.push(RawBlock::Open(locator, value));
         }
+    }
+    for item in db.prefix_iter(rtxn, &[KEY_OPEN_DOC][..])? {
+        let (_, value) = item?;
+        let (locator, encoded) = decode_open_doc(value)?;
+        blocks.push(RawBlock::Open(locator, encoded));
+    }
+    for item in db.prefix_iter(rtxn, &[KEY_RAW_DOC][..])? {
+        let (key, value) = item?;
+        if key.len() != 9 {
+            return Err(corrupt("malformed raw document key"));
+        }
+        let bucket = u64::from_be_bytes(key[1..9].try_into().expect("8 bytes"));
+        blocks.push(RawBlock::Open((bucket, 0), value));
     }
     if blocks.is_empty() {
         return Ok(0);
@@ -2126,6 +2633,19 @@ where
             blocks.push(RawBlock::Open(locator, value));
         }
     }
+    for item in db.prefix_iter(rtxn, &[KEY_OPEN_DOC][..])? {
+        let (_, value) = item?;
+        let (locator, encoded) = decode_open_doc(value)?;
+        blocks.push(RawBlock::Open(locator, encoded));
+    }
+    for item in db.prefix_iter(rtxn, &[KEY_RAW_DOC][..])? {
+        let (key, value) = item?;
+        if key.len() != 9 {
+            return Err(corrupt("malformed raw document key"));
+        }
+        let bucket = u64::from_be_bytes(key[1..9].try_into().expect("8 bytes"));
+        blocks.push(RawBlock::Open((bucket, 0), value));
+    }
     if blocks.is_empty() {
         return Ok(());
     }
@@ -2206,6 +2726,34 @@ fn decode_backfill_item(
             let Some(locator) = key_locator(key) else {
                 return Ok(out);
             };
+            if deleted.contains(&locator) {
+                return Ok(out);
+            }
+            let doc = match overlays.get(&locator) {
+                Some(doc) => doc.clone(),
+                None => serde_json::from_slice(value)?,
+            };
+            let id = doc_id(&doc)?;
+            out.push((id, Value::Object(doc)));
+        }
+        Some(&KEY_OPEN_DOC) => {
+            let (locator, encoded) = decode_open_doc(value)?;
+            if deleted.contains(&locator) {
+                return Ok(out);
+            }
+            let doc = match overlays.get(&locator) {
+                Some(doc) => doc.clone(),
+                None => serde_json::from_slice(encoded)?,
+            };
+            let id = doc_id(&doc)?;
+            out.push((id, Value::Object(doc)));
+        }
+        Some(&KEY_RAW_DOC) => {
+            if key.len() != 9 {
+                return Err(corrupt("malformed raw document key"));
+            }
+            let bucket = u64::from_be_bytes(key[1..9].try_into().expect("8 bytes"));
+            let locator = (bucket, 0);
             if deleted.contains(&locator) {
                 return Ok(out);
             }
@@ -2299,7 +2847,9 @@ where
     for item in db.iter(&*wtxn)? {
         let (key, _) = item?;
         match key.first() {
-            Some(&KEY_OPEN_ROW) => open_keys.push(key.to_vec()),
+            Some(&KEY_OPEN_ROW) | Some(&KEY_OPEN_DOC) | Some(&KEY_RAW_DOC) => {
+                open_keys.push(key.to_vec())
+            }
             Some(&KEY_BUCKET) => bucket_keys.push(key.to_vec()),
             _ => {}
         }
@@ -2845,6 +3395,17 @@ pub fn group_parallel(
                     blocks.push(RawBlock::Open(locator, value));
                 }
             }
+            Some(&KEY_OPEN_DOC) => {
+                let (locator, encoded) = decode_open_doc(value)?;
+                blocks.push(RawBlock::Open(locator, encoded));
+            }
+            Some(&KEY_RAW_DOC) => {
+                if key.len() != 9 {
+                    return Err(corrupt("malformed raw document key"));
+                }
+                let bucket = u64::from_be_bytes(key[1..9].try_into().expect("8 bytes"));
+                blocks.push(RawBlock::Open((bucket, 0), value));
+            }
             Some(&KEY_BUCKET) => {
                 if key.len() != 9 {
                     return Err(corrupt("malformed bucket key"));
@@ -3019,6 +3580,17 @@ fn find_parallel(rtxn: &RoTxn<'_>, env: &Env, name: &str, query: &FindQuery) -> 
                 if let Some(locator) = key_locator(key) {
                     blocks.push(RawBlock::Open(locator, value));
                 }
+            }
+            Some(&KEY_OPEN_DOC) => {
+                let (locator, encoded) = decode_open_doc(value)?;
+                blocks.push(RawBlock::Open(locator, encoded));
+            }
+            Some(&KEY_RAW_DOC) => {
+                if key.len() != 9 {
+                    return Err(corrupt("malformed raw document key"));
+                }
+                let bucket = u64::from_be_bytes(key[1..9].try_into().expect("8 bytes"));
+                blocks.push(RawBlock::Open((bucket, 0), value));
             }
             Some(&KEY_BUCKET) => {
                 if key.len() != 9 {
@@ -3291,6 +3863,19 @@ fn find_projected_parallel(
             blocks.push(RawBlock::Open(locator, value));
         }
     }
+    for item in db.prefix_iter(rtxn, &[KEY_OPEN_DOC][..])? {
+        let (_, value) = item?;
+        let (locator, encoded) = decode_open_doc(value)?;
+        blocks.push(RawBlock::Open(locator, encoded));
+    }
+    for item in db.prefix_iter(rtxn, &[KEY_RAW_DOC][..])? {
+        let (key, value) = item?;
+        if key.len() != 9 {
+            return Err(corrupt("malformed raw document key"));
+        }
+        let bucket = u64::from_be_bytes(key[1..9].try_into().expect("8 bytes"));
+        blocks.push(RawBlock::Open((bucket, 0), value));
+    }
     if blocks.is_empty() {
         return Ok(Some(Vec::new()));
     }
@@ -3488,6 +4073,14 @@ pub fn find_natural_limit_cached(
     }
     let mut open_docs = Vec::new();
     for item in db.prefix_iter(rtxn, &[KEY_OPEN_ROW][..])? {
+        let (_key, raw) = item?;
+        open_docs.push(serde_json::from_slice::<Value>(raw)?);
+    }
+    for item in db.prefix_iter(rtxn, &[KEY_OPEN_DOC][..])? {
+        let (_key, raw) = item?;
+        open_docs.push(serde_json::from_slice::<Value>(decode_open_doc(raw)?.1)?);
+    }
+    for item in db.prefix_iter(rtxn, &[KEY_RAW_DOC][..])? {
         let (_key, raw) = item?;
         open_docs.push(serde_json::from_slice::<Value>(raw)?);
     }
@@ -3969,6 +4562,7 @@ pub(crate) fn delete_ids_with_docs(
             continue;
         };
         delete_doc_at(wtxn, &db, locator)?;
+        db.delete(&mut *wtxn, &guard_key(id))?;
         remove_locator(wtxn, &db, fnv1a64(id.as_bytes()), locator)?;
         removed.push((id.clone(), row));
     }
@@ -4116,6 +4710,14 @@ fn visible_rows(rtxn: &RoTxn<'_>, env: &Env, name: &str) -> Result<usize> {
         let _ = item?;
         rows = rows.saturating_add(1);
     }
+    for item in db.prefix_iter(rtxn, &[KEY_OPEN_DOC][..])? {
+        let _ = item?;
+        rows = rows.saturating_add(1);
+    }
+    for item in db.prefix_iter(rtxn, &[KEY_RAW_DOC][..])? {
+        let _ = item?;
+        rows = rows.saturating_add(1);
+    }
     let mut deleted = 0usize;
     for item in db.prefix_iter(rtxn, &[KEY_DELETED][..])? {
         let _ = item?;
@@ -4126,7 +4728,16 @@ fn visible_rows(rtxn: &RoTxn<'_>, env: &Env, name: &str) -> Result<usize> {
 
 /// Reads the persisted visible row count, if present.
 pub fn cached_count(rtxn: &RoTxn<'_>, db: &Database<Bytes, Bytes>) -> Result<Option<usize>> {
-    Ok(read_visible_stats(db, rtxn)?.map(|rows| rows as usize))
+    let Some(rows) = read_visible_stats(db, rtxn)? else {
+        return Ok(None);
+    };
+    if db.prefix_iter(rtxn, &[KEY_OPEN_DOC][..])?.next().is_some() {
+        return Ok(None);
+    }
+    if db.prefix_iter(rtxn, &[KEY_RAW_DOC][..])?.next().is_some() {
+        return Ok(None);
+    }
+    Ok(Some(rows as usize))
 }
 
 /// Recomputes and persists the visible row count cache.
@@ -4205,7 +4816,8 @@ fn count_eq_sealed(
                     return Ok(None);
                 }
             }
-            Some(&KEY_OVERLAY) | Some(&KEY_DELETED) | Some(&KEY_OPEN_ROW) => return Ok(None),
+            Some(&KEY_OVERLAY) | Some(&KEY_DELETED) | Some(&KEY_OPEN_ROW) | Some(&KEY_OPEN_DOC)
+            | Some(&KEY_RAW_DOC) => return Ok(None),
             _ => {}
         }
     }
@@ -4361,7 +4973,8 @@ fn count_filter_sealed(
                     return Ok(None);
                 }
             }
-            Some(&KEY_OVERLAY) | Some(&KEY_DELETED) | Some(&KEY_OPEN_ROW) => return Ok(None),
+            Some(&KEY_OVERLAY) | Some(&KEY_DELETED) | Some(&KEY_OPEN_ROW) | Some(&KEY_OPEN_DOC)
+            | Some(&KEY_RAW_DOC) => return Ok(None),
             _ => {}
         }
     }
@@ -4425,8 +5038,11 @@ fn count_filter_sealed(
 pub fn count(rtxn: &RoTxn<'_>, env: &Env, name: &str, filter: &Value) -> Result<usize> {
     if filter.is_null() || filter.as_object().is_some_and(|object| object.is_empty()) {
         if let Some(db) = env.open_database::<Bytes, Bytes>(rtxn, Some(&db_name(name)))? {
-            if let Some(rows) = read_visible_stats(&db, rtxn)? {
-                return Ok(rows as usize);
+            let raw = db.prefix_iter(rtxn, &[KEY_RAW_DOC][..])?.next().is_some();
+            if !raw && db.prefix_iter(rtxn, &[KEY_OPEN_DOC][..])?.next().is_none() {
+                if let Some(rows) = read_visible_stats(&db, rtxn)? {
+                    return Ok(rows as usize);
+                }
             }
         }
         return visible_rows(rtxn, env, name);
@@ -4464,6 +5080,17 @@ pub fn stats(rtxn: &RoTxn<'_>, env: &Env, name: &str) -> Result<Stats> {
                 stats.data_bytes += value.len() as u64;
                 stats.open_bytes += value.len() as u64;
             }
+            Some(&KEY_OPEN_DOC) => {
+                let (_, encoded) = decode_open_doc(value)?;
+                stats.rows += 1;
+                stats.data_bytes += encoded.len() as u64;
+                stats.open_bytes += encoded.len() as u64;
+            }
+            Some(&KEY_RAW_DOC) => {
+                stats.rows += 1;
+                stats.data_bytes += value.len() as u64;
+                stats.open_bytes += value.len() as u64;
+            }
             Some(&KEY_BUCKET) => {
                 stats.sealed_buckets += 1;
                 stats.data_bytes += value.len() as u64;
@@ -4484,7 +5111,7 @@ pub fn stats(rtxn: &RoTxn<'_>, env: &Env, name: &str) -> Result<Stats> {
                     }
                 }
             }
-            Some(&KEY_ID) | Some(&KEY_RAW_ID) => {
+            Some(&KEY_ID) | Some(&KEY_RAW_ID) | Some(&KEY_GUARD) => {
                 stats.id_entries += 1;
                 stats.id_bytes += (key.len() + value.len()) as u64;
             }
@@ -4568,6 +5195,11 @@ fn flush_compact_bucket(
     let payload = encode_bucket_compact(docs, settings)?;
     db.put(&mut *wtxn, &bucket_key(bucket), &payload)?;
     for (row, id) in ids.iter().enumerate() {
+        db.put(
+            &mut *wtxn,
+            &guard_key(id),
+            &encode_raw_locator((bucket, row as u32)),
+        )?;
         locators
             .entry(fnv1a64(id.as_bytes()))
             .or_default()
@@ -4666,6 +5298,7 @@ pub fn compact(wtxn: &mut RwTxn<'_>, env: &Env, name: &str, settings: &Settings)
         }
         db.put(&mut *wtxn, &id_key(hash), &encode_locators(&values))?;
     }
+    mark_sealed(env, name);
     failpoint("compact_after_rebuild")?;
     Ok(rows)
 }

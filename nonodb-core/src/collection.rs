@@ -699,6 +699,7 @@ pub struct Collection<'e> {
     columnar_point_generation: std::sync::atomic::AtomicU64,
     columnar_find_cache: std::sync::Mutex<crate::columnar::FindBucketCache>,
     columnar_stats_cache: std::sync::Mutex<Option<(u64, crate::columnar::Stats)>>,
+    columnar_settings_cache: std::sync::Mutex<Option<(u64, crate::columnar::Settings)>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -772,6 +773,7 @@ impl<'e> Collection<'e> {
             columnar_point_generation: std::sync::atomic::AtomicU64::new(0),
             columnar_find_cache: std::sync::Mutex::new(crate::columnar::FindBucketCache::default()),
             columnar_stats_cache: std::sync::Mutex::new(None),
+            columnar_settings_cache: std::sync::Mutex::new(None),
         }
     }
 
@@ -814,6 +816,9 @@ impl<'e> Collection<'e> {
         let key = format!("{}{}", crate::timeseries::SETTINGS_META_PREFIX, self.name);
         let bytes = serde_json::to_vec(settings)?;
         self.meta.put(&mut *wtxn, key.as_bytes(), &bytes)?;
+        if let Ok(mut cache) = self.columnar_settings_cache.lock() {
+            *cache = None;
+        }
         Ok(())
     }
 
@@ -826,6 +831,18 @@ impl<'e> Collection<'e> {
         Ok(())
     }
 
+    fn columnar_db_in(&self, txn: &mut RwTxn<'_>) -> Result<Database<Bytes, Bytes>> {
+        if let Some(db) = self.columnar_db.get() {
+            return Ok(*db);
+        }
+        let db = self.env.create_database::<Bytes, Bytes>(
+            txn,
+            Some(&format!("{}{}", crate::columnar::DB_PREFIX, self.name)),
+        )?;
+        let _ = self.columnar_db.set(db);
+        Ok(db)
+    }
+
     /// Columnar settings, or `None` for non-columnar collections.
     pub fn columnar_settings_in(
         &self,
@@ -834,11 +851,26 @@ impl<'e> Collection<'e> {
         if !self.profile.is_columnar() {
             return Ok(None);
         }
-        let key = format!("{}{}", crate::columnar::SETTINGS_META_PREFIX, self.name);
-        match self.meta.get(txn, key.as_bytes())? {
-            Some(raw) => Ok(Some(crate::columnar::parse_settings(raw)?)),
-            None => Ok(Some(crate::columnar::Settings::default())),
+        let generation = self
+            .store
+            .map(|store| store.write_generation())
+            .unwrap_or(0);
+        if let Ok(cache) = self.columnar_settings_cache.lock() {
+            if let Some((cached_generation, settings)) = cache.as_ref() {
+                if *cached_generation == generation {
+                    return Ok(Some(settings.clone()));
+                }
+            }
         }
+        let key = format!("{}{}", crate::columnar::SETTINGS_META_PREFIX, self.name);
+        let settings = match self.meta.get(txn, key.as_bytes())? {
+            Some(raw) => crate::columnar::parse_settings(raw)?,
+            None => crate::columnar::Settings::default(),
+        };
+        if let Ok(mut cache) = self.columnar_settings_cache.lock() {
+            *cache = Some((generation, settings.clone()));
+        }
+        Ok(Some(settings))
     }
 
     /// Stores columnar settings for this collection.
@@ -6133,18 +6165,15 @@ impl<'e> Collection<'e> {
             // commit the shared transaction even when this job reports an
             // error, so a late failure must not leave a partial document.
             self.validate_unique(&*wtxn, &doc, &id)?;
-            let stored = Value::Object(
-                doc.as_object()
-                    .cloned()
-                    .ok_or_else(|| Error::Query("document must be an object".into()))?,
-            );
-            let id = crate::columnar::insert(wtxn, self.env, &self.name, &settings, doc)?;
-            self.apply_all_index_entries(wtxn, None, Some(&stored), &id)?;
+            let db = self.columnar_db_in(wtxn)?;
+            let id =
+                crate::columnar::insert_with_db(wtxn, self.env, &self.name, &settings, db, &doc)?;
+            self.apply_all_index_entries(wtxn, None, Some(&doc), &id)?;
             crate::columnar::failpoint("insert_after_index")?;
-            self.apply_graph_entries(wtxn, None, Some(&stored))?;
+            self.apply_graph_entries(wtxn, None, Some(&doc))?;
             self.set_ttl(wtxn, &id, ttl_at)?;
             crate::columnar::failpoint("insert_after_ttl")?;
-            self.record_history(wtxn, &id, "insert", Some(stored))?;
+            self.record_history(wtxn, &id, "insert", Some(doc))?;
             crate::columnar::failpoint("insert_after_history")?;
             return Ok(id);
         }
