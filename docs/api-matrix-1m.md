@@ -3,14 +3,14 @@
 Measured on existing 1M canonical normal-dataset stores (`test-std-1m`, `test-normal-col-1m`), copied to API-specific stores. Both stores were cleaned of secondary indexes before the read/operator phase. Ratios are `columnar/standard`; lower is better. Times are one warmed call per read/aggregate case, one call for index create/query/drop. The host is shared, so absolute times vary.
 
 Harness: `nonodb-core/examples/api_matrix_bench.rs`.
-Advanced index harness: `nonodb-core/examples/advanced_index_bench.rs` (50k synthetic documents because the normal dataset has no geo/text/vector fields).
+Advanced index harness: `nonodb-core/examples/advanced_index_bench.rs` (initial 50k synthetic exploration; final TEST-02 run uses 1M synthetic documents because the normal dataset has no geo/text/vector fields).
 Index hint probe: `nonodb-core/examples/index_hint_probe.rs`.
 
 ## Scope
 
 This first pass covers 109 cases: Store/Collection metadata and read APIs available on a normal collection, all non-geo matcher operators exposed by `query::validate`, ordinary index types (single, descending, compound, sparse, partial, multikey, include; unique was blocked by duplicate values in the existing dataset), and the aggregate stages that apply to this dataset. It does **not** cover mutating APIs (insert/update/delete/replace/upsert/findAndModify), graph/vault/streams/replication APIs, backup/vacuum, or every combination of index+sort+projection. Those need a separate write/mutation matrix.
 
-## Headline findings
+## Headline findings (initial pre-optimization pass; superseded by the final results below)
 
 - **Passing / faster:** `count({})` (0.07x), full `scan_count` (0.36x), `$group` (0.65x), text search query (0.47x), fuzzy search query (0.94x), vector search query (0.80x).
 - **Point reads:** p50-equivalent `find_by_key` on this 1M copy is 1.7x slower; lookup by `_id` is 18–23x slower because lookup performs many point reads.
@@ -204,66 +204,75 @@ An explicit `{status: 1}` hint does not rescue the 1M columnar query. The earlie
 
 ## Final optimization results (1M, branch `experiment/ts-general`)
 
-Method: three full `api_matrix_bench` runs on fresh copies of `api-col-1m`; per-case values below are the median of the three runs. The standard column uses one full run of the same harness (`/tmp/final_std.standard.tsv`). Absolute times fluctuate on this shared host; ratios are the decision metric.
+Method: three full `api_matrix_bench` runs for each profile on the final code (`fd6a5b9` plus the advanced-index and 100M-spot follow-up), using fresh copies of the columnar store for every run. Per-case values below are medians of the three runs. Absolute times fluctuate on this shared host; ratios are the decision metric.
 
 ### Covered read/index cases
 
 | case | std ms | col median ms | ratio | rows |
 |---|---:|---:|---:|---|
-| read/find_one_status | 0.0086 | 0.0066 | 0.770 | 1/1 |
-| read/find_limit_100 | 491.55 | 406.35 | 0.827 | 100/100 |
-| read/find_filter | 180.56 | 202.00 | 1.119 | 100/100 |
-| read/find_projection | 10.12 | 0.29 | 0.029 | 100/100 |
-| read/find_sort | 939.78 | 606.98 | 0.646 | 100/100 |
-| read/find_skip | 468.44 | 384.74 | 0.821 | 100/100 |
-| read/lookup_id_100 | 0.342 | 0.382 | 1.116 | 100/100 |
-| read/lookup_id_projection | 0.377 | 0.410 | 1.086 | 100/100 |
-| read/count_status | 1008.59 | 52.60 | 0.052 | 250000/250000 |
-| read/explain_find | 1817.58 | 294.20 | 0.162 | 1/1 |
-| index_query/single_status | 0.452 | 0.402 | 0.888 | 100/100 |
-| index_query/compound_status_ts | 178.17 | 199.70 | 1.121 | 100/100 |
-| index_query/descending_ts | 0.373 | 0.398 | 1.068 | 100/100 |
-| index_query/partial_status | 0.448 | 0.425 | 0.949 | 100/100 |
-| index_query/sparse_region | 0.445 | 0.407 | 0.914 | 100/100 |
-| index_query/multikey_tags | 0.432 | 0.407 | 0.942 | 100/100 |
-| index_query/unique_ts | 0.0161 | 0.0156 | 0.973 | 1/1 |
+| read/find_one_status | 0.009 | 0.007 | 0.813 | 1/1 |
+| read/find_limit_100 | 448.35 | 271.90 | 0.606 | 100/100 |
+| read/find_filter | 161.11 | 182.76 | 1.134 | 100/100 |
+| read/find_projection | 10.08 | 0.28 | 0.027 | 100/100 |
+| read/find_sort | 861.52 | 620.34 | 0.720 | 100/100 |
+| read/find_skip | 435.85 | 283.23 | 0.650 | 100/100 |
+| read/lookup_id_100 | 0.349 | 0.369 | 1.057 | 100/100 |
+| read/lookup_id_projection | 0.388 | 0.402 | 1.037 | 100/100 |
+| read/count_status | 872.95 | 57.32 | 0.066 | 250000/250000 |
+| read/explain_find | 1851.69 | 269.67 | 0.146 | 1/1 |
+| index_query/single_status | 0.422 | 0.408 | 0.967 | 100/100 |
+| index_query/compound_status_ts | 169.90 | 179.81 | 1.058 | 100/100 |
+| index_query/descending_ts | 0.371 | 0.396 | 1.066 | 100/100 |
+| index_query/partial_status | 0.445 | 0.416 | 0.934 | 100/100 |
+| index_query/sparse_region | 0.446 | 0.407 | 0.911 | 100/100 |
+| index_query/multikey_tags | 0.429 | 0.447 | 1.041 | 100/100 |
+| index_query/unique_ts | 0.016 | 0.016 | 0.986 | 1/1 |
 
-Index creation is in `1.04–1.69×` standard (single 1.36×, compound 1.03×, descending 1.10×, include 1.29×, multikey 1.11×, partial 1.69×, sparse 1.21×, unique 1.04×), within the P1 target of ≤2×.
+Index creation is in `0.99–1.56×` standard (single 1.35×, compound 1.06×, descending 1.11×, include 1.05×, multikey 1.35×, partial 1.43×, sparse 1.56×, unique 0.99×), within the P1 target of ≤2×.
 
 ### Aggregate cases
 
-All P0 stages and the P1 bucket/facet/sortByCount cases are within 1.5×: `$match` 0.61×, `$limit` 0.82×, `$project` 0.78×, `$addFields` 1.17×, `$set` 1.18×, `$unset` 1.22×, `$replaceRoot` 0.62×, `$replaceWith` 0.56×, `$bucket` 1.29×, `$bucketAuto` 1.33×, `$facet` 1.14×, `$sortByCount` 1.03×. `$group` (0.73×), `$count` (0.96×), `$sort` (0.12×), `$skip` (0.15×) show no regression.
+All P0 stages and the P1 bucket/facet/sortByCount cases are within 1.5×: `$match` 0.63×, `$limit` 0.53×, `$project` 0.75×, `$addFields` 1.11×, `$set` 1.13×, `$unset` 1.15×, `$replaceRoot` 0.57×, `$replaceWith` 0.58×, `$bucket` 1.41×, `$bucketAuto` 1.40×, `$facet` 1.30×, `$sortByCount` 1.06×. `$group` (0.67×), `$count` (0.96×), `$sort` (0.10×), `$skip` (0.10×) show no regression.
 
 Documented aggregate exceptions (not equivalent-work scan regressions):
 
-- `$sample`: 42.49 ms standard vs 68.33 ms columnar (1.61×). The 10k-document prefix is still decoded as full documents before sampling; the sample itself is bounded.
-- `$unionWith`: 0.078 ms standard vs 3.40 ms columnar (43.5×). Absolute cost is ~3 ms; the foreign collection is opened inside the stage and its columnar caches start cold.
-- Operator median: **0.07×** standard. `$and/$or/$nor/$exists/$expr/$jsonSchema` remain 1.55–1.69× because they cannot use the single-field projected count fast path; this is documented, while the required median is met.
+- `$sample`: 40.88 ms standard vs 67.62 ms columnar (1.65×). The 10k-document prefix is still decoded as full documents before sampling; the sample itself is bounded.
+- `$unionWith`: 0.077 ms standard vs 3.24 ms columnar (42.0×). Absolute cost is ~3 ms; the foreign collection is opened inside the stage and its columnar caches start cold.
+- Operator median: **0.07×** standard. `$and/$or/$nor/$exists/$expr/$jsonSchema` remain 1.58–1.76× because they cannot use the single-field projected count fast path; this is documented, while the required median is met.
+- Full-document streaming (`for_each_document`) is 1.93× because it decodes every column and materializes each document; scan/count paths use projected or column-only readers.
+- Advanced vector index creation is 1.74× (3-run median) after projected `_id`+vector backfill. Standard builds the index from primary records, while columnar still pays per-row JSON vector parse/validate and encode; this stays inside the explicit P1 index-build budget of ≤2×. Vector query is 0.90× and all rows verified.
 - `storage_stats`/`columnar_stats` warm calls are `<0.01 ms`; their ratios versus a near-zero standard baseline are not meaningful. Cold `columnar_stats` still performs one full metadata scan, then caches by store write generation.
 
 ### Mutation matrix (`mutation_matrix`, 1M copies)
 
 | operation | std ms | col ms | ratio | correctness |
 |---|---:|---:|---:|---|
-| insert_single | 1.045 | 1.984 | 1.899 | counts verified |
-| insert_batch_1000 | 6.893 | 8.408 | 1.220 | 1000 verified |
-| update_single | 1.038 | 1.216 | 1.172 | 1 verified |
-| update_multi_1000 | 266.82 | 828.52 | 3.105 | 1000 verified |
-| replace_single | 1.492 | 1.111 | 0.745 | 1 verified |
-| upsert_single | 0.929 | 1.062 | 1.143 | inserted id verified |
-| findAndModify_single | 0.952 | 1.018 | 1.070 | modified=1 verified |
-| delete_single | 1.051 | 1.039 | 0.989 | 1 verified |
-| delete_multi_1000 | 248.57 | 841.56 | 3.386 | 1000 verified |
+| create_collection | 1.056 | 2.059 | 1.950 | collection created |
+| drop_collection | 0.849 | 0.877 | 1.033 | dropped |
+| insert_single | 0.937 | 1.560 | 1.664 | verified |
+| insert_batch_1000 | 6.642 | 7.968 | 1.200 | 1000 verified |
+| update_single | 1.106 | 1.040 | 0.940 | 1 verified |
+| update_multi_1000 | 250.61 | 796.58 | 3.179 | 1000 verified |
+| replace_single | 0.983 | 1.006 | 1.023 | 1 verified |
+| upsert_single | 0.934 | 1.141 | 1.222 | inserted id verified |
+| findAndModify_single | 0.999 | 1.163 | 1.164 | modified=1 verified |
+| delete_single | 0.967 | 0.957 | 0.990 | 1 verified |
+| delete_multi_1000 | 245.72 | 810.69 | 3.299 | 1000 verified |
+| storage_total_bytes | 227,090,432 | 82,907,136 | 0.365 | 1,000,005 docs both |
+| vacuum | 141.27 | 97.80 | 0.692 | compact copy |
+| vacuum_after_bytes | 227,106,816 | 82,923,520 | 0.365 | 1,000,005 docs both |
+| seal_columnar (1k aux) | n/a | 0.132 | n/a | 1000 rows |
+| compact_columnar (1k aux) | n/a | 8.059 | n/a | 1000 rows |
 
 The multi-row update/delete cost is the known sealed-bucket overlay/tombstone path; it is reported here for visibility and is not claimed as equivalent to the standard primary-tree rewrite. No correctness mismatch was observed.
 
 ### Fixtures, repeatability and 100M spot check
 
 - `unique_ts` and the fuzzy query now produce non-zero, correct rows (unique 1/1; fuzzy 10/10).
-- Advanced indexes were rerun at **1M documents** (`ADV_ONLY` one index per process to bound memory): geo create 1.49×/query 1.06×, text create 1.05×/query 1.02×, fuzzy create 1.11×/query 0.96×, vector create 2.22×/query 0.99×; all query rows 10/10. Raw table: `docs/api-matrix-artifacts/advanced-1m.txt`.
+- Advanced indexes were rerun at **1M documents** (`ADV_ONLY` one index per process to bound memory): geo create 1.49×/query 1.06×, text create 1.05×/query 1.02×, fuzzy create 1.11×/query 0.96×. Vector create after projected backfill was 1.74× (3-run median; query 0.90×); raw tables are `docs/api-matrix-artifacts/advanced-1m.txt` and `advanced-1m-vector-run{1,2,3}.txt`. All query rows 10/10.
 - `api_repeatability` cold/warm + concurrency 1/4/16 completed without errors. Cold `find_filter` 282 ms, warm 200 ms; warm `count_status` 51 ms; 16 concurrent mixed clients completed 80 operations in 3.78 s.
-- 100M spot check (`api_100m_spot`, `vac-std-100m` vs `final-col-100m`): `find_filter` 67.06 s standard vs 17.76 s columnar (0.265×), `find_limit_100` 0.057×, `count_status` 0.142×, `find_one_warm` 0.870×, `aggregate_limit_warm` 0.368×. Raw outputs are in `docs/api-matrix-artifacts/100m-*.txt`. Cold first-call `find_one` was 6.5 ms columnar vs 0.64 ms standard; warmed repeated calls are 0.008 ms vs 0.013 ms. The initial 100M projected filter run exposed an unbounded candidate buffer; it was fixed by flushing top-k in 10k-document chunks, and the rerun completed without OOM.
+- 100M spot check (`api_100m_spot`, `vac-std-100m` vs `final-col-100m` for unindexed reads): `find_filter` 0.265×, `find_limit_100` 0.057×, `count_status` 0.142×, `find_one_warm` 0.870×, `aggregate_limit_warm` 0.368×, `find_skip_100` 0.282×, `lookup_id_100` 1.235× (warm batch lookup; first cold call is 3–4× at ~3 ms absolute), `aggregate_group_10k` 3.67× at ~216 ms absolute (documented full-scan group overhead). Index paths on the indexed 100M write copies (`write-std-clean` vs `write-col-clean`, explicit `{status:1}` hint): query 1.20× and backfill 1.40×. Raw outputs are in `docs/api-matrix-artifacts/100m-*.txt`. The initial 100M projected filter run exposed an unbounded candidate buffer; it was fixed by flushing top-k in 10k-document chunks, and the rerun completed without OOM.
 
 ### Validation
 
-`cargo fmt`, `cargo clippy -D warnings` and the full columnar test set are run before the final commit. The only intentional deviations from ≤1.5× are the documented `$sample`, `$unionWith`, multi-row mutation and cold-start cases above.
+`cargo fmt`, `cargo clippy -D warnings` and the full columnar test set are run before the final commit. The only intentional deviations from ≤1.5× are the documented `$sample`, `$unionWith`, multi-row mutation, advanced vector index backfill (1.74×, within the explicit ≤2× index-build budget), metadata micro-calls, full-document streaming/boolean-operator scans, and the 100M cold/full-scan cases above.

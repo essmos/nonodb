@@ -196,8 +196,8 @@ poprawność.
 - **COL-AGG-02 — done z wyjątkami.** bucket/facet/sortByCount ≤1.34×; `$sample` 1.61× i `$unionWith` ~3 ms/43× udokumentowane w raporcie.
 - **COL-META-01 — done.** generacyjny cache, warm <0.01 ms.
 - **COL-GEO-01 / COL-MATCH-01 / COL-EXPLAIN-01 — done.** geo 1.14×, mediana operatorów 0.07×, explain 0.16×.
-- **TEST-01 — done.** `mutation_matrix` na kopiach; multi update/delete 3.1–3.4× jawnie zaraportowane.
-- **TEST-02 — done.** unique_ts i fuzzy mają niezerowe, poprawne wyniki; advanced indexes uruchomione na 1M (osobno per indeks), query 0.96–1.06×, artifact `docs/api-matrix-artifacts/advanced-1m.txt`.
-- **TEST-03 — done.** 3 przebiegi mediany, cold/warm, concurrency 1/4/16, spot 100M.
+- **TEST-01 — done.** `mutation_matrix` na kopiach obejmuje teraz create/drop, seal/compact/vacuum oraz rozmiar i poprawność; multi update/delete 3.1–3.4× jawnie zaraportowane.
+- **TEST-02 — done.** unique_ts i fuzzy mają niezerowe, poprawne wyniki; advanced indexes uruchomione na 1M (osobno per indeks), query 0.90–1.06×; vector create 1.74× po projected backfill (budżet ≤2×). Artifacts `docs/api-matrix-artifacts/advanced-1m*.txt`.
+- **TEST-03 — done.** 3 przebiegi mediany na finalnym kodzie, cold/warm, concurrency 1/4/16; spot 100M rozszerzony o lookup, sort/skip, index query/backfill i aggregate group (`docs/api-matrix-artifacts/100m-*.txt`).
 
 Definition of done: progi ≤1.5× spełnione dla objętych przypadków P0/P1 oraz większości P2; wymienione wyjątki są jawnie opisane. Brak OOM po poprawce strumieniowego top-k.

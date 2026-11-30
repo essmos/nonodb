@@ -7,7 +7,10 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use nonodb_core::{FindAndModifyOptions, Store};
+use heed::CompactionOption;
+use nonodb_core::{
+    columnar::Settings as ColumnarSettings, CollectionProfile, FindAndModifyOptions, Store,
+};
 use serde_json::{json, Value};
 
 type MutationRow = (String, f64, f64);
@@ -66,8 +69,36 @@ fn run(label: &str, dir: &Path) -> Result<Vec<MutationRow>, Box<dyn std::error::
     let store = Store::open_with_map_size(dir, map_size)?;
     // Compare mutation mechanics, not differing history retention defaults.
     store.set_collection_history("docs", 0)?;
+    let is_columnar = store.columnar_settings("docs")?.is_some();
     let coll = store.collection("docs")?;
     let mut out: Vec<MutationRow> = Vec::new();
+
+    // collection lifecycle: create and drop an auxiliary collection in the same profile.
+    let aux = "mutation_aux";
+    let started = Instant::now();
+    if is_columnar {
+        store.create_columnar_collection(aux, &ColumnarSettings::default())?;
+    } else {
+        store.create_collection(aux, CollectionProfile::Standard)?;
+    }
+    out.push(("create_collection".into(), ms(started.elapsed()), 1.0));
+    if is_columnar {
+        let aux_coll = store.collection(aux)?;
+        let docs: Vec<Value> = (0..1_000).map(|i| doc("aux", i)).collect();
+        let mut wtxn = store.write_txn()?;
+        aux_coll.insert_many_txn(&mut wtxn, &docs)?;
+        wtxn.commit()?;
+        let started = Instant::now();
+        store.seal_columnar(aux)?;
+        out.push(("seal_columnar".into(), ms(started.elapsed()), 1_000.0));
+        let started = Instant::now();
+        store.compact_columnar(aux)?;
+        out.push(("compact_columnar".into(), ms(started.elapsed()), 1_000.0));
+    }
+    let started = Instant::now();
+    let dropped = store.drop_collection(aux)?;
+    assert!(dropped);
+    out.push(("drop_collection".into(), ms(started.elapsed()), 1.0));
 
     // insert single: five independent inserts, each measured then removed.
     let mut times = Vec::new();
@@ -227,6 +258,34 @@ fn run(label: &str, dir: &Path) -> Result<Vec<MutationRow>, Box<dyn std::error::
     }
     out.push(("delete_multi_1000".into(), ms(median(times)), 1_000.0));
 
+    eprintln!("{label} mutation ops done");
+    let size = store.storage_stats()?;
+    out.push((
+        "storage_total_bytes".into(),
+        size.collection_bytes as f64,
+        1.0,
+    ));
+    out.push(("storage_records".into(), size.total_records as f64, 1.0));
+
+    eprintln!("{label} maintenance vacuum");
+    // Offline vacuum equivalent: compact a copy through LMDB's copy API.
+    let vacuum_path = dir.join("data.mdb.vacuum");
+    let started = Instant::now();
+    let file = store
+        .env()
+        .copy_to_file(&vacuum_path, CompactionOption::Enabled)?;
+    file.sync_all()?;
+    out.push(("vacuum".into(), ms(started.elapsed()), 1.0));
+    out.push((
+        "vacuum_after_bytes".into(),
+        std::fs::metadata(&vacuum_path)?.len() as f64,
+        1.0,
+    ));
+    std::fs::remove_file(&vacuum_path)?;
+
+    drop(coll);
+    drop(store);
+
     println!("{label} done");
     Ok(out)
 }
@@ -255,6 +314,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "| {key} | {std_ms:.3} | {col_ms:.3} | {:.3} | {units:.0} |",
                 col_ms / std_ms
             );
+        }
+    }
+    for (key, col_ms, units) in &col {
+        if !std.iter().any(|(name, _, _)| name == key) {
+            println!("| {key} | n/a | {col_ms:.3} | n/a | {units:.0} |");
         }
     }
     println!("\nTSV key\tstd_ms\tcol_ms\tratio\tunits");

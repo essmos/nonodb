@@ -1,4 +1,8 @@
 //! Transactional failpoint rollback drills for the columnar profile.
+//!
+//! Failpoints are compiled only with `debug_assertions`; this suite is
+//! intentionally a no-op in release builds.
+#![cfg(debug_assertions)]
 
 use nonodb_core::{Store, VectorMetric};
 use serde_json::json;

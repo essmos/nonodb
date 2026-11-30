@@ -42,6 +42,7 @@ fn run(label: &str, dir: &str, name: &str) -> Result<SpotRows, Box<dyn std::erro
             .find(&FindQuery {
                 filter: json!({"status": "paid"}),
                 limit: Some(100),
+                hint: Some(json!({"status": 1})),
                 ..Default::default()
             })?
             .len();
@@ -96,6 +97,93 @@ fn run(label: &str, dir: &str, name: &str) -> Result<SpotRows, Box<dyn std::erro
             ms(times[times.len() / 2]),
             100,
         ));
+    }
+
+    if only.as_deref().is_none_or(|op| op == "lookup_id_100") {
+        let ids: Vec<serde_json::Value> = (0..100).map(|i| json!(format!("id-{i:08}"))).collect();
+        let started = Instant::now();
+        let cold_rows = coll
+            .lookup("_id", &ids, None)?
+            .into_iter()
+            .filter(Option::is_some)
+            .count();
+        out.push((
+            "lookup_id_100_cold".into(),
+            ms(started.elapsed()),
+            cold_rows,
+        ));
+        let mut times = Vec::new();
+        for _ in 0..5 {
+            let started = Instant::now();
+            let rows = coll
+                .lookup("_id", &ids, None)?
+                .into_iter()
+                .filter(Option::is_some)
+                .count();
+            times.push(started.elapsed());
+            assert_eq!(rows, 100);
+        }
+        times.sort_unstable();
+        out.push(("lookup_id_100".into(), ms(times[times.len() / 2]), 100));
+    }
+
+    if only.as_deref().is_none_or(|op| op == "find_skip_100") {
+        let started = Instant::now();
+        let rows = coll
+            .find(&FindQuery {
+                filter: json!({"status": "paid"}),
+                sort: vec![("ts".into(), 1)],
+                skip: 100,
+                limit: Some(100),
+                ..Default::default()
+            })?
+            .len();
+        out.push(("find_skip_100".into(), ms(started.elapsed()), rows));
+    }
+
+    if only.as_deref().is_none_or(|op| op == "index_query") {
+        let mut times = Vec::new();
+        for _ in 0..5 {
+            let started = Instant::now();
+            let rows = coll
+                .find(&FindQuery {
+                    filter: json!({"status": "paid"}),
+                    limit: Some(100),
+                    hint: Some(json!({"status": 1})),
+                    ..Default::default()
+                })?
+                .len();
+            times.push(started.elapsed());
+            assert_eq!(rows, 100);
+        }
+        times.sort_unstable();
+        out.push(("index_query".into(), ms(times[times.len() / 2]), 100));
+    }
+
+    // Mutating: only run explicitly on a copy, never in the default batch.
+    if only.as_deref() == Some("index_backfill") {
+        let started = Instant::now();
+        coll.create_index("region", false)?;
+        out.push(("index_backfill".into(), ms(started.elapsed()), 1));
+        coll.drop_index("region")?;
+    }
+
+    if only.as_deref().is_none_or(|op| op == "aggregate_group_10k") {
+        let mut times = Vec::new();
+        for _ in 0..5 {
+            let started = Instant::now();
+            let rows = coll
+                .aggregate(&[
+                    json!({"$match": {"status": "paid"}}),
+                    json!({"$limit": 10_000}),
+                    json!({"$group": {"_id": "$status", "n": {"$sum": 1}}}),
+                ])?
+                .len();
+            times.push(started.elapsed());
+            assert_eq!(rows, 1);
+        }
+        times.sort_unstable();
+        out.push(("aggregate_group_10k".into(), ms(times[times.len() / 2]), 1));
     }
 
     if only.as_deref().is_none_or(|op| op == "count_status") {

@@ -3469,21 +3469,31 @@ impl<'e> Collection<'e> {
         let db = self.vector_db_in(wtxn, field)?;
         db.clear(&mut *wtxn)?;
         if self.profile.is_columnar() {
-            crate::columnar::for_each_bucket(wtxn, self.env, &self.name, |wtxn, batch| {
-                for (id, doc) in batch {
-                    let Some(vector) =
-                        index::field_value(&doc, field).and_then(|v| vector::parse_vector(v, dims))
-                    else {
-                        continue;
-                    };
-                    db.put(
-                        &mut *wtxn,
-                        id.as_bytes(),
-                        vector::encode_vector(&vector).as_slice(),
-                    )?;
-                }
-                Ok(())
-            })?;
+            let wanted = vec![
+                vec!["_id".to_string()],
+                field.split('.').map(str::to_string).collect(),
+            ];
+            crate::columnar::for_each_bucket_projected(
+                wtxn,
+                self.env,
+                &self.name,
+                &wanted,
+                |wtxn, batch| {
+                    for (id, doc) in batch {
+                        let Some(vector) = index::field_value(&doc, field)
+                            .and_then(|v| vector::parse_vector(v, dims))
+                        else {
+                            continue;
+                        };
+                        db.put(
+                            &mut *wtxn,
+                            id.as_bytes(),
+                            vector::encode_vector(&vector).as_slice(),
+                        )?;
+                    }
+                    Ok(())
+                },
+            )?;
             let def = VectorDef::new(field, dims, metric);
             self.meta.put(
                 &mut *wtxn,
