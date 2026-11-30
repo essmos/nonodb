@@ -320,8 +320,9 @@ parallel.
 
 - No in-place profile conversion.
 - No per-bucket manual rewrite; use collection compaction.
-- The hard bucket limit is 4 MiB encoded; keep documents well below the
-  configured bucket byte target.
+- The hard bucket limit is 4 MiB encoded. Rows encoded at ≥32 KiB use an
+  adaptive raw layout: they remain fast for insert/point read and keep storage
+  close to standard, while smaller rows continue to use column blocks.
 - Index definitions and graph/search sidecars consume additional space and are
   included in `storage_stats`. Columnar stats also report `id_bytes` (locator
   map), `logical_bytes` (encoded bucket payload plus id-map values), and

@@ -49,6 +49,10 @@ const DEFAULT_BUCKET_MAX_DOCS: usize = 512;
 const DEFAULT_BUCKET_MAX_BYTES: usize = 512 * 1024;
 const HARD_BUCKET_MAX_BYTES: usize = 4 * 1024 * 1024;
 const POINTER_LEN: usize = 16;
+/// Rows at or above this encoded size use the adaptive raw layout instead of
+/// being folded into column blocks. This keeps large JSON payloads on a
+/// single-row fast path for insertion and point reads.
+const RAW_ROW_THRESHOLD: usize = 32 * 1024;
 
 /// Columnar collection settings.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -551,6 +555,25 @@ fn decode_bucket_raw(data: &[u8]) -> Result<Vec<Map<String, Value>>> {
         );
     }
     Ok(out)
+}
+
+/// Returns whether a raw staging bucket contains a row large enough to keep on
+/// the adaptive raw path during maintenance.
+fn raw_bucket_has_large_row(data: &[u8], threshold: usize) -> Result<bool> {
+    if !data.starts_with(WRITE_MAGIC) {
+        return Ok(false);
+    }
+    let mut pos = 4;
+    let rows = get_uvarint(data, &mut pos)? as usize;
+    if rows > HARD_MAX_COLUMN_ROWS {
+        return Err(corrupt("row count out of range"));
+    }
+    for _ in 0..rows {
+        if get_bytes(data, &mut pos)?.len() >= threshold {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn decode_bucket_header(data: &[u8]) -> Result<(usize, usize, usize)> {
@@ -1514,12 +1537,22 @@ pub fn insert_batch(
     let encoded_docs = encode_batch_parallel(&docs)?;
     let encoded_bytes: usize = encoded_docs.iter().map(Vec::len).sum();
     if encoded_bytes > settings.bucket_max_bytes {
-        // Large payloads must still honor the byte cap and produce an open
-        // tail; keep them on the compact/open-row path instead of one raw
-        // bucket.
-        raw_batch = false;
-        seal_limit = settings.bucket_max_docs as u32;
-        seal_bytes = settings.bucket_max_bytes;
+        if encoded_docs
+            .iter()
+            .any(|encoded| encoded.len() >= RAW_ROW_THRESHOLD)
+        {
+            // Large rows stay in raw staging buckets. The hard byte cap keeps
+            // the bucket bounded while avoiding a compact encode on insert.
+            raw_batch = true;
+            seal_limit = HARD_MAX_COLUMN_ROWS as u32;
+            seal_bytes = HARD_BUCKET_MAX_BYTES;
+        } else {
+            // Small payloads still honor the soft byte cap and produce an open
+            // tail; keep them on the compact/open-row path.
+            raw_batch = false;
+            seal_limit = settings.bucket_max_docs as u32;
+            seal_bytes = settings.bucket_max_bytes;
+        }
     }
     let mut encoded_iter = encoded_docs.into_iter();
     let mut ids_iter = ids.into_iter();
@@ -1535,8 +1568,20 @@ pub fn insert_batch(
         let hash = fnv1a64(id.as_bytes());
         if pointer.1 >= seal_limit || pointer.2 as usize + encoded.len() > seal_bytes {
             if !open.is_empty() {
-                let payload = encode_bucket_compact_parts(&open, settings)?;
-                db.put(&mut *wtxn, &bucket_key(pointer.0), &payload)?;
+                if raw_batch {
+                    let payload = encode_bucket_raw_parts(&open);
+                    db.put(&mut *wtxn, &bucket_key(pointer.0), &payload)?;
+                    for (row, id) in open_ids.iter().enumerate() {
+                        db.put(
+                            &mut *wtxn,
+                            &raw_id_key(id),
+                            &encode_raw_locator((pointer.0, row as u32)),
+                        )?;
+                    }
+                } else {
+                    let payload = encode_bucket_compact_parts(&open, settings)?;
+                    db.put(&mut *wtxn, &bucket_key(pointer.0), &payload)?;
+                }
                 for row in 0..disk_rows {
                     db.delete(&mut *wtxn, &open_row_key(pointer.0, row))?;
                 }
@@ -4462,12 +4507,15 @@ pub fn reencode_compact(
     }
     let mut reencoded = 0;
     for key in keys {
-        let rows = {
-            let Some(raw) = db.get(&*wtxn, &key)? else {
-                continue;
-            };
-            decode_bucket(raw)?
+        let Some(raw) = db.get(&*wtxn, &key)? else {
+            continue;
         };
+        // Keep large rows in the adaptive raw layout. Re-encoding them into
+        // column blocks would make point reads reconstruct a near-1 MB row.
+        if raw_bucket_has_large_row(raw, RAW_ROW_THRESHOLD)? {
+            continue;
+        }
+        let rows = decode_bucket(raw)?;
         let payload = encode_bucket_compact(&rows, settings)?;
         db.put(&mut *wtxn, &key, &payload)?;
         reencoded += 1;
@@ -4477,10 +4525,41 @@ pub fn reencode_compact(
     Ok(reencoded)
 }
 
+/// Flushes a pending compact bucket and records locators for its rows.
+#[allow(clippy::too_many_arguments)]
+fn flush_compact_bucket(
+    db: &Database<Bytes, Bytes>,
+    wtxn: &mut RwTxn<'_>,
+    bucket: u64,
+    docs: &mut Vec<Map<String, Value>>,
+    ids: &mut Vec<String>,
+    bytes: &mut usize,
+    locators: &mut HashMap<u64, Vec<(String, Locator)>>,
+    settings: &Settings,
+) -> Result<()> {
+    if docs.is_empty() {
+        return Ok(());
+    }
+    let payload = encode_bucket_compact(docs, settings)?;
+    db.put(&mut *wtxn, &bucket_key(bucket), &payload)?;
+    for (row, id) in ids.iter().enumerate() {
+        locators
+            .entry(fnv1a64(id.as_bytes()))
+            .or_default()
+            .push((id.clone(), (bucket, row as u32)));
+    }
+    docs.clear();
+    ids.clear();
+    *bytes = 0;
+    Ok(())
+}
+
 /// Rewrites only visible documents into fresh sealed buckets.
 ///
 /// This removes tombstones, update overlays, and unused bucket rows without
-/// changing `_id`s or index entries.
+/// changing `_id`s or index entries. Large rows remain in adaptive raw
+/// buckets so compaction does not turn point reads back into full-row column
+/// reconstruction.
 pub fn compact(wtxn: &mut RwTxn<'_>, env: &Env, name: &str, settings: &Settings) -> Result<usize> {
     let docs = all_docs(&*wtxn, env, name)?;
     let rows = docs.len();
@@ -4488,41 +4567,79 @@ pub fn compact(wtxn: &mut RwTxn<'_>, env: &Env, name: &str, settings: &Settings)
     clear(wtxn, env, name)?;
     failpoint("compact_after_clear")?;
     let db = env.create_database::<Bytes, Bytes>(wtxn, Some(&db_name(name)))?;
-    let mut open = Vec::new();
+    let mut open_docs: Vec<Map<String, Value>> = Vec::new();
+    let mut open_ids: Vec<String> = Vec::new();
+    let mut open_bytes = 0usize;
+    let mut locators: HashMap<u64, Vec<(String, Locator)>> = HashMap::new();
     let mut bucket = 1u64;
     for doc in docs {
-        open.push(
-            doc.as_object()
-                .ok_or_else(|| Error::Query("columnar document must be an object".into()))?
-                .clone(),
-        );
-        if open.len() >= settings.bucket_max_docs {
-            let payload = encode_bucket_compact(&open, settings)?;
-            db.put(&mut *wtxn, &bucket_key(bucket), &payload)?;
-            open.clear();
-            bucket += 1;
-        }
-    }
-    if !open.is_empty() {
-        let payload = encode_bucket_compact(&open, settings)?;
-        db.put(&mut *wtxn, &bucket_key(bucket), &payload)?;
-        bucket += 1;
-    }
-    db.put(&mut *wtxn, &pointer_key(), &encode_pointer(bucket, 0, 0))?;
-    write_visible_stats(&db, wtxn, rows as u64)?;
-    // Rebuild the locator map for the rewritten rows.
-    for (row, doc) in all_docs(&*wtxn, env, name)?.into_iter().enumerate() {
         let object = doc
             .as_object()
             .ok_or_else(|| Error::Query("columnar document must be an object".into()))?;
         let id = doc_id(object)?;
-        let hash = fnv1a64(id.as_bytes());
-        let db = env.create_database::<Bytes, Bytes>(wtxn, Some(&db_name(name)))?;
-        let mut locators = read_locators(&*wtxn, &db, hash)?;
-        let bucket = row as u64 / settings.bucket_max_docs as u64 + 1;
-        let bucket_row = row as u32 % settings.bucket_max_docs as u32;
-        locators.push((bucket, bucket_row));
-        db.put(&mut *wtxn, &id_key(hash), &encode_locators(&locators))?;
+        let encoded = serde_json::to_vec(&doc)?;
+        if encoded.len() >= RAW_ROW_THRESHOLD {
+            flush_compact_bucket(
+                &db,
+                wtxn,
+                bucket,
+                &mut open_docs,
+                &mut open_ids,
+                &mut open_bytes,
+                &mut locators,
+                settings,
+            )?;
+            bucket += 1;
+            let payload = encode_bucket_raw_parts(std::slice::from_ref(&encoded));
+            db.put(&mut *wtxn, &bucket_key(bucket), &payload)?;
+            locators
+                .entry(fnv1a64(id.as_bytes()))
+                .or_default()
+                .push((id, (bucket, 0)));
+            bucket += 1;
+            continue;
+        }
+        if !open_docs.is_empty()
+            && (open_docs.len() >= settings.bucket_max_docs
+                || open_bytes.saturating_add(encoded.len()) > settings.bucket_max_bytes)
+        {
+            flush_compact_bucket(
+                &db,
+                wtxn,
+                bucket,
+                &mut open_docs,
+                &mut open_ids,
+                &mut open_bytes,
+                &mut locators,
+                settings,
+            )?;
+            bucket += 1;
+        }
+        open_bytes = open_bytes.saturating_add(encoded.len());
+        open_docs.push(object.clone());
+        open_ids.push(id);
+    }
+    if !open_docs.is_empty() {
+        flush_compact_bucket(
+            &db,
+            wtxn,
+            bucket,
+            &mut open_docs,
+            &mut open_ids,
+            &mut open_bytes,
+            &mut locators,
+            settings,
+        )?;
+        bucket += 1;
+    }
+    db.put(&mut *wtxn, &pointer_key(), &encode_pointer(bucket, 0, 0))?;
+    write_visible_stats(&db, wtxn, rows as u64)?;
+    for (hash, entries) in locators {
+        let mut values = Vec::with_capacity(entries.len());
+        for (_id, locator) in entries {
+            values.push(locator);
+        }
+        db.put(&mut *wtxn, &id_key(hash), &encode_locators(&values))?;
     }
     failpoint("compact_after_rebuild")?;
     Ok(rows)

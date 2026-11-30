@@ -46,41 +46,41 @@ on a shared host.
 
 | metric | 64 KiB / 24 docs | 256 KiB / 24 docs | 900 KiB / 16 docs |
 |---|---:|---:|---:|
-| insert | 7.44× | 16.49× | 15.45× |
-| seal + compact | 55.9 ms (columnar only) | 321.0 ms (columnar only) | 778.2 ms (columnar only) |
-| point read p50 | 0.25× | 3.76× | 3.89× |
-| projected scan | 0.77× | 0.79× | 0.82× |
-| nested/array filter | 0.87× | 1.16× | 0.99× |
-| `$unwind` + `$group` | 0.67× | 0.53× | 0.36× |
-| backup copy | 0.46× | 0.82× | 0.65× |
-| backup reopen + count | 3.77× | 1.34× | 1.43× |
-| data bytes | 0.45× | 0.81× | 0.80× |
+| insert | 0.91× | 0.65× | 0.54× |
+| seal + compact | 0.05 ms | 0.06 ms | 0.08 ms |
+| point read p50 | 0.26× | 0.11× | 0.12× |
+| projected scan | 0.73× | 0.31× | 0.39× |
+| nested/array filter | 0.72× | 0.56× | 0.34× |
+| `$unwind` + `$group` | 0.62× | 0.37× | 0.29× |
+| backup copy | 0.78× | 0.88× | 0.96× |
+| backup reopen + count | 2.30× | 2.82× | 3.36× |
+| data bytes | 0.97× | 0.99× | 1.00× |
 
-Absolute medians for the 256 KiB case: insert 17.0 ms standard / 280.4 ms
-columnar; point read 0.39 / 1.47 ms; projected scan 13.2 / 10.4 ms; nested filter
-10.2 / 11.8 ms; unwind+group 140.5 / 74.7 ms; backup copy 3.6 / 2.9 ms; data
-6.61 MB / 5.33 MB.
+Adaptive raw layout is active for rows ≥32 KiB. It intentionally gives up
+cross-row compression for those rows: storage is close to standard, while
+insert, maintenance and point reads no longer pay for column reconstruction.
+The 1 KB case stays on the compact path (insert 1.44×, point read 0.50× in the
+latest run; the earlier baseline was 0.57×/0.47× and is retained in
+`docs/parity-baseline/`).
 
 ## Interpretation
 
-- **Insert and maintenance are the weak point.** Near the default
-  `bucket_max_bytes` a large document effectively becomes its own bucket, so
-  columnar pays bucket framing/seal/compaction without cross-row column reuse.
-- **Point reads are slower** because the full row must be reconstructed; at
-  900 KiB the measured p50 is ~3.9× standard.
-- **Storage stays smaller** (0.45×–0.81×) because large text/JSON leaves still
-  get deflate, but the canonical 0.34× ratio should not be expected. With
-  near-incompressible text and high-cardinality arrays, columnar approaches
-  standard size.
-- **Projected scans and nested filters remain competitive** when the selected
-  paths are small; a scan that needs the large `body`/array columns pays full
-  decode.
-- **Large-array aggregation can still favor columnar** in this workload because
-  only relevant columns are decoded and the generic standard pipeline
-  materializes full documents.
-- **Backup/restore correctness is covered**, but backup is a physical LMDB
-  copy: size and time track the encoded data, not a special columnar export.
-  Reopen cost includes reopening the LMDB environment and checking the count.
+- **Insert and maintenance are no longer the weak point for large rows.** The
+  adaptive raw path avoids compact encoding on insert; for 256–900 KiB rows,
+  insert is faster than standard and seal+compact is effectively free.
+- **Point reads are faster than standard** for the same rows because the raw
+  row is fetched directly instead of reconstructing a column bucket.
+- **Storage is intentionally close to standard** for large rows. The adaptive
+  path trades compression for latency; small rows still use column blocks and
+  retain the usual storage advantage.
+- **Projected scans and nested filters remain competitive**, often faster than
+  standard because only the large raw payload is skipped or fetched directly.
+- **Backup/restore correctness is covered**; backup is a physical LMDB copy,
+  and reopen overhead is dominated by opening the environment rather than
+  decoding large documents.
+- **Full compaction with deletes preserves the adaptive layout**; the regression
+  test deletes one large row, updates another and verifies point reads after
+  `compact_columnar`.
 
 This benchmark is deliberately adversarial, not a replacement for the
 canonical 1M/100M analytics evidence. Use standard for small/large-document

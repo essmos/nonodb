@@ -214,3 +214,76 @@ fn large_nested_documents_replicate_with_indexes() {
         vec![Some(updated)]
     );
 }
+
+#[test]
+fn large_documents_survive_full_compaction_after_delete() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let coll = columnar(&store, "docs");
+    for index in 0..3 {
+        coll.insert_one(make_doc(&format!("compact-{index}"), 400 * 1024, index))
+            .unwrap();
+    }
+    coll.delete(&json!({"_id": "compact-1"}), false).unwrap();
+    coll.update(
+        &json!({"_id": "compact-0"}),
+        &json!({"$set": {"body": pseudo_text(99, 500 * 1024), "n": 42}}),
+        false,
+    )
+    .unwrap();
+
+    store.compact_columnar("docs").unwrap();
+    assert_eq!(coll.count(&json!({})).unwrap(), 2);
+    assert_eq!(coll.find_by_key("compact-0").unwrap().unwrap()["n"], 42);
+    assert_eq!(
+        coll.find_by_key("compact-0").unwrap().unwrap()["body"]
+            .as_str()
+            .unwrap()
+            .len(),
+        500 * 1024
+    );
+    assert_eq!(
+        coll.find_by_key("compact-2").unwrap().unwrap()["slug"],
+        "compact-2"
+    );
+    assert!(coll.find_by_key("compact-1").unwrap().is_none());
+}
+
+#[test]
+fn large_documents_support_ttl_and_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    columnar(&store, "docs");
+    store.set_collection_history("docs", 5).unwrap();
+    store
+        .set_collection_ttl_after("docs", "expireAt", 60, Some(false))
+        .unwrap();
+    let coll = store.collection("docs").unwrap();
+    let now = nonodb_core::ttl::now_ms();
+    let date = |ms: u64| json!({"$date": {"$numberLong": ms.to_string()}});
+    let mut expired = make_doc("ttl-large", 300 * 1024, 1);
+    expired["expireAt"] = date(now.saturating_sub(120_000));
+    coll.insert_one(expired).unwrap();
+    let mut live = make_doc("ttl-live", 300 * 1024, 2);
+    live["expireAt"] = date(now + 120_000);
+    coll.insert_one(live).unwrap();
+
+    coll.update(
+        &json!({"_id": "ttl-live"}),
+        &json!({"$set": {"n": 9}}),
+        false,
+    )
+    .unwrap();
+    assert!(coll.history("ttl-live", None, false).unwrap().len() >= 2);
+    assert!(coll.find_by_key("ttl-large").unwrap().is_some());
+
+    let due = store.ttl_due(now, 10).unwrap();
+    let entry = due.iter().find(|entry| entry.id == "ttl-large").unwrap();
+    let mut wtxn = store.write_txn().unwrap();
+    assert!(coll
+        .expire_txn(&mut wtxn, &entry.id, entry.expire_at)
+        .unwrap());
+    wtxn.commit().unwrap();
+    assert!(coll.find_by_key("ttl-large").unwrap().is_none());
+    assert_eq!(coll.find_by_key("ttl-live").unwrap().unwrap()["n"], 9);
+}
