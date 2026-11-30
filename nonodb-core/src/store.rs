@@ -366,6 +366,7 @@ pub struct Store {
     ttl: Database<Bytes, Bytes>,
     txn_gate: TxnGate,
     write_generation: AtomicU64,
+    storage_stats_cache: Mutex<Option<(u64, DatabaseSpace)>>,
 }
 
 impl Store {
@@ -419,6 +420,7 @@ impl Store {
             ttl,
             txn_gate: TxnGate::default(),
             write_generation: AtomicU64::new(1),
+            storage_stats_cache: Mutex::new(None),
         };
         store.ensure_timeseries_bucket_indexes()?;
         Ok(store)
@@ -466,6 +468,7 @@ impl Store {
             ttl,
             txn_gate: TxnGate::default(),
             write_generation: AtomicU64::new(1),
+            storage_stats_cache: Mutex::new(None),
         })
     }
 
@@ -4367,6 +4370,14 @@ impl Store {
     /// high-water mark can be larger because LMDB does not shrink the file and
     /// freed pages may remain allocated.
     pub fn storage_stats(&self) -> Result<DatabaseSpace> {
+        let generation = self.write_generation.load(Ordering::Acquire);
+        if let Ok(cache) = self.storage_stats_cache.lock() {
+            if let Some((cached_generation, stats)) = cache.as_ref() {
+                if *cached_generation == generation {
+                    return Ok(stats.clone());
+                }
+            }
+        }
         let rtxn = self.read_txn()?;
         let names = self.collections_in(&rtxn)?;
         let history_db: Option<Database<Bytes, Bytes>> =
@@ -4433,7 +4444,7 @@ impl Store {
         let map_size = self.map_size() as u64;
         let used_bytes = self.map_used_bytes() as u64;
         rtxn.commit()?;
-        Ok(DatabaseSpace {
+        let stats = DatabaseSpace {
             map_size,
             used_bytes,
             free_bytes: map_size.saturating_sub(used_bytes),
@@ -4441,7 +4452,11 @@ impl Store {
             total_records,
             collection_bytes,
             collections,
-        })
+        };
+        if let Ok(mut cache) = self.storage_stats_cache.lock() {
+            *cache = Some((generation, stats.clone()));
+        }
+        Ok(stats)
     }
 
     /// List of collections in the given read transaction.

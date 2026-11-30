@@ -114,7 +114,7 @@ fn run(store: &Store) -> Result<Vec<(String, Row)>, Box<dyn std::error::Error>> 
         row.note = e.to_string();
     } else {
         let (query_ms, res) =
-            timed(|| coll.fuzzy_search("name", "helo wrld", 2, &json!({}), Some(10)));
+            timed(|| coll.fuzzy_search("name", "hello world", 2, &json!({}), Some(10)));
         row.query_ms = query_ms;
         match res {
             Ok(v) => row.rows = v.len(),

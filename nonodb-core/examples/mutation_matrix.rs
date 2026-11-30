@@ -1,0 +1,270 @@
+//! Mutation API comparison on copied stores.
+//!
+//! Usage: mutation_matrix <std-source-dir> <col-source-dir> [work-root]
+//! The harness copies both LMDB directories to `work-root` first, so the
+//! source stores are never modified. Timings are medians of repeated runs.
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use nonodb_core::{FindAndModifyOptions, Store};
+use serde_json::{json, Value};
+
+type MutationRow = (String, f64, f64);
+
+fn ms(value: Duration) -> f64 {
+    value.as_secs_f64() * 1000.0
+}
+
+fn median(mut values: Vec<Duration>) -> Duration {
+    values.sort_unstable();
+    values[values.len() / 2]
+}
+
+fn copy_dir(src: &Path, dst: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    if dst.exists() {
+        std::fs::remove_dir_all(dst)?;
+    }
+    std::fs::create_dir_all(dst)?;
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        let target = dst.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir(&entry.path(), &target)?;
+        } else {
+            std::fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
+}
+
+fn doc(prefix: &str, i: usize) -> Value {
+    json!({
+        "_id": format!("{prefix}-{i:08}"),
+        "ts": 1_800_000_000_000i64 + i as i64,
+        "user": format!("mut-{}", i % 100),
+        "region": (["eu", "us", "apac"][i % 3]),
+        "status": format!("mut-{prefix}"),
+        "amount": i as f64 / 3.0,
+        "qty": i % 97,
+        "flag": true,
+        "tags": [i % 5],
+        "nested": {"a": i, "b": "mut"},
+    })
+}
+
+fn cleanup(coll: &nonodb_core::Collection<'_>, prefix: &str) -> nonodb_core::Result<()> {
+    coll.delete(&json!({"status": format!("mut-{prefix}")}), true)?;
+    Ok(())
+}
+
+fn run(label: &str, dir: &Path) -> Result<Vec<MutationRow>, Box<dyn std::error::Error>> {
+    let map_size = std::env::var("NONODB_MAP_SIZE")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(4usize * 1024 * 1024 * 1024);
+    let store = Store::open_with_map_size(dir, map_size)?;
+    // Compare mutation mechanics, not differing history retention defaults.
+    store.set_collection_history("docs", 0)?;
+    let coll = store.collection("docs")?;
+    let mut out: Vec<MutationRow> = Vec::new();
+
+    // insert single: five independent inserts, each measured then removed.
+    let mut times = Vec::new();
+    for run in 0..5 {
+        let id = format!("mut-single-{run}");
+        let body = doc(&id, 0);
+        let started = Instant::now();
+        coll.insert_one(body)?;
+        times.push(started.elapsed());
+        coll.delete(&json!({"_id": id}), false)?;
+    }
+    out.push(("insert_single".into(), ms(median(times)), 1.0));
+
+    // insert batch: 1000 documents, five runs, cleanup outside the timed block.
+    let mut times = Vec::new();
+    for run in 0..5 {
+        let prefix = format!("mut-batch-{run}");
+        let docs: Vec<Value> = (0..1_000).map(|i| doc(&prefix, i)).collect();
+        let started = Instant::now();
+        let mut wtxn = store.write_txn()?;
+        coll.insert_many_txn(&mut wtxn, &docs)?;
+        wtxn.commit()?;
+        times.push(started.elapsed());
+        cleanup(&coll, &prefix)?;
+    }
+    out.push(("insert_batch_1000".into(), ms(median(times)), 1_000.0));
+
+    // update single
+    let mut times = Vec::new();
+    for run in 0..5 {
+        let prefix = format!("mut-upd-one-{run}");
+        let id = format!("{prefix}-00000000");
+        coll.insert_one(doc(&prefix, 0))?;
+        let started = Instant::now();
+        let changed = coll.update(&json!({"_id": id}), &json!({"$inc": {"qty": 1}}), false)?;
+        times.push(started.elapsed());
+        assert_eq!(changed, 1);
+        cleanup(&coll, &prefix)?;
+    }
+    out.push(("update_single".into(), ms(median(times)), 1.0));
+
+    // update multi: 1000 matching docs
+    let mut times = Vec::new();
+    for run in 0..5 {
+        let prefix = format!("mut-upd-many-{run}");
+        let docs: Vec<Value> = (0..1_000).map(|i| doc(&prefix, i)).collect();
+        {
+            let mut wtxn = store.write_txn()?;
+            coll.insert_many_txn(&mut wtxn, &docs)?;
+            wtxn.commit()?;
+        }
+        let filter = json!({"status": format!("mut-{prefix}")});
+        let started = Instant::now();
+        let changed = coll.update(&filter, &json!({"$inc": {"qty": 1}}), true)?;
+        times.push(started.elapsed());
+        assert_eq!(changed, 1_000);
+        cleanup(&coll, &prefix)?;
+    }
+    out.push(("update_multi_1000".into(), ms(median(times)), 1_000.0));
+
+    // replace single (replacement document, _id preserved)
+    let mut times = Vec::new();
+    for run in 0..5 {
+        let prefix = format!("mut-repl-{run}");
+        let id = format!("{prefix}-00000000");
+        coll.insert_one(doc(&prefix, 0))?;
+        let replacement = json!({
+            "_id": id,
+            "ts": 1_900_000_000_000i64,
+            "status": format!("mut-{prefix}"),
+            "amount": 42.0,
+            "qty": 7,
+            "nested": {"a": 7, "b": "replaced"},
+        });
+        let started = Instant::now();
+        let changed = coll.update(&json!({"_id": id}), &replacement, false)?;
+        times.push(started.elapsed());
+        assert_eq!(changed, 1);
+        cleanup(&coll, &prefix)?;
+    }
+    out.push(("replace_single".into(), ms(median(times)), 1.0));
+
+    // upsert single
+    let mut times = Vec::new();
+    for run in 0..5 {
+        let id = format!("mut-upsert-{run}");
+        let filter = json!({"_id": id});
+        let started = Instant::now();
+        let outcome = coll.update_opts(
+            &filter,
+            &json!({"$set": {"qty": 5, "status": "mut-upsert"}}),
+            false,
+            true,
+        )?;
+        times.push(started.elapsed());
+        assert_eq!(outcome.upserted_id.as_deref(), Some(id.as_str()));
+        coll.delete(&filter, false)?;
+    }
+    out.push(("upsert_single".into(), ms(median(times)), 1.0));
+
+    // findAndModify single
+    let mut times = Vec::new();
+    for run in 0..5 {
+        let prefix = format!("mut-fam-{run}");
+        let id = format!("{prefix}-00000000");
+        coll.insert_one(doc(&prefix, 0))?;
+        let filter = json!({"_id": id});
+        let update = json!({"$inc": {"qty": 1}});
+        let opts = FindAndModifyOptions {
+            filter: &filter,
+            update: Some(&update),
+            sort: &[],
+            new: true,
+            upsert: false,
+            remove: false,
+            array_filters: &[],
+            projection: None,
+        };
+        let started = Instant::now();
+        let mut wtxn = store.write_txn()?;
+        let outcome = coll.find_and_modify_txn(&mut wtxn, &opts)?;
+        wtxn.commit()?;
+        times.push(started.elapsed());
+        assert_eq!(outcome.modified, 1);
+        cleanup(&coll, &prefix)?;
+    }
+    out.push(("find_and_modify_single".into(), ms(median(times)), 1.0));
+
+    // delete single
+    let mut times = Vec::new();
+    for run in 0..5 {
+        let prefix = format!("mut-del-one-{run}");
+        let id = format!("{prefix}-00000000");
+        coll.insert_one(doc(&prefix, 0))?;
+        let started = Instant::now();
+        let removed = coll.delete(&json!({"_id": id}), false)?;
+        times.push(started.elapsed());
+        assert_eq!(removed, 1);
+    }
+    out.push(("delete_single".into(), ms(median(times)), 1.0));
+
+    // delete multi: 1000 docs
+    let mut times = Vec::new();
+    for run in 0..5 {
+        let prefix = format!("mut-del-many-{run}");
+        let docs: Vec<Value> = (0..1_000).map(|i| doc(&prefix, i)).collect();
+        {
+            let mut wtxn = store.write_txn()?;
+            coll.insert_many_txn(&mut wtxn, &docs)?;
+            wtxn.commit()?;
+        }
+        let filter = json!({"status": format!("mut-{prefix}")});
+        let started = Instant::now();
+        let removed = coll.delete(&filter, true)?;
+        times.push(started.elapsed());
+        assert_eq!(removed, 1_000);
+    }
+    out.push(("delete_multi_1000".into(), ms(median(times)), 1_000.0));
+
+    println!("{label} done");
+    Ok(out)
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let args: Vec<String> = std::env::args().collect();
+    let std_src = args.get(1).ok_or("standard source dir")?;
+    let col_src = args.get(2).ok_or("columnar source dir")?;
+    let root = PathBuf::from(
+        args.get(3)
+            .map(String::as_str)
+            .unwrap_or("data/.mutation-matrix"),
+    );
+    let std_dir = root.join("std");
+    let col_dir = root.join("col");
+    copy_dir(Path::new(std_src), &std_dir)?;
+    copy_dir(Path::new(col_src), &col_dir)?;
+    let std = run("standard", &std_dir)?;
+    let col = run("columnar", &col_dir)?;
+
+    println!("\n| operation | std ms | col ms | ratio | work units |");
+    println!("|---|---:|---:|---:|---:|");
+    for (key, std_ms, units) in &std {
+        if let Some((_, col_ms, _)) = col.iter().find(|(name, _, _)| name == key) {
+            println!(
+                "| {key} | {std_ms:.3} | {col_ms:.3} | {:.3} | {units:.0} |",
+                col_ms / std_ms
+            );
+        }
+    }
+    println!("\nTSV key\tstd_ms\tcol_ms\tratio\tunits");
+    for (key, std_ms, units) in &std {
+        if let Some((_, col_ms, _)) = col.iter().find(|(name, _, _)| name == key) {
+            println!(
+                "TSV\t{key}\t{std_ms:.6}\t{col_ms:.6}\t{:.6}\t{units:.0}",
+                col_ms / std_ms
+            );
+        }
+    }
+    Ok(())
+}

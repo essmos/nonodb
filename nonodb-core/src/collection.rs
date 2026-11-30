@@ -213,7 +213,19 @@ fn configured_workers(var: &str) -> usize {
 }
 
 pub(crate) fn scan_workers() -> usize {
-    configured_workers("NONODB_SCAN_WORKERS")
+    // Columnar projected scans are I/O + decode heavy and benefit from
+    // oversubscribing the detected CPU count. Keep an explicit env override.
+    if let Some(value) = std::env::var("NONODB_SCAN_WORKERS")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .filter(|value| *value > 0)
+    {
+        return value.min(MAX_WORKERS);
+    }
+    std::thread::available_parallelism()
+        .map(usize::from)
+        .unwrap_or(1)
+        .clamp(16, MAX_WORKERS)
 }
 
 fn backfill_workers() -> usize {
@@ -685,6 +697,8 @@ pub struct Collection<'e> {
     columnar_ttl_absent: std::sync::atomic::AtomicBool,
     columnar_point_cache: std::sync::Mutex<crate::columnar::PointBucketCache>,
     columnar_point_generation: std::sync::atomic::AtomicU64,
+    columnar_find_cache: std::sync::Mutex<crate::columnar::FindBucketCache>,
+    columnar_stats_cache: std::sync::Mutex<Option<(u64, crate::columnar::Stats)>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -756,6 +770,8 @@ impl<'e> Collection<'e> {
                 crate::columnar::PointBucketCache::default(),
             ),
             columnar_point_generation: std::sync::atomic::AtomicU64::new(0),
+            columnar_find_cache: std::sync::Mutex::new(crate::columnar::FindBucketCache::default()),
+            columnar_stats_cache: std::sync::Mutex::new(None),
         }
     }
 
@@ -844,13 +860,32 @@ impl<'e> Collection<'e> {
         Ok(())
     }
 
+    fn columnar_stats_cached(&self, txn: &RoTxn<'_>) -> Result<crate::columnar::Stats> {
+        let generation = self
+            .store
+            .map(|store| store.write_generation())
+            .unwrap_or(0);
+        if let Ok(cache) = self.columnar_stats_cache.lock() {
+            if let Some((cached_generation, stats)) = cache.as_ref() {
+                if *cached_generation == generation {
+                    return Ok(stats.clone());
+                }
+            }
+        }
+        let stats = crate::columnar::stats(txn, self.env, &self.name)?;
+        if let Ok(mut cache) = self.columnar_stats_cache.lock() {
+            *cache = Some((generation, stats.clone()));
+        }
+        Ok(stats)
+    }
+
     /// Compression and size statistics for a columnar collection.
     pub fn columnar_stats(&self) -> Result<Option<crate::columnar::Stats>> {
         if !self.profile.is_columnar() {
             return Ok(None);
         }
         let rtxn = self.read_txn()?;
-        let stats = crate::columnar::stats(&rtxn, self.env, &self.name)?;
+        let stats = self.columnar_stats_cached(&rtxn)?;
         rtxn.commit()?;
         Ok(Some(stats))
     }
@@ -999,7 +1034,7 @@ impl<'e> Collection<'e> {
             });
         }
         if self.profile.is_columnar() {
-            let stats = crate::columnar::stats(txn, self.env, &self.name)?;
+            let stats = self.columnar_stats_cached(txn)?;
             let db_name = format!("{}{}", crate::columnar::DB_PREFIX, self.name);
             let data_bytes = self
                 .env
@@ -1691,45 +1726,118 @@ impl<'e> Collection<'e> {
         }
         let mut docs_per_index = vec![0u64; defs.len()];
         let mut multikey_fields: Vec<Vec<String>> = vec![Vec::new(); defs.len()];
-        crate::columnar::for_each_bucket(wtxn, self.env, &self.name, |wtxn, batch| {
-            let processed = batch.len() as u64;
-            for (id, doc) in batch {
-                for (slot, ((_key, def), db)) in defs.iter().zip(index_dbs.iter()).enumerate() {
-                    let keys = index::encode_index_keys(def, &doc)?;
-                    if keys.keys.is_empty() {
-                        continue;
-                    }
-                    docs_per_index[slot] = docs_per_index[slot].saturating_add(1);
-                    for field in &keys.multikey_fields {
-                        if !multikey_fields[slot].contains(field) {
-                            multikey_fields[slot].push(field.clone());
-                        }
-                    }
-                    let value = self.index_value_for(def, &doc, &id);
-                    for vb in keys.keys {
-                        if def.unique {
-                            let range = index::exact_prefix(&vb);
-                            let bounds = (as_bound(&range.0), as_bound(&range.1));
-                            for item in db.range(&*wtxn, &bounds)? {
-                                let (existing_key, existing_value) = item?;
-                                if let Some((existing_id, _)) =
-                                    index::decode_index_entry(existing_key, existing_value)
-                                {
-                                    if existing_id != id {
-                                        return Err(Error::DuplicateKey(id.clone()));
-                                    }
-                                }
-                            }
-                        }
-                        let mut key = vb;
-                        index::append_index_id(&mut key, &id, self.compact_index_ids(def));
-                        db.put(&mut *wtxn, key.as_slice(), value.as_slice())?;
+        struct PreparedEntry {
+            slot: usize,
+            id: String,
+            keys: index::IndexKeys,
+            value: Vec<u8>,
+        }
+        let mut wanted: Vec<Vec<String>> = vec![vec!["_id".to_string()]];
+        let mut add_path = |path: &str| {
+            let parts: Vec<String> = path.split('.').map(str::to_string).collect();
+            if !parts.is_empty() && !wanted.contains(&parts) {
+                wanted.push(parts);
+            }
+        };
+        for (_key, def) in defs.iter() {
+            for field in def.effective_fields() {
+                add_path(&field);
+            }
+            for field in &def.include {
+                add_path(field);
+            }
+            if let Some(partial) = def.partial_filter_expression.as_ref() {
+                if let Some(object) = partial.as_object() {
+                    for field in object.keys().filter(|field| !field.starts_with('$')) {
+                        add_path(field);
                     }
                 }
             }
-            progress.advance(processed);
-            Ok(())
-        })?;
+        }
+        crate::columnar::for_each_bucket_projected(
+            wtxn,
+            self.env,
+            &self.name,
+            &wanted,
+            |wtxn, batch| {
+                let processed = batch.len() as u64;
+                let workers = backfill_workers().min(batch.len()).max(1);
+                let per_worker = batch.len().div_ceil(workers);
+                let prepared = std::thread::scope(|scope| {
+                    let handles: Vec<_> = batch
+                        .chunks(per_worker)
+                        .map(|chunk| {
+                            let defs = &defs;
+                            scope.spawn(move || -> Result<Vec<PreparedEntry>> {
+                                let mut out = Vec::with_capacity(chunk.len());
+                                for (id, doc) in chunk {
+                                    for (slot, (_key, def)) in defs.iter().enumerate() {
+                                        let keys = index::encode_index_keys(def, doc)?;
+                                        if keys.keys.is_empty() {
+                                            continue;
+                                        }
+                                        out.push(PreparedEntry {
+                                            slot,
+                                            id: id.clone(),
+                                            value: self.index_value_for(def, doc, id),
+                                            keys,
+                                        });
+                                    }
+                                }
+                                Ok(out)
+                            })
+                        })
+                        .collect();
+                    handles
+                        .into_iter()
+                        .map(|handle| {
+                            handle.join().unwrap_or_else(|_| {
+                                Err(Error::Query(
+                                    "columnar index backfill worker panicked".into(),
+                                ))
+                            })
+                        })
+                        .collect::<Vec<_>>()
+                });
+                for chunk in prepared {
+                    for entry in chunk? {
+                        let (_key, def) = &defs[entry.slot];
+                        let db = &index_dbs[entry.slot];
+                        docs_per_index[entry.slot] = docs_per_index[entry.slot].saturating_add(1);
+                        for field in &entry.keys.multikey_fields {
+                            if !multikey_fields[entry.slot].contains(field) {
+                                multikey_fields[entry.slot].push(field.clone());
+                            }
+                        }
+                        for vb in entry.keys.keys {
+                            if def.unique {
+                                let range = index::exact_prefix(&vb);
+                                let bounds = (as_bound(&range.0), as_bound(&range.1));
+                                for item in db.range(&*wtxn, &bounds)? {
+                                    let (existing_key, existing_value) = item?;
+                                    if let Some((existing_id, _)) =
+                                        index::decode_index_entry(existing_key, existing_value)
+                                    {
+                                        if existing_id != entry.id {
+                                            return Err(Error::DuplicateKey(entry.id.clone()));
+                                        }
+                                    }
+                                }
+                            }
+                            let mut key = vb;
+                            index::append_index_id(
+                                &mut key,
+                                &entry.id,
+                                self.compact_index_ids(def),
+                            );
+                            db.put(&mut *wtxn, key.as_slice(), entry.value.as_slice())?;
+                        }
+                    }
+                }
+                progress.advance(processed);
+                Ok(())
+            },
+        )?;
         for (slot, (key, def)) in defs.iter_mut().enumerate() {
             for field in &multikey_fields[slot] {
                 if !def.multikey_fields.contains(field) {
@@ -2659,6 +2767,75 @@ impl<'e> Collection<'e> {
                 continue;
             };
             if db.stat(rtxn)?.entries != document_count {
+                continue;
+            }
+            return Ok(Some(IndexPlan {
+                db,
+                bounds: (Bound::Unbounded, Bound::Unbounded),
+                def,
+            }));
+        }
+        Ok(None)
+    }
+
+    /// True when every filter condition is an exact equality on an index
+    /// prefix. Index entries then satisfy the filter, so candidates do not
+    /// need a document-level recheck.
+    fn index_condition_is_exact(def: &IndexDef, filter: &Value) -> bool {
+        let Some(object) = filter.as_object() else {
+            return false;
+        };
+        if object.is_empty() || object.len() > def.effective_fields().len() {
+            return false;
+        }
+        for (position, (field, value)) in object.iter().enumerate() {
+            if field.starts_with('$') || def.effective_fields().get(position) != Some(field) {
+                return false;
+            }
+            let equality = if value.is_object() {
+                value
+                    .as_object()
+                    .filter(|inner| inner.len() == 1)
+                    .and_then(|inner| inner.get("$eq"))
+            } else {
+                Some(value)
+            };
+            let Some(equality) = equality else {
+                return false;
+            };
+            if equality.is_object() || equality.is_array() {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Sort-only index plan for a columnar collection. The standard
+    /// `sort_index_plan` compares against the empty primary DB, so use the
+    /// columnar row count instead.
+    fn columnar_sort_index_plan(
+        &self,
+        rtxn: &RoTxn<'_>,
+        sort: &[(String, i32)],
+    ) -> Result<Option<IndexPlan>> {
+        if sort.is_empty() {
+            return Ok(None);
+        }
+        let rows = self.count_in(rtxn, &Value::Null)?;
+        let mut defs = self.index_defs(rtxn)?;
+        defs.sort_by_key(|def| std::cmp::Reverse(def.effective_fields().len()));
+        for def in defs {
+            if def.geo
+                || !def.current_format()
+                || def.is_multikey()
+                || index_matches_sort(&def, sort).is_none()
+            {
+                continue;
+            }
+            let Some(db) = self.index_db(rtxn, &def)? else {
+                continue;
+            };
+            if db.stat(rtxn)?.entries != rows {
                 continue;
             }
             return Ok(Some(IndexPlan {
@@ -11274,7 +11451,10 @@ impl<'e> Collection<'e> {
             let query = normalized.as_ref();
             crate::query::validate::validate_filter(&query.filter)?;
             let hint = query.hint.as_ref().map(parse_index_hint).transpose()?;
-            let plan = self.query_index_plan(rtxn, &query.filter, hint.as_ref())?;
+            let mut plan = self.query_index_plan(rtxn, &query.filter, hint.as_ref())?;
+            if plan.is_none() && hint.is_none() && is_match_all(&query.filter) {
+                plan = self.columnar_sort_index_plan(rtxn, &query.sort)?;
+            }
             let deadline = find_deadline(query);
             check_find_deadline(deadline)?;
             if let Some((field, near)) = geo::extract_near(&query.filter) {
@@ -11310,9 +11490,122 @@ impl<'e> Collection<'e> {
                     .map(|(_, doc)| project_document(&doc, query.projection.as_ref()))
                     .collect());
             }
+            if let Some(ids) = self.geo_index_candidates(rtxn, &query.filter)? {
+                let limit = query.limit.unwrap_or(usize::MAX);
+                if limit == 0 {
+                    return Ok(Vec::new());
+                }
+                let strict_ttl = self.ttl_filter_active(rtxn)?;
+                let now = ttl::now_ms();
+                let generation = self
+                    .store
+                    .map(|store| store.write_generation())
+                    .unwrap_or(0);
+                let mut cache = self
+                    .columnar_point_cache
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                if self
+                    .columnar_point_generation
+                    .load(std::sync::atomic::Ordering::Acquire)
+                    != generation
+                {
+                    cache.clear();
+                    self.columnar_point_generation
+                        .store(generation, std::sync::atomic::Ordering::Release);
+                }
+                let mut docs = Vec::new();
+                for id in ids {
+                    check_find_deadline(deadline)?;
+                    let Some(doc) = crate::columnar::find_by_id_cached(
+                        rtxn, self.env, &self.name, &id, &mut cache,
+                    )?
+                    else {
+                        continue;
+                    };
+                    if !crate::query::matcher::matches(&doc, &query.filter) {
+                        continue;
+                    }
+                    if strict_ttl && !self.ttl_doc_visible(rtxn, &doc, now)? {
+                        continue;
+                    }
+                    docs.push(doc);
+                    if query.sort.is_empty() && docs.len() >= query.skip.saturating_add(limit) {
+                        break;
+                    }
+                }
+                if !query.sort.is_empty() {
+                    docs = top_k_docs(docs, &query.sort, query.skip.saturating_add(limit));
+                }
+                return Ok(docs
+                    .into_iter()
+                    .skip(query.skip)
+                    .take(limit)
+                    .map(|doc| project_document(&doc, query.projection.as_ref()))
+                    .collect());
+            }
             if let Some(plan) = &plan {
+                if query.sort.is_empty() {
+                    let limit = query.limit.unwrap_or(usize::MAX);
+                    if limit == 0 {
+                        return Ok(Vec::new());
+                    }
+                    let range = (as_bound(&plan.bounds.0), as_bound(&plan.bounds.1));
+                    let strict_ttl = self.ttl_filter_active(rtxn)?;
+                    let now = ttl::now_ms();
+                    let mut seen = 0usize;
+                    let mut out = Vec::with_capacity(limit.min(1024));
+                    let trust_index = Self::index_condition_is_exact(&plan.def, &query.filter);
+                    let generation = self
+                        .store
+                        .map(|store| store.write_generation())
+                        .unwrap_or(0);
+                    let mut cache = self
+                        .columnar_point_cache
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner());
+                    if self
+                        .columnar_point_generation
+                        .load(std::sync::atomic::Ordering::Acquire)
+                        != generation
+                    {
+                        cache.clear();
+                        self.columnar_point_generation
+                            .store(generation, std::sync::atomic::Ordering::Release);
+                    }
+                    for item in plan.db.range(rtxn, &range)? {
+                        check_find_deadline(deadline)?;
+                        let (key, value) = item?;
+                        let Some((id, _)) = index::decode_index_entry(key, value) else {
+                            continue;
+                        };
+                        let Some(doc) = crate::columnar::find_by_id_cached(
+                            rtxn, self.env, &self.name, &id, &mut cache,
+                        )?
+                        else {
+                            continue;
+                        };
+                        if !trust_index && !crate::query::matcher::matches(&doc, &query.filter) {
+                            continue;
+                        }
+                        if strict_ttl && !self.ttl_doc_visible(rtxn, &doc, now)? {
+                            continue;
+                        }
+                        if seen < query.skip {
+                            seen += 1;
+                            continue;
+                        }
+                        out.push(project_document(&doc, query.projection.as_ref()));
+                        if out.len() >= limit {
+                            return Ok(out);
+                        }
+                    }
+                    return Ok(out);
+                }
                 if !query.sort.is_empty()
-                    && Self::index_covers_sort(&plan.def, &query.filter, &query.sort)
+                    && (Self::index_covers_sort(&plan.def, &query.filter, &query.sort)
+                        || (is_match_all(&query.filter)
+                            && index_matches_sort(&plan.def, &query.sort).is_some()))
                 {
                     let full_range = matches!(plan.bounds.0, Bound::Unbounded)
                         && matches!(plan.bounds.1, Bound::Unbounded);
@@ -11328,13 +11621,31 @@ impl<'e> Collection<'e> {
                     let now = ttl::now_ms();
                     let mut seen = 0usize;
                     let mut out = Vec::with_capacity(limit.min(1024));
+                    let generation = self
+                        .store
+                        .map(|store| store.write_generation())
+                        .unwrap_or(0);
+                    let mut cache = self
+                        .columnar_point_cache
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner());
+                    if self
+                        .columnar_point_generation
+                        .load(std::sync::atomic::Ordering::Acquire)
+                        != generation
+                    {
+                        cache.clear();
+                        self.columnar_point_generation
+                            .store(generation, std::sync::atomic::Ordering::Release);
+                    }
                     for item in plan.db.range(rtxn, &range)? {
                         let (key, value) = item?;
                         let Some((id, _)) = index::decode_index_entry(key, value) else {
                             continue;
                         };
-                        let Some(doc) =
-                            crate::columnar::find_by_id(rtxn, self.env, &self.name, &id)?
+                        let Some(doc) = crate::columnar::find_by_id_cached(
+                            rtxn, self.env, &self.name, &id, &mut cache,
+                        )?
                         else {
                             continue;
                         };
@@ -11361,9 +11672,28 @@ impl<'e> Collection<'e> {
                 let strict_ttl = self.ttl_filter_active(rtxn)?;
                 let now = ttl::now_ms();
                 let mut docs = Vec::with_capacity(ids.len());
+                let generation = self
+                    .store
+                    .map(|store| store.write_generation())
+                    .unwrap_or(0);
+                let mut cache = self
+                    .columnar_point_cache
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                if self
+                    .columnar_point_generation
+                    .load(std::sync::atomic::Ordering::Acquire)
+                    != generation
+                {
+                    cache.clear();
+                    self.columnar_point_generation
+                        .store(generation, std::sync::atomic::Ordering::Release);
+                }
                 for id in ids {
                     check_find_deadline(deadline)?;
-                    let Some(doc) = crate::columnar::find_by_id(rtxn, self.env, &self.name, &id)?
+                    let Some(doc) = crate::columnar::find_by_id_cached(
+                        rtxn, self.env, &self.name, &id, &mut cache,
+                    )?
                     else {
                         continue;
                     };
@@ -11385,6 +11715,20 @@ impl<'e> Collection<'e> {
                     .take(limit)
                     .map(|doc| project_document(&doc, query.projection.as_ref()))
                     .collect());
+            }
+            if query.sort.is_empty() && query.limit.is_some() && !self.ttl_filter_active(rtxn)? {
+                if let Some(store) = self.store {
+                    let generation = store.write_generation();
+                    let mut cache = self
+                        .columnar_find_cache
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner());
+                    if let Some(out) = crate::columnar::find_natural_limit_cached(
+                        rtxn, self.env, &self.name, query, &mut cache, generation,
+                    )? {
+                        return Ok(out);
+                    }
+                }
             }
             let out = if self.ttl_filter_active(rtxn)? {
                 let now = ttl::now_ms();
@@ -11946,12 +12290,35 @@ impl<'e> Collection<'e> {
             stats.selected_index = "_id_".to_string();
             stats.index_fields = by.to_vec();
             stats.primary = true;
+            let generation = self
+                .store
+                .map(|store| store.write_generation())
+                .unwrap_or(0);
+            let mut point_cache = self
+                .columnar_point_cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if self
+                .columnar_point_generation
+                .load(std::sync::atomic::Ordering::Acquire)
+                != generation
+            {
+                point_cache.clear();
+                self.columnar_point_generation
+                    .store(generation, std::sync::atomic::Ordering::Release);
+            }
             for &value in &unique_values {
                 stats.index_entries_read = stats.index_entries_read.saturating_add(1);
                 let (doc, size) = match value.as_str() {
                     Some(id) if strict_ttl && self.ttl_expired_at(rtxn, id, now)? => (None, 4),
                     Some(id) => {
-                        match crate::columnar::find_by_id(rtxn, self.env, &self.name, id)? {
+                        match crate::columnar::find_by_id_cached(
+                            rtxn,
+                            self.env,
+                            &self.name,
+                            id,
+                            &mut point_cache,
+                        )? {
                             Some(doc) => {
                                 if id_only {
                                     stats.bytes_read =
@@ -12332,7 +12699,10 @@ impl<'e> Collection<'e> {
             let query = normalized.as_ref();
             crate::query::validate::validate_filter(&query.filter)?;
             let hint = query.hint.as_ref().map(parse_index_hint).transpose()?;
-            let plan = self.query_index_plan(rtxn, &query.filter, hint.as_ref())?;
+            let mut plan = self.query_index_plan(rtxn, &query.filter, hint.as_ref())?;
+            if plan.is_none() && hint.is_none() && is_match_all(&query.filter) {
+                plan = self.columnar_sort_index_plan(rtxn, &query.sort)?;
+            }
             let stats = crate::columnar::stats(rtxn, self.env, &self.name)?;
             let matched = self.count_in(rtxn, &query.filter)?;
             let returned = self.find_in(rtxn, query)?.len();

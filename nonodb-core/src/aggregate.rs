@@ -397,6 +397,20 @@ pub(crate) fn pushdown(pipeline: &[Value]) -> Result<Pushdown> {
             i += 1;
         }
     }
+    // `$sortByCount` only needs the counted field from its input. Fetch just
+    // that field (plus `_id` for deterministic output) instead of full docs.
+    if plan.projection.is_none() {
+        if let Some(("$sortByCount", Value::String(expr))) = stage_at(pipeline, i) {
+            if let Some(field) = expr.strip_prefix('$') {
+                if !field.is_empty() && !field.contains('.') && !field.contains('$') {
+                    plan.projection = Some(Value::Object(Map::from_iter([
+                        ("_id".to_string(), Value::from(1)),
+                        (field.to_string(), Value::from(1)),
+                    ])));
+                }
+            }
+        }
+    }
 
     plan.next = i;
     Ok(plan)

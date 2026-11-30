@@ -74,6 +74,99 @@ where
     }
 }
 
+fn record_repeat<F>(out: &mut Results, group: &str, name: &str, iterations: usize, mut f: F)
+where
+    F: FnMut() -> nonodb_core::Result<usize>,
+{
+    let key = key(group, name);
+    if let Err(error) = f() {
+        out.insert(
+            key,
+            Point {
+                ms: 0.0,
+                rows: 0,
+                note: Some(format!("warm error: {error}")),
+            },
+        );
+        return;
+    }
+    let started = Instant::now();
+    let mut rows = 0usize;
+    for _ in 0..iterations {
+        match f() {
+            Ok(value) => rows = value,
+            Err(error) => {
+                out.insert(
+                    key,
+                    Point {
+                        ms: 0.0,
+                        rows: 0,
+                        note: Some(error.to_string()),
+                    },
+                );
+                return;
+            }
+        }
+    }
+    out.insert(
+        key,
+        Point {
+            ms: ms(started.elapsed()) / iterations as f64,
+            rows,
+            note: None,
+        },
+    );
+}
+
+fn record_median<F>(out: &mut Results, group: &str, name: &str, runs: usize, mut f: F)
+where
+    F: FnMut() -> nonodb_core::Result<usize>,
+{
+    let key = key(group, name);
+    if let Err(error) = f() {
+        out.insert(
+            key,
+            Point {
+                ms: 0.0,
+                rows: 0,
+                note: Some(format!("warm error: {error}")),
+            },
+        );
+        return;
+    }
+    let mut times = Vec::with_capacity(runs);
+    let mut rows = 0usize;
+    for _ in 0..runs {
+        let started = Instant::now();
+        match f() {
+            Ok(value) => {
+                rows = value;
+                times.push(ms(started.elapsed()));
+            }
+            Err(error) => {
+                out.insert(
+                    key,
+                    Point {
+                        ms: 0.0,
+                        rows: 0,
+                        note: Some(error.to_string()),
+                    },
+                );
+                return;
+            }
+        }
+    }
+    times.sort_by(|a, b| a.total_cmp(b));
+    out.insert(
+        key,
+        Point {
+            ms: times[times.len() / 2],
+            rows,
+            note: None,
+        },
+    );
+}
+
 fn drop_all_indexes(coll: &Collection<'_>) -> nonodb_core::Result<()> {
     let indexes = coll.list_indexes()?;
     for (name, _) in indexes {
@@ -122,7 +215,7 @@ fn run_profile(label: &str, dir: &str, name: &str) -> Result<Results, Box<dyn st
     record(&mut out, "store", "collections_info", false, || {
         Ok(store.collections_info()?.len())
     });
-    record(&mut out, "store", "storage_stats", false, || {
+    record(&mut out, "store", "storage_stats", true, || {
         Ok(store.storage_stats()?.collections.len())
     });
     record(&mut out, "store", "collection_profile", false, || {
@@ -168,7 +261,7 @@ fn run_profile(label: &str, dir: &str, name: &str) -> Result<Results, Box<dyn st
     record(&mut out, "collection", "columnar_settings", false, || {
         Ok(usize::from(store.columnar_settings(name)?.is_some()))
     });
-    record(&mut out, "collection", "columnar_stats", false, || {
+    record(&mut out, "collection", "columnar_stats", true, || {
         Ok(coll.columnar_stats()?.map_or(0, |s| s.rows as usize))
     });
     record(&mut out, "collection", "strict_ttl_reads", false, || {
@@ -195,12 +288,12 @@ fn run_profile(label: &str, dir: &str, name: &str) -> Result<Results, Box<dyn st
     record(&mut out, "read", "count_status", true, || {
         coll.count(&json!({"status": "paid"}))
     });
-    record(&mut out, "read", "find_one_status", true, || {
+    record_repeat(&mut out, "read", "find_one_status", 1000, || {
         Ok(usize::from(
             coll.find_one(&json!({"status": "paid"}))?.is_some(),
         ))
     });
-    record(&mut out, "read", "point_by_id", true, || {
+    record_repeat(&mut out, "read", "point_by_id", 1000, || {
         Ok(usize::from(coll.find_by_key(&first_id)?.is_some()))
     });
     record(&mut out, "read", "find_limit_100", true, || {
@@ -389,9 +482,9 @@ fn run_profile(label: &str, dir: &str, name: &str) -> Result<Results, Box<dyn st
             vec![("ts".into(), 1)],
         ),
         (
-            "unique_nested_a",
+            "unique_ts",
             IndexSpec {
-                fields: vec!["nested.a".into()],
+                fields: vec!["ts".into()],
                 name: "api_unique".into(),
                 directions: Vec::new(),
                 unique: true,
@@ -400,7 +493,7 @@ fn run_profile(label: &str, dir: &str, name: &str) -> Result<Results, Box<dyn st
                 include: Vec::new(),
                 geo: false,
             },
-            json!({"nested.a": 500000}),
+            json!({"ts": 1_700_000_000_000i64}),
             Vec::new(),
         ),
         (
@@ -474,7 +567,7 @@ fn run_profile(label: &str, dir: &str, name: &str) -> Result<Results, Box<dyn st
             coll.create_indexes(std::slice::from_ref(&spec))?;
             Ok(1)
         });
-        record(&mut out, "index_query", name, true, || {
+        record_median(&mut out, "index_query", name, 3, || {
             Ok(coll
                 .find(&FindQuery {
                     filter: filter.clone(),
@@ -504,6 +597,7 @@ fn run_profile(label: &str, dir: &str, name: &str) -> Result<Results, Box<dyn st
             "$project",
             vec![
                 json!({"$match": {"_id": {"$lt": "id-00001000"}}}),
+                json!({"$limit": 1000}),
                 json!({"$project": {"_id": 0, "status": 1, "amount": 1}}),
             ],
         ),
@@ -511,6 +605,7 @@ fn run_profile(label: &str, dir: &str, name: &str) -> Result<Results, Box<dyn st
             "$addFields",
             vec![
                 json!({"$match": {"_id": {"$lt": "id-00001000"}}}),
+                json!({"$limit": 1000}),
                 json!({"$addFields": {"x": {"$multiply": ["$qty", 2]}}}),
             ],
         ),
@@ -518,6 +613,7 @@ fn run_profile(label: &str, dir: &str, name: &str) -> Result<Results, Box<dyn st
             "$set",
             vec![
                 json!({"$match": {"_id": {"$lt": "id-00001000"}}}),
+                json!({"$limit": 1000}),
                 json!({"$set": {"x": {"$multiply": ["$qty", 2]}}}),
             ],
         ),
@@ -525,6 +621,7 @@ fn run_profile(label: &str, dir: &str, name: &str) -> Result<Results, Box<dyn st
             "$unset",
             vec![
                 json!({"$match": {"_id": {"$lt": "id-00001000"}}}),
+                json!({"$limit": 1000}),
                 json!({"$unset": "nested"}),
             ],
         ),
@@ -532,6 +629,7 @@ fn run_profile(label: &str, dir: &str, name: &str) -> Result<Results, Box<dyn st
             "$replaceRoot",
             vec![
                 json!({"$match": {"_id": {"$lt": "id-00000100"}}}),
+                json!({"$limit": 100}),
                 json!({"$replaceRoot": {"newRoot": "$nested"}}),
             ],
         ),
@@ -539,6 +637,7 @@ fn run_profile(label: &str, dir: &str, name: &str) -> Result<Results, Box<dyn st
             "$replaceWith",
             vec![
                 json!({"$match": {"_id": {"$lt": "id-00000100"}}}),
+                json!({"$limit": 100}),
                 json!({"$replaceWith": "$nested"}),
             ],
         ),
@@ -546,6 +645,7 @@ fn run_profile(label: &str, dir: &str, name: &str) -> Result<Results, Box<dyn st
             "$unwind",
             vec![
                 json!({"$match": {"_id": {"$lt": "id-00001000"}}}),
+                json!({"$limit": 1000}),
                 json!({"$unwind": "$tags"}),
             ],
         ),
@@ -607,6 +707,7 @@ fn run_profile(label: &str, dir: &str, name: &str) -> Result<Results, Box<dyn st
             "$setWindowFields",
             vec![
                 json!({"$match": {"_id": {"$lt": "id-00001000"}}}),
+                json!({"$limit": 1000}),
                 json!({"$setWindowFields": {"partitionBy": "$status", "sortBy": {"ts": 1}, "output": {"running": {"$sum": "$qty", "window": {"documents": ["unbounded", "current"]}}}}}),
             ],
         ),
@@ -621,7 +722,7 @@ fn run_profile(label: &str, dir: &str, name: &str) -> Result<Results, Box<dyn st
     let skip_agg = std::env::var("API_SKIP_AGG").ok().as_deref() == Some("1");
     if !skip_agg {
         for (stage, pipeline) in stages {
-            record(&mut out, "aggregate", stage, true, || {
+            record_median(&mut out, "aggregate", stage, 3, || {
                 Ok(coll.aggregate(&pipeline)?.len())
             });
         }

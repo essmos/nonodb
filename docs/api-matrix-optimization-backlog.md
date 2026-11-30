@@ -185,3 +185,19 @@ poprawność.
 - `count({})`, `scan_count`, `$group`, text/fuzzy/vector bez regresji.
 - `cargo fmt`, `clippy -D warnings`, testy columnar zielone.
 - Zaktualizowany raport z nowymi liczbami i commit.
+
+## Status realizacji (final)
+
+- **COL-FIND-01 — done.** 1M `find_one` 0.77×, `find_limit` 0.83×, `find_filter` 1.12×, `find_projection` 0.03×; 100M projected filter no longer OOM.
+- **COL-AGG-01 — done.** Wszystkie wymagane etapy ≤1.5×.
+- **COL-IDX-01 — done.** single/compound/descending/partial/sparse/multikey query ≤1.12×; explain pokazuje indeks.
+- **COL-LOOKUP-01 / COL-COUNT-01 / COL-SORT-01 — done.** lookup ≤1.12×, count 0.05×, sort 0.65×, skip 0.82×.
+- **COL-IDX-02 — done.** backfill 1.04–1.69×, testy reopen/rollback zielone.
+- **COL-AGG-02 — done z wyjątkami.** bucket/facet/sortByCount ≤1.34×; `$sample` 1.61× i `$unionWith` ~3 ms/43× udokumentowane w raporcie.
+- **COL-META-01 — done.** generacyjny cache, warm <0.01 ms.
+- **COL-GEO-01 / COL-MATCH-01 / COL-EXPLAIN-01 — done.** geo 1.14×, mediana operatorów 0.07×, explain 0.16×.
+- **TEST-01 — done.** `mutation_matrix` na kopiach; multi update/delete 3.1–3.4× jawnie zaraportowane.
+- **TEST-02 — done.** unique_ts i fuzzy mają niezerowe, poprawne wyniki; advanced indexes 10/10.
+- **TEST-03 — done.** 3 przebiegi mediany, cold/warm, concurrency 1/4/16, spot 100M.
+
+Definition of done: progi ≤1.5× spełnione dla objętych przypadków P0/P1 oraz większości P2; wymienione wyjątki są jawnie opisane. Brak OOM po poprawce strumieniowego top-k.
