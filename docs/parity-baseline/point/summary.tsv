@@ -1,0 +1,16 @@
+text_kb	metric	standard_ms	columnar_ms	ratio
+1	find_by_key p50	0.030	0.019	0.633
+1	update single p50	0.095	0.111	1.168
+1	delete single p50	0.050	0.066	1.320
+1	update multi p50	10.973	16.060	1.464
+1	delete multi p50	7.072	5.960	0.843
+64	find_by_key p50	0.102	0.024	0.235
+64	update single p50	0.263	0.251	0.954
+64	delete single p50	0.131	0.114	0.870
+64	update multi p50	12.241	10.081	0.824
+64	delete multi p50	7.257	4.382	0.604
+256	find_by_key p50	0.333	0.038	0.114
+256	update single p50	0.775	0.615	0.794
+256	delete single p50	0.355	0.467	1.315
+256	update multi p50	23.097	23.446	1.015
+256	delete multi p50	13.613	8.225	0.604
