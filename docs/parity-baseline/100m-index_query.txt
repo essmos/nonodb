@@ -1,0 +1,6 @@
+standard done
+columnar done
+
+| op | std ms | col ms | ratio | rows |
+|---|---:|---:|---:|---:|
+| index_query | 0.390 | 0.470 | 1.204 | 100/100 |
