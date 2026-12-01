@@ -48,6 +48,7 @@ const KEY_OPEN_DOC: u8 = 0x09;
 const KEY_GUARD: u8 = 0x0a;
 const KEY_HAS_RAW: u8 = 0x0b;
 const KEY_RAW_DOC: u8 = 0x0c;
+const KEY_HAS_DELETED: u8 = 0x0d;
 
 const DEFAULT_BUCKET_MAX_DOCS: usize = 512;
 const DEFAULT_BUCKET_MAX_BYTES: usize = 512 * 1024;
@@ -161,6 +162,10 @@ fn fnv1a64(bytes: &[u8]) -> u64 {
     hash
 }
 
+fn cache_scope(name: &str) -> u64 {
+    fnv1a64(name.as_bytes())
+}
+
 fn bucket_key(id: u64) -> Vec<u8> {
     let mut key = Vec::with_capacity(9);
     key.push(KEY_BUCKET);
@@ -233,11 +238,20 @@ fn read_open_doc(
     db: &Database<Bytes, Bytes>,
     id: &str,
 ) -> Result<Option<(Locator, Map<String, Value>)>> {
+    read_open_doc_mode(txn, db, id, true)
+}
+
+fn read_open_doc_mode(
+    txn: &RoTxn<'_>,
+    db: &Database<Bytes, Bytes>,
+    id: &str,
+    check_deleted: bool,
+) -> Result<Option<(Locator, Map<String, Value>)>> {
     let Some(raw) = db.get(txn, &open_doc_key(id))? else {
         return Ok(None);
     };
     let (locator, encoded) = decode_open_doc(raw)?;
-    if db.get(txn, &deleted_key(locator.0, locator.1))?.is_some() {
+    if check_deleted && db.get(txn, &deleted_key(locator.0, locator.1))?.is_some() {
         return Ok(None);
     }
     Ok(Some((locator, serde_json::from_slice(encoded)?)))
@@ -389,6 +403,32 @@ fn raw_collections() -> &'static MarkedSet {
     SET.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
+fn unsealed_collections() -> &'static MarkedSet {
+    static SET: std::sync::OnceLock<MarkedSet> = std::sync::OnceLock::new();
+    SET.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+fn unraw_collections() -> &'static MarkedSet {
+    static SET: std::sync::OnceLock<MarkedSet> = std::sync::OnceLock::new();
+    SET.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+fn mark_missing_collection(set: &MarkedSet, env: &Env, name: &str) {
+    let env_key = env_cache_key(env);
+    if let Ok(mut sets) = set.lock() {
+        sets.entry(env_key).or_default().insert(name.to_string());
+    }
+}
+
+fn unmark_collection(set: &MarkedSet, env: &Env, name: &str) {
+    let env_key = env_cache_key(env);
+    if let Ok(mut sets) = set.lock() {
+        if let Some(by_name) = sets.get_mut(&env_key) {
+            by_name.remove(name);
+        }
+    }
+}
+
 fn marked_contains(set: &MarkedSet, env: &Env, name: &str) -> bool {
     let env_key = env_cache_key(env);
     set.lock()
@@ -406,15 +446,21 @@ fn mark_collection(set: &MarkedSet, env: &Env, name: &str) {
 
 fn mark_sealed(env: &Env, name: &str) {
     mark_collection(sealed_collections(), env, name);
+    unmark_collection(unsealed_collections(), env, name);
 }
 
 fn has_sealed(env: &Env, name: &str, db: &Database<Bytes, Bytes>, txn: &RoTxn<'_>) -> bool {
     if marked_contains(sealed_collections(), env, name) {
         return true;
     }
+    if marked_contains(unsealed_collections(), env, name) {
+        return false;
+    }
     let sealed = db.get(txn, &stats_key()).ok().flatten().is_some();
     if sealed {
         mark_sealed(env, name);
+    } else {
+        mark_missing_collection(unsealed_collections(), env, name);
     }
     sealed
 }
@@ -423,11 +469,62 @@ fn has_raw(env: &Env, name: &str, db: &Database<Bytes, Bytes>, txn: &RoTxn<'_>) 
     if marked_contains(raw_collections(), env, name) {
         return true;
     }
+    if marked_contains(unraw_collections(), env, name) {
+        return false;
+    }
     let found = db.get(txn, &[KEY_HAS_RAW][..]).ok().flatten().is_some();
     if found {
         mark_collection(raw_collections(), env, name);
+    } else {
+        mark_missing_collection(unraw_collections(), env, name);
     }
     found
+}
+
+fn deleted_collections() -> &'static MarkedSet {
+    static SET: std::sync::OnceLock<MarkedSet> = std::sync::OnceLock::new();
+    SET.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+fn no_deletions_collections() -> &'static MarkedSet {
+    static SET: std::sync::OnceLock<MarkedSet> = std::sync::OnceLock::new();
+    SET.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+fn has_deletions(
+    env: &Env,
+    name: &str,
+    db: &Database<Bytes, Bytes>,
+    txn: &RoTxn<'_>,
+) -> Result<bool> {
+    if marked_contains(deleted_collections(), env, name) {
+        return Ok(true);
+    }
+    if marked_contains(no_deletions_collections(), env, name) {
+        return Ok(false);
+    }
+    let found = db.get(txn, &[KEY_HAS_DELETED][..])?.is_some();
+    if found {
+        mark_collection(deleted_collections(), env, name);
+    } else {
+        mark_missing_collection(no_deletions_collections(), env, name);
+    }
+    Ok(found)
+}
+
+fn mark_has_deletions(
+    env: &Env,
+    name: &str,
+    db: &Database<Bytes, Bytes>,
+    wtxn: &mut RwTxn<'_>,
+) -> Result<()> {
+    if marked_contains(deleted_collections(), env, name) {
+        return Ok(());
+    }
+    db.put(&mut *wtxn, &[KEY_HAS_DELETED][..], b"")?;
+    mark_collection(deleted_collections(), env, name);
+    unmark_collection(no_deletions_collections(), env, name);
+    Ok(())
 }
 
 fn mark_raw(env: &Env, name: &str, db: &Database<Bytes, Bytes>, txn: &mut RwTxn<'_>) -> Result<()> {
@@ -438,6 +535,7 @@ fn mark_raw(env: &Env, name: &str, db: &Database<Bytes, Bytes>, txn: &mut RwTxn<
         db.put(txn, &[KEY_HAS_RAW][..], b"")?;
     }
     mark_collection(raw_collections(), env, name);
+    unmark_collection(unraw_collections(), env, name);
     Ok(())
 }
 
@@ -1106,7 +1204,7 @@ fn encode_locators(locators: &[Locator]) -> Vec<u8> {
     out
 }
 
-type DecodedBucketKey = u64;
+type DecodedBucketKey = (u64, u64);
 type DecodedBucketCache = (
     std::collections::HashMap<DecodedBucketKey, std::sync::Arc<BucketRows>>,
     std::collections::VecDeque<DecodedBucketKey>,
@@ -1122,9 +1220,11 @@ fn clear_decoded_bucket_cache() {
     }
 }
 
-fn bucket_compaction_cache() -> &'static std::sync::Mutex<std::collections::HashMap<u64, bool>> {
-    static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<u64, bool>>> =
-        std::sync::OnceLock::new();
+fn bucket_compaction_cache(
+) -> &'static std::sync::Mutex<std::collections::HashMap<DecodedBucketKey, bool>> {
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<DecodedBucketKey, bool>>,
+    > = std::sync::OnceLock::new();
     CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
@@ -1139,21 +1239,21 @@ fn decoded_bucket_cache() -> &'static std::sync::Mutex<DecodedBucketCache> {
     })
 }
 
-fn cached_bucket_lookup(bucket: u64) -> Option<std::sync::Arc<BucketRows>> {
+fn cached_bucket_lookup(scope: u64, bucket: u64) -> Option<std::sync::Arc<BucketRows>> {
     decoded_bucket_cache()
         .lock()
         .ok()
-        .and_then(|cache| cache.0.get(&bucket).map(std::sync::Arc::clone))
+        .and_then(|cache| cache.0.get(&(scope, bucket)).map(std::sync::Arc::clone))
 }
 
-fn cached_bucket_rows(data: &[u8], bucket: u64) -> Result<std::sync::Arc<BucketRows>> {
+fn cached_bucket_rows(scope: u64, data: &[u8], bucket: u64) -> Result<std::sync::Arc<BucketRows>> {
     const MAX_BUCKETS: usize = 64;
-    if let Some(rows) = cached_bucket_lookup(bucket) {
+    if let Some(rows) = cached_bucket_lookup(scope, bucket) {
         return Ok(rows);
     }
     let compact = !data.starts_with(WRITE_MAGIC);
     if let Ok(mut cache) = bucket_compaction_cache().lock() {
-        cache.insert(bucket, compact);
+        cache.insert((scope, bucket), compact);
     }
     let rows = std::sync::Arc::new(
         decode_bucket(data)?
@@ -1162,12 +1262,9 @@ fn cached_bucket_rows(data: &[u8], bucket: u64) -> Result<std::sync::Arc<BucketR
             .collect::<BucketRows>(),
     );
     if let Ok(mut cache) = decoded_bucket_cache().lock() {
-        if cache
-            .0
-            .insert(bucket, std::sync::Arc::clone(&rows))
-            .is_none()
-        {
-            cache.1.push_back(bucket);
+        let key = (scope, bucket);
+        if cache.0.insert(key, std::sync::Arc::clone(&rows)).is_none() {
+            cache.1.push_back(key);
         }
         while cache.1.len() > MAX_BUCKETS {
             if let Some(old) = cache.1.pop_front() {
@@ -1179,6 +1276,7 @@ fn cached_bucket_rows(data: &[u8], bucket: u64) -> Result<std::sync::Arc<BucketR
 }
 
 fn read_doc_at(
+    scope: u64,
     txn: &RoTxn<'_>,
     db: &Database<Bytes, Bytes>,
     locator: Locator,
@@ -1212,13 +1310,13 @@ fn read_doc_at(
             return Ok(Some(serde_json::from_slice(encoded)?));
         }
     }
-    if let Some(rows) = cached_bucket_lookup(bucket) {
+    if let Some(rows) = cached_bucket_lookup(scope, bucket) {
         return Ok(rows.get(row as usize).cloned().flatten());
     }
     let Some(raw) = db.get(txn, &bucket_key(bucket))? else {
         return Ok(None);
     };
-    let rows = cached_bucket_rows(raw, bucket)?;
+    let rows = cached_bucket_rows(scope, raw, bucket)?;
     Ok(rows.get(row as usize).cloned().flatten())
 }
 
@@ -1292,11 +1390,13 @@ fn decode_bucket_rows_selected(
 }
 
 fn read_docs_selected(
+    _scope: u64,
     txn: &RoTxn<'_>,
     db: &Database<Bytes, Bytes>,
     candidates: &[(&String, Vec<Locator>)],
 ) -> Result<std::collections::HashMap<Locator, Map<String, Value>>> {
     let mut docs = std::collections::HashMap::new();
+    let mut raw_docs: Vec<(Locator, &[u8])> = Vec::new();
     let mut buckets: std::collections::HashMap<u64, Vec<(Locator, usize)>> =
         std::collections::HashMap::new();
     for (id, locators) in candidates {
@@ -1304,7 +1404,7 @@ fn read_docs_selected(
             let locator = (bucket, row);
             if bucket & RAW_BUCKET_BIT != 0 {
                 if let Some(raw) = db.get(txn, &raw_doc_key(bucket))? {
-                    docs.insert(locator, serde_json::from_slice(raw)?);
+                    raw_docs.push((locator, raw));
                 }
                 continue;
             }
@@ -1333,6 +1433,9 @@ fn read_docs_selected(
                 .or_default()
                 .push((locator, row as usize));
         }
+    }
+    for (locator, raw) in raw_docs {
+        docs.insert(locator, serde_json::from_slice(raw)?);
     }
     for (bucket, wanted) in buckets {
         let Some(raw) = db.get(txn, &bucket_key(bucket))? else {
@@ -1395,9 +1498,14 @@ fn write_encoded_doc_at(
     Ok(())
 }
 
-fn bucket_is_compact(txn: &RoTxn<'_>, db: &Database<Bytes, Bytes>, bucket: u64) -> Result<bool> {
+fn bucket_is_compact(
+    scope: u64,
+    txn: &RoTxn<'_>,
+    db: &Database<Bytes, Bytes>,
+    bucket: u64,
+) -> Result<bool> {
     if let Ok(cache) = bucket_compaction_cache().lock() {
-        if let Some(compact) = cache.get(&bucket) {
+        if let Some(compact) = cache.get(&(scope, bucket)) {
             return Ok(*compact);
         }
     }
@@ -1405,7 +1513,7 @@ fn bucket_is_compact(txn: &RoTxn<'_>, db: &Database<Bytes, Bytes>, bucket: u64) 
         .get(txn, &bucket_key(bucket))?
         .is_some_and(|value| !value.starts_with(WRITE_MAGIC));
     if let Ok(mut cache) = bucket_compaction_cache().lock() {
-        cache.insert(bucket, compact);
+        cache.insert((scope, bucket), compact);
     }
     Ok(compact)
 }
@@ -1646,13 +1754,14 @@ pub fn exact_id_filter(filter: &Value) -> Option<String> {
 }
 
 fn find_located_id(
+    scope: u64,
     txn: &RoTxn<'_>,
     db: &Database<Bytes, Bytes>,
     id: &str,
 ) -> Result<Option<(Locator, Map<String, Value>)>> {
     if let Some(raw) = db.get(txn, &guard_key(id))? {
         let locator = decode_raw_locator(raw)?;
-        if let Some(row) = read_doc_at(txn, db, locator)? {
+        if let Some(row) = read_doc_at(scope, txn, db, locator)? {
             if doc_id(&row)? == id {
                 return Ok(Some((locator, row)));
             }
@@ -1662,7 +1771,7 @@ fn find_located_id(
         return Ok(Some(found));
     }
     for locator in read_id_locators(txn, db, id)? {
-        let Some(row) = read_doc_at(txn, db, locator)? else {
+        let Some(row) = read_doc_at(scope, txn, db, locator)? else {
             continue;
         };
         if doc_id(&row)? == id {
@@ -1856,10 +1965,11 @@ fn matching_located_filter(
     let Some(db) = env.open_database::<Bytes, Bytes>(rtxn, Some(&db_name(name)))? else {
         return Ok(Some(Vec::new()));
     };
+    let scope = cache_scope(name);
     if let Some(locators) = locate_filter_sealed(rtxn, env, name, filter)? {
         let mut out = Vec::with_capacity(locators.len());
         for locator in locators {
-            if let Some(row) = read_doc_at(rtxn, &db, locator)? {
+            if let Some(row) = read_doc_at(scope, rtxn, &db, locator)? {
                 out.push((locator, row));
             }
         }
@@ -1883,7 +1993,7 @@ fn matching_located_filter(
         let Some(id) = doc.get("_id").and_then(crate::id::key_from_value) else {
             continue;
         };
-        if let Some(found) = find_located_id(rtxn, &db, &id)? {
+        if let Some(found) = find_located_id(scope, rtxn, &db, &id)? {
             out.push(found);
         }
     }
@@ -1929,7 +2039,7 @@ pub fn insert_with_db(
         }
         None => return Err(Error::InvalidId),
     };
-    let encoded = encode_json_fast(doc)?;
+    let encoded = encode_json_serde(doc)?;
     if encoded.len() > crate::store::MAX_DOCUMENT_BYTES {
         return Err(Error::DocumentTooLarge(
             encoded.len(),
@@ -2083,8 +2193,10 @@ fn encode_batch_parallel(docs: &[Value]) -> Result<Vec<Vec<u8>>> {
 }
 
 type BatchIdCheck = (u64, Vec<(String, Locator)>, bool);
+type ChangedDoc = (String, Map<String, Value>, Map<String, Value>);
 
 fn existing_batch_entries_txn(
+    scope: u64,
     txn: &RoTxn<'_>,
     db: &Database<Bytes, Bytes>,
     ids: &[String],
@@ -2107,7 +2219,7 @@ fn existing_batch_entries_txn(
                 entries.push((id.clone(), (bucket, 0)));
             } else if db.get(txn, &stats_key())?.is_some() {
                 for locator in read_locators(txn, db, hash)? {
-                    if let Some(row) = read_doc_at(txn, db, locator)? {
+                    if let Some(row) = read_doc_at(scope, txn, db, locator)? {
                         let existing = doc_id(&row)?;
                         if existing == *id {
                             duplicate = true;
@@ -2123,6 +2235,7 @@ fn existing_batch_entries_txn(
 }
 
 fn existing_batch_entries(env: &Env, name: &str, ids: &[String]) -> Result<Vec<BatchIdCheck>> {
+    let cache_key = cache_scope(name);
     let sequential = || -> Result<Vec<BatchIdCheck>> {
         let rtxn = env.read_txn()?;
         let Some(db) = env.open_database::<Bytes, Bytes>(&rtxn, Some(&db_name(name)))? else {
@@ -2147,7 +2260,7 @@ fn existing_batch_entries(env: &Env, name: &str, ids: &[String]) -> Result<Vec<B
                 } else if db.get(&rtxn, &stats_key())?.is_some() {
                     // Legacy sealed buckets may only have hash locators.
                     for locator in read_locators(&rtxn, &db, hash)? {
-                        if let Some(row) = read_doc_at(&rtxn, &db, locator)? {
+                        if let Some(row) = read_doc_at(cache_key, &rtxn, &db, locator)? {
                             let existing = doc_id(&row)?;
                             if existing == *id {
                                 duplicate = true;
@@ -2204,7 +2317,7 @@ fn existing_batch_entries(env: &Env, name: &str, ids: &[String]) -> Result<Vec<B
                             entries.push((id.clone(), (bucket, 0)));
                         } else if db.get(&rtxn, &stats_key())?.is_some() {
                             for locator in read_locators(&rtxn, &db, hash)? {
-                                if let Some(row) = read_doc_at(&rtxn, &db, locator)? {
+                                if let Some(row) = read_doc_at(cache_key, &rtxn, &db, locator)? {
                                     let existing = doc_id(&row)?;
                                     if existing == *id {
                                         duplicate = true;
@@ -2286,7 +2399,7 @@ pub(crate) fn insert_batch_borrowed(
         };
         ids.push(id);
     }
-    let checks = existing_batch_entries_txn(&*wtxn, &db, &ids)?;
+    let checks = existing_batch_entries_txn(cache_scope(name), &*wtxn, &db, &ids)?;
     let mut seen = std::collections::HashSet::with_capacity(ids.len());
     for (id, (_, _, duplicate)) in ids.iter().zip(checks) {
         if !seen.insert(id.as_str()) || duplicate {
@@ -2412,7 +2525,7 @@ pub fn insert_batch(
                 };
                 ids.push(id);
             }
-            let checks = existing_batch_entries_txn(&*wtxn, &db, &ids)?;
+            let checks = existing_batch_entries_txn(cache_scope(name), &*wtxn, &db, &ids)?;
             let mut seen = std::collections::HashSet::with_capacity(ids.len());
             for (id, (_, _, duplicate)) in ids.iter().zip(checks) {
                 if !seen.insert(id.as_str()) || duplicate {
@@ -2747,9 +2860,11 @@ fn seal_current(
             continue;
         }
         let key = open_row_key(bucket, row);
-        let raw = db
-            .get(&*wtxn, &key)?
-            .ok_or_else(|| corrupt("missing open row"))?;
+        let Some(raw) = db.get(&*wtxn, &key)? else {
+            // A TTL/point delete can physically remove an open row before the
+            // bucket is sealed. Skipping it compacts the surviving rows.
+            continue;
+        };
         rows.push(serde_json::from_slice(raw)?);
     }
     let payload = encode_bucket_compact(&rows, settings)?;
@@ -2804,17 +2919,54 @@ fn seal_current(
     Ok(())
 }
 
-/// Seals the current open bucket. Returns the number of sealed rows.
+/// Seals every open bucket, not only the active tail. Direct small-batch
+/// inserts can leave open documents in earlier buckets when the configured
+/// bucket limit is crossed; sealing them all keeps later scans/index backfills
+/// on compact columns instead of thousands of per-document keys.
 pub fn seal_all(wtxn: &mut RwTxn<'_>, env: &Env, name: &str, settings: &Settings) -> Result<usize> {
     let Some(db) = env.open_database::<Bytes, Bytes>(wtxn, Some(&db_name(name)))? else {
         return Ok(0);
     };
-    let bucket = read_pointer_rw(&*wtxn, &db)?.map_or(1, |(bucket, _, _)| bucket);
-    let (count, _) = scan_open_tail(&*wtxn, &db, bucket)?;
-    let count = count as usize;
-    seal_current(wtxn, env, name, settings, &db)?;
+    let pointer = read_pointer_rw(&*wtxn, &db)?.unwrap_or((1, 0, 0));
+    let mut buckets = std::collections::BTreeSet::new();
+    for prefix in [KEY_OPEN_ROW, KEY_OPEN_DOC] {
+        for item in db.prefix_iter(&*wtxn, &[prefix][..])? {
+            let (key, _) = item?;
+            if prefix == KEY_OPEN_ROW && key.len() >= 9 {
+                buckets.insert(u64::from_be_bytes(key[1..9].try_into().expect("8 bytes")));
+            } else if prefix == KEY_OPEN_DOC {
+                for item in db.prefix_iter(&*wtxn, &[KEY_OPEN_DOC][..])? {
+                    let (_, raw) = item?;
+                    buckets.insert(decode_open_doc(raw)?.0 .0);
+                }
+                break;
+            }
+        }
+    }
+    if buckets.is_empty() {
+        return Ok(0);
+    }
+    let stats_before = read_visible_stats(&db, &*wtxn)?;
+    let mut sealed = 0usize;
+    let mut last_bucket = pointer.0;
+    for bucket in &buckets {
+        let (count, _) = scan_open_tail(&*wtxn, &db, *bucket)?;
+        db.put(&mut *wtxn, &pointer_key(), &encode_pointer(*bucket, 0, 0))?;
+        seal_current(wtxn, env, name, settings, &db)?;
+        sealed = sealed.saturating_add(count as usize);
+        last_bucket = last_bucket.max(*bucket);
+    }
+    let next = read_pointer_rw(&*wtxn, &db)?
+        .map_or(last_bucket.saturating_add(1), |(bucket, _, _)| bucket)
+        .max(last_bucket.saturating_add(1));
+    db.put(&mut *wtxn, &pointer_key(), &encode_pointer(next, 0, 0))?;
+    if let Some(rows) = stats_before {
+        // Sealing rewrites storage but does not change visibility; undo the
+        // per-bucket direct-row adjustment from `seal_current`.
+        write_visible_stats(&db, wtxn, rows)?;
+    }
     compact_overlays(wtxn, env, name, settings)?;
-    Ok(count)
+    Ok(sealed)
 }
 
 type BucketRows = Vec<Option<Map<String, Value>>>;
@@ -2896,6 +3048,7 @@ fn load_point_bucket(
 }
 
 fn find_located_cached(
+    scope: u64,
     rtxn: &RoTxn<'_>,
     db: &Database<Bytes, Bytes>,
     locator: Locator,
@@ -2906,7 +3059,7 @@ fn find_located_cached(
         match load_point_bucket(rtxn, db, bucket)? {
             Some(rows) => cache.insert(bucket, rows),
             None => {
-                return Ok(read_doc_at(rtxn, db, locator)?.map(Value::Object));
+                return Ok(read_doc_at(scope, rtxn, db, locator)?.map(Value::Object));
             }
         }
     }
@@ -2930,6 +3083,7 @@ pub fn find_by_id_cached(
     let Some(db) = env.open_database::<Bytes, Bytes>(rtxn, Some(&db_name(name)))? else {
         return Ok(None);
     };
+    let scope = cache_scope(name);
     if cache.missing.contains(id) {
         return Ok(None);
     }
@@ -2937,7 +3091,7 @@ pub fn find_by_id_cached(
     // the open/raw/locator probe chain for the steady-state sealed case.
     if let Some(raw) = db.get(rtxn, &guard_key(id))? {
         let locator = decode_raw_locator(raw)?;
-        return find_located_cached(rtxn, &db, locator, cache);
+        return find_located_cached(scope, rtxn, &db, locator, cache);
     }
     for locator in read_remaining_locators(rtxn, &db, id)? {
         let (bucket, row) = locator;
@@ -2952,7 +3106,7 @@ pub fn find_by_id_cached(
         match load_point_bucket(rtxn, &db, bucket)? {
             Some(rows) => cache.insert(bucket, rows),
             None => {
-                let Some(doc) = read_doc_at(rtxn, &db, locator)? else {
+                let Some(doc) = read_doc_at(scope, rtxn, &db, locator)? else {
                     continue;
                 };
                 if doc_id(&doc)? == id {
@@ -2981,21 +3135,60 @@ pub fn find_by_id_cached(
     Ok(None)
 }
 
+/// Opens the columnar sub-database for a collection in a read transaction.
+pub(crate) fn open_db(
+    rtxn: &RoTxn<'_>,
+    env: &Env,
+    name: &str,
+) -> Result<Option<Database<Bytes, Bytes>>> {
+    Ok(env.open_database::<Bytes, Bytes>(rtxn, Some(&db_name(name)))?)
+}
+
 /// Reads one document by `_id` through the compact hash locator.
 pub fn find_by_id(rtxn: &RoTxn<'_>, env: &Env, name: &str, id: &str) -> Result<Option<Value>> {
-    let Some(db) = env.open_database::<Bytes, Bytes>(rtxn, Some(&db_name(name)))? else {
+    let Some(db) = open_db(rtxn, env, name)? else {
         return Ok(None);
     };
-    // Open staging rows have a direct `_id` key so point reads do not need the
-    // hash locator plus a second row lookup. Sealed rows keep using locators.
+    find_by_id_in_db(rtxn, env, name, &db, id)
+}
+
+/// Point read with an already-open columnar database handle.
+pub(crate) fn find_by_id_in_db(
+    rtxn: &RoTxn<'_>,
+    env: &Env,
+    name: &str,
+    db: &Database<Bytes, Bytes>,
+    id: &str,
+) -> Result<Option<Value>> {
+    let check_deleted = has_deletions(env, name, db, rtxn)?;
+    find_by_id_in_db_mode(rtxn, env, name, db, id, check_deleted)
+}
+
+/// Point read with a precomputed tombstone-marker result. A single graph
+/// traversal or search batch can reuse one marker lookup for many ids.
+pub(crate) fn find_by_id_in_db_mode(
+    rtxn: &RoTxn<'_>,
+    _env: &Env,
+    name: &str,
+    db: &Database<Bytes, Bytes>,
+    id: &str,
+    check_deleted: bool,
+) -> Result<Option<Value>> {
+    // Open staging rows have a direct `_id` key. Try it before the tombstone
+    // check so an undeleted collection needs one lookup per point read.
+    if let Some((_, doc)) = read_open_doc_mode(rtxn, db, id, check_deleted)? {
+        return Ok(Some(Value::Object(doc)));
+    }
     if let Some(raw) = db.get(rtxn, &open_id_key(id))? {
         return Ok(Some(serde_json::from_slice(raw)?));
     }
-    if let Some((_, doc)) = read_open_doc(rtxn, &db, id)? {
-        return Ok(Some(Value::Object(doc)));
+    let raw_bucket = fnv1a64(id.as_bytes()) | RAW_BUCKET_BIT;
+    if let Some(raw) = db.get(rtxn, &raw_doc_key(raw_bucket))? {
+        return Ok(Some(serde_json::from_slice(raw)?));
     }
-    for locator in read_id_locators(rtxn, &db, id)? {
-        let Some(row) = read_doc_at(rtxn, &db, locator)? else {
+    let scope = cache_scope(name);
+    for locator in read_id_locators(rtxn, db, id)? {
+        let Some(row) = read_doc_at(scope, rtxn, db, locator)? else {
             continue;
         };
         if doc_id(&row)? == id {
@@ -3005,7 +3198,69 @@ pub fn find_by_id(rtxn: &RoTxn<'_>, env: &Env, name: &str, id: &str) -> Result<O
     Ok(None)
 }
 
+pub(crate) fn has_deletions_in(
+    rtxn: &RoTxn<'_>,
+    env: &Env,
+    name: &str,
+    db: &Database<Bytes, Bytes>,
+) -> Result<bool> {
+    has_deletions(env, name, db, rtxn)
+}
+
 /// Replaces a stored document without changing its locator or `_id`.
+/// Fetches several documents by `_id`, decoding each sealed bucket at most
+/// once and only the rows that were requested. Used by search result hydration.
+pub(crate) fn find_many_by_ids(
+    txn: &RoTxn<'_>,
+    env: &Env,
+    name: &str,
+    ids: &[String],
+) -> Result<std::collections::HashMap<String, Value>> {
+    let Some(db) = env.open_database::<Bytes, Bytes>(txn, Some(&db_name(name)))? else {
+        return Ok(std::collections::HashMap::new());
+    };
+    let scope = cache_scope(name);
+    let mut candidates: Vec<(String, Vec<Locator>)> = Vec::with_capacity(ids.len());
+    for id in ids {
+        let mut locators = Vec::new();
+        if let Some(raw) = db.get(txn, &guard_key(id))? {
+            locators.push(decode_raw_locator(raw)?);
+        } else {
+            let raw_bucket = fnv1a64(id.as_bytes()) | RAW_BUCKET_BIT;
+            if db.get(txn, &raw_doc_key(raw_bucket))?.is_some() {
+                locators.push((raw_bucket, 0));
+            } else {
+                locators.extend(read_id_locators(txn, &db, id)?);
+            }
+        }
+        candidates.push((id.clone(), locators));
+    }
+    let candidate_refs: Vec<(&String, Vec<Locator>)> = candidates
+        .iter()
+        .map(|(id, locators)| (id, locators.clone()))
+        .collect();
+    let selected = read_docs_selected(scope, txn, &db, &candidate_refs)?;
+    let mut out = std::collections::HashMap::with_capacity(ids.len());
+    for (id, locators) in &candidates {
+        let mut found = None;
+        for locator in locators {
+            if let Some(row) = selected.get(locator) {
+                if doc_id(row).is_ok_and(|found| found == *id) {
+                    found = Some(Value::Object(row.clone()));
+                    break;
+                }
+            }
+        }
+        if found.is_none() {
+            found = find_by_id(txn, env, name, id)?;
+        }
+        if let Some(doc) = found {
+            out.insert(id.clone(), doc);
+        }
+    }
+    Ok(out)
+}
+
 pub fn replace_by_id(
     wtxn: &mut RwTxn<'_>,
     env: &Env,
@@ -3014,26 +3269,14 @@ pub fn replace_by_id(
     doc: &Map<String, Value>,
 ) -> Result<()> {
     let db = env.create_database::<Bytes, Bytes>(wtxn, Some(&db_name(name)))?;
-    let Some((locator, _)) = find_located_id(&*wtxn, &db, id)? else {
+    let scope = cache_scope(name);
+    let Some((locator, _)) = find_located_id(scope, &*wtxn, &db, id)? else {
         return Err(Error::Query(format!("document `{id}` disappeared")));
     };
     if doc_id(doc)? != id {
         return Err(Error::Query("update cannot change `_id`".into()));
     }
     write_doc_at(wtxn, &db, locator, doc)
-}
-
-/// Returns the physical locator for an `_id`, if it is still present.
-pub(crate) fn locator_for_id(
-    wtxn: &RwTxn<'_>,
-    env: &Env,
-    name: &str,
-    id: &str,
-) -> Result<Option<Locator>> {
-    let Some(db) = env.open_database::<Bytes, Bytes>(wtxn, Some(&db_name(name)))? else {
-        return Ok(None);
-    };
-    Ok(find_located_id(wtxn, &db, id)?.map(|(locator, _)| locator))
 }
 
 /// Drops a sealed bucket once every row in it is tombstoned. Used by the TTL
@@ -3048,10 +3291,18 @@ pub(crate) fn drop_empty_bucket(
         return Ok(false);
     };
     let bucket = locator.0;
+    if bucket & RAW_BUCKET_BIT != 0 {
+        return Ok(false);
+    }
     let Some(payload) = db.get(&*wtxn, &bucket_key(bucket))? else {
         return Ok(false);
     };
-    let rows = decode_bucket(payload)?.len();
+    // Staging buckets are removed by seal/compact. Only sealed column buckets
+    // are candidates here, and their header already gives the row count.
+    if payload.starts_with(WRITE_MAGIC) {
+        return Ok(false);
+    }
+    let (_block_rows, rows, _) = decode_bucket_header(payload)?;
     for row in 0..rows {
         if db.get(&*wtxn, &deleted_key(bucket, row as u32))?.is_none() {
             return Ok(false);
@@ -5044,9 +5295,10 @@ fn plan_update(
     let Some(db) = env.open_database::<Bytes, Bytes>(rtxn, Some(&db_name(name)))? else {
         return Err(corrupt("missing columnar database"));
     };
+    let scope = cache_scope(name);
     let exact = if multi { None } else { exact_id_filter(filter) };
     let direct = match &exact {
-        Some(id) => find_located_id(rtxn, &db, id)?,
+        Some(id) => find_located_id(scope, rtxn, &db, id)?,
         None => None,
     };
     let mut candidates = match direct {
@@ -5255,6 +5507,7 @@ pub(crate) fn update_with_changes(
         default_id,
     )?;
     let db = env.create_database::<Bytes, Bytes>(wtxn, Some(&db_name(name)))?;
+    let scope = cache_scope(name);
     let mut compact_buckets: std::collections::HashMap<u64, bool> =
         std::collections::HashMap::new();
     for (locator, doc, encoded) in &plan.changes {
@@ -5263,7 +5516,7 @@ pub(crate) fn update_with_changes(
         } else if let Some(compact) = compact_buckets.get(&locator.0) {
             *compact
         } else {
-            let compact = bucket_is_compact(&*wtxn, &db, locator.0)?;
+            let compact = bucket_is_compact(scope, &*wtxn, &db, locator.0)?;
             compact_buckets.insert(locator.0, compact);
             compact
         };
@@ -5313,6 +5566,7 @@ pub(crate) fn update_ids_with_changes(
     let Some(db) = env.open_database::<Bytes, Bytes>(wtxn, Some(&db_name(name)))? else {
         return Ok((0, 0, Vec::new()));
     };
+    let scope = cache_scope(name);
     let mut candidates: Vec<(&String, Vec<Locator>)> = Vec::with_capacity(ids.len());
     for id in ids {
         let guard_locator = db
@@ -5327,7 +5581,7 @@ pub(crate) fn update_ids_with_changes(
             candidates.push((id, locators));
         }
     }
-    let mut docs = read_docs_selected(&*wtxn, &db, &candidates)?;
+    let mut docs = read_docs_selected(scope, &*wtxn, &db, &candidates)?;
     let mut changed = Vec::new();
     let mut compact_buckets: std::collections::HashMap<u64, bool> =
         std::collections::HashMap::new();
@@ -5370,7 +5624,7 @@ pub(crate) fn update_ids_with_changes(
         } else if let Some(compact) = compact_buckets.get(&locator.0) {
             *compact
         } else {
-            let compact = bucket_is_compact(&*wtxn, &db, locator.0)?;
+            let compact = bucket_is_compact(scope, &*wtxn, &db, locator.0)?;
             compact_buckets.insert(locator.0, compact);
             compact
         };
@@ -5387,8 +5641,8 @@ pub(crate) fn update_ids_with_changes(
 }
 
 /// Applies one exact-id update through the cached point-read path. Used when
-/// no post-update bookkeeping (indexes, search, graph, TTL, history) needs the
-/// old and new documents, so a full update plan would only add clone overhead.
+/// only history bookkeeping may need the old and new documents, so a full
+/// update plan would add clone and candidate-scan overhead.
 pub(crate) fn update_id_fast(
     wtxn: &mut RwTxn<'_>,
     env: &Env,
@@ -5396,11 +5650,13 @@ pub(crate) fn update_id_fast(
     id: &str,
     update: &Value,
     array_filters: &[Value],
-) -> Result<usize> {
+    collect_changed: bool,
+) -> Result<(usize, Vec<ChangedDoc>)> {
     use crate::query::updater::apply_with_options;
     let Some(db) = env.open_database::<Bytes, Bytes>(wtxn, Some(&db_name(name)))? else {
-        return Ok(0);
+        return Ok((0, Vec::new()));
     };
+    let scope = cache_scope(name);
     let guard_locator = db
         .get(&*wtxn, &guard_key(id))?
         .map(decode_raw_locator)
@@ -5409,20 +5665,25 @@ pub(crate) fn update_id_fast(
         Some(locator) => vec![locator],
         None => read_id_locators(&*wtxn, &db, id)?,
     };
+    // Decode only the requested row instead of the whole sealed bucket.
+    let owned = id.to_string();
+    let candidates = [(&owned, locators.clone())];
+    let selected = read_docs_selected(scope, &*wtxn, &db, &candidates)?;
     let mut found = None;
     for locator in locators {
-        let Some(row) = read_doc_at(&*wtxn, &db, locator)? else {
+        let Some(row) = selected.get(&locator) else {
             continue;
         };
-        if doc_id(&row)? == id {
-            found = Some((locator, row));
+        if doc_id(row)? == id {
+            found = Some((locator, row.clone()));
             break;
         }
     }
     let Some((locator, row)) = found else {
-        return Ok(0);
+        return Ok((0, Vec::new()));
     };
     let old_id = doc_id(&row)?;
+    let old = collect_changed.then(|| row.clone());
     let mut next = Value::Object(row);
     apply_with_options(&mut next, update, &Value::Null, array_filters)?;
     normalize_document(&mut next)?;
@@ -5442,14 +5703,77 @@ pub(crate) fn update_id_fast(
     let compact = if locator.0 & RAW_BUCKET_BIT != 0 {
         false
     } else {
-        bucket_is_compact(&*wtxn, &db, locator.0)?
+        bucket_is_compact(scope, &*wtxn, &db, locator.0)?
     };
     if compact {
         write_encoded_doc_at_sealed(wtxn, &db, locator, &bytes)?;
     } else {
         write_encoded_doc_at(wtxn, &db, locator, next_object, &bytes)?;
     }
-    Ok(1)
+    let changed = match old {
+        Some(old) => vec![(old_id, old, next_object.clone())],
+        None => Vec::new(),
+    };
+    Ok((1, changed))
+}
+
+/// Applies one exact-id update from an already-known current document (for
+/// example the newest history revision), so sealed-bucket payloads do not need
+/// to be decoded on the hot update path.
+pub(crate) fn update_id_from_doc_fast(
+    wtxn: &mut RwTxn<'_>,
+    env: &Env,
+    name: &str,
+    id: &str,
+    old: Map<String, Value>,
+    update: &Value,
+    array_filters: &[Value],
+) -> Result<Option<Map<String, Value>>> {
+    use crate::query::updater::apply_with_options;
+    if doc_id(&old)? != id {
+        return Ok(None);
+    }
+    let Some(db) = env.open_database::<Bytes, Bytes>(wtxn, Some(&db_name(name)))? else {
+        return Ok(None);
+    };
+    let scope = cache_scope(name);
+    let locator = if let Some(raw) = db.get(&*wtxn, &guard_key(id))? {
+        decode_raw_locator(raw)?
+    } else if let Some(raw) = db.get(&*wtxn, &open_doc_key(id))? {
+        decode_open_doc(raw)?.0
+    } else {
+        let Some(locator) = read_id_locators(&*wtxn, &db, id)?.into_iter().next() else {
+            return Ok(None);
+        };
+        locator
+    };
+    let mut next = Value::Object(old);
+    apply_with_options(&mut next, update, &Value::Null, array_filters)?;
+    normalize_document(&mut next)?;
+    let next_object = next
+        .as_object()
+        .ok_or_else(|| Error::Query("updated document must be an object".into()))?;
+    if doc_id(next_object)? != id {
+        return Err(Error::Query("update cannot change `_id`".into()));
+    }
+    let bytes = serde_json::to_vec(&next)?;
+    if bytes.len() > crate::store::MAX_DOCUMENT_BYTES {
+        return Err(Error::DocumentTooLarge(
+            bytes.len(),
+            crate::store::MAX_DOCUMENT_BYTES,
+        ));
+    }
+    let compact = if locator.0 & RAW_BUCKET_BIT != 0 {
+        false
+    } else {
+        bucket_is_compact(scope, &*wtxn, &db, locator.0)?
+    };
+    if compact {
+        write_encoded_doc_at_sealed(wtxn, &db, locator, &bytes)?;
+    } else {
+        write_encoded_doc_at(wtxn, &db, locator, next_object, &bytes)?;
+    }
+    Ok(Some(next_object.clone()))
 }
 
 /// Deletes an explicit list of ids in one database pass, sharing decoded
@@ -5463,6 +5787,8 @@ pub(crate) fn delete_ids_with_docs(
     let Some(db) = env.open_database::<Bytes, Bytes>(wtxn, Some(&db_name(name)))? else {
         return Ok(Vec::new());
     };
+    mark_has_deletions(env, name, &db, wtxn)?;
+    let scope = cache_scope(name);
     let mut removed = Vec::new();
     let mut compact_buckets: std::collections::HashMap<u64, bool> =
         std::collections::HashMap::new();
@@ -5513,7 +5839,7 @@ pub(crate) fn delete_ids_with_docs(
         } else if let Some(compact) = compact_buckets.get(&locator.0) {
             *compact
         } else {
-            let compact = bucket_is_compact(&*wtxn, &db, locator.0)?;
+            let compact = bucket_is_compact(scope, &*wtxn, &db, locator.0)?;
             compact_buckets.insert(locator.0, compact);
             compact
         };
@@ -5580,6 +5906,162 @@ fn raw_bucket_rows(data: &[u8]) -> Result<usize> {
     Ok(get_uvarint(data, &mut pos)? as usize)
 }
 
+/// Finds one exact-id document and its locator in a single pass.
+pub(crate) fn find_located_doc(
+    rtxn: &RoTxn<'_>,
+    env: &Env,
+    name: &str,
+    id: &str,
+) -> Result<Option<(Locator, Map<String, Value>)>> {
+    let Some(db) = env.open_database::<Bytes, Bytes>(rtxn, Some(&db_name(name)))? else {
+        return Ok(None);
+    };
+    find_located_id(cache_scope(name), rtxn, &db, id)
+}
+
+/// Returns the locator for an id without decoding the document payload.
+pub(crate) fn locator_for_id(
+    txn: &RoTxn<'_>,
+    env: &Env,
+    name: &str,
+    id: &str,
+) -> Result<Option<Locator>> {
+    let Some(db) = env.open_database::<Bytes, Bytes>(txn, Some(&db_name(name)))? else {
+        return Ok(None);
+    };
+    if let Some(raw) = db.get(txn, &guard_key(id))? {
+        return Ok(Some(decode_raw_locator(raw)?));
+    }
+    if let Some(raw) = db.get(txn, &open_doc_key(id))? {
+        return Ok(Some(decode_open_doc(raw)?.0));
+    }
+    Ok(read_id_locators(txn, &db, id)?.into_iter().next())
+}
+
+/// Deletes a known locator without reading the bucket payload. Used by TTL when
+/// no index/search/graph/history sidecars need the old document.
+pub(crate) fn delete_located_id_fast(
+    wtxn: &mut RwTxn<'_>,
+    env: &Env,
+    name: &str,
+    id: &str,
+    locator: Locator,
+) -> Result<()> {
+    let Some(db) = env.open_database::<Bytes, Bytes>(wtxn, Some(&db_name(name)))? else {
+        return Ok(());
+    };
+    mark_has_deletions(env, name, &db, wtxn)?;
+    let (bucket, row) = locator;
+    if bucket & RAW_BUCKET_BIT != 0 {
+        db.delete(&mut *wtxn, &raw_doc_key(bucket))?;
+        db.delete(&mut *wtxn, &open_id_key(id))?;
+        db.put(&mut *wtxn, &deleted_key(bucket, row), b"")?;
+        db.delete(&mut *wtxn, &guard_key(id))?;
+        return Ok(());
+    }
+    if let Some(raw) = db.get(&*wtxn, &open_doc_key(id))? {
+        let (open_locator, _) = decode_open_doc(raw)?;
+        if open_locator == locator {
+            db.delete(&mut *wtxn, &open_doc_key(id))?;
+            db.delete(&mut *wtxn, &open_id_key(id))?;
+            db.delete(&mut *wtxn, &guard_key(id))?;
+            return Ok(());
+        }
+    }
+    if db.get(&*wtxn, &open_row_key(bucket, row))?.is_some() {
+        db.delete(&mut *wtxn, &open_row_key(bucket, row))?;
+        db.delete(&mut *wtxn, &open_id_key(id))?;
+        db.delete(&mut *wtxn, &guard_key(id))?;
+        return Ok(());
+    }
+    db.delete(&mut *wtxn, &overlay_key(bucket, row))?;
+    db.put(&mut *wtxn, &deleted_key(bucket, row), b"")?;
+    db.delete(&mut *wtxn, &guard_key(id))?;
+    Ok(())
+}
+
+/// Deletes an open staging document directly by id. This is the TTL hot path
+/// for rows that have not been sealed yet: there is no shared bucket payload or
+/// id-locator entry to scan, so only the direct row and guard key are touched.
+pub(crate) fn delete_open_doc_by_id(
+    wtxn: &mut RwTxn<'_>,
+    env: &Env,
+    name: &str,
+    id: &str,
+) -> Result<Option<(Locator, Map<String, Value>)>> {
+    let Some(db) = env.open_database::<Bytes, Bytes>(wtxn, Some(&db_name(name)))? else {
+        return Ok(None);
+    };
+    let Some(raw) = db.get(&*wtxn, &open_doc_key(id))? else {
+        return Ok(None);
+    };
+    let (locator, encoded) = decode_open_doc(raw)?;
+    if db
+        .get(&*wtxn, &deleted_key(locator.0, locator.1))?
+        .is_some()
+    {
+        return Ok(None);
+    }
+    let doc: Map<String, Value> = serde_json::from_slice(encoded)?;
+    db.delete(&mut *wtxn, &open_doc_key(id))?;
+    db.delete(&mut *wtxn, &guard_key(id))?;
+    Ok(Some((locator, doc)))
+}
+
+/// Deletes a known locator without scanning open-document staging keys.
+pub(crate) fn delete_located_id(
+    wtxn: &mut RwTxn<'_>,
+    env: &Env,
+    name: &str,
+    id: &str,
+    locator: Locator,
+) -> Result<()> {
+    let Some(db) = env.open_database::<Bytes, Bytes>(wtxn, Some(&db_name(name)))? else {
+        return Ok(());
+    };
+    mark_has_deletions(env, name, &db, wtxn)?;
+    let (bucket, row) = locator;
+    if bucket & RAW_BUCKET_BIT != 0 {
+        db.delete(&mut *wtxn, &raw_doc_key(bucket))?;
+        db.delete(&mut *wtxn, &open_id_key(id))?;
+        db.put(&mut *wtxn, &deleted_key(bucket, row), b"")?;
+        db.delete(&mut *wtxn, &guard_key(id))?;
+        return Ok(());
+    }
+    if let Some(raw) = db.get(&*wtxn, &open_doc_key(id))? {
+        let (open_locator, _) = decode_open_doc(raw)?;
+        if open_locator == locator {
+            // Open documents have no shared bucket payload; remove the direct
+            // row instead of leaving a tombstone. Sealing skips missing rows.
+            db.delete(&mut *wtxn, &open_doc_key(id))?;
+            db.delete(&mut *wtxn, &open_id_key(id))?;
+            db.delete(&mut *wtxn, &guard_key(id))?;
+            return Ok(());
+        }
+    }
+    if db.get(&*wtxn, &open_row_key(bucket, row))?.is_some() {
+        db.delete(&mut *wtxn, &open_row_key(bucket, row))?;
+        db.delete(&mut *wtxn, &open_id_key(id))?;
+        db.delete(&mut *wtxn, &guard_key(id))?;
+        return Ok(());
+    }
+    let had_overlay = if db.get(&*wtxn, &overlay_key(bucket, row))?.is_some() {
+        db.delete(&mut *wtxn, &overlay_key(bucket, row))?;
+        true
+    } else {
+        false
+    };
+    if let Some(raw) = db.get(&*wtxn, &bucket_key(bucket))? {
+        if !had_overlay && raw.starts_with(WRITE_MAGIC) && raw_bucket_rows(raw)? == 1 && row == 0 {
+            db.delete(&mut *wtxn, &bucket_key(bucket))?;
+            db.delete(&mut *wtxn, &open_id_key(id))?;
+        }
+    }
+    db.put(&mut *wtxn, &deleted_key(bucket, row), b"")?;
+    db.delete(&mut *wtxn, &guard_key(id))?;
+    Ok(())
+}
+
 /// Deletes one exact-id document while decoding only the columns needed to
 /// maintain indexes. Unlike a full document read this skips large payload
 /// columns, so point deletes on large rows do not reconstruct the whole bucket.
@@ -5593,6 +6075,8 @@ pub(crate) fn delete_id_projected(
     let Some(db) = env.open_database::<Bytes, Bytes>(wtxn, Some(&db_name(name)))? else {
         return Ok(None);
     };
+    mark_has_deletions(env, name, &db, wtxn)?;
+    let scope = cache_scope(name);
     let guard_locator = db
         .get(&*wtxn, &guard_key(id))?
         .map(decode_raw_locator)
@@ -5633,7 +6117,7 @@ pub(crate) fn delete_id_projected(
             continue;
         }
         if db.get(&*wtxn, &open_row_key(bucket, row))?.is_some() {
-            let Some(doc) = read_doc_at(&*wtxn, &db, locator)? else {
+            let Some(doc) = read_doc_at(scope, &*wtxn, &db, locator)? else {
                 continue;
             };
             if doc_id(&doc)? == id {
@@ -5656,7 +6140,7 @@ pub(crate) fn delete_id_projected(
         if db.get(&*wtxn, &deleted_key(bucket, row))?.is_some() {
             continue;
         }
-        if let Some(rows) = cached_bucket_lookup(bucket) {
+        if let Some(rows) = cached_bucket_lookup(scope, bucket) {
             if let Some(doc) = rows.get(row as usize).cloned().flatten() {
                 if doc_id(&doc)? == id {
                     db.put(&mut *wtxn, &deleted_key(bucket, row), b"")?;
@@ -5708,9 +6192,11 @@ pub(crate) fn delete_with_docs(
     let Some(db) = env.open_database::<Bytes, Bytes>(wtxn, Some(&db_name(name)))? else {
         return Ok(Vec::new());
     };
+    mark_has_deletions(env, name, &db, wtxn)?;
+    let scope = cache_scope(name);
     let exact = if multi { None } else { exact_id_filter(filter) };
     let direct = match &exact {
-        Some(id) => find_located_id(&*wtxn, &db, id)?,
+        Some(id) => find_located_id(scope, &*wtxn, &db, id)?,
         None => None,
     };
     let mut candidates = match direct {
@@ -5746,7 +6232,7 @@ pub(crate) fn delete_with_docs(
         } else if let Some(compact) = compact_buckets.get(&locator.0) {
             *compact
         } else {
-            let compact = bucket_is_compact(&*wtxn, &db, locator.0)?;
+            let compact = bucket_is_compact(scope, &*wtxn, &db, locator.0)?;
             compact_buckets.insert(locator.0, compact);
             compact
         };

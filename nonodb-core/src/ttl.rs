@@ -68,6 +68,18 @@ fn expiry_key(at: u64, coll: &str, id: &str) -> Vec<u8> {
     out
 }
 
+pub(crate) fn collection_has_entries(
+    db: &Database<Bytes, Bytes>,
+    txn: &RoTxn<'_>,
+    coll: &str,
+) -> Result<bool> {
+    let mut prefix = Vec::with_capacity(1 + 2 + coll.len());
+    prefix.push(ID_PREFIX);
+    prefix.extend_from_slice(&(coll.len() as u16).to_be_bytes());
+    prefix.extend_from_slice(coll.as_bytes());
+    Ok(db.prefix_iter(txn, &prefix)?.next().transpose()?.is_some())
+}
+
 pub(crate) fn parse_expiry_key(raw: &[u8]) -> Option<(u64, &str, &str)> {
     if raw.len() < 1 + 8 + 2 + 4 || raw[0] != EXPIRY_PREFIX {
         return None;

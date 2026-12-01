@@ -1,0 +1,16 @@
+# parity ops baseline: docs=5000
+key	standard_ms	columnar_ms	ratio
+history	0.239	0.119	0.497
+ttl_due	0.131	0.153	1.165
+ttl_expire_500	10.428	12.579	1.206
+text_index_create	186.649	191.057	1.024
+text_query	0.860	0.946	1.100
+fuzzy_index_create	316.127	312.245	0.988
+fuzzy_query	76.280	73.363	0.962
+vector_index_create	16.804	6.307	0.375
+vector_query	0.582	0.429	0.737
+graph_setup	65.602	87.002	1.326
+graph_query	4.114	4.459	1.084
+backup_copy	3.342	2.585	0.773
+backup_reopen	19.053	18.933	0.994
+replication_apply_1000	23.886	33.040	1.383

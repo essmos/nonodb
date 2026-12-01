@@ -366,6 +366,7 @@ pub struct Store {
     ttl: Database<Bytes, Bytes>,
     txn_gate: TxnGate,
     write_generation: AtomicU64,
+    schema_generation: AtomicU64,
     storage_stats_cache: Mutex<Option<(u64, DatabaseSpace)>>,
 }
 
@@ -420,6 +421,7 @@ impl Store {
             ttl,
             txn_gate: TxnGate::default(),
             write_generation: AtomicU64::new(1),
+            schema_generation: AtomicU64::new(1),
             storage_stats_cache: Mutex::new(None),
         };
         store.ensure_timeseries_bucket_indexes()?;
@@ -468,6 +470,7 @@ impl Store {
             ttl,
             txn_gate: TxnGate::default(),
             write_generation: AtomicU64::new(1),
+            schema_generation: AtomicU64::new(1),
             storage_stats_cache: Mutex::new(None),
         })
     }
@@ -528,6 +531,14 @@ impl Store {
 
     pub(crate) fn bump_write_generation(&self) {
         self.write_generation.fetch_add(1, Ordering::AcqRel);
+    }
+
+    pub(crate) fn schema_generation(&self) -> u64 {
+        self.schema_generation.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn bump_schema_generation(&self) {
+        self.schema_generation.fetch_add(1, Ordering::AcqRel);
     }
 
     pub fn write_txn(&self) -> Result<WriteTxn<'_>> {

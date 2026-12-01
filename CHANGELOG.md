@@ -30,6 +30,18 @@ Full release notes: https://github.com/essmos/nonodb/releases
   tombstones instead of materializing the collection, so it stays bounded for
   large collections. See `docs/columnar-performance.md` and the
   `columnar_soak` example.
+- Bring columnar operational sidecars to parity: TTL expiry now uses a
+  locator-only fast delete and drops wholly expired buckets after deletion;
+  history updates reuse the newest history snapshot instead of decoding a
+  sealed bucket; search result hydration batches hit ids; graph traversal
+  reuses one columnar database handle and one tombstone marker; and replica
+  apply skips before/after document reads when there are no sidecars. Decoded
+  bucket and compaction caches are now scoped per collection, fixing a
+  cross-collection cache collision exposed once all collections were sealed.
+  Medians are `0.77–1.39×` for 5,000 small documents and `0.89–1.82×` for
+  ~950 KiB documents, all inside the absolute budgets recorded in
+  `docs/parity-baseline/ops-small/summary.tsv` and
+  `docs/parity-baseline/ops-large/summary.tsv`.
 - Bring columnar point mutations to parity: guard-first exact-id lookup, a
   single-update fast path that skips the full update plan when no post-write
   bookkeeping is needed, selected-row decoding for indexed multi updates, and

@@ -701,6 +701,7 @@ pub struct Collection<'e> {
     columnar_stats_cache: std::sync::Mutex<Option<(u64, crate::columnar::Stats)>>,
     columnar_settings_cache: std::sync::Mutex<Option<crate::columnar::Settings>>,
     columnar_search_cache: std::sync::Mutex<Option<ColumnarSearchFeatures>>,
+    columnar_sidecar_cache: std::sync::Mutex<Option<(u64, bool)>>,
 }
 
 #[derive(Clone, Copy)]
@@ -800,6 +801,45 @@ impl<'e> Collection<'e> {
         if let Ok(mut cache) = self.columnar_search_cache.lock() {
             *cache = None;
         }
+        if let Ok(mut cache) = self.columnar_sidecar_cache.lock() {
+            *cache = None;
+        }
+        if let Some(store) = self.store {
+            store.bump_schema_generation();
+        }
+    }
+
+    /// True when the collection has no plain index, text/fuzzy/vector index,
+    /// or graph edge definition. Cached against the store schema generation so
+    /// hot single-row inserts do not rescan metadata on every document.
+    fn columnar_no_sidecars_in(&self, txn: &RoTxn<'_>) -> Result<bool> {
+        let schema = self
+            .store
+            .map(|store| store.schema_generation())
+            .unwrap_or(0);
+        if schema != 0 {
+            if let Ok(cache) = self.columnar_sidecar_cache.lock() {
+                if let Some((cached, absent)) = *cache {
+                    if cached == schema {
+                        return Ok(absent);
+                    }
+                }
+            }
+            if let Ok(mut cache) = self.columnar_search_cache.lock() {
+                *cache = None;
+            }
+        }
+        let absent = self.index_defs(txn)?.is_empty()
+            && !self.columnar_search_features_in(txn)?.has_text
+            && !self.columnar_search_features_in(txn)?.has_fuzzy
+            && !self.columnar_search_features_in(txn)?.has_vectors
+            && self.edge_graph_def_in(txn)?.is_none();
+        if schema != 0 {
+            if let Ok(mut cache) = self.columnar_sidecar_cache.lock() {
+                *cache = Some((schema, absent));
+            }
+        }
+        Ok(absent)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -846,6 +886,7 @@ impl<'e> Collection<'e> {
             columnar_stats_cache: std::sync::Mutex::new(None),
             columnar_settings_cache: std::sync::Mutex::new(None),
             columnar_search_cache: std::sync::Mutex::new(None),
+            columnar_sidecar_cache: std::sync::Mutex::new(None),
         }
     }
 
@@ -1244,7 +1285,10 @@ impl<'e> Collection<'e> {
     /// Whether any TTL metadata exists. Used to skip the per-document expiry
     /// check for collections/databases that never use TTL.
     fn ttl_filter_active(&self, txn: &RoTxn<'_>) -> Result<bool> {
-        Ok(self.strict_reads && self.ttl_db.stat(txn)?.entries > 0)
+        if !self.strict_reads || self.ttl_db.stat(txn)?.entries == 0 {
+            return Ok(false);
+        }
+        ttl::collection_has_entries(&self.ttl_db, txn, &self.name)
     }
 
     pub fn ttl_expiry_in(&self, txn: &RoTxn<'_>, id: &str) -> Result<Option<u64>> {
@@ -1634,6 +1678,7 @@ impl<'e> Collection<'e> {
         if specs.is_empty() {
             return Ok(());
         }
+        self.invalidate_columnar_search_cache();
         let mut defs: Vec<(String, IndexDef)> = Vec::with_capacity(specs.len());
         let mut names = HashSet::new();
         let existing_defs = self.index_defs(&*wtxn)?;
@@ -2166,6 +2211,7 @@ impl<'e> Collection<'e> {
         if fields.is_empty() {
             return Err(Error::Query("index requires at least one field".into()));
         }
+        self.invalidate_columnar_search_cache();
         if fields.iter().any(|f| f.is_empty() || f.contains('+')) {
             return Err(Error::Query(
                 "index fields must be non-empty and must not contain `+`".into(),
@@ -2277,6 +2323,7 @@ impl<'e> Collection<'e> {
     }
 
     pub fn drop_index_txn(&self, wtxn: &mut RwTxn<'_>, field: &str) -> Result<bool> {
+        self.invalidate_columnar_search_cache();
         let key = index::def_key(&self.name, field);
         let existed = self.meta.delete(&mut *wtxn, key.as_bytes())?;
         if existed {
@@ -5698,8 +5745,18 @@ impl<'e> Collection<'e> {
             set.search_verified_phrases(query, skip, max, allowed, verify, phrases)?
         };
         let mut out = Vec::with_capacity(hits.len());
+        let mut batched = if self.profile.is_columnar() {
+            let ids: Vec<String> = hits.iter().map(|hit| hit.id.clone()).collect();
+            crate::columnar::find_many_by_ids(rtxn, self.env, &self.name, &ids)?
+        } else {
+            HashMap::new()
+        };
         for hit in hits {
-            let Some(mut doc) = self.document_in(rtxn, &hit.id)? else {
+            let found = match batched.remove(&hit.id) {
+                Some(doc) => Some(doc),
+                None => self.document_in(rtxn, &hit.id)?,
+            };
+            let Some(mut doc) = found else {
                 continue;
             };
             if let Some(obj) = doc.as_object_mut() {
@@ -6268,7 +6325,10 @@ impl<'e> Collection<'e> {
                 numeric::normalize_document(&mut doc)?;
                 bson_types::normalize_document(&mut doc)?;
             }
-            self.validate_graph_edge_txn(&*wtxn, &doc)?;
+            let no_sidecars = self.columnar_no_sidecars_in(&*wtxn)?;
+            if !no_sidecars {
+                self.validate_graph_edge_txn(&*wtxn, &doc)?;
+            }
             let id = match doc.get("_id") {
                 Some(value) => id::key_from_value(value).ok_or(Error::InvalidId)?,
                 None => {
@@ -6283,16 +6343,50 @@ impl<'e> Collection<'e> {
             // uniques before the row is written: the daemon may
             // commit the shared transaction even when this job reports an
             // error, so a late failure must not leave a partial document.
-            self.validate_unique(&*wtxn, &doc, &id)?;
+            let mut has_text = false;
+            let mut has_fuzzy = false;
+            let mut has_vectors = false;
+            let mut has_graph = false;
+            let index_defs = if no_sidecars {
+                Vec::new()
+            } else {
+                let defs = self.index_defs(&*wtxn)?;
+                let features = self.columnar_search_features_in(&*wtxn)?;
+                has_text = features.has_text;
+                has_fuzzy = features.has_fuzzy;
+                has_vectors = features.has_vectors;
+                has_graph = self.edge_graph_def_in(&*wtxn)?.is_some();
+                defs
+            };
+            if index_defs.iter().any(|def| def.unique) {
+                self.validate_unique(&*wtxn, &doc, &id)?;
+            }
             let db = self.columnar_db_in(wtxn)?;
             let id =
                 crate::columnar::insert_with_db(wtxn, self.env, &self.name, &settings, db, &doc)?;
-            self.apply_all_index_entries(wtxn, None, Some(&doc), &id)?;
+            if !index_defs.is_empty() {
+                self.apply_index_entries_with_defs(wtxn, &index_defs, None, Some(&doc), &id)?;
+            }
+            if has_text {
+                self.apply_text_entries(wtxn, None, Some(&doc), &id)?;
+            }
+            if has_fuzzy {
+                self.apply_fuzzy_entries(wtxn, None, Some(&doc), &id)?;
+            }
+            if has_vectors {
+                self.apply_vector_entries(wtxn, None, Some(&doc), &id)?;
+            }
             crate::columnar::failpoint("insert_after_index")?;
-            self.apply_graph_entries(wtxn, None, Some(&doc))?;
-            self.set_ttl(wtxn, &id, ttl_at)?;
+            if has_graph {
+                self.apply_graph_entries(wtxn, None, Some(&doc))?;
+            }
+            if ttl_at.is_some() {
+                self.set_ttl(wtxn, &id, ttl_at)?;
+            }
             crate::columnar::failpoint("insert_after_ttl")?;
-            self.record_history(wtxn, &id, "insert", Some(doc))?;
+            if self.history_max_versions > 0 {
+                self.record_history(wtxn, &id, "insert", Some(doc))?;
+            }
             crate::columnar::failpoint("insert_after_history")?;
             return Ok(id);
         }
@@ -6437,6 +6531,65 @@ impl<'e> Collection<'e> {
     ) -> Result<()> {
         if self.profile.is_columnar() {
             let settings = self.columnar_settings_in(&*wtxn)?.unwrap_or_default();
+            let no_sidecars = self.columnar_no_sidecars_in(&*wtxn)?
+                && self.history_max_versions == 0
+                && ttl_at.is_none();
+            if no_sidecars {
+                match op {
+                    "insert" => {
+                        let after = after.ok_or_else(|| {
+                            Error::Query("replication change is missing `after`".into())
+                        })?;
+                        if after.get("_id").and_then(id::key_from_value).as_deref() != Some(id) {
+                            return Err(Error::Query(
+                                "replication document `_id` does not match change id".into(),
+                            ));
+                        }
+                        let inserted = crate::columnar::insert(
+                            wtxn,
+                            self.env,
+                            &self.name,
+                            &settings,
+                            after.clone(),
+                        )?;
+                        if inserted != id {
+                            return Err(Error::Query(
+                                "replicated insert returned a different id".into(),
+                            ));
+                        }
+                        return Ok(());
+                    }
+                    "update" => {
+                        let after = after.ok_or_else(|| {
+                            Error::Query("replication change is missing `after`".into())
+                        })?;
+                        if after.get("_id").and_then(id::key_from_value).as_deref() != Some(id) {
+                            return Err(Error::Query(
+                                "replication document `_id` does not match change id".into(),
+                            ));
+                        }
+                        let object = after.as_object().ok_or_else(|| {
+                            Error::Query("replicated document must be an object".into())
+                        })?;
+                        crate::columnar::replace_by_id(wtxn, self.env, &self.name, id, object)?;
+                        return Ok(());
+                    }
+                    "delete" => {
+                        if crate::columnar::find_by_id(&*wtxn, self.env, &self.name, id)?.is_some()
+                        {
+                            crate::columnar::delete(
+                                wtxn,
+                                self.env,
+                                &self.name,
+                                &serde_json::json!({"_id": id}),
+                                false,
+                            )?;
+                        }
+                        return Ok(());
+                    }
+                    _ => {}
+                }
+            }
             match op {
                 "insert" | "update" => {
                     let after = after.ok_or_else(|| {
@@ -7155,26 +7308,71 @@ impl<'e> Collection<'e> {
                 self.validate_unique(&*wtxn, &doc, &id)?;
             }
         }
+        let fast_bookkeeping = !upsert
+            && array_filters.is_empty()
+            && !unique_indexes
+            && !indexes_touched
+            && !has_vectors
+            && !has_text
+            && !has_fuzzy
+            && !has_graph
+            && !ttl_active
+            && !update_mentions_ttl;
         let mut indexed_update = None;
-        if !multi && !collect_changed {
+        if !multi && fast_bookkeeping {
             if let Some(id) = crate::columnar::exact_id_filter(filter) {
-                let matched = crate::columnar::update_id_fast(
-                    wtxn,
-                    self.env,
-                    &self.name,
-                    &id,
-                    update,
-                    array_filters,
-                )?;
-                indexed_update = Some((
-                    UpdateOutcome {
-                        matched,
-                        modified: matched,
-                        upserted_id: None,
-                        moved: Vec::new(),
-                    },
-                    Vec::new(),
-                ));
+                let mut history_old = None;
+                if self.history_max_versions > 0 {
+                    history_old =
+                        history::list(&self.history, &*wtxn, &self.name, &id, Some(1), true)?
+                            .into_iter()
+                            .rev()
+                            .find_map(|entry| (!entry.deleted).then_some(entry.doc).flatten())
+                            .and_then(|doc| doc.as_object().cloned());
+                }
+                if let Some(old) = history_old {
+                    let changed = crate::columnar::update_id_from_doc_fast(
+                        wtxn,
+                        self.env,
+                        &self.name,
+                        &id,
+                        old,
+                        update,
+                        array_filters,
+                    )?;
+                    let matched = usize::from(changed.is_some());
+                    let changed = changed
+                        .map(|new| vec![(id, Map::new(), new)])
+                        .unwrap_or_default();
+                    indexed_update = Some((
+                        UpdateOutcome {
+                            matched,
+                            modified: matched,
+                            upserted_id: None,
+                            moved: Vec::new(),
+                        },
+                        changed,
+                    ));
+                } else {
+                    let (matched, changed) = crate::columnar::update_id_fast(
+                        wtxn,
+                        self.env,
+                        &self.name,
+                        &id,
+                        update,
+                        array_filters,
+                        self.history_max_versions > 0,
+                    )?;
+                    indexed_update = Some((
+                        UpdateOutcome {
+                            matched,
+                            modified: matched,
+                            upserted_id: None,
+                            moved: Vec::new(),
+                        },
+                        changed,
+                    ));
+                }
             }
         }
         if multi && !upsert && array_filters.is_empty() && !unique_indexes {
@@ -7921,6 +8119,7 @@ impl<'e> Collection<'e> {
 
     pub fn set_graph_txn(&self, wtxn: &mut RwTxn<'_>, def: &GraphDef) -> Result<()> {
         def.validate()?;
+        self.invalidate_columnar_search_cache();
         if self.profile.is_vault() {
             return Err(Error::Query(
                 "graph operations are not supported on vault collections".into(),
@@ -7999,6 +8198,7 @@ impl<'e> Collection<'e> {
     }
 
     pub fn drop_graph_txn(&self, wtxn: &mut RwTxn<'_>) -> Result<bool> {
+        self.invalidate_columnar_search_cache();
         let Some(def) = self.graph_def_in(&*wtxn)? else {
             return Ok(false);
         };
@@ -8967,6 +9167,29 @@ impl<'e> Collection<'e> {
     /// Returns the stored document so the caller can emit the delete event
     /// after strict TTL reads have already hidden it.
     pub fn expire_txn(&self, wtxn: &mut RwTxn<'_>, id: &str, expected_ttl_at: u64) -> Result<bool> {
+        if self.profile.is_columnar() {
+            let no_sidecars = self.columnar_no_sidecars_in(&*wtxn)?
+                && self.history_max_versions == 0
+                && !self.ttl_purge_history;
+            if no_sidecars {
+                let Some(current) = self.ttl_at(&*wtxn, id)? else {
+                    return Ok(false);
+                };
+                if current != expected_ttl_at {
+                    return Ok(false);
+                }
+                let Some(locator) =
+                    crate::columnar::locator_for_id(&*wtxn, self.env, &self.name, id)?
+                else {
+                    self.set_ttl(wtxn, id, None)?;
+                    return Ok(false);
+                };
+                crate::columnar::delete_located_id_fast(wtxn, self.env, &self.name, id, locator)?;
+                crate::columnar::drop_empty_bucket(wtxn, self.env, &self.name, locator)?;
+                self.set_ttl(wtxn, id, None)?;
+                return Ok(true);
+            }
+        }
         Ok(self
             .expire_txn_with_doc(wtxn, id, expected_ttl_at)?
             .is_some())
@@ -8986,35 +9209,49 @@ impl<'e> Collection<'e> {
             return Ok(None);
         }
         if self.profile.is_columnar() {
-            let Some(old) = crate::columnar::find_by_id(&*wtxn, self.env, &self.name, id)? else {
+            let index_defs = self.index_defs(&*wtxn)?;
+            let features = self.columnar_search_features_in(&*wtxn)?;
+            let has_graph = self.edge_graph_def_in(&*wtxn)?.is_some();
+            let no_sidecars = self.columnar_no_sidecars_in(&*wtxn)?
+                && self.history_max_versions == 0
+                && !self.ttl_purge_history;
+            if no_sidecars {
+                if let Some((_locator, old)) =
+                    crate::columnar::delete_open_doc_by_id(wtxn, self.env, &self.name, id)?
+                {
+                    self.set_ttl(wtxn, id, None)?;
+                    return Ok(Some(Value::Object(old)));
+                }
+            }
+            let Some((locator, old)) =
+                crate::columnar::find_located_doc(&*wtxn, self.env, &self.name, id)?
+            else {
                 self.set_ttl(wtxn, id, None)?;
                 return Ok(None);
             };
-            let locator = crate::columnar::locator_for_id(&*wtxn, self.env, &self.name, id)?;
-            let id_value = old
-                .get("_id")
-                .cloned()
-                .unwrap_or_else(|| serde_json::Value::String(id.to_string()));
-            if crate::columnar::delete(
-                wtxn,
-                self.env,
-                &self.name,
-                &serde_json::json!({"_id": id_value}),
-                false,
-            )? == 0
-            {
-                self.set_ttl(wtxn, id, None)?;
-                return Ok(None);
-            }
+            crate::columnar::delete_located_id(wtxn, self.env, &self.name, id, locator)?;
             crate::columnar::failpoint("ttl_after_delete")?;
-            if let Some(locator) = locator {
-                crate::columnar::drop_empty_bucket(wtxn, self.env, &self.name, locator)?;
+            let old = Value::Object(old);
+            if no_sidecars {
+                self.set_ttl(wtxn, id, None)?;
+                return Ok(Some(old));
             }
-            self.apply_index_entries(wtxn, Some(&old), None, id)?;
-            self.apply_graph_entries(wtxn, Some(&old), None)?;
-            self.apply_text_entries(wtxn, Some(&old), None, id)?;
-            self.apply_fuzzy_entries(wtxn, Some(&old), None, id)?;
-            self.apply_vector_entries(wtxn, Some(&old), None, id)?;
+            crate::columnar::drop_empty_bucket(wtxn, self.env, &self.name, locator)?;
+            if !index_defs.is_empty() {
+                self.apply_index_entries_with_defs(wtxn, &index_defs, Some(&old), None, id)?;
+            }
+            if has_graph {
+                self.apply_graph_entries(wtxn, Some(&old), None)?;
+            }
+            if features.has_text {
+                self.apply_text_entries(wtxn, Some(&old), None, id)?;
+            }
+            if features.has_fuzzy {
+                self.apply_fuzzy_entries(wtxn, Some(&old), None, id)?;
+            }
+            if features.has_vectors {
+                self.apply_vector_entries(wtxn, Some(&old), None, id)?;
+            }
             self.set_ttl(wtxn, id, None)?;
             if self.ttl_purge_history {
                 history::purge(&self.history, wtxn, &self.name, id)?;
@@ -13804,6 +14041,10 @@ struct GraphViewImpl<'a, 't> {
     node: Collection<'a>,
     edge: Collection<'a>,
     def: GraphDef,
+    node_db: Option<Database<Bytes, Bytes>>,
+    edge_db: Option<Database<Bytes, Bytes>>,
+    node_check_deleted: bool,
+    edge_check_deleted: bool,
     out: Option<Database<Bytes, Bytes>>,
     incoming: Option<Database<Bytes, Bytes>>,
 }
@@ -13828,11 +14069,33 @@ impl<'a, 't> GraphViewImpl<'a, 't> {
             })?;
         let out = edge.graph_adjacency_db(txn, GraphDirection::Out, def.generation)?;
         let incoming = edge.graph_adjacency_db(txn, GraphDirection::In, def.generation)?;
+        let node_db = if node.profile.is_columnar() {
+            crate::columnar::open_db(txn, node.env, &node.name)?
+        } else {
+            None
+        };
+        let edge_db = if edge.profile.is_columnar() {
+            crate::columnar::open_db(txn, edge.env, &edge.name)?
+        } else {
+            None
+        };
+        let node_check_deleted = match node_db.as_ref() {
+            Some(db) => crate::columnar::has_deletions_in(txn, node.env, &node.name, db)?,
+            None => false,
+        };
+        let edge_check_deleted = match edge_db.as_ref() {
+            Some(db) => crate::columnar::has_deletions_in(txn, edge.env, &edge.name, db)?,
+            None => false,
+        };
         Ok(Self {
             txn,
             node,
             edge,
             def,
+            node_db,
+            edge_db,
+            node_check_deleted,
+            edge_check_deleted,
             out,
             incoming,
         })
@@ -13897,11 +14160,31 @@ impl<'a, 't> GraphViewImpl<'a, 't> {
 
 impl GraphView for GraphViewImpl<'_, '_> {
     fn node(&self, id: &str) -> Result<Option<Value>> {
-        self.node.document_in(self.txn, id)
+        match self.node_db.as_ref() {
+            Some(db) => crate::columnar::find_by_id_in_db_mode(
+                self.txn,
+                self.node.env,
+                &self.node.name,
+                db,
+                id,
+                self.node_check_deleted,
+            ),
+            None => self.node.document_in(self.txn, id),
+        }
     }
 
     fn edge(&self, id: &str) -> Result<Option<Value>> {
-        self.edge.document_in(self.txn, id)
+        match self.edge_db.as_ref() {
+            Some(db) => crate::columnar::find_by_id_in_db_mode(
+                self.txn,
+                self.edge.env,
+                &self.edge.name,
+                db,
+                id,
+                self.edge_check_deleted,
+            ),
+            None => self.edge.document_in(self.txn, id),
+        }
     }
 
     fn node_ids(&self) -> Result<Vec<String>> {

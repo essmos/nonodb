@@ -1,0 +1,15 @@
+key	standard_ms	columnar_ms	ratio	budget_ms	status
+history	3.964	3.533	0.891	10	pass
+ttl_due	0.011	0.013	1.182	1	pass
+ttl_expire_500	0.565	0.642	1.136	2	pass
+text_index_create	61.103	57.504	0.941	100	pass
+text_query	5.669	8.244	1.454	12	pass
+fuzzy_index_create	31.260	30.142	0.964	50	pass
+fuzzy_query	7.160	7.075	0.988	12	pass
+vector_index_create	34.828	47.197	1.355	60	pass
+vector_query	4.502	7.734	1.718	10	pass
+graph_setup	2.075	2.563	1.235	5	pass
+graph_query	3.033	3.535	1.166	6	pass
+backup_copy	60.050	59.843	0.997	80	pass
+backup_reopen	34.457	62.779	1.822	80	pass
+replication_apply_1000	107.344	106.103	0.988	150	pass

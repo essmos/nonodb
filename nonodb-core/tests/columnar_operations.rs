@@ -327,3 +327,52 @@ fn columnar_history_survives_seal_compaction_backup_and_replication() {
     assert_eq!(ops(&replica), vec!["update", "insert"]);
     assert_eq!(replica.find_by_key("a").unwrap().unwrap()["v"], 4);
 }
+
+#[test]
+fn sealed_bucket_cache_is_scoped_per_collection() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let alpha = columnar(&store, "alpha");
+    let beta = columnar(&store, "beta");
+    for index in 0..40 {
+        alpha
+            .insert_one(json!({
+                "_id": format!("a{index:04}"),
+                "v": index,
+                "source": "alpha",
+            }))
+            .unwrap();
+        beta.insert_one(json!({
+            "_id": format!("b{index:04}"),
+            "v": index,
+            "source": "beta",
+        }))
+        .unwrap();
+    }
+    store.seal_columnar("alpha").unwrap();
+    store.seal_columnar("beta").unwrap();
+
+    // Both collections start their sealed bucket ids at 1. Reading across them
+    // must not reuse a decoded bucket from the other collection.
+    for index in 0..40 {
+        let a = alpha.find_by_key(&format!("a{index:04}")).unwrap().unwrap();
+        assert_eq!(a["source"], "alpha");
+        assert_eq!(a["v"], index);
+        let b = beta.find_by_key(&format!("b{index:04}")).unwrap().unwrap();
+        assert_eq!(b["source"], "beta");
+        assert_eq!(b["v"], index);
+    }
+
+    assert_eq!(
+        alpha
+            .update(&json!({"_id": "a0007"}), &json!({"$set": {"v": 70}}), false)
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        beta.find_by_key("b0007").unwrap().unwrap()["v"],
+        7,
+        "updating alpha must not change beta"
+    );
+    assert_eq!(alpha.find_by_key("a0007").unwrap().unwrap()["v"], 70);
+}

@@ -39,7 +39,7 @@ fn text(index: usize) -> String {
 }
 
 fn doc(index: usize) -> Value {
-    json!({
+    let mut doc = json!({
         "_id": format!("d{index:08}"),
         "tenant": format!("tenant-{:02}", index % 17),
         "n": index % 1000,
@@ -47,7 +47,15 @@ fn doc(index: usize) -> Value {
         "name": format!("hello world {index}"),
         "vec": [(index % 7) as f64, (index % 5) as f64, 1.0, 0.5],
         "expireAt": {"$date": {"$numberLong": "4102444800000"}},
-    })
+    });
+    if let Ok(kb) = std::env::var("PARITY_OPS_LARGE_KB") {
+        if let Ok(kb) = kb.parse::<usize>() {
+            if let Some(object) = doc.as_object_mut() {
+                object.insert("payload".into(), json!("x".repeat(kb.saturating_mul(1024))));
+            }
+        }
+    }
+    doc
 }
 
 fn timed<T>(f: impl FnOnce() -> nonodb_core::Result<T>) -> (f64, T) {
@@ -101,6 +109,9 @@ fn run(columnar: bool, count: usize, work: &std::path::Path) -> Row {
         )
     });
     let (read_history_ms, history) = timed(|| docs.history("d00000000", None, false));
+    if std::env::var_os("PARITY_OPS_TRACE").is_some() {
+        eprintln!("history update={history_ms:.3}ms read={read_history_ms:.3}ms");
+    }
     out.history_ms = history_ms + read_history_ms;
     if history.is_empty() {
         out.notes.push_str("history-empty;");
@@ -146,6 +157,9 @@ fn run(columnar: bool, count: usize, work: &std::path::Path) -> Row {
     out.text_query_ms = text_query_ms;
     if text_rows.is_empty() {
         out.notes.push_str("text-empty;");
+    } else if text_rows.len() > 10 {
+        out.notes
+            .push_str(&format!("text-rows={};", text_rows.len()));
     }
     let (fuzzy_index_ms, _) = timed(|| docs.create_fuzzy_index("body"));
     out.fuzzy_index_ms = fuzzy_index_ms;
@@ -164,6 +178,9 @@ fn run(columnar: bool, count: usize, work: &std::path::Path) -> Row {
     out.vector_query_ms = vector_query_ms;
     if vector_rows.is_empty() {
         out.notes.push_str("vector-empty;");
+    } else if vector_rows.len() > 10 {
+        out.notes
+            .push_str(&format!("vector-rows={};", vector_rows.len()));
     }
 
     // Graph: small chain with large-enough edge set to exercise traversal.
@@ -171,9 +188,12 @@ fn run(columnar: bool, count: usize, work: &std::path::Path) -> Row {
     let edges = profile_collection(&store, "edges", columnar);
     let graph_count = count.min(2_000);
     let (graph_setup_ms, _) = timed(|| {
+        let nodes_started = Instant::now();
         for index in 0..graph_count {
             nodes.insert_one(json!({"_id": format!("n{index:06}"), "n": index}))?;
         }
+        let nodes_done = nodes_started.elapsed();
+        let edges_started = Instant::now();
         for index in 0..graph_count.saturating_sub(1) {
             edges.insert_one(json!({
                 "_id": format!("e{index:06}"),
@@ -182,11 +202,21 @@ fn run(columnar: bool, count: usize, work: &std::path::Path) -> Row {
                 "weight": 1.0,
             }))?;
         }
+        let edges_done = edges_started.elapsed();
         let def: GraphDef = serde_json::from_value(json!({
             "node_collection": "nodes",
             "edge_collection": "edges"
         }))?;
+        let graph_started = Instant::now();
         nodes.set_graph(def)?;
+        if std::env::var_os("PARITY_OPS_TRACE").is_some() {
+            eprintln!(
+                "graph nodes={:.3}ms edges={:.3}ms set_graph={:.3}ms",
+                ms(nodes_done),
+                ms(edges_done),
+                ms(graph_started.elapsed())
+            );
+        }
         Ok(())
     });
     out.graph_setup_ms = graph_setup_ms;
