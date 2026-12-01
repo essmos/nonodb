@@ -20,6 +20,13 @@ Full release notes: https://github.com/essmos/nonodb/releases
   Rust/Python/Node.js/Go clients, CLI, and GUI.
 - Add columnar bucket version/settings guards and migration support via
   `scripts/nonodb-migrate.py --target-profile columnar`.
+- Add `nonodb_core::migration::migrate_to_columnar` for standard → columnar
+  migration. It copies visible documents, deleted-id history, indexes, TTL and
+  history retention into a new columnar collection, verifies counts, a
+  canonical checksum, history sequences and index/TTL settings, and drops the
+  target on failure. The source standard collection is never modified and stays
+  readable for rollback. `columnar_migration` covers a 900 KB document plus
+  update/delete history and all index families.
 - Add columnar hardening coverage for randomized differential operations,
   concurrent writers/readers, crash/rollback recovery, interrupted compaction,
   malformed buckets, unknown formats, and float bit-exact roundtrips. The write

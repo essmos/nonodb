@@ -275,18 +275,25 @@ the collection details.
 
 ## Migration and rollback
 
-There is no in-place conversion between `standard` and `columnar`. Export the
-documents and import them into a new collection, or use an aggregation
-`$out`/`$merge` into the target collection.
+There is no in-place conversion between `standard` and `columnar`. Embedded
+applications can call
+`nonodb_core::migration::migrate_to_columnar(source_store, source, target_store,
+target)`; the function creates a new columnar collection and never modifies the
+standard source.
 
-`scripts/nonodb-migrate.py --target-profile columnar` creates target
-collections with the columnar profile and preserves ids, BSON types, indexes,
-TTL, and checksums. The same checksum verification runs for both profiles.
+The migration replays visible documents and retained history (including deleted
+ids), recreates secondary, text, fuzzy, vector and geo indexes, copies TTL and
+history settings, then verifies the document count, a canonical document
+checksum, index definitions, TTL/history configuration, and every history
+sequence. If any step fails, the new target collection is dropped. The standard
+collection stays readable throughout, so rollback is simply continuing to use
+it. Deleted documents are represented by their history tombstones; overlays are
+compacted into the target during replay.
 
-Rollback to `standard` is an export/import operation. Preserve `_id`, field
-types, index definitions, TTL settings, and history if needed. The exported
-visible documents are byte-for-byte equivalent to what `find` returned from
-the columnar collection; overlays and tombstones are not part of the export.
+`scripts/nonodb-migrate.py --target-profile columnar` performs the equivalent
+operation from MongoDB into a new columnar collection and preserves ids, BSON
+types, indexes, TTL, and checksums. The same checksum verification runs for both
+profiles.
 
 ## Downgrade and compatibility
 

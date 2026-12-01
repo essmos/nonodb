@@ -10145,6 +10145,22 @@ impl<'e> Collection<'e> {
         history::list(&self.history, rtxn, &self.name, id, limit, include_docs)
     }
 
+    /// Lists ids that have stored history, including deleted documents.
+    pub fn history_ids(&self) -> Result<Vec<String>> {
+        let rtxn = self.read_txn()?;
+        let out = history::ids(&self.history, &rtxn, &self.name)?;
+        rtxn.commit()?;
+        Ok(out)
+    }
+
+    /// Reads every retained revision, including entries beyond the page limit.
+    pub fn history_all(&self, id: &str, include_docs: bool) -> Result<Vec<HistoryEntry>> {
+        let rtxn = self.read_txn()?;
+        let out = history::all(&self.history, &rtxn, &self.name, id, include_docs)?;
+        rtxn.commit()?;
+        Ok(out)
+    }
+
     /// Reads one exact global revision.
     pub fn get_version(&self, id: &str, rev: u64) -> Result<Option<HistoryEntry>> {
         let rtxn = self.read_txn()?;
