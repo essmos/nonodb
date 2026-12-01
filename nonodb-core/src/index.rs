@@ -385,6 +385,174 @@ fn flatten_array<'a>(value: &'a Value, out: &mut Vec<&'a Value>) {
     }
 }
 
+/// Encodes GeoJSON point keys for one top-level geo field without building a
+/// document. Used by the columnar geo-index backfill fast path.
+pub fn encode_geo_field_keys(
+    def: &IndexDef,
+    value: Option<&Value>,
+) -> Result<IndexKeys, crate::Error> {
+    let fields = def.effective_fields();
+    if !def.geo || fields.len() != 1 || fields[0].contains('.') {
+        return Err(crate::Error::Query(
+            "geo fast path requires one top-level geo field".into(),
+        ));
+    }
+    let field = fields[0].clone();
+    let saw_array = value.is_some_and(Value::is_array);
+    let mut keys = Vec::new();
+    if let Some(value) = value {
+        if let Some(point) = crate::geo::parse_point(value) {
+            keys.extend(crate::geo::encode_point_keys(point));
+        } else if let Some(items) = value.as_array() {
+            for item in items {
+                if let Some(point) = crate::geo::parse_point(item) {
+                    keys.extend(crate::geo::encode_point_keys(point));
+                }
+            }
+        }
+    }
+    keys.sort();
+    keys.dedup();
+    let multikey_fields = if saw_array || keys.len() > GEO_KEYS_PER_POINT {
+        vec![field]
+    } else {
+        Vec::new()
+    };
+    Ok(IndexKeys {
+        keys,
+        multikey_fields,
+    })
+}
+
+/// Encodes index keys for top-level fields without building a document.
+/// Values are in `effective_fields()` order. Used by the columnar index
+/// backfill fast path; partial filters are evaluated by the caller.
+pub fn encode_top_level_keys(
+    def: &IndexDef,
+    values: &[Option<&Value>],
+) -> Result<IndexKeys, crate::Error> {
+    let fields = def.effective_fields();
+    if def.geo || values.len() != fields.len() || fields.iter().any(|field| field.contains('.')) {
+        return Err(crate::Error::Query(
+            "top-level fast path requires one value per top-level field".into(),
+        ));
+    }
+    let directions = def.storage_directions();
+    let mut per_field: Vec<Vec<Vec<u8>>> = Vec::with_capacity(fields.len());
+    let mut multikey_fields = Vec::new();
+    let mut present_fields = 0usize;
+    for (field_index, field) in fields.iter().enumerate() {
+        let direction = directions.get(field_index).copied().unwrap_or(1);
+        match values[field_index] {
+            None => {
+                if !def.sparse || fields.len() > 1 {
+                    if let Some(key) = encode_value_direction(&Value::Null, direction) {
+                        per_field.push(vec![key]);
+                    }
+                }
+            }
+            Some(value) => {
+                present_fields = present_fields.saturating_add(1);
+                let mut flattened = Vec::new();
+                flatten_array(value, &mut flattened);
+                if value.is_array() || flattened.len() > 1 {
+                    multikey_fields.push(field.clone());
+                }
+                let mut encoded = Vec::new();
+                for value in flattened {
+                    if let Some(key) = encode_value_direction(value, direction) {
+                        encoded.push(key);
+                    }
+                }
+                encoded.sort();
+                encoded.dedup();
+                if encoded.is_empty() {
+                    return Ok(IndexKeys {
+                        keys: Vec::new(),
+                        multikey_fields,
+                    });
+                }
+                per_field.push(encoded);
+            }
+        }
+    }
+    if def.sparse && present_fields == 0 {
+        return Ok(IndexKeys {
+            keys: Vec::new(),
+            multikey_fields,
+        });
+    }
+    if multikey_fields.len() > 1 {
+        return Err(crate::Error::Query(
+            "cannot index parallel arrays in one compound index".into(),
+        ));
+    }
+    let mut keys: Vec<Vec<u8>> = vec![Vec::new()];
+    for encodings in per_field {
+        let mut next = Vec::with_capacity(keys.len().saturating_mul(encodings.len()));
+        for prefix in &keys {
+            for encoding in &encodings {
+                let mut key = Vec::with_capacity(prefix.len() + encoding.len());
+                key.extend_from_slice(prefix);
+                key.extend_from_slice(encoding);
+                next.push(key);
+            }
+        }
+        keys = next;
+    }
+    keys.sort();
+    keys.dedup();
+    Ok(IndexKeys {
+        keys,
+        multikey_fields,
+    })
+}
+
+/// Encodes a single top-level scalar/array index field without building a
+/// document. Used by the columnar index backfill fast path.
+pub fn encode_single_field_keys(
+    def: &IndexDef,
+    value: Option<&Value>,
+) -> Result<IndexKeys, crate::Error> {
+    let fields = def.effective_fields();
+    if fields.len() != 1 || fields[0].contains('.') {
+        return Err(crate::Error::Query(
+            "single-field fast path requires one top-level field".into(),
+        ));
+    }
+    let field = fields[0].clone();
+    let direction = def.storage_directions().first().copied().unwrap_or(1);
+    let mut multikey_fields = Vec::new();
+    let mut encoded = Vec::new();
+    match value {
+        None => {
+            if !def.sparse {
+                if let Some(key) = encode_value_direction(&Value::Null, direction) {
+                    encoded.push(key);
+                }
+            }
+        }
+        Some(value) => {
+            let mut flattened = Vec::new();
+            flatten_array(value, &mut flattened);
+            if value.is_array() || flattened.len() > 1 {
+                multikey_fields.push(field);
+            }
+            for value in flattened {
+                if let Some(key) = encode_value_direction(value, direction) {
+                    encoded.push(key);
+                }
+            }
+        }
+    }
+    encoded.sort();
+    encoded.dedup();
+    Ok(IndexKeys {
+        keys: encoded,
+        multikey_fields,
+    })
+}
+
 /// Encodes every multikey entry for a document.
 ///
 /// A scalar field produces one key. An array (or a path that expands through an
@@ -591,6 +759,44 @@ pub fn encode_index_value(def: &IndexDef, doc: &Value, id: &str) -> Vec<u8> {
     }
     let payload = serde_json::json!({ "id": id, "inc": inc });
     match serde_json::to_vec(&payload) {
+        Ok(mut bytes) => {
+            bytes.insert(0, 0);
+            bytes
+        }
+        Err(_) => id.as_bytes().to_vec(),
+    }
+}
+
+/// Encodes a covering-index value from top-level field values, without
+/// constructing a document. Used by the columnar index backfill fast path.
+pub fn encode_top_level_index_value(
+    def: &IndexDef,
+    index_values: &[Option<&Value>],
+    include_values: &[Option<&Value>],
+    id: &str,
+) -> Vec<u8> {
+    let fields = def.effective_fields();
+    if fields.len() != index_values.len() || def.include.len() != include_values.len() {
+        return id.as_bytes().to_vec();
+    }
+    if def.include.is_empty() {
+        return id.as_bytes().to_vec();
+    }
+    let mut inc = serde_json::Map::new();
+    for (field, value) in fields.iter().zip(index_values) {
+        if let Some(value) = value {
+            inc.insert(field.clone(), (*value).clone());
+        }
+    }
+    for (field, value) in def.include.iter().zip(include_values) {
+        if let Some(value) = value {
+            inc.insert(field.clone(), (*value).clone());
+        }
+    }
+    let mut payload = serde_json::Map::new();
+    payload.insert("id".into(), Value::String(id.to_string()));
+    payload.insert("inc".into(), Value::Object(inc));
+    match serde_json::to_vec(&Value::Object(payload)) {
         Ok(mut bytes) => {
             bytes.insert(0, 0);
             bytes

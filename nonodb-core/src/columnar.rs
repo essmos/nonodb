@@ -1345,77 +1345,8 @@ fn read_doc_at(
     Ok(rows.get(row as usize).cloned().flatten())
 }
 
-fn decode_bucket_rows_selected(
-    data: &[u8],
-    wanted_rows: &[usize],
-) -> Result<std::collections::HashMap<usize, Map<String, Value>>> {
-    if data.starts_with(WRITE_MAGIC) {
-        let rows = decode_bucket_raw(data)?;
-        let mut out = std::collections::HashMap::new();
-        for row in wanted_rows {
-            if let Some(doc) = rows.get(*row) {
-                out.insert(*row, doc.clone());
-            }
-        }
-        return Ok(out);
-    }
-    let (block_rows, rows, mut pos) = decode_bucket_header(data)?;
-    let mut out: std::collections::HashMap<usize, Map<String, Value>> = wanted_rows
-        .iter()
-        .filter(|row| **row < rows)
-        .map(|row| (*row, Map::new()))
-        .collect();
-    if out.is_empty() {
-        return Ok(out);
-    }
-    let mut by_block: std::collections::HashMap<usize, Vec<(usize, usize)>> =
-        std::collections::HashMap::new();
-    for row in out.keys().copied() {
-        by_block
-            .entry(row / block_rows)
-            .or_default()
-            .push((row % block_rows, row));
-    }
-    let columns = get_uvarint(data, &mut pos)? as usize;
-    for _ in 0..columns {
-        let name = std::str::from_utf8(get_bytes(data, &mut pos)?)
-            .map_err(|_| corrupt("field name is not UTF-8"))?
-            .to_string();
-        let blocks = get_uvarint(data, &mut pos)? as usize;
-        if blocks > HARD_MAX_COLUMN_ROWS {
-            return Err(corrupt("block count out of range"));
-        }
-        let parts: Vec<String> = serde_json::from_str(&name)?;
-        for block in 0..blocks {
-            let blob = get_bytes(data, &mut pos)?;
-            let Some(targets) = by_block.get(&block) else {
-                continue;
-            };
-            let mut block_pos = 0;
-            let column = decode_column(blob, &mut block_pos)?;
-            if column.field != name {
-                return Err(corrupt("column field mismatch"));
-            }
-            for (offset, target_row) in targets {
-                let Some(Some(value)) = column.values.get(*offset) else {
-                    continue;
-                };
-                let target = out
-                    .get_mut(target_row)
-                    .ok_or_else(|| corrupt("selected row missing"))?;
-                if parts.len() == 1 {
-                    target.insert(parts[0].clone(), value.clone());
-                } else {
-                    set_path_parts(target, &parts, value.clone())?;
-                }
-            }
-        }
-    }
-    Ok(out)
-}
-
 fn read_docs_selected(
-    _scope: u64,
+    scope: u64,
     txn: &RoTxn<'_>,
     db: &Database<Bytes, Bytes>,
     candidates: &[(&String, Vec<Locator>)],
@@ -1466,10 +1397,9 @@ fn read_docs_selected(
         let Some(raw) = db.get(txn, &bucket_key(bucket))? else {
             continue;
         };
-        let rows: Vec<usize> = wanted.iter().map(|(_, row)| *row).collect();
-        let decoded = decode_bucket_rows_selected(raw, &rows)?;
+        let rows = cached_bucket_rows(scope, raw, bucket)?;
         for (locator, row) in wanted {
-            if let Some(doc) = decoded.get(&row) {
+            if let Some(Some(doc)) = rows.get(row) {
                 docs.insert(locator, doc.clone());
             }
         }
@@ -4011,6 +3941,87 @@ fn decode_backfill_item(
     Ok(out)
 }
 
+type FieldBatch = Vec<(String, Vec<Option<Value>>)>;
+type FieldBatches = Vec<FieldBatch>;
+
+fn decode_fields_item(
+    key: &[u8],
+    value: &[u8],
+    overlays: &HashMap<Locator, Map<String, Value>>,
+    deleted: &HashSet<Locator>,
+    wanted: &[Vec<String>],
+    fields: &[String],
+    filter: Option<(usize, &Value)>,
+) -> Result<FieldBatch> {
+    if key.first() == Some(&KEY_BUCKET) && key.len() == 9 {
+        let bucket = u64::from_be_bytes(key[1..9].try_into().expect("8 bytes"));
+        let has_overlay = overlays.keys().any(|(candidate, _)| *candidate == bucket);
+        let has_deleted = deleted.iter().any(|(candidate, _)| *candidate == bucket);
+        if !has_overlay && !has_deleted {
+            if let Some((rows, mut columns)) = decode_bucket_columns(value, wanted)? {
+                // A requested object/nested field is stored as child columns,
+                // not as an exact top-level column. Fall back to projected
+                // document decoding so GeoJSON and other objects stay intact.
+                let missing = columns
+                    .iter()
+                    .skip(1)
+                    .any(|column| column.iter().all(Option::is_none));
+                if missing {
+                    let docs = decode_backfill_item(key, value, overlays, deleted, Some(wanted))?;
+                    return Ok(docs
+                        .into_iter()
+                        .map(|(id, doc)| {
+                            let values =
+                                fields.iter().map(|field| doc.get(field).cloned()).collect();
+                            (id, values)
+                        })
+                        .collect());
+                }
+                let mut out = Vec::with_capacity(rows);
+                for row in 0..rows {
+                    if let Some((position, expected)) = filter {
+                        let matches = columns
+                            .get(position)
+                            .and_then(|column| column.get(row))
+                            .and_then(Option::as_ref)
+                            .is_some_and(|value| {
+                                crate::collection::compare_values(
+                                    Some(value),
+                                    Some(expected),
+                                    false,
+                                ) == std::cmp::Ordering::Equal
+                            });
+                        if !matches {
+                            continue;
+                        }
+                    }
+                    let id_value = columns
+                        .first_mut()
+                        .and_then(|column| column.get_mut(row))
+                        .and_then(Option::take)
+                        .ok_or(Error::InvalidId)?;
+                    let id = crate::id::key_from_value(&id_value).ok_or(Error::InvalidId)?;
+                    let values = columns
+                        .iter_mut()
+                        .skip(1)
+                        .map(|column| column[row].take())
+                        .collect();
+                    out.push((id, values));
+                }
+                return Ok(out);
+            }
+        }
+    }
+    let docs = decode_backfill_item(key, value, overlays, deleted, Some(wanted))?;
+    Ok(docs
+        .into_iter()
+        .map(|(id, doc)| {
+            let values = fields.iter().map(|field| doc.get(field).cloned()).collect();
+            (id, values)
+        })
+        .collect())
+}
+
 pub fn for_each_bucket<F>(wtxn: &mut RwTxn<'_>, env: &Env, name: &str, emit: F) -> Result<()>
 where
     F: FnMut(&mut RwTxn<'_>, Vec<(String, Value)>) -> Result<()>,
@@ -4033,6 +4044,136 @@ where
     for_each_bucket_inner(wtxn, env, name, Some(wanted), emit)
 }
 
+/// Streams requested top-level fields from columnar buckets without rebuilding
+/// full documents. `fields` must not contain `_id`; values are returned in the
+/// same order as `fields`.
+pub fn for_each_bucket_fields<F>(
+    wtxn: &mut RwTxn<'_>,
+    env: &Env,
+    name: &str,
+    fields: &[String],
+    filter: Option<(usize, &Value)>,
+    emit: F,
+) -> Result<()>
+where
+    F: FnMut(&mut RwTxn<'_>, FieldBatch) -> Result<()>,
+{
+    for_each_bucket_fields_chunked(wtxn, env, name, fields, filter, 16, emit)
+}
+
+/// Like [`for_each_bucket_fields`], with an explicit number of source buckets
+/// decoded per parallel wave. Larger values amortize thread setup for vector
+/// backfills, which have very few decoded columns per row.
+pub fn for_each_bucket_fields_chunked<F>(
+    wtxn: &mut RwTxn<'_>,
+    env: &Env,
+    name: &str,
+    fields: &[String],
+    filter: Option<(usize, &Value)>,
+    chunk_buckets: usize,
+    mut emit: F,
+) -> Result<()>
+where
+    F: FnMut(&mut RwTxn<'_>, FieldBatch) -> Result<()>,
+{
+    let db = env.create_database::<Bytes, Bytes>(&mut *wtxn, Some(&db_name(name)))?;
+    let mut overlays: HashMap<Locator, Map<String, Value>> = HashMap::new();
+    let mut deleted: HashSet<Locator> = HashSet::new();
+    for item in db.prefix_iter(&*wtxn, &[KEY_OVERLAY][..])? {
+        let (key, value) = item?;
+        if let Some(locator) = key_locator(key) {
+            overlays.insert(locator, serde_json::from_slice(value)?);
+        }
+    }
+    for item in db.prefix_iter(&*wtxn, &[KEY_DELETED][..])? {
+        let (key, _) = item?;
+        if let Some(locator) = key_locator(key) {
+            deleted.insert(locator);
+        }
+    }
+    let mut bucket_keys: Vec<Vec<u8>> = Vec::new();
+    let mut open_keys: Vec<Vec<u8>> = Vec::new();
+    for item in db.iter(&*wtxn)? {
+        let (key, _) = item?;
+        match key.first() {
+            Some(&KEY_OPEN_ROW) | Some(&KEY_OPEN_DOC) | Some(&KEY_RAW_DOC) => {
+                open_keys.push(key.to_vec())
+            }
+            Some(&KEY_BUCKET) => bucket_keys.push(key.to_vec()),
+            _ => {}
+        }
+    }
+    bucket_keys.sort_unstable();
+    open_keys.sort_unstable();
+    bucket_keys.extend(open_keys);
+
+    let mut wanted: Vec<Vec<String>> = Vec::with_capacity(fields.len() + 1);
+    wanted.push(vec!["_id".to_string()]);
+    wanted.extend(fields.iter().map(|field| vec![field.clone()]));
+    let filter = filter.map(|(position, expected)| (position + 1, expected));
+
+    let mut pending: FieldBatch = Vec::new();
+    for key_chunk in bucket_keys.chunks(chunk_buckets.max(1)) {
+        let mut raw_chunk: Vec<(Vec<u8>, Vec<u8>)> = Vec::with_capacity(key_chunk.len());
+        for key in key_chunk {
+            if let Some(value) = db.get(&*wtxn, key)? {
+                raw_chunk.push((key.clone(), value.to_vec()));
+            }
+        }
+        let workers = crate::collection::backfill_workers()
+            .min(raw_chunk.len())
+            .max(1);
+        let decoded = if workers <= 1 {
+            let mut out = Vec::new();
+            for (key, value) in &raw_chunk {
+                out.push(decode_fields_item(
+                    key, value, &overlays, &deleted, &wanted, fields, filter,
+                )?);
+            }
+            out
+        } else {
+            let per_worker = raw_chunk.len().div_ceil(workers);
+            std::thread::scope(|scope| {
+                let handles: Vec<_> = raw_chunk
+                    .chunks(per_worker)
+                    .map(|chunk| {
+                        let overlays = &overlays;
+                        let deleted = &deleted;
+                        let wanted = &wanted;
+                        scope.spawn(move || -> Result<FieldBatches> {
+                            let mut out = Vec::with_capacity(chunk.len());
+                            for (key, value) in chunk {
+                                out.push(decode_fields_item(
+                                    key, value, overlays, deleted, wanted, fields, filter,
+                                )?);
+                            }
+                            Ok(out)
+                        })
+                    })
+                    .collect();
+                let mut out = Vec::new();
+                for handle in handles {
+                    match handle.join() {
+                        Ok(result) => out.extend(result?),
+                        Err(_) => return Err(corrupt("columnar backfill decode worker panicked")),
+                    }
+                }
+                Ok::<_, Error>(out)
+            })?
+        };
+        for bucket in decoded {
+            pending.extend(bucket);
+            if pending.len() >= 8192 {
+                emit(&mut *wtxn, std::mem::take(&mut pending))?;
+            }
+        }
+    }
+    if !pending.is_empty() {
+        emit(&mut *wtxn, pending)?;
+    }
+    Ok(())
+}
+
 fn for_each_bucket_inner<F>(
     wtxn: &mut RwTxn<'_>,
     env: &Env,
@@ -4046,20 +4187,16 @@ where
     let db = env.create_database::<Bytes, Bytes>(&mut *wtxn, Some(&db_name(name)))?;
     let mut overlays: HashMap<Locator, Map<String, Value>> = HashMap::new();
     let mut deleted: HashSet<Locator> = HashSet::new();
-    for item in db.iter(&*wtxn)? {
+    for item in db.prefix_iter(&*wtxn, &[KEY_OVERLAY][..])? {
         let (key, value) = item?;
-        match key.first() {
-            Some(&KEY_OVERLAY) => {
-                if let Some(locator) = key_locator(key) {
-                    overlays.insert(locator, serde_json::from_slice(value)?);
-                }
-            }
-            Some(&KEY_DELETED) => {
-                if let Some(locator) = key_locator(key) {
-                    deleted.insert(locator);
-                }
-            }
-            _ => {}
+        if let Some(locator) = key_locator(key) {
+            overlays.insert(locator, serde_json::from_slice(value)?);
+        }
+    }
+    for item in db.prefix_iter(&*wtxn, &[KEY_DELETED][..])? {
+        let (key, _) = item?;
+        if let Some(locator) = key_locator(key) {
+            deleted.insert(locator);
         }
     }
     // Emit rows in the same `(bucket, row)` order as `all_located`. LMDB index
@@ -4088,7 +4225,7 @@ where
                 raw_chunk.push((key.clone(), value.to_vec()));
             }
         }
-        let workers = crate::collection::scan_workers()
+        let workers = crate::collection::backfill_workers()
             .min(raw_chunk.len())
             .max(1);
         let decoded = if workers <= 1 {
@@ -5247,7 +5384,7 @@ fn decode_bucket_projected_eq(
     }
     let (_block_rows, rows, mut pos) = decode_bucket_header(data)?;
     let columns = get_uvarint(data, &mut pos)? as usize;
-    let mut values: Vec<(String, Vec<Option<Value>>)> = Vec::new();
+    let mut values: FieldBatch = Vec::new();
     for _ in 0..columns {
         let name = std::str::from_utf8(get_bytes(data, &mut pos)?)
             .map_err(|_| corrupt("field name is not UTF-8"))?
@@ -5392,11 +5529,13 @@ fn decode_bucket_columns(data: &[u8], wanted: &[Vec<String>]) -> Result<Option<D
             .to_string();
         let blocks = get_uvarint(data, &mut pos)? as usize;
         let parts: Vec<String> = serde_json::from_str(&name)?;
-        let target = if parts.len() == 1 {
-            wanted.iter().position(|path| path == &parts)
-        } else {
-            None
-        };
+        let target = wanted
+            .iter()
+            .enumerate()
+            .filter(|(_, path)| parts.starts_with(path))
+            .max_by_key(|(_, path)| path.len())
+            .map(|(index, _)| index);
+        let target_len = target.map(|index| wanted[index].len());
         let mut row = 0usize;
         for _ in 0..blocks {
             let blob = get_bytes(data, &mut pos)?;
@@ -5412,9 +5551,20 @@ fn decode_bucket_columns(data: &[u8], wanted: &[Vec<String>]) -> Result<Option<D
                 return Err(corrupt("column block exceeds row count"));
             }
             for (slot, value) in column.values.into_iter().enumerate() {
-                if let Some(value) = value {
+                let Some(value) = value else { continue };
+                if parts.len() == target_len.expect("target path") {
                     out[target][row + slot] = Some(value);
+                    continue;
                 }
+                let remaining = &parts[target_len.expect("target path")..];
+                let entry = &mut out[target][row + slot];
+                if entry.is_none() {
+                    *entry = Some(Value::Object(Map::new()));
+                }
+                let Some(Value::Object(object)) = entry else {
+                    return Err(corrupt("nested column target is not an object"));
+                };
+                set_path_parts(object, remaining, value)?;
             }
             row = end;
         }

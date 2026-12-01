@@ -71,19 +71,71 @@ fn timed<T>(f: impl FnOnce() -> nonodb_core::Result<T>) -> (f64, Result<T, nonod
     (ms(started.elapsed()), out)
 }
 
+fn timed_repeat<T>(
+    iterations: usize,
+    mut f: impl FnMut() -> nonodb_core::Result<T>,
+) -> (f64, Result<T, nonodb_core::Error>) {
+    let mut times = Vec::with_capacity(iterations);
+    let mut last = None;
+    for _ in 0..iterations.max(1) {
+        let started = Instant::now();
+        let out = f();
+        times.push(ms(started.elapsed()));
+        last = Some(out);
+    }
+    times.sort_by(f64::total_cmp);
+    let median = times.get(times.len() / 2).copied().unwrap_or(0.0);
+    (median, last.expect("at least one iteration"))
+}
+
+fn timed_create(
+    iterations: usize,
+    mut create: impl FnMut() -> nonodb_core::Result<()>,
+    mut drop: impl FnMut() -> nonodb_core::Result<bool>,
+) -> (f64, nonodb_core::Result<()>) {
+    let iterations = iterations.max(1);
+    let mut times = Vec::with_capacity(iterations);
+    let mut last = Ok(());
+    for iteration in 0..iterations {
+        let (elapsed, result) = timed(&mut create);
+        times.push(elapsed);
+        last = result;
+        if last.is_err() {
+            break;
+        }
+        if iteration + 1 < iterations {
+            let _ = drop();
+        }
+    }
+    times.sort_by(f64::total_cmp);
+    (times.get(times.len() / 2).copied().unwrap_or(0.0), last)
+}
+
 fn run(store: &Store) -> Result<Vec<(String, Row)>, Box<dyn std::error::Error>> {
     let coll = store.collection("docs")?;
     let mut out = Vec::new();
     let only = std::env::var("ADV_ONLY").ok();
+    let query_iters = std::env::var("ADV_QUERY_ITERS")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(5);
+    let create_iters = std::env::var("ADV_CREATE_ITERS")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(1);
 
     if only.as_deref().is_none_or(|value| value == "geo") {
         let mut row = Row::default();
-        let (ms_create, res) = timed(|| coll.create_geo_index("loc"));
+        let (ms_create, res) = timed_create(
+            create_iters,
+            || coll.create_geo_index("loc"),
+            || coll.drop_index("loc"),
+        );
         row.create_ms = ms_create;
         if let Err(e) = res {
             row.note = e.to_string();
         } else {
-            let (query_ms, res) = timed(|| {
+            let (query_ms, res) = timed_repeat(query_iters, || {
                 coll.find(&nonodb_core::FindQuery {
                     filter: json!({"loc": {"$geoWithin": {"$box": [[-5.0, 40.0], [5.0, 45.0]]}}}),
                     limit: Some(10),
@@ -102,13 +154,18 @@ fn run(store: &Store) -> Result<Vec<(String, Row)>, Box<dyn std::error::Error>> 
 
     if only.as_deref().is_none_or(|value| value == "text") {
         let mut row = Row::default();
-        let (ms_create, res) = timed(|| coll.create_text_index("body"));
+        let (ms_create, res) = timed_create(
+            create_iters,
+            || coll.create_text_index("body"),
+            || coll.drop_text_index("body"),
+        );
         row.create_ms = ms_create;
         if let Err(e) = res {
             row.note = e.to_string();
         } else {
-            let (query_ms, res) =
-                timed(|| coll.search("body", "quick fox", &json!({}), 0, Some(10)));
+            let (query_ms, res) = timed_repeat(query_iters, || {
+                coll.search("body", "quick fox", &json!({}), 0, Some(10))
+            });
             row.query_ms = query_ms;
             match res {
                 Ok(v) => row.rows = v.len(),
@@ -121,13 +178,18 @@ fn run(store: &Store) -> Result<Vec<(String, Row)>, Box<dyn std::error::Error>> 
 
     if only.as_deref().is_none_or(|value| value == "fuzzy") {
         let mut row = Row::default();
-        let (ms_create, res) = timed(|| coll.create_fuzzy_index("name"));
+        let (ms_create, res) = timed_create(
+            create_iters,
+            || coll.create_fuzzy_index("name"),
+            || coll.drop_fuzzy_index("name"),
+        );
         row.create_ms = ms_create;
         if let Err(e) = res {
             row.note = e.to_string();
         } else {
-            let (query_ms, res) =
-                timed(|| coll.fuzzy_search("name", "hello world", 2, &json!({}), Some(10)));
+            let (query_ms, res) = timed_repeat(query_iters, || {
+                coll.fuzzy_search("name", "hello world", 2, &json!({}), Some(10))
+            });
             row.query_ms = query_ms;
             match res {
                 Ok(v) => row.rows = v.len(),
@@ -140,13 +202,18 @@ fn run(store: &Store) -> Result<Vec<(String, Row)>, Box<dyn std::error::Error>> 
 
     if only.as_deref().is_none_or(|value| value == "vector") {
         let mut row = Row::default();
-        let (ms_create, res) = timed(|| coll.create_vector_index("emb", 4, VectorMetric::Cosine));
+        let (ms_create, res) = timed_create(
+            create_iters,
+            || coll.create_vector_index("emb", 4, VectorMetric::Cosine),
+            || coll.drop_vector_index("emb"),
+        );
         row.create_ms = ms_create;
         if let Err(e) = res {
             row.note = e.to_string();
         } else {
-            let (query_ms, res) =
-                timed(|| coll.vector_search("emb", &[1.0, 1.0, 1.0, 1.0], &json!({}), 0, Some(10)));
+            let (query_ms, res) = timed_repeat(query_iters, || {
+                coll.vector_search("emb", &[1.0, 1.0, 1.0, 1.0], &json!({}), 0, Some(10))
+            });
             row.query_ms = query_ms;
             match res {
                 Ok(v) => row.rows = v.len(),

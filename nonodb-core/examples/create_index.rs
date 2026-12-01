@@ -36,5 +36,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         coll.create_index_fields(&fields, false, &[])?;
     }
     println!("created {:?} in {:?}", fields, started.elapsed());
+    if std::env::var("DROP").ok().as_deref() == Some("1") {
+        let started = std::time::Instant::now();
+        let dropped = coll.drop_index(&fields.join("+"))?;
+        println!("dropped {dropped} in {:?}", started.elapsed());
+    }
     Ok(())
 }

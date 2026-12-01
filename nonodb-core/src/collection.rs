@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use heed::types::Bytes;
-use heed::{Database, Env, RoTxn, RwTxn};
+use heed::{Database, Env, PutFlags, RoTxn, RwTxn};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
@@ -198,6 +198,27 @@ const BACKFILL_CHUNK_BYTES: usize = 4 * 1024 * 1024;
 const DEFAULT_WORKERS: usize = 16;
 /// Hard cap for configurable worker counts, to avoid runaway memory use.
 const MAX_WORKERS: usize = 256;
+/// Vectors smaller than this are appended to a fresh vector index when the
+/// decoded row order is already increasing; otherwise writes fall back to puts.
+const VECTOR_APPEND_MAX_BYTES: usize = 64 * 1024 * 1024;
+
+/// A single-field, top-level columnar index that can be backfilled directly
+/// from decoded columns without rebuilding document maps.
+struct SimpleColumnarIndex {
+    fields: Vec<String>,
+    include: Vec<String>,
+    partial: Option<(String, Value)>,
+}
+
+struct SimpleIndexPrepared {
+    slot: usize,
+    id: String,
+    keys: Vec<Vec<u8>>,
+    multikey_fields: Vec<String>,
+    value: Vec<u8>,
+}
+
+type ColumnarIndexPositions = (Vec<usize>, Vec<usize>, Option<(usize, Value)>);
 
 fn configured_workers(var: &str) -> usize {
     let detected = std::thread::available_parallelism()
@@ -228,7 +249,7 @@ pub(crate) fn scan_workers() -> usize {
         .clamp(16, MAX_WORKERS)
 }
 
-fn backfill_workers() -> usize {
+pub(crate) fn backfill_workers() -> usize {
     configured_workers("NONODB_BACKFILL_WORKERS")
 }
 
@@ -366,6 +387,49 @@ type IdBounds = (Bound<Vec<u8>>, Bound<Vec<u8>>);
 struct BackfillChunk {
     data: Vec<u8>,
     docs: Vec<(u32, u32, u32, u32)>, // id_start, id_len, doc_start, doc_len
+}
+
+fn simple_columnar_indexes(defs: &[(String, IndexDef)]) -> Option<Vec<SimpleColumnarIndex>> {
+    let mut out = Vec::with_capacity(defs.len());
+    for (_key, def) in defs {
+        let fields = def.effective_fields();
+        if fields.is_empty()
+            || fields.iter().any(|field| field.contains('.'))
+            || def.include.iter().any(|field| field.contains('.'))
+        {
+            return None;
+        }
+        if def.geo && fields.len() != 1 {
+            return None;
+        }
+        let partial = match &def.partial_filter_expression {
+            None => None,
+            Some(filter) => {
+                let object = filter.as_object()?;
+                if object.len() != 1 {
+                    return None;
+                }
+                let (field, expected) = object.iter().next()?;
+                if field.contains('.')
+                    || expected.is_null()
+                    || expected.is_array()
+                    || expected.is_object()
+                {
+                    return None;
+                }
+                Some((field.clone(), expected.clone()))
+            }
+        };
+        if def.geo && partial.is_some() {
+            return None;
+        }
+        out.push(SimpleColumnarIndex {
+            fields,
+            include: def.include.clone(),
+            partial,
+        });
+    }
+    Some(out)
 }
 
 fn push_backfill_doc(chunk: &mut BackfillChunk, id_bytes: &[u8], doc_bytes: &[u8]) {
@@ -1978,6 +2042,9 @@ impl<'e> Collection<'e> {
         defs: &mut [(String, IndexDef)],
     ) -> Result<()> {
         let total = crate::columnar::stats(&*wtxn, self.env, &self.name)?.rows;
+        if let Some(simple) = simple_columnar_indexes(defs) {
+            return self.backfill_columnar_simple_indexes_txn(wtxn, defs, total, &simple);
+        }
         let target = format!("{} indexes", defs.len());
         let progress = crate::progress::begin(&self.name, &target, "index", total);
         let index_dbs: Vec<_> = defs
@@ -2066,7 +2133,6 @@ impl<'e> Collection<'e> {
                 for chunk in prepared {
                     entries.extend(chunk?);
                 }
-                entries.sort_by(|left, right| left.keys.keys.cmp(&right.keys.keys));
                 for entry in entries {
                     let (_key, def) = &defs[entry.slot];
                     let db = &index_dbs[entry.slot];
@@ -2096,6 +2162,236 @@ impl<'e> Collection<'e> {
                         db.put(&mut *wtxn, key.as_slice(), entry.value.as_slice())?;
                     }
                 }
+                progress.advance(processed);
+                Ok(())
+            },
+        )?;
+        for (slot, (key, def)) in defs.iter_mut().enumerate() {
+            for field in &multikey_fields[slot] {
+                if !def.multikey_fields.contains(field) {
+                    def.multikey_fields.push(field.clone());
+                }
+            }
+            def.multikey_all_docs = docs_per_index[slot] == total;
+            self.meta.put(
+                &mut *wtxn,
+                key.as_bytes(),
+                serde_json::to_vec(def)?.as_slice(),
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Backfills single-field top-level indexes directly from decoded columns.
+    fn backfill_columnar_simple_indexes_txn(
+        &self,
+        wtxn: &mut RwTxn<'_>,
+        defs: &mut [(String, IndexDef)],
+        total: u64,
+        simple: &[SimpleColumnarIndex],
+    ) -> Result<()> {
+        let target = format!("{} indexes", defs.len());
+        let progress = crate::progress::begin(&self.name, &target, "index", total);
+        let index_dbs: Vec<_> = defs
+            .iter()
+            .map(|(_key, def)| self.index_db_in(wtxn, def))
+            .collect::<Result<_>>()?;
+        for db in &index_dbs {
+            db.clear(&mut *wtxn)?;
+        }
+        let mut docs_per_index = vec![0u64; defs.len()];
+        let mut multikey_fields: Vec<Vec<String>> = vec![Vec::new(); defs.len()];
+        let mut fields = Vec::new();
+        let mut field_positions: HashMap<String, usize> = HashMap::new();
+        for spec in simple {
+            for field in spec
+                .fields
+                .iter()
+                .chain(spec.include.iter())
+                .chain(spec.partial.as_ref().map(|(field, _)| field))
+            {
+                if !field_positions.contains_key(field) {
+                    field_positions.insert(field.clone(), fields.len());
+                    fields.push(field.clone());
+                }
+            }
+        }
+        let positions: Vec<ColumnarIndexPositions> = simple
+            .iter()
+            .map(|spec| {
+                (
+                    spec.fields
+                        .iter()
+                        .map(|field| field_positions[field])
+                        .collect(),
+                    spec.include
+                        .iter()
+                        .map(|field| field_positions[field])
+                        .collect(),
+                    spec.partial
+                        .as_ref()
+                        .map(|(field, expected)| (field_positions[field], expected.clone())),
+                )
+            })
+            .collect();
+        let common_filter = simple
+            .first()
+            .and_then(|spec| spec.partial.as_ref())
+            .filter(|(field, expected)| {
+                simple.iter().all(|spec| {
+                    spec.partial
+                        .as_ref()
+                        .is_some_and(|(other, other_expected)| {
+                            other == field && other_expected == expected
+                        })
+                })
+            })
+            .map(|(field, expected)| (field_positions[field], expected));
+        crate::columnar::for_each_bucket_fields(
+            wtxn,
+            self.env,
+            &self.name,
+            &fields,
+            common_filter,
+            |wtxn, batch| {
+                let processed = batch.len() as u64;
+                let workers = backfill_workers().min(batch.len()).max(1);
+                let per_worker = batch.len().div_ceil(workers);
+                let (tx, rx) = std::sync::mpsc::channel();
+                std::thread::scope(|scope| -> Result<()> {
+                    for chunk in batch.chunks(per_worker) {
+                        let tx = tx.clone();
+                        let defs = &defs;
+                        let positions = &positions;
+                        scope.spawn(move || {
+                            let result = (|| -> Result<Vec<SimpleIndexPrepared>> {
+                                let mut out = Vec::with_capacity(chunk.len());
+                                for (id, values) in chunk {
+                                    for (slot, (value_positions, include_positions, partial)) in
+                                        positions.iter().enumerate()
+                                    {
+                                        if let Some((partial_position, expected)) = partial {
+                                            let value = values[*partial_position].as_ref();
+                                            if value.is_none_or(|value| {
+                                                crate::collection::compare_values(
+                                                    Some(value),
+                                                    Some(expected),
+                                                    false,
+                                                ) != std::cmp::Ordering::Equal
+                                            }) {
+                                                continue;
+                                            }
+                                        }
+                                        let def = &defs[slot].1;
+                                        let keys = if def.geo {
+                                            index::encode_geo_field_keys(
+                                                def,
+                                                values[value_positions[0]].as_ref(),
+                                            )?
+                                        } else if value_positions.len() == 1
+                                            && def.include.is_empty()
+                                        {
+                                            index::encode_single_field_keys(
+                                                def,
+                                                values[value_positions[0]].as_ref(),
+                                            )?
+                                        } else {
+                                            let index_values: Vec<Option<&Value>> = value_positions
+                                                .iter()
+                                                .map(|position| values[*position].as_ref())
+                                                .collect();
+                                            index::encode_top_level_keys(def, &index_values)?
+                                        };
+                                        if keys.keys.is_empty() {
+                                            continue;
+                                        }
+                                        let value = if def.include.is_empty() {
+                                            Vec::new()
+                                        } else {
+                                            let index_values: Vec<Option<&Value>> = value_positions
+                                                .iter()
+                                                .map(|position| values[*position].as_ref())
+                                                .collect();
+                                            let include_values: Vec<Option<&Value>> =
+                                                include_positions
+                                                    .iter()
+                                                    .map(|position| values[*position].as_ref())
+                                                    .collect();
+                                            index::encode_top_level_index_value(
+                                                def,
+                                                &index_values,
+                                                &include_values,
+                                                id,
+                                            )
+                                        };
+                                        let multikey_fields = keys.multikey_fields;
+                                        let mut keys = keys.keys;
+                                        let id = if def.geo {
+                                            for key in &mut keys {
+                                                index::append_index_id(
+                                                    key,
+                                                    id,
+                                                    self.compact_index_ids(def),
+                                                );
+                                            }
+                                            String::new()
+                                        } else {
+                                            id.clone()
+                                        };
+                                        out.push(SimpleIndexPrepared {
+                                            slot,
+                                            id,
+                                            keys,
+                                            multikey_fields,
+                                            value,
+                                        });
+                                    }
+                                }
+                                Ok(out)
+                            })();
+                            let _ = tx.send(result);
+                        });
+                    }
+                    drop(tx);
+                    for chunk in rx {
+                        for entry in chunk? {
+                            let def = &defs[entry.slot].1;
+                            let db = &index_dbs[entry.slot];
+                            docs_per_index[entry.slot] =
+                                docs_per_index[entry.slot].saturating_add(1);
+                            for field in &entry.multikey_fields {
+                                if !multikey_fields[entry.slot].contains(field) {
+                                    multikey_fields[entry.slot].push(field.clone());
+                                }
+                            }
+                            let compact = self.compact_index_ids(def);
+                            for vb in entry.keys {
+                                if def.geo {
+                                    db.put(&mut *wtxn, vb.as_slice(), entry.value.as_slice())?;
+                                    continue;
+                                }
+                                if def.unique {
+                                    let range = index::exact_prefix(&vb);
+                                    let bounds = (as_bound(&range.0), as_bound(&range.1));
+                                    for item in db.range(&*wtxn, &bounds)? {
+                                        let (existing_key, existing_value) = item?;
+                                        if let Some((existing_id, _)) =
+                                            index::decode_index_entry(existing_key, existing_value)
+                                        {
+                                            if existing_id != entry.id {
+                                                return Err(Error::DuplicateKey(entry.id));
+                                            }
+                                        }
+                                    }
+                                }
+                                let mut key = vb;
+                                index::append_index_id(&mut key, &entry.id, compact);
+                                db.put(&mut *wtxn, key.as_slice(), entry.value.as_slice())?;
+                            }
+                        }
+                    }
+                    Ok(())
+                })?;
                 progress.advance(processed);
                 Ok(())
             },
@@ -3003,6 +3299,36 @@ impl<'e> Collection<'e> {
         Ok(Some(ids))
     }
 
+    /// Streams distinct `_id` candidates from geo index cell ranges, stopping
+    /// as soon as the caller no longer needs more. Used by columnar finds so a
+    /// small limit does not materialize every candidate first.
+    fn for_each_geo_candidate<F>(
+        &self,
+        rtxn: &RoTxn<'_>,
+        filter: &Value,
+        mut emit: F,
+    ) -> Result<bool>
+    where
+        F: FnMut(&str) -> Result<bool>,
+    {
+        let Some(plan) = self.geo_index_plan(rtxn, filter)? else {
+            return Ok(false);
+        };
+        let mut seen = HashSet::new();
+        for (lower, upper) in &plan.ranges {
+            let range = (as_bound(lower), as_bound(upper));
+            for item in plan.db.range(rtxn, &range)? {
+                let (key, value) = item?;
+                if let Some((id, _)) = index::decode_index_entry(key, value) {
+                    if seen.insert(id.clone()) && !emit(&id)? {
+                        return Ok(true);
+                    }
+                }
+            }
+        }
+        Ok(true)
+    }
+
     /// Selects an index that can provide a sort-only query order.
     ///
     /// Missing fields are absent from secondary indexes, while a sort must place
@@ -3734,31 +4060,90 @@ impl<'e> Collection<'e> {
         let db = self.vector_db_in(wtxn, field)?;
         db.clear(&mut *wtxn)?;
         if self.profile.is_columnar() {
-            let wanted = vec![
-                vec!["_id".to_string()],
-                field.split('.').map(str::to_string).collect(),
-            ];
-            crate::columnar::for_each_bucket_projected(
-                wtxn,
-                self.env,
-                &self.name,
-                &wanted,
-                |wtxn, batch| {
-                    for (id, doc) in batch {
-                        let Some(vector) = index::field_value(&doc, field)
-                            .and_then(|v| vector::parse_vector(v, dims))
-                        else {
-                            continue;
-                        };
-                        db.put(
-                            &mut *wtxn,
-                            id.as_bytes(),
-                            vector::encode_vector(&vector).as_slice(),
-                        )?;
+            if field.contains('.') {
+                let wanted = vec![
+                    vec!["_id".to_string()],
+                    field.split('.').map(str::to_string).collect(),
+                ];
+                crate::columnar::for_each_bucket_projected(
+                    wtxn,
+                    self.env,
+                    &self.name,
+                    &wanted,
+                    |wtxn, batch| {
+                        for (id, doc) in batch {
+                            let Some(vector) = index::field_value(&doc, field)
+                                .and_then(|v| vector::parse_vector(v, dims))
+                            else {
+                                continue;
+                            };
+                            db.put(
+                                &mut *wtxn,
+                                id.as_bytes(),
+                                vector::encode_vector(&vector).as_slice(),
+                            )?;
+                        }
+                        Ok(())
+                    },
+                )?;
+            } else {
+                let fields = vec![field.to_string()];
+                let mut pending: Vec<(String, Vec<u8>)> = Vec::new();
+                let mut pending_bytes = 0usize;
+                let mut appendable = true;
+                crate::columnar::for_each_bucket_fields_chunked(
+                    wtxn,
+                    self.env,
+                    &self.name,
+                    &fields,
+                    None,
+                    128,
+                    |wtxn, batch| {
+                        for (id, values) in batch {
+                            let Some(vector) = values[0]
+                                .as_ref()
+                                .and_then(|v| vector::parse_vector(v, dims))
+                            else {
+                                continue;
+                            };
+                            let value = vector::encode_vector(&vector);
+                            if appendable {
+                                pending_bytes = pending_bytes
+                                    .saturating_add(id.len())
+                                    .saturating_add(value.len());
+                                pending.push((id, value));
+                                if pending_bytes >= VECTOR_APPEND_MAX_BYTES {
+                                    for (id, value) in pending.drain(..) {
+                                        db.put(&mut *wtxn, id.as_bytes(), value.as_slice())?;
+                                    }
+                                    pending_bytes = 0;
+                                    appendable = false;
+                                }
+                            } else {
+                                db.put(&mut *wtxn, id.as_bytes(), value.as_slice())?;
+                            }
+                        }
+                        Ok(())
+                    },
+                )?;
+                if appendable && !pending.is_empty() {
+                    let mut append = true;
+                    for (id, value) in pending {
+                        if append {
+                            match db.put_with_flags(
+                                &mut *wtxn,
+                                PutFlags::APPEND,
+                                id.as_bytes(),
+                                value.as_slice(),
+                            ) {
+                                Ok(()) => continue,
+                                Err(_) => append = false,
+                            }
+                        }
+                        db.put(&mut *wtxn, id.as_bytes(), value.as_slice())?;
                     }
-                    Ok(())
-                },
-            )?;
+                }
+            }
             let def = VectorDef::new(field, dims, metric);
             self.meta.put(
                 &mut *wtxn,
@@ -4345,9 +4730,23 @@ impl<'e> Collection<'e> {
                 .total_cmp(&b.distance)
                 .then_with(|| a.id.cmp(&b.id))
         });
+        let selected: Vec<_> = ranked.into_iter().skip(skip).take(limit).collect();
+        let mut batched = if self.profile.is_columnar() {
+            let ids: Vec<String> = selected
+                .iter()
+                .map(|candidate| candidate.id.clone())
+                .collect();
+            crate::columnar::find_many_by_ids(rtxn, self.env, &self.name, &ids)?
+        } else {
+            HashMap::new()
+        };
         let mut out = Vec::new();
-        for candidate in ranked.into_iter().skip(skip).take(limit) {
-            let Some(mut doc) = self.document_in(rtxn, &candidate.id)? else {
+        for candidate in selected {
+            let found = match batched.remove(&candidate.id) {
+                Some(doc) => Some(doc),
+                None => self.document_in(rtxn, &candidate.id)?,
+            };
+            let Some(mut doc) = found else {
                 continue;
             };
             if let Some(object) = doc.as_object_mut() {
@@ -4538,12 +4937,31 @@ impl<'e> Collection<'e> {
         let rel = format!("{dir}/full-{stamp}.seg");
         let mut builder = SegmentBuilder::new(root.join(&rel))?;
         let field = &def.fields[0].path;
-        self.for_each_backfill_doc(&*wtxn, |id, doc| {
-            if let Some(text) = index::field_value(doc, field).and_then(search::field_text) {
-                builder.add_document(id, &text)?;
-            }
-            Ok(())
-        })?;
+        if self.profile.is_columnar() && !field.contains('.') {
+            let fields = vec![field.clone()];
+            crate::columnar::for_each_bucket_fields(
+                wtxn,
+                self.env,
+                &self.name,
+                &fields,
+                None,
+                |_, batch| {
+                    for (id, values) in batch {
+                        if let Some(text) = values[0].as_ref().and_then(search::field_text) {
+                            builder.add_document(&id, &text)?;
+                        }
+                    }
+                    Ok(())
+                },
+            )?;
+        } else {
+            self.for_each_backfill_doc(&*wtxn, |id, doc| {
+                if let Some(text) = index::field_value(doc, field).and_then(search::field_text) {
+                    builder.add_document(id, &text)?;
+                }
+                Ok(())
+            })?;
+        }
         builder.finish()?;
         let prefix = self.segment_delta_prefix(&def.name);
         let keys: Vec<Vec<u8>> = self
@@ -4819,12 +5237,31 @@ impl<'e> Collection<'e> {
         let values_path = root.join(&values_rel);
         let mut builder = FuzzySegmentBuilder::new(&path)?;
         let field = &def.fields[0].path;
-        self.for_each_backfill_doc(&*wtxn, |id, doc| {
-            if let Some(text) = index::field_value(doc, field).and_then(search::field_text) {
-                builder.add_document(id, &text)?;
-            }
-            Ok(())
-        })?;
+        if self.profile.is_columnar() && !field.contains('.') {
+            let fields = vec![field.clone()];
+            crate::columnar::for_each_bucket_fields(
+                wtxn,
+                self.env,
+                &self.name,
+                &fields,
+                None,
+                |_, batch| {
+                    for (id, values) in batch {
+                        if let Some(text) = values[0].as_ref().and_then(search::field_text) {
+                            builder.add_document(&id, &text)?;
+                        }
+                    }
+                    Ok(())
+                },
+            )?;
+        } else {
+            self.for_each_backfill_doc(&*wtxn, |id, doc| {
+                if let Some(text) = index::field_value(doc, field).and_then(search::field_text) {
+                    builder.add_document(id, &text)?;
+                }
+                Ok(())
+            })?;
+        }
         builder.finish(&values_path)?;
         let manifest = FuzzySegmentManifest {
             segments: vec![rel],
@@ -5009,19 +5446,49 @@ impl<'e> Collection<'e> {
         let mut documents = 0u64;
         let mut total_doc_len = 0u64;
         let mut df: HashMap<String, u64> = HashMap::new();
-        for (_, doc) in self.documents_for_backfill(&*wtxn)? {
-            let Some(text) = index::field_value(&doc, field).and_then(search::field_text) else {
-                continue;
-            };
-            let tokens = search::tokenize(&text);
-            documents += 1;
-            total_doc_len += tokens.len() as u64;
-            let mut terms: HashMap<&str, ()> = HashMap::new();
-            for token in &tokens {
-                terms.insert(token.as_str(), ());
-            }
-            for term in terms.keys() {
-                *df.entry((*term).to_string()).or_insert(0) += 1;
+        if self.profile.is_columnar() && !field.contains('.') {
+            let fields = vec![field.clone()];
+            crate::columnar::for_each_bucket_fields(
+                wtxn,
+                self.env,
+                &self.name,
+                &fields,
+                None,
+                |_, batch| {
+                    for (_, values) in batch {
+                        let Some(text) = values[0].as_ref().and_then(search::field_text) else {
+                            continue;
+                        };
+                        let tokens = search::tokenize(&text);
+                        documents += 1;
+                        total_doc_len += tokens.len() as u64;
+                        let mut terms: HashMap<&str, ()> = HashMap::new();
+                        for token in &tokens {
+                            terms.insert(token.as_str(), ());
+                        }
+                        for term in terms.keys() {
+                            *df.entry((*term).to_string()).or_insert(0) += 1;
+                        }
+                    }
+                    Ok(())
+                },
+            )?;
+        } else {
+            for (_, doc) in self.documents_for_backfill(&*wtxn)? {
+                let Some(text) = index::field_value(&doc, field).and_then(search::field_text)
+                else {
+                    continue;
+                };
+                let tokens = search::tokenize(&text);
+                documents += 1;
+                total_doc_len += tokens.len() as u64;
+                let mut terms: HashMap<&str, ()> = HashMap::new();
+                for token in &tokens {
+                    terms.insert(token.as_str(), ());
+                }
+                for term in terms.keys() {
+                    *df.entry((*term).to_string()).or_insert(0) += 1;
+                }
             }
         }
         self.put_segment_stats(wtxn, &def.name, documents, total_doc_len)?;
@@ -12302,7 +12769,7 @@ impl<'e> Collection<'e> {
                     .map(|(_, doc)| project_document(&doc, query.projection.as_ref()))
                     .collect());
             }
-            if let Some(ids) = self.geo_index_candidates(rtxn, &query.filter)? {
+            {
                 let limit = query.limit.unwrap_or(usize::MAX);
                 if limit == 0 {
                     return Ok(Vec::new());
@@ -12326,35 +12793,36 @@ impl<'e> Collection<'e> {
                     self.columnar_point_generation
                         .store(generation, std::sync::atomic::Ordering::Release);
                 }
+                let target = query.skip.saturating_add(limit);
                 let mut docs = Vec::new();
-                for id in ids {
+                let handled = self.for_each_geo_candidate(rtxn, &query.filter, |id| {
                     check_find_deadline(deadline)?;
                     let Some(doc) = crate::columnar::find_by_id_cached(
-                        rtxn, self.env, &self.name, &id, &mut cache,
+                        rtxn, self.env, &self.name, id, &mut cache,
                     )?
                     else {
-                        continue;
+                        return Ok(true);
                     };
                     if !crate::query::matcher::matches(&doc, &query.filter) {
-                        continue;
+                        return Ok(true);
                     }
                     if strict_ttl && !self.ttl_doc_visible(rtxn, &doc, now)? {
-                        continue;
+                        return Ok(true);
                     }
                     docs.push(doc);
-                    if query.sort.is_empty() && docs.len() >= query.skip.saturating_add(limit) {
-                        break;
+                    Ok(query.sort.is_empty() && docs.len() < target)
+                })?;
+                if handled {
+                    if !query.sort.is_empty() {
+                        docs = top_k_docs(docs, &query.sort, target);
                     }
+                    return Ok(docs
+                        .into_iter()
+                        .skip(query.skip)
+                        .take(limit)
+                        .map(|doc| project_document(&doc, query.projection.as_ref()))
+                        .collect());
                 }
-                if !query.sort.is_empty() {
-                    docs = top_k_docs(docs, &query.sort, query.skip.saturating_add(limit));
-                }
-                return Ok(docs
-                    .into_iter()
-                    .skip(query.skip)
-                    .take(limit)
-                    .map(|doc| project_document(&doc, query.projection.as_ref()))
-                    .collect());
             }
             if let Some(plan) = &plan {
                 if query.sort.is_empty() {
@@ -12429,6 +12897,9 @@ impl<'e> Collection<'e> {
                     };
                     let range = (as_bound(&bounds.0), as_bound(&bounds.1));
                     let limit = query.limit.unwrap_or(usize::MAX);
+                    if limit == 0 {
+                        return Ok(Vec::new());
+                    }
                     let strict_ttl = self.ttl_filter_active(rtxn)?;
                     let now = ttl::now_ms();
                     let mut seen = 0usize;
