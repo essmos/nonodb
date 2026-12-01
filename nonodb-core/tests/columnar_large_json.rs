@@ -317,3 +317,43 @@ fn large_batch_insert_matches_standard_before_and_after_seal() {
     assert_eq!(find(&sc, json!({}), None), find(&cc, json!({}), None));
     assert_eq!(sc.count(&json!({})).unwrap(), cc.count(&json!({})).unwrap());
 }
+
+#[test]
+fn projected_large_deletes_update_indexes_and_overlays() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let coll = columnar(&store, "docs");
+    coll.create_index("status", true).unwrap();
+    for index in 0..2 {
+        let mut doc = make_doc(&format!("delete-{index}"), 128 * 1024, index);
+        doc["status"] = json!(format!("active-{index}"));
+        coll.insert_one(doc).unwrap();
+    }
+    store.seal_columnar("docs").unwrap();
+    store.compact_columnar("docs").unwrap();
+
+    assert_eq!(
+        coll.update(
+            &json!({"_id": "delete-0"}),
+            &json!({"$set": {"note": "updated"}}),
+            false,
+        )
+        .unwrap(),
+        1
+    );
+    assert_eq!(
+        coll.find_by_key("delete-0").unwrap().unwrap()["note"],
+        "updated"
+    );
+    assert!(coll.lookup("status", &[json!("active-0")], None).unwrap()[0].is_some());
+
+    assert_eq!(coll.delete(&json!({"_id": "delete-0"}), false).unwrap(), 1);
+    assert!(coll.find_by_key("delete-0").unwrap().is_none());
+    assert!(coll.lookup("status", &[json!("active-0")], None).unwrap()[0].is_none());
+    assert!(coll.lookup("status", &[json!("active-1")], None).unwrap()[0].is_some());
+
+    assert_eq!(coll.delete(&json!({"_id": "delete-1"}), false).unwrap(), 1);
+    assert!(coll.lookup("status", &[json!("active-1")], None).unwrap()[0].is_none());
+    store.compact_columnar("docs").unwrap();
+    assert_eq!(coll.count(&json!({})).unwrap(), 0);
+}

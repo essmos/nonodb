@@ -74,10 +74,11 @@ The full table is in `api-1m/summary.tsv`. Representative values:
 
 The baseline separates real parity from analytics wins:
 
-- **Large-document write path:** insert is 0.57× at 1 KB, but 7.1× at 64 KB,
-  14.5× at 256 KB and 15.1× at 900 KB; seal+compact is 5–752 ms.
-- **Large-document point read:** 0.23–0.47× for 1–64 KB, but 2.5× at 256 KB
-  and 3.3× at 900 KB.
+- **Large-document write path:** resolved by the borrowed batch fast path and
+  large-row encoding; insert is now 0.49–0.65× across 1 KB–900 KB.
+- **Point reads and mutations:** resolved; `docs/parity-baseline/point.md` shows
+  find, single update/delete and indexed multi update/delete at 0.10–0.81×
+  standard from 1 KB through the 900 KiB spot check.
 - **TTL expiry:** `ttl_due` is near parity, but expiring 500 documents is
   ~40× slower because each expiry uses its own write transaction.
 - **Replication apply:** ~1.6× at 1,000 documents; this needs batching.

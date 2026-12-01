@@ -1,8 +1,8 @@
 text_kb=64 docs=128 groups=3 group_docs=30
 | metric | standard | columnar | ratio |
 |---|---:|---:|---:|
-| find_by_key p50 | 0.102 ms | 0.024 ms | 0.238 |
-| update single p50 | 0.267 ms | 0.231 ms | 0.866 |
-| delete single p50 | 0.133 ms | 0.075 ms | 0.566 |
-| update multi p50 | 12.241 ms | 9.495 ms | 0.776 |
-| delete multi p50 | 7.257 ms | 4.246 ms | 0.585 |
+| find_by_key p50 | 0.106 ms | 0.024 ms | 0.228 |
+| update single p50 | 0.277 ms | 0.157 ms | 0.565 |
+| delete single p50 | 0.132 ms | 0.089 ms | 0.673 |
+| update multi p50 | 11.601 ms | 7.699 ms | 0.664 |
+| delete multi p50 | 6.625 ms | 3.533 ms | 0.533 |

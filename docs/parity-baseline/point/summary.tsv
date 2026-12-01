@@ -1,16 +1,21 @@
-text_kb	metric	standard_ms	columnar_ms	ratio
-1	find_by_key p50	0.030	0.019	0.633
-1	update single p50	0.095	0.111	1.168
-1	delete single p50	0.050	0.066	1.320
-1	update multi p50	10.973	16.060	1.464
-1	delete multi p50	7.072	5.960	0.843
-64	find_by_key p50	0.102	0.024	0.235
-64	update single p50	0.263	0.251	0.954
-64	delete single p50	0.131	0.114	0.870
-64	update multi p50	12.241	10.081	0.824
-64	delete multi p50	7.257	4.382	0.604
-256	find_by_key p50	0.333	0.038	0.114
-256	update single p50	0.775	0.615	0.794
-256	delete single p50	0.355	0.467	1.315
-256	update multi p50	23.097	23.446	1.015
-256	delete multi p50	13.613	8.225	0.604
+size	metric	standard_ms	columnar_ms	ratio
+1kb	find_by_key p50	0.030	0.018	0.600
+1kb	update single p50	0.095	0.043	0.453
+1kb	delete single p50	0.050	0.040	0.800
+1kb	update multi p50	10.948	8.344	0.762
+1kb	delete multi p50	6.598	3.553	0.538
+64kb	find_by_key p50	0.106	0.024	0.226
+64kb	update single p50	0.277	0.157	0.567
+64kb	delete single p50	0.132	0.089	0.674
+64kb	update multi p50	11.601	7.719	0.665
+64kb	delete multi p50	6.625	3.466	0.523
+256kb	find_by_key p50	0.341	0.037	0.109
+256kb	update single p50	0.918	0.540	0.588
+256kb	delete single p50	0.378	0.297	0.786
+256kb	update multi p50	25.084	18.672	0.744
+256kb	delete multi p50	14.606	7.665	0.525
+900kb	find_by_key p50	1.202	0.124	0.103
+900kb	update single p50	5.148	1.937	0.376
+900kb	delete single p50	1.236	1.001	0.810
+900kb	update multi p50	40.384	28.809	0.713
+900kb	delete multi p50	23.478	10.077	0.429

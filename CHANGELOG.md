@@ -30,6 +30,13 @@ Full release notes: https://github.com/essmos/nonodb/releases
   tombstones instead of materializing the collection, so it stays bounded for
   large collections. See `docs/columnar-performance.md` and the
   `columnar_soak` example.
+- Bring columnar point mutations to parity: guard-first exact-id lookup, a
+  single-update fast path that skips the full update plan when no post-write
+  bookkeeping is needed, selected-row decoding for indexed multi updates, and
+  projected exact-id deletes that decode only indexed columns. One-row raw
+  sidecar buckets are removed on delete instead of leaving full-row tombstones.
+  Medians are `0.45–0.81×` standard for find/update/delete from 1 KiB through a
+  900 KiB spot check (`docs/parity-baseline/point.md`).
 ## v0.35.0 - 2026-11-27
 
 Streams and consumer groups release: writer-assigned `_seq` offsets, durable

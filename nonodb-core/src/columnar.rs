@@ -1222,6 +1222,133 @@ fn read_doc_at(
     Ok(rows.get(row as usize).cloned().flatten())
 }
 
+fn decode_bucket_rows_selected(
+    data: &[u8],
+    wanted_rows: &[usize],
+) -> Result<std::collections::HashMap<usize, Map<String, Value>>> {
+    if data.starts_with(WRITE_MAGIC) {
+        let rows = decode_bucket_raw(data)?;
+        let mut out = std::collections::HashMap::new();
+        for row in wanted_rows {
+            if let Some(doc) = rows.get(*row) {
+                out.insert(*row, doc.clone());
+            }
+        }
+        return Ok(out);
+    }
+    let (block_rows, rows, mut pos) = decode_bucket_header(data)?;
+    let mut out: std::collections::HashMap<usize, Map<String, Value>> = wanted_rows
+        .iter()
+        .filter(|row| **row < rows)
+        .map(|row| (*row, Map::new()))
+        .collect();
+    if out.is_empty() {
+        return Ok(out);
+    }
+    let mut by_block: std::collections::HashMap<usize, Vec<(usize, usize)>> =
+        std::collections::HashMap::new();
+    for row in out.keys().copied() {
+        by_block
+            .entry(row / block_rows)
+            .or_default()
+            .push((row % block_rows, row));
+    }
+    let columns = get_uvarint(data, &mut pos)? as usize;
+    for _ in 0..columns {
+        let name = std::str::from_utf8(get_bytes(data, &mut pos)?)
+            .map_err(|_| corrupt("field name is not UTF-8"))?
+            .to_string();
+        let blocks = get_uvarint(data, &mut pos)? as usize;
+        if blocks > HARD_MAX_COLUMN_ROWS {
+            return Err(corrupt("block count out of range"));
+        }
+        let parts: Vec<String> = serde_json::from_str(&name)?;
+        for block in 0..blocks {
+            let blob = get_bytes(data, &mut pos)?;
+            let Some(targets) = by_block.get(&block) else {
+                continue;
+            };
+            let mut block_pos = 0;
+            let column = decode_column(blob, &mut block_pos)?;
+            if column.field != name {
+                return Err(corrupt("column field mismatch"));
+            }
+            for (offset, target_row) in targets {
+                let Some(Some(value)) = column.values.get(*offset) else {
+                    continue;
+                };
+                let target = out
+                    .get_mut(target_row)
+                    .ok_or_else(|| corrupt("selected row missing"))?;
+                if parts.len() == 1 {
+                    target.insert(parts[0].clone(), value.clone());
+                } else {
+                    set_path_parts(target, &parts, value.clone())?;
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn read_docs_selected(
+    txn: &RoTxn<'_>,
+    db: &Database<Bytes, Bytes>,
+    candidates: &[(&String, Vec<Locator>)],
+) -> Result<std::collections::HashMap<Locator, Map<String, Value>>> {
+    let mut docs = std::collections::HashMap::new();
+    let mut buckets: std::collections::HashMap<u64, Vec<(Locator, usize)>> =
+        std::collections::HashMap::new();
+    for (id, locators) in candidates {
+        for &(bucket, row) in locators {
+            let locator = (bucket, row);
+            if bucket & RAW_BUCKET_BIT != 0 {
+                if let Some(raw) = db.get(txn, &raw_doc_key(bucket))? {
+                    docs.insert(locator, serde_json::from_slice(raw)?);
+                }
+                continue;
+            }
+            if let Some(raw) = db.get(txn, &open_row_key(bucket, row))? {
+                if db.get(txn, &deleted_key(bucket, row))?.is_none() {
+                    docs.insert(locator, serde_json::from_slice(raw)?);
+                }
+                continue;
+            }
+            if let Some(raw) = db.get(txn, &overlay_key(bucket, row))? {
+                docs.insert(locator, serde_json::from_slice(raw)?);
+                continue;
+            }
+            if db.get(txn, &deleted_key(bucket, row))?.is_some() {
+                continue;
+            }
+            if let Some(raw) = db.get(txn, &open_doc_key(id))? {
+                let (open_locator, encoded) = decode_open_doc(raw)?;
+                if open_locator == locator {
+                    docs.insert(locator, serde_json::from_slice(encoded)?);
+                    continue;
+                }
+            }
+            buckets
+                .entry(bucket)
+                .or_default()
+                .push((locator, row as usize));
+        }
+    }
+    for (bucket, wanted) in buckets {
+        let Some(raw) = db.get(txn, &bucket_key(bucket))? else {
+            continue;
+        };
+        let rows: Vec<usize> = wanted.iter().map(|(_, row)| *row).collect();
+        let decoded = decode_bucket_rows_selected(raw, &rows)?;
+        for (locator, row) in wanted {
+            if let Some(doc) = decoded.get(&row) {
+                docs.insert(locator, doc.clone());
+            }
+        }
+    }
+    Ok(docs)
+}
+
 fn write_doc_at(
     wtxn: &mut RwTxn<'_>,
     db: &Database<Bytes, Bytes>,
@@ -1312,9 +1439,9 @@ fn delete_doc_at(
 ) -> Result<()> {
     let (bucket, row) = locator;
     if bucket & RAW_BUCKET_BIT != 0 {
+        // Raw sidecar rows are self-contained: updates rewrite the same key
+        // and deletions never leave overlays or tombstones behind.
         db.delete(&mut *wtxn, &raw_doc_key(bucket))?;
-        db.delete(&mut *wtxn, &overlay_key(bucket, row))?;
-        db.delete(&mut *wtxn, &deleted_key(bucket, row))?;
         return Ok(());
     }
     let mut open_doc_key = None;
@@ -1523,6 +1650,14 @@ fn find_located_id(
     db: &Database<Bytes, Bytes>,
     id: &str,
 ) -> Result<Option<(Locator, Map<String, Value>)>> {
+    if let Some(raw) = db.get(txn, &guard_key(id))? {
+        let locator = decode_raw_locator(raw)?;
+        if let Some(row) = read_doc_at(txn, db, locator)? {
+            if doc_id(&row)? == id {
+                return Ok(Some((locator, row)));
+            }
+        }
+    }
     if let Some(found) = read_open_doc(txn, db, id)? {
         return Ok(Some(found));
     }
@@ -4937,9 +5072,10 @@ fn plan_update(
     let mut changes = Vec::new();
     let mut changed = Vec::new();
     let mut matched = 0usize;
+    let trusted_exact = exact.is_some();
     let process = |locator: Locator, row: Map<String, Value>| -> Result<Option<PlannedProcessed>> {
         let old = Value::Object(row.clone());
-        if !crate::query::matcher::matches(&old, filter) {
+        if !trusted_exact && !crate::query::matcher::matches(&old, filter) {
             return Ok(None);
         }
         let mut next = old.clone();
@@ -5171,16 +5307,14 @@ pub(crate) fn update_ids_with_changes(
     ids: &[String],
     update: &Value,
     array_filters: &[Value],
-) -> Result<(usize, Vec<ChangedRow>)> {
+    collect_changed: bool,
+) -> Result<(usize, usize, Vec<ChangedRow>)> {
     use crate::query::updater::apply_with_options;
     let Some(db) = env.open_database::<Bytes, Bytes>(wtxn, Some(&db_name(name)))? else {
-        return Ok((0, Vec::new()));
+        return Ok((0, 0, Vec::new()));
     };
-    let mut changes: Vec<(Locator, Map<String, Value>, Vec<u8>)> = Vec::new();
-    let mut changed = Vec::new();
-    let mut matched = 0usize;
+    let mut candidates: Vec<(&String, Vec<Locator>)> = Vec::with_capacity(ids.len());
     for id in ids {
-        let mut found = None;
         let guard_locator = db
             .get(&*wtxn, &guard_key(id))?
             .map(decode_raw_locator)
@@ -5189,27 +5323,39 @@ pub(crate) fn update_ids_with_changes(
             Some(locator) => vec![locator],
             None => read_id_locators(&*wtxn, &db, id)?,
         };
-        for locator in locators {
-            let Some(row) = read_doc_at(&*wtxn, &db, locator)? else {
-                continue;
-            };
-            if doc_id(&row)? == *id {
-                found = Some((locator, row));
-                break;
-            }
+        if !locators.is_empty() {
+            candidates.push((id, locators));
         }
-        let Some((locator, row)) = found else {
+    }
+    let mut docs = read_docs_selected(&*wtxn, &db, &candidates)?;
+    let mut changed = Vec::new();
+    let mut compact_buckets: std::collections::HashMap<u64, bool> =
+        std::collections::HashMap::new();
+    let mut matched = 0usize;
+    for (id, locators) in &candidates {
+        let Some(locator) = locators.iter().find(|locator| {
+            docs.get(*locator)
+                .is_some_and(|row| doc_id(row).is_ok_and(|found| found == **id))
+        }) else {
+            continue;
+        };
+        let Some(row) = docs.remove(locator) else {
             continue;
         };
         matched += 1;
-        let old = Value::Object(row.clone());
-        let mut next = old.clone();
+        let old_id = doc_id(&row)?;
+        let old = if collect_changed {
+            Some(row.clone())
+        } else {
+            None
+        };
+        let mut next = Value::Object(row);
         apply_with_options(&mut next, update, &Value::Null, array_filters)?;
         normalize_document(&mut next)?;
         let next_object = next
             .as_object()
             .ok_or_else(|| Error::Query("updated document must be an object".into()))?;
-        if doc_id(&row)? != doc_id(next_object)? {
+        if doc_id(next_object)? != old_id {
             return Err(Error::Query("update cannot change `_id`".into()));
         }
         let bytes = serde_json::to_vec(&next)?;
@@ -5219,12 +5365,6 @@ pub(crate) fn update_ids_with_changes(
                 crate::store::MAX_DOCUMENT_BYTES,
             ));
         }
-        changes.push((locator, next_object.clone(), bytes));
-        changed.push((id.clone(), row, next_object.clone()));
-    }
-    let mut compact_buckets: std::collections::HashMap<u64, bool> =
-        std::collections::HashMap::new();
-    for (locator, doc, encoded) in &changes {
         let compact = if locator.0 & RAW_BUCKET_BIT != 0 {
             false
         } else if let Some(compact) = compact_buckets.get(&locator.0) {
@@ -5235,12 +5375,81 @@ pub(crate) fn update_ids_with_changes(
             compact
         };
         if compact {
-            write_encoded_doc_at_sealed(wtxn, &db, *locator, encoded)?;
+            write_encoded_doc_at_sealed(wtxn, &db, *locator, &bytes)?;
         } else {
-            write_encoded_doc_at(wtxn, &db, *locator, doc, encoded)?;
+            write_encoded_doc_at(wtxn, &db, *locator, next_object, &bytes)?;
+        }
+        if let Some(old) = old {
+            changed.push(((**id).clone(), old, next_object.clone()));
         }
     }
-    Ok((matched, changed))
+    Ok((matched, matched, changed))
+}
+
+/// Applies one exact-id update through the cached point-read path. Used when
+/// no post-update bookkeeping (indexes, search, graph, TTL, history) needs the
+/// old and new documents, so a full update plan would only add clone overhead.
+pub(crate) fn update_id_fast(
+    wtxn: &mut RwTxn<'_>,
+    env: &Env,
+    name: &str,
+    id: &str,
+    update: &Value,
+    array_filters: &[Value],
+) -> Result<usize> {
+    use crate::query::updater::apply_with_options;
+    let Some(db) = env.open_database::<Bytes, Bytes>(wtxn, Some(&db_name(name)))? else {
+        return Ok(0);
+    };
+    let guard_locator = db
+        .get(&*wtxn, &guard_key(id))?
+        .map(decode_raw_locator)
+        .transpose()?;
+    let locators = match guard_locator {
+        Some(locator) => vec![locator],
+        None => read_id_locators(&*wtxn, &db, id)?,
+    };
+    let mut found = None;
+    for locator in locators {
+        let Some(row) = read_doc_at(&*wtxn, &db, locator)? else {
+            continue;
+        };
+        if doc_id(&row)? == id {
+            found = Some((locator, row));
+            break;
+        }
+    }
+    let Some((locator, row)) = found else {
+        return Ok(0);
+    };
+    let old_id = doc_id(&row)?;
+    let mut next = Value::Object(row);
+    apply_with_options(&mut next, update, &Value::Null, array_filters)?;
+    normalize_document(&mut next)?;
+    let next_object = next
+        .as_object()
+        .ok_or_else(|| Error::Query("updated document must be an object".into()))?;
+    if doc_id(next_object)? != old_id {
+        return Err(Error::Query("update cannot change `_id`".into()));
+    }
+    let bytes = serde_json::to_vec(&next)?;
+    if bytes.len() > crate::store::MAX_DOCUMENT_BYTES {
+        return Err(Error::DocumentTooLarge(
+            bytes.len(),
+            crate::store::MAX_DOCUMENT_BYTES,
+        ));
+    }
+    let compact = if locator.0 & RAW_BUCKET_BIT != 0 {
+        false
+    } else {
+        bucket_is_compact(&*wtxn, &db, locator.0)?
+    };
+    if compact {
+        write_encoded_doc_at_sealed(wtxn, &db, locator, &bytes)?;
+    } else {
+        write_encoded_doc_at(wtxn, &db, locator, next_object, &bytes)?;
+    }
+    Ok(1)
 }
 
 /// Deletes an explicit list of ids in one database pass, sharing decoded
@@ -5330,6 +5539,164 @@ pub fn delete(
     Ok(delete_with_docs(wtxn, env, name, filter, multi)?.len())
 }
 
+fn project_raw_paths(raw: &[u8], wanted: &[Vec<String>]) -> Result<Map<String, Value>> {
+    let mut tree = sonic_rs::PointerTree::new();
+    for path in wanted {
+        tree.add_path(path.iter().map(String::as_str));
+    }
+    let nodes =
+        sonic_rs::get_many(raw, &tree).map_err(|error| Error::JsonFast(error.to_string()))?;
+    let mut doc = Map::new();
+    for (path, node) in wanted.iter().zip(nodes) {
+        let Some(node) = node else {
+            continue;
+        };
+        let value: Value = serde_json::from_str(node.as_raw_str())?;
+        set_path_parts(&mut doc, path, value)?;
+    }
+    Ok(doc)
+}
+
+fn raw_bucket_row(data: &[u8], row: usize) -> Result<&[u8]> {
+    if data.len() < 4 || &data[..4] != WRITE_MAGIC {
+        return Err(corrupt("bad raw header"));
+    }
+    let mut pos = 4;
+    let rows = get_uvarint(data, &mut pos)? as usize;
+    if row >= rows {
+        return Err(corrupt("raw row out of range"));
+    }
+    for _ in 0..row {
+        get_bytes(data, &mut pos)?;
+    }
+    get_bytes(data, &mut pos)
+}
+
+fn raw_bucket_rows(data: &[u8]) -> Result<usize> {
+    if data.len() < 4 || &data[..4] != WRITE_MAGIC {
+        return Err(corrupt("bad raw header"));
+    }
+    let mut pos = 4;
+    Ok(get_uvarint(data, &mut pos)? as usize)
+}
+
+/// Deletes one exact-id document while decoding only the columns needed to
+/// maintain indexes. Unlike a full document read this skips large payload
+/// columns, so point deletes on large rows do not reconstruct the whole bucket.
+pub(crate) fn delete_id_projected(
+    wtxn: &mut RwTxn<'_>,
+    env: &Env,
+    name: &str,
+    id: &str,
+    wanted: &[Vec<String>],
+) -> Result<Option<(String, Map<String, Value>)>> {
+    let Some(db) = env.open_database::<Bytes, Bytes>(wtxn, Some(&db_name(name)))? else {
+        return Ok(None);
+    };
+    let guard_locator = db
+        .get(&*wtxn, &guard_key(id))?
+        .map(decode_raw_locator)
+        .transpose()?;
+    let locators = match guard_locator {
+        Some(locator) => vec![locator],
+        None => read_id_locators(&*wtxn, &db, id)?,
+    };
+    if let Some(raw) = db.get(&*wtxn, &open_doc_key(id))? {
+        let (open_locator, encoded) = decode_open_doc(raw)?;
+        if locators.contains(&open_locator) {
+            let doc = project_raw_paths(encoded, wanted)?;
+            if doc_id(&doc)? == id {
+                db.put(
+                    &mut *wtxn,
+                    &deleted_key(open_locator.0, open_locator.1),
+                    b"",
+                )?;
+                db.delete(&mut *wtxn, &guard_key(id))?;
+                return Ok(Some((id.to_string(), doc)));
+            }
+        }
+    }
+    for locator in locators {
+        let (bucket, row) = locator;
+        if bucket & RAW_BUCKET_BIT != 0 {
+            let Some(raw) = db.get(&*wtxn, &raw_doc_key(bucket))? else {
+                continue;
+            };
+            let doc = project_raw_paths(raw, wanted)?;
+            if doc_id(&doc)? == id {
+                db.delete(&mut *wtxn, &raw_doc_key(bucket))?;
+                db.delete(&mut *wtxn, &open_id_key(id))?;
+                db.put(&mut *wtxn, &deleted_key(bucket, row), b"")?;
+                db.delete(&mut *wtxn, &guard_key(id))?;
+                return Ok(Some((id.to_string(), doc)));
+            }
+            continue;
+        }
+        if db.get(&*wtxn, &open_row_key(bucket, row))?.is_some() {
+            let Some(doc) = read_doc_at(&*wtxn, &db, locator)? else {
+                continue;
+            };
+            if doc_id(&doc)? == id {
+                delete_doc_at(wtxn, &db, locator)?;
+                db.delete(&mut *wtxn, &guard_key(id))?;
+                return Ok(Some((id.to_string(), doc)));
+            }
+            continue;
+        }
+        if let Some(raw) = db.get(&*wtxn, &overlay_key(bucket, row))? {
+            let doc = project_raw_paths(raw, wanted)?;
+            if doc_id(&doc)? == id {
+                db.delete(&mut *wtxn, &overlay_key(bucket, row))?;
+                db.put(&mut *wtxn, &deleted_key(bucket, row), b"")?;
+                db.delete(&mut *wtxn, &guard_key(id))?;
+                return Ok(Some((id.to_string(), doc)));
+            }
+            continue;
+        }
+        if db.get(&*wtxn, &deleted_key(bucket, row))?.is_some() {
+            continue;
+        }
+        if let Some(rows) = cached_bucket_lookup(bucket) {
+            if let Some(doc) = rows.get(row as usize).cloned().flatten() {
+                if doc_id(&doc)? == id {
+                    db.put(&mut *wtxn, &deleted_key(bucket, row), b"")?;
+                    db.delete(&mut *wtxn, &guard_key(id))?;
+                    return Ok(Some((id.to_string(), doc)));
+                }
+            }
+            continue;
+        }
+        let Some(raw) = db.get(&*wtxn, &bucket_key(bucket))? else {
+            continue;
+        };
+        if raw.starts_with(WRITE_MAGIC) {
+            let doc = project_raw_paths(raw_bucket_row(raw, row as usize)?, wanted)?;
+            if doc_id(&doc)? == id {
+                if raw_bucket_rows(raw)? == 1 && row == 0 {
+                    db.delete(&mut *wtxn, &bucket_key(bucket))?;
+                    db.delete(&mut *wtxn, &open_id_key(id))?;
+                }
+                db.put(&mut *wtxn, &deleted_key(bucket, row), b"")?;
+                db.delete(&mut *wtxn, &guard_key(id))?;
+                return Ok(Some((id.to_string(), doc)));
+            }
+            continue;
+        }
+        let rows = decode_bucket_projected(raw, wanted)?;
+        let Some(doc) = rows
+            .into_iter()
+            .nth(row as usize)
+            .filter(|doc| doc_id(doc).is_ok_and(|found| found == id))
+        else {
+            continue;
+        };
+        db.put(&mut *wtxn, &deleted_key(bucket, row), b"")?;
+        db.delete(&mut *wtxn, &guard_key(id))?;
+        return Ok(Some((id.to_string(), doc)));
+    }
+    Ok(None)
+}
+
 /// Deletes matching documents and returns the removed rows.
 pub(crate) fn delete_with_docs(
     wtxn: &mut RwTxn<'_>,
@@ -5338,7 +5705,9 @@ pub(crate) fn delete_with_docs(
     filter: &Value,
     multi: bool,
 ) -> Result<Vec<(String, Map<String, Value>)>> {
-    let db = env.create_database::<Bytes, Bytes>(wtxn, Some(&db_name(name)))?;
+    let Some(db) = env.open_database::<Bytes, Bytes>(wtxn, Some(&db_name(name)))? else {
+        return Ok(Vec::new());
+    };
     let exact = if multi { None } else { exact_id_filter(filter) };
     let direct = match &exact {
         Some(id) => find_located_id(&*wtxn, &db, id)?,
@@ -5366,9 +5735,9 @@ pub(crate) fn delete_with_docs(
     let mut removed = Vec::new();
     let mut compact_buckets: std::collections::HashMap<u64, bool> =
         std::collections::HashMap::new();
+    let trusted_exact = exact.is_some();
     for (locator, row) in candidates {
-        let doc = Value::Object(row.clone());
-        if !crate::query::matcher::matches(&doc, filter) {
+        if !trusted_exact && !crate::query::matcher::matches(&Value::Object(row.clone()), filter) {
             continue;
         }
         let id = doc_id(&row)?;
@@ -5399,10 +5768,23 @@ pub(crate) fn delete_with_docs(
     Ok(removed)
 }
 
+fn needs_extended_normalization(doc: &Value) -> bool {
+    match doc {
+        Value::Object(object) => {
+            object.keys().any(|key| key.starts_with('$'))
+                || object.values().any(needs_extended_normalization)
+        }
+        Value::Array(items) => items.iter().any(needs_extended_normalization),
+        _ => false,
+    }
+}
+
 fn normalize_document(doc: &mut Value) -> Result<()> {
-    crate::date::normalize_document(doc)?;
-    crate::numeric::normalize_document(doc)?;
-    crate::bson_types::normalize_document(doc)?;
+    if needs_extended_normalization(doc) {
+        crate::date::normalize_document(doc)?;
+        crate::numeric::normalize_document(doc)?;
+        crate::bson_types::normalize_document(doc)?;
+    }
     Ok(())
 }
 
