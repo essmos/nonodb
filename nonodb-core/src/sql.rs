@@ -1759,7 +1759,7 @@ fn aggregate_spec(kind: AggregateKind, field: Option<&str>) -> Result<Value> {
         | AggregateKind::MaxDistinct => {
             let f = field
                 .ok_or_else(|| Error::Sql("DISTINCT aggregate functions require a field".into()))?;
-            Ok(json!({ "$addToSet": format!("${f}") }))
+            Ok(json!({ "$addToSetUnordered": format!("${f}") }))
         }
         AggregateKind::Sum | AggregateKind::Avg | AggregateKind::Min | AggregateKind::Max => {
             let f =

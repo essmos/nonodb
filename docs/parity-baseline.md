@@ -16,6 +16,9 @@ standard and where more work is required before standard can be deprecated.
 | `docs/parity-baseline/large-{1,64,256,900}kb.md` | large nested/array/text documents |
 | `docs/parity-baseline/fast-write/` | 1 KiB–900 KiB insert/single/seal runs and medians |
 | `docs/parity-baseline/mutation-1m.txt` | optional mutation run (`PARITY_RUN_MUTATION=1`) |
+| `docs/parity-baseline/aggregation/api-1m.md` | final 1M aggregate matrix and per-profile raw TSVs |
+| `docs/parity-baseline/aggregation/sql-1m.md` | final 1M SQL parity matrix |
+| `docs/parity-baseline/aggregation/aggregate-group-100m.txt` | 100M streaming `$group` spot check |
 | `docs/parity-baseline/100m-*.txt` | optional 100M spot checks (`PARITY_RUN_100M=1`) |
 
 Regenerate the full baseline:
@@ -49,6 +52,43 @@ The full table is in `api-1m/summary.tsv`. Representative values:
 | aggregate/$sort | 6217.025 | 618.910 | 0.100 |
 | index_create/single_status | 1192.255 | 1613.122 | 1.353 |
 | index_query/single_status | 0.422 | 0.408 | 0.967 |
+
+## Aggregation and SQL parity
+
+`aggregation/api-1m.md` is the final 1M matrix; every aggregate stage is below
+standard. The raw per-profile files are `api-1m-standard.tsv` and
+`api-1m-columnar.tsv`.
+
+| aggregate stage | std ms | col ms | ratio |
+|---|---:|---:|---:|
+| `$addFields` | 4.142 | 2.807 | 0.678 |
+| `$bucket` | 87.913 | 75.766 | 0.862 |
+| `$bucketAuto` | 65.230 | 28.930 | 0.444 |
+| `$facet` | 108.618 | 68.896 | 0.634 |
+| `$group` | 770.708 | 537.413 | 0.697 |
+| `$match` | 0.418 | 0.243 | 0.582 |
+| `$project` | 4.081 | 1.115 | 0.273 |
+| `$sample` | 38.351 | 7.641 | 0.199 |
+| `$sort` | 6217.909 | 463.841 | 0.075 |
+| `$sortByCount` | 45.821 | 5.160 | 0.113 |
+| `$unionWith` | 0.077 | 0.048 | 0.618 |
+| `$unwind` | 6.430 | 5.125 | 0.797 |
+
+`aggregation/sql-1m.md` covers the SQL planner on the same 1M rows:
+
+| SQL case | std ms | col ms | ratio |
+|---|---:|---:|---:|
+| `COUNT(*)` | 242.739 | 0.008 | 0.000 |
+| `GROUP BY` | 309.053 | 285.676 | 0.924 |
+| `DISTINCT` aggregates | 351.168 | 74.550 | 0.212 |
+| indexed equality | 0.014 | 0.012 | 0.896 |
+| filtered aggregate | 306.587 | 239.172 | 0.780 |
+| `ORDER BY ... LIMIT` | 245.511 | 110.828 | 0.451 |
+
+At 100M rows, `aggregate_group_10k` streams projected group columns and stops
+after the requested groups: **50.676 ms standard / 17.954 ms columnar = 0.354×**
+(`aggregation/aggregate-group-100m.txt`). It does not materialize the full
+collection.
 
 ## Operational baseline (5,000 small documents)
 
@@ -115,6 +155,9 @@ The baseline separates real parity from analytics wins:
   traversal is 0.99–1.17× on the large matrix and ~1.09× at 5,000 docs.
 - **Backup:** copy is at parity (0.77–1.00×); large-document reopen is 1.8×
   (62.8 ms) and remains within the 80 ms absolute reopen budget.
+- **Aggregations and SQL:** all required 1M aggregate stages and SQL cases are
+  now ≤1.0× standard; `$group` at 100M streams projected columns and stops at
+  the group limit (0.35×). Details are in `parity-baseline/aggregation/`.
 - **Core 1M reads:** find/count/projection are at or below standard; the
   remaining parity work is in the gaps called out by the task contract, not a
   blanket rewrite of the planner.

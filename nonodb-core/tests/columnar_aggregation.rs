@@ -126,6 +126,21 @@ fn columnar_sql_reads_and_writes_match_standard() {
     let actual = q.execute(&cs.collection("docs").unwrap(), &params).unwrap();
     assert_eq!(actual, expected);
 
+    let distinct = nonodb_core::sql::PreparedSql::parse(
+        "SELECT COUNT(DISTINCT v) AS n, SUM(DISTINCT v) AS total, \
+         AVG(DISTINCT v) AS average, MIN(DISTINCT v) AS smallest, \
+         MAX(DISTINCT v) AS largest FROM docs",
+    )
+    .unwrap();
+    assert_eq!(
+        distinct
+            .execute(&cs.collection("docs").unwrap(), &[])
+            .unwrap(),
+        distinct
+            .execute(&ss.collection("docs").unwrap(), &[])
+            .unwrap()
+    );
+
     let insert = nonodb_core::sql::PreparedSql::parse(
         "INSERT INTO docs (_id, g, v, tags) VALUES (?, ?, ?, ?)",
     )
@@ -222,4 +237,118 @@ fn columnar_sql_reads_and_writes_match_standard() {
         .unwrap();
     cw.commit().unwrap();
     assert_eq!(ce, se);
+}
+
+#[test]
+fn columnar_limited_streaming_group_matches_standard() {
+    let sd = tempfile::tempdir().unwrap();
+    let cd = tempfile::tempdir().unwrap();
+    let ss = Store::open(sd.path()).unwrap();
+    let cs = Store::open(cd.path()).unwrap();
+    let sc = ss
+        .create_collection("docs", CollectionProfile::Standard)
+        .unwrap();
+    let cc = cs
+        .create_columnar_collection("docs", &nonodb_core::columnar::Settings::default())
+        .unwrap();
+    for chunk in (0..2_500).collect::<Vec<_>>().chunks(250) {
+        let docs: Vec<Value> = chunk
+            .iter()
+            .map(|index| {
+                json!({
+                    "_id": format!("d{index:06}"),
+                    "status": if index % 3 == 0 { "paid" } else { "open" },
+                    "amount": index,
+                })
+            })
+            .collect();
+        let mut sw = ss.write_txn().unwrap();
+        sc.insert_many_txn(&mut sw, &docs).unwrap();
+        sw.commit().unwrap();
+        let mut cw = cs.write_txn().unwrap();
+        cc.insert_many_txn(&mut cw, &docs).unwrap();
+        cw.commit().unwrap();
+    }
+    cs.seal_columnar("docs").unwrap();
+    let pipeline = vec![
+        json!({"$match": {"status": "paid"}}),
+        json!({"$limit": 1_000}),
+        json!({"$group": {"_id": "$status", "n": {"$sum": 1}, "total": {"$sum": "$amount"}}}),
+    ];
+    assert_eq!(
+        cc.aggregate(&pipeline).unwrap(),
+        sc.aggregate(&pipeline).unwrap()
+    );
+    let bucket = vec![
+        json!({"$limit": 1_200}),
+        json!({"$bucket": {
+            "groupBy": "$amount",
+            "boundaries": [0, 400, 800, 1_200],
+            "default": "other",
+            "output": {"n": {"$sum": 1}, "total": {"$sum": "$amount"}},
+        }}),
+    ];
+    assert_eq!(
+        cc.aggregate(&bucket).unwrap(),
+        sc.aggregate(&bucket).unwrap()
+    );
+
+    // Overlays must take the mixed scan path, not the projected sealed path.
+    assert_eq!(
+        cc.update(
+            &json!({"_id": "d000003"}),
+            &json!({"$set": {"amount": -1}}),
+            false,
+        )
+        .unwrap(),
+        1
+    );
+    assert_eq!(
+        sc.update(
+            &json!({"_id": "d000003"}),
+            &json!({"$set": {"amount": -1}}),
+            false,
+        )
+        .unwrap(),
+        1
+    );
+    assert_eq!(
+        cc.aggregate(&pipeline).unwrap(),
+        sc.aggregate(&pipeline).unwrap()
+    );
+}
+
+#[test]
+fn columnar_limited_sample_returns_distinct_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let coll = store
+        .create_columnar_collection("docs", &nonodb_core::columnar::Settings::default())
+        .unwrap();
+    let docs: Vec<Value> = (0..2_000)
+        .map(|index| json!({"_id": format!("s{index:05}"), "bucket": index % 7, "payload": index}))
+        .collect();
+    let mut wtxn = store.write_txn().unwrap();
+    coll.insert_many_txn(&mut wtxn, &docs).unwrap();
+    wtxn.commit().unwrap();
+    store.seal_columnar("docs").unwrap();
+    let out = coll
+        .aggregate(&[
+            json!({"$limit": 1_500}),
+            json!({"$sample": {"size": 40}}),
+            json!({"$group": {"_id": null, "n": {"$sum": 1}}}),
+        ])
+        .unwrap();
+    assert_eq!(out, vec![json!({"_id": null, "n": 40})]);
+    let sampled = coll
+        .aggregate(&[
+            json!({"$limit": 1_500}),
+            json!({"$sample": {"size": 40}}),
+            json!({"$sort": {"_id": 1}}),
+        ])
+        .unwrap();
+    assert_eq!(sampled.len(), 40);
+    assert!(sampled.iter().all(|doc| doc.get("payload").is_some()));
+    let ids: std::collections::HashSet<_> = sampled.iter().map(|doc| &doc["_id"]).collect();
+    assert_eq!(ids.len(), 40);
 }

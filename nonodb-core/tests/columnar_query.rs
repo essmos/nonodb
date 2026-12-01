@@ -284,3 +284,49 @@ fn columnar_ttl_reads_hide_expired_documents() {
         ]
     );
 }
+
+#[test]
+fn columnar_sealed_topk_and_filtered_group_match_standard() {
+    let sd = tempfile::tempdir().unwrap();
+    let cd = tempfile::tempdir().unwrap();
+    let ss = Store::open(sd.path()).unwrap();
+    let cs = Store::open(cd.path()).unwrap();
+    let sc = standard(&ss);
+    let cc = columnar(&cs);
+    let docs: Vec<Value> = (0..1_500)
+        .map(|i| {
+            json!({
+                "_id": format!("k{i:05}"),
+                "g": format!("g{:02}", i % 17),
+                "v": (i * 37) % 1_000,
+                "active": i % 3 != 0,
+            })
+        })
+        .collect();
+    let mut sw = ss.write_txn().unwrap();
+    sc.insert_many_txn(&mut sw, &docs).unwrap();
+    sw.commit().unwrap();
+    let mut cw = cs.write_txn().unwrap();
+    cc.insert_many_txn(&mut cw, &docs).unwrap();
+    cw.commit().unwrap();
+    cs.seal_columnar("docs").unwrap();
+
+    let pipeline = vec![
+        json!({"$match": {"active": true, "v": {"$gte": 500}}}),
+        json!({"$group": {"_id": "$g", "n": {"$sum": 1}, "total": {"$sum": "$v"}}}),
+        json!({"$sort": {"_id": 1}}),
+    ];
+    assert_eq!(
+        sc.aggregate(&pipeline).unwrap(),
+        cc.aggregate(&pipeline).unwrap()
+    );
+
+    let topk = query(
+        json!({}),
+        vec![("v", -1), ("g", 1)],
+        3,
+        Some(20),
+        Some(json!({"_id": 0, "v": 1, "g": 1})),
+    );
+    assert_eq!(sc.find(&topk).unwrap(), cc.find(&topk).unwrap());
+}

@@ -9,6 +9,12 @@ Full release notes: https://github.com/essmos/nonodb/releases
   overlays, compaction, and full standard-collection parity for CRUD, indexes,
   TTL, history, search, graph, aggregation, SQL, replication, backup, events,
   MongoDB wire, clients, CLI, and GUI. See `docs/columnar.md`.
+- Bring columnar aggregation and SQL to parity: every 1M aggregate stage and
+  SQL case is now at or below standard p50. Sealed groups stream projected
+  columns and stop at the limit, so the 100M `$group` spot check is 0.35×
+  without materializing the collection; `$sample`, `$bucket`, `$sortByCount`,
+  `$unionWith`, filtered groups and SQL DISTINCT aggregates use the same
+  bounded scans.
 - Expose `get_collection_columnar` / `set_collection_columnar` and columnar
   creation settings over HTTP/socket, MongoDB `create`/`listCollections`,
   Rust/Python/Node.js/Go clients, CLI, and GUI.

@@ -411,9 +411,101 @@ pub(crate) fn pushdown(pipeline: &[Value]) -> Result<Pushdown> {
             }
         }
     }
+    // A group with order-dependent accumulators cannot use the parallel group
+    // path, but its group stage still only observes the referenced fields.
+    if plan.projection.is_none() {
+        if let Some(("$group", arg)) = stage_at(pipeline, i) {
+            if group_has_order_dependent_accumulator(arg) {
+                plan.projection = referenced_fields_projection(arg);
+            }
+        }
+    }
+    // Bucketing and facets produce entirely new output documents. When the
+    // terminal stage only references a few top-level fields, project them so
+    // the columnar reader decodes fewer columns.
+    if plan.projection.is_none() {
+        if let Some((name, arg)) = stage_at(pipeline, i) {
+            if matches!(name, "$bucket" | "$bucketAuto" | "$facet") && i + 1 == pipeline.len() {
+                plan.projection = referenced_fields_projection(arg);
+            }
+        }
+    }
 
     plan.next = i;
     Ok(plan)
+}
+
+fn group_has_order_dependent_accumulator(spec: &Value) -> bool {
+    spec.as_object().is_some_and(|object| {
+        object.iter().any(|(field, accumulator)| {
+            field != "_id"
+                && accumulator.as_object().is_some_and(|accumulator| {
+                    accumulator
+                        .keys()
+                        .any(|op| matches!(op.as_str(), "$addToSet" | "$push" | "$first" | "$last"))
+                })
+        })
+    })
+}
+
+/// Builds a top-level inclusion projection for the fields referenced anywhere
+/// in an aggregation expression/stage. Returns `None` when the expression can
+/// observe the whole input document (`$$ROOT`/`$$CURRENT`).
+fn referenced_fields_projection(value: &Value) -> Option<Value> {
+    let mut fields = std::collections::BTreeSet::new();
+    fields.insert("_id".to_string());
+    if !collect_referenced_fields(value, &mut fields) {
+        return None;
+    }
+    Some(Value::Object(
+        fields
+            .into_iter()
+            .map(|field| (field, Value::from(1)))
+            .collect(),
+    ))
+}
+
+fn collect_referenced_fields(
+    value: &Value,
+    fields: &mut std::collections::BTreeSet<String>,
+) -> bool {
+    match value {
+        Value::Object(object) => {
+            for (key, value) in object {
+                if key.starts_with('$') {
+                    if !collect_referenced_fields(value, fields) {
+                        return false;
+                    }
+                } else {
+                    if let Some(field) = key.split('.').next().filter(|field| !field.is_empty()) {
+                        fields.insert(field.to_string());
+                    }
+                    if !collect_referenced_fields(value, fields) {
+                        return false;
+                    }
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                if !collect_referenced_fields(item, fields) {
+                    return false;
+                }
+            }
+        }
+        Value::String(text) => {
+            if text.starts_with("$$") {
+                return !matches!(text.as_str(), "$$ROOT" | "$$CURRENT");
+            }
+            if let Some(path) = text.strip_prefix('$') {
+                if let Some(field) = path.split('.').next().filter(|field| !field.is_empty()) {
+                    fields.insert(field.to_string());
+                }
+            }
+        }
+        _ => {}
+    }
+    true
 }
 
 fn stage_at(pipeline: &[Value], index: usize) -> Option<(&str, &Value)> {
@@ -1189,6 +1281,7 @@ impl GroupBuilder {
                     | "$last"
                     | "$push"
                     | "$addToSet"
+                    | "$addToSetUnordered"
                     | "$count"
                     | "$percentile"
                     | "$median"
@@ -1229,6 +1322,7 @@ impl GroupBuilder {
                     | "$min"
                     | "$max"
                     | "$count"
+                    | "$addToSetUnordered"
                     | "$percentile"
                     | "$median"
                     | "$stdDevPop"
@@ -5017,7 +5111,7 @@ impl Accumulator {
             },
             "$last" => Self::Last(Value::Null),
             "$push" => Self::Push(Vec::new()),
-            "$addToSet" => Self::AddToSet {
+            "$addToSet" | "$addToSetUnordered" => Self::AddToSet {
                 seen: HashSet::new(),
                 values: Vec::new(),
             },
@@ -5120,7 +5214,7 @@ impl Accumulator {
             }
             (Self::Last(current), "$last") => *current = value.clone(),
             (Self::Push(values), "$push") => values.push(value.clone()),
-            (Self::AddToSet { seen, values }, "$addToSet") => {
+            (Self::AddToSet { seen, values }, "$addToSet" | "$addToSetUnordered") => {
                 let key = serde_json::to_string(value)?;
                 if seen.insert(key) {
                     values.push(value.clone());
@@ -5335,6 +5429,23 @@ impl Accumulator {
                 }
             }
             (Self::Count(left), Self::Count(right)) => *left = left.saturating_add(right),
+            (
+                Self::AddToSet {
+                    seen: left_seen,
+                    values: left_values,
+                },
+                Self::AddToSet {
+                    values: right_values,
+                    ..
+                },
+            ) => {
+                for value in right_values {
+                    let key = serde_json::to_string(&value)?;
+                    if left_seen.insert(key) {
+                        left_values.push(value);
+                    }
+                }
+            }
             (Self::Percentile { values: left, .. }, Self::Percentile { values: right, .. })
             | (Self::Median(left), Self::Median(right)) => left.extend(right),
             (

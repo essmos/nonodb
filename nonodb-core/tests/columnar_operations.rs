@@ -376,3 +376,27 @@ fn sealed_bucket_cache_is_scoped_per_collection() {
     );
     assert_eq!(alpha.find_by_key("a0007").unwrap().unwrap()["v"], 70);
 }
+
+#[test]
+fn columnar_natural_limit_decodes_partial_blocks_without_corruption() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let coll = columnar(&store, "docs");
+    let docs: Vec<_> = (0..300)
+        .map(|i| json!({"_id": format!("n{i:05}"), "a": i, "b": format!("text-{i}"), "c": {"nested": i % 5}}))
+        .collect();
+    let mut wtxn = store.write_txn().unwrap();
+    coll.insert_many_txn(&mut wtxn, &docs).unwrap();
+    wtxn.commit().unwrap();
+    store.seal_columnar("docs").unwrap();
+    for limit in [1, 7, 32, 33, 100, 299, 300] {
+        let out = coll
+            .find(&FindQuery {
+                limit: Some(limit),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(out.len(), limit, "limit {limit}");
+        assert_eq!(out, docs[..limit], "limit {limit}");
+    }
+}

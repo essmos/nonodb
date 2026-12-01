@@ -626,6 +626,123 @@ fn normalize_natural_sort(sort: &[(String, i32)]) -> Result<Option<Vec<(String, 
     Ok(Some(vec![("_id".to_string(), direction)]))
 }
 
+/// Recognizes SQL DISTINCT aggregates: `_id: null` and every accumulator is
+/// `$addToSetUnordered` over the same field. Returns the field path and output
+/// names so one distinct-value scan can feed all accumulators.
+fn group_distinct_field(spec: &Value) -> Option<(Vec<String>, Vec<String>)> {
+    let spec = spec.as_object()?;
+    if spec.get("_id") != Some(&Value::Null) {
+        return None;
+    }
+    let mut path: Option<Vec<String>> = None;
+    let mut fields = Vec::new();
+    for (field, acc) in spec {
+        if field == "_id" {
+            continue;
+        }
+        let acc = acc.as_object()?;
+        if acc.len() != 1 {
+            return None;
+        }
+        let (op, arg) = acc.iter().next()?;
+        if op != "$addToSetUnordered" {
+            return None;
+        }
+        let expr = arg.as_str()?.strip_prefix('$')?;
+        let parts: Vec<String> = expr.split('.').map(str::to_string).collect();
+        if parts.is_empty() || parts.iter().any(String::is_empty) {
+            return None;
+        }
+        match &path {
+            Some(existing) if *existing != parts => return None,
+            Some(_) => {}
+            None => path = Some(parts),
+        }
+        fields.push(field.clone());
+    }
+    Some((path?, fields))
+}
+
+/// Recognizes `$group: {_id: null, field: {$count: {}}}` so columnar can use
+/// the dedicated count path instead of decoding every document.
+fn group_count_key(spec: &Value) -> Option<String> {
+    let spec = spec.as_object()?;
+    if spec.get("_id") != Some(&Value::Null) || spec.len() != 2 {
+        return None;
+    }
+    let (field, accumulator) = spec.iter().find(|(field, _)| field.as_str() != "_id")?;
+    let accumulator = accumulator.as_object()?;
+    if accumulator.len() == 1 && accumulator.get("$count").is_some_and(Value::is_object) {
+        Some(field.clone())
+    } else {
+        None
+    }
+}
+
+/// Rewrites a `$bucket` stage into an equivalent `$group` when the bucket
+/// boundaries can be expressed with `$switch`. Used to feed the columnar
+/// projected-group scan without materializing the limited input documents.
+fn bucket_as_group(spec: &Value) -> Option<(Value, Vec<Value>)> {
+    let spec = spec.as_object()?;
+    let group_by = spec.get("groupBy")?;
+    let boundaries = spec.get("boundaries")?.as_array()?;
+    let default = spec.get("default")?.clone();
+    if boundaries.len() < 2 {
+        return None;
+    }
+    if !boundaries
+        .iter()
+        .all(|value| matches!(value, Value::Number(_) | Value::String(_) | Value::Bool(_)))
+        || !matches!(
+            default,
+            Value::Number(_) | Value::String(_) | Value::Bool(_)
+        )
+    {
+        return None;
+    }
+    if let (Some(default), Some(first), Some(last)) = (
+        default.as_f64(),
+        boundaries.first().and_then(Value::as_f64),
+        boundaries.last().and_then(Value::as_f64),
+    ) {
+        if default > first && default < last {
+            return None;
+        }
+    }
+    let branches: Vec<Value> = boundaries
+        .windows(2)
+        .map(|pair| {
+            json!({
+                "case": {"$and": [
+                    {"$gte": [group_by, pair[0]]},
+                    {"$lt": [group_by, pair[1]]},
+                ]},
+                "then": pair[0],
+            })
+        })
+        .collect();
+    let mut group = Map::new();
+    group.insert(
+        "_id".to_string(),
+        json!({"$switch": {"branches": branches, "default": default}}),
+    );
+    match spec.get("output") {
+        Some(output) => {
+            let output = output.as_object()?;
+            if output.contains_key("_id") {
+                return None;
+            }
+            for (field, value) in output {
+                group.insert(field.clone(), value.clone());
+            }
+        }
+        None => {
+            group.insert("count".to_string(), json!({"$sum": 1}));
+        }
+    }
+    Some((Value::Object(group), boundaries.clone()))
+}
+
 fn normalized_find_query(query: &FindQuery) -> Result<Cow<'_, FindQuery>> {
     let Some(sort) = normalize_natural_sort(&query.sort)? else {
         return Ok(Cow::Borrowed(query));
@@ -1945,39 +2062,38 @@ impl<'e> Collection<'e> {
                         })
                         .collect::<Vec<_>>()
                 });
+                let mut entries = Vec::new();
                 for chunk in prepared {
-                    for entry in chunk? {
-                        let (_key, def) = &defs[entry.slot];
-                        let db = &index_dbs[entry.slot];
-                        docs_per_index[entry.slot] = docs_per_index[entry.slot].saturating_add(1);
-                        for field in &entry.keys.multikey_fields {
-                            if !multikey_fields[entry.slot].contains(field) {
-                                multikey_fields[entry.slot].push(field.clone());
-                            }
+                    entries.extend(chunk?);
+                }
+                entries.sort_by(|left, right| left.keys.keys.cmp(&right.keys.keys));
+                for entry in entries {
+                    let (_key, def) = &defs[entry.slot];
+                    let db = &index_dbs[entry.slot];
+                    docs_per_index[entry.slot] = docs_per_index[entry.slot].saturating_add(1);
+                    for field in &entry.keys.multikey_fields {
+                        if !multikey_fields[entry.slot].contains(field) {
+                            multikey_fields[entry.slot].push(field.clone());
                         }
-                        for vb in entry.keys.keys {
-                            if def.unique {
-                                let range = index::exact_prefix(&vb);
-                                let bounds = (as_bound(&range.0), as_bound(&range.1));
-                                for item in db.range(&*wtxn, &bounds)? {
-                                    let (existing_key, existing_value) = item?;
-                                    if let Some((existing_id, _)) =
-                                        index::decode_index_entry(existing_key, existing_value)
-                                    {
-                                        if existing_id != entry.id {
-                                            return Err(Error::DuplicateKey(entry.id.clone()));
-                                        }
+                    }
+                    for vb in entry.keys.keys {
+                        if def.unique {
+                            let range = index::exact_prefix(&vb);
+                            let bounds = (as_bound(&range.0), as_bound(&range.1));
+                            for item in db.range(&*wtxn, &bounds)? {
+                                let (existing_key, existing_value) = item?;
+                                if let Some((existing_id, _)) =
+                                    index::decode_index_entry(existing_key, existing_value)
+                                {
+                                    if existing_id != entry.id {
+                                        return Err(Error::DuplicateKey(entry.id.clone()));
                                     }
                                 }
                             }
-                            let mut key = vb;
-                            index::append_index_id(
-                                &mut key,
-                                &entry.id,
-                                self.compact_index_ids(def),
-                            );
-                            db.put(&mut *wtxn, key.as_slice(), entry.value.as_slice())?;
                         }
+                        let mut key = vb;
+                        index::append_index_id(&mut key, &entry.id, self.compact_index_ids(def));
+                        db.put(&mut *wtxn, key.as_slice(), entry.value.as_slice())?;
                     }
                 }
                 progress.advance(processed);
@@ -10362,6 +10478,56 @@ impl<'e> Collection<'e> {
                     .filter(|obj| obj.len() == 1)
                     .and_then(|obj| obj.get("$group"))
                 {
+                    let empty_filter = plan
+                        .filter
+                        .as_object()
+                        .is_none_or(|object| object.is_empty());
+                    if empty_filter {
+                        if let Some((path, fields)) = group_distinct_field(group_arg) {
+                            if let Some(values) = crate::columnar::distinct_field_values(
+                                rtxn,
+                                self.env,
+                                &self.name,
+                                &path,
+                                aggregate_workers(),
+                            )? {
+                                let mut row = Map::new();
+                                row.insert("_id".to_string(), Value::Null);
+                                for field in fields {
+                                    row.insert(field, Value::Array(values.clone()));
+                                }
+                                let host = LookupHost { coll: self, rtxn };
+                                let out = aggregate::run_with_host(
+                                    vec![Value::Object(row)],
+                                    &remaining[1..],
+                                    aggregate::max_docs(),
+                                    Some(&host),
+                                )?;
+                                check_find_deadline(deadline)?;
+                                return Ok(out);
+                            }
+                        }
+                    }
+                    if let Some(count_field) = group_count_key(group_arg) {
+                        let count = self.count_in_deadline(rtxn, &plan.filter, deadline)?;
+                        let groups = if count == 0 {
+                            Vec::new()
+                        } else {
+                            vec![Value::Object(Map::from_iter([
+                                ("_id".to_string(), Value::Null),
+                                (count_field, Value::from(count as u64)),
+                            ]))]
+                        };
+                        let host = LookupHost { coll: self, rtxn };
+                        let out = aggregate::run_with_host(
+                            groups,
+                            &remaining[1..],
+                            aggregate::max_docs(),
+                            Some(&host),
+                        )?;
+                        check_find_deadline(deadline)?;
+                        return Ok(out);
+                    }
                     let builder = aggregate::GroupBuilder::new(group_arg)?;
                     if builder.order_independent() {
                         let groups = crate::columnar::group_parallel(
@@ -10382,6 +10548,183 @@ impl<'e> Collection<'e> {
                         )?;
                         check_find_deadline(deadline)?;
                         return Ok(out);
+                    }
+                }
+            }
+            // A leading `$match`, small `$limit` and order-independent
+            // `$group` can stop after the first N matching rows. Scanning
+            // sealed buckets is cheaper than hydrating N scattered index
+            // hits through the point-read path, and it avoids materializing
+            // the limited input vector.
+            if plan.sort.is_empty()
+                && plan.skip == 0
+                && plan.projection.is_none()
+                && plan.limit.is_some_and(|limit| limit >= 1_000)
+                && !self.ttl_filter_active(rtxn)?
+                && !crate::columnar::has_non_bucket_docs(rtxn, self.env, &self.name)?
+            {
+                if let Some(group_arg) = remaining
+                    .first()
+                    .and_then(Value::as_object)
+                    .filter(|obj| obj.len() == 1)
+                    .and_then(|obj| obj.get("$group"))
+                {
+                    let limit = plan.limit.expect("checked limit");
+                    let mut builder = aggregate::GroupBuilder::new(group_arg)?;
+                    if builder.order_independent() {
+                        let groups = crate::columnar::for_each_group_projected_until(
+                            rtxn,
+                            self.env,
+                            &self.name,
+                            &plan.filter,
+                            group_arg,
+                            limit,
+                            |doc| builder.update(Value::Object(doc)),
+                        )?;
+                        if let Some(_stopped) = groups {
+                            let groups = builder.finish()?;
+                            let host = LookupHost { coll: self, rtxn };
+                            let out = aggregate::run_with_host(
+                                groups,
+                                &remaining[1..],
+                                aggregate::max_docs(),
+                                Some(&host),
+                            )?;
+                            check_find_deadline(deadline)?;
+                            return Ok(out);
+                        }
+                    }
+                }
+            }
+            // `$bucket` can be expressed as a `$switch` group. Feed the
+            // limited input directly into that group instead of materializing
+            // every document just to discard all but the bucket accumulators.
+            if plan.sort.is_empty()
+                && plan.skip == 0
+                && plan.limit.is_some_and(|limit| limit >= 1_000)
+                && !self.ttl_filter_active(rtxn)?
+                && !crate::columnar::has_non_bucket_docs(rtxn, self.env, &self.name)?
+            {
+                if let Some(bucket_spec) = remaining.first().and_then(|stage| stage.get("$bucket"))
+                {
+                    if let Some((group_spec, boundaries)) = bucket_as_group(bucket_spec) {
+                        let limit = plan.limit.expect("checked limit");
+                        let mut builder = aggregate::GroupBuilder::new(&group_spec)?;
+                        if builder.order_independent() {
+                            let groups = crate::columnar::for_each_group_projected_until(
+                                rtxn,
+                                self.env,
+                                &self.name,
+                                &plan.filter,
+                                &group_spec,
+                                limit,
+                                |doc| builder.update(Value::Object(doc)),
+                            )?;
+                            if let Some(_stopped) = groups {
+                                let mut groups = builder.finish()?;
+                                let rank = |doc: &Value| {
+                                    boundaries
+                                        .iter()
+                                        .position(|boundary| doc.get("_id") == Some(boundary))
+                                        .unwrap_or(boundaries.len())
+                                };
+                                groups.sort_by_key(rank);
+                                let host = LookupHost { coll: self, rtxn };
+                                let out = aggregate::run_with_host(
+                                    groups,
+                                    &remaining[1..],
+                                    aggregate::max_docs(),
+                                    Some(&host),
+                                )?;
+                                check_find_deadline(deadline)?;
+                                return Ok(out);
+                            }
+                        }
+                    }
+                }
+            }
+            // `$sortByCount` already projects its counted field. Aggregate the
+            // limited input directly from decoded columns and sort the group
+            // rows, avoiding a materialized vector of every input document.
+            if plan.sort.is_empty()
+                && plan.skip == 0
+                && plan.limit.is_some_and(|limit| limit >= 1_000)
+                && !self.ttl_filter_active(rtxn)?
+                && !crate::columnar::has_non_bucket_docs(rtxn, self.env, &self.name)?
+            {
+                if let Some(expr) = remaining
+                    .first()
+                    .and_then(|stage| stage.get("$sortByCount"))
+                {
+                    let limit = plan.limit.expect("checked limit");
+                    let group_arg = json!({
+                        "_id": expr,
+                        "count": {"$sum": 1},
+                    });
+                    let mut builder = aggregate::GroupBuilder::new(&group_arg)?;
+                    if builder.order_independent() {
+                        let groups = crate::columnar::for_each_group_projected_until(
+                            rtxn,
+                            self.env,
+                            &self.name,
+                            &plan.filter,
+                            &group_arg,
+                            limit,
+                            |doc| builder.update(Value::Object(doc)),
+                        )?;
+                        if let Some(_stopped) = groups {
+                            let groups = builder.finish()?;
+                            let mut tail = vec![json!({"$sort": {"count": -1, "_id": 1}})];
+                            tail.extend_from_slice(&remaining[1..]);
+                            let host = LookupHost { coll: self, rtxn };
+                            let out = aggregate::run_with_host(
+                                groups,
+                                &tail,
+                                aggregate::max_docs(),
+                                Some(&host),
+                            )?;
+                            check_find_deadline(deadline)?;
+                            return Ok(out);
+                        }
+                    }
+                }
+            }
+            // `$sample` after a plain `$limit` only needs the selected rows.
+            // Reservoir-sample locators in the sealed layout, then decode just
+            // those rows instead of materializing the whole limited input.
+            let empty_filter = plan
+                .filter
+                .as_object()
+                .is_none_or(|object| object.is_empty());
+            if plan.sort.is_empty()
+                && plan.skip == 0
+                && plan.projection.is_none()
+                && empty_filter
+                && !self.ttl_filter_active(rtxn)?
+            {
+                if let Some(sample) = remaining.first().and_then(|stage| stage.get("$sample")) {
+                    if let (Some(limit), Some(size)) = (
+                        plan.limit,
+                        sample
+                            .get("size")
+                            .and_then(Value::as_u64)
+                            .map(|size| size as usize),
+                    ) {
+                        if size > 0 {
+                            if let Some(docs) = crate::columnar::sample_sealed_limit(
+                                rtxn, self.env, &self.name, limit, size,
+                            )? {
+                                let host = LookupHost { coll: self, rtxn };
+                                let out = aggregate::run_with_host(
+                                    docs,
+                                    &remaining[1..],
+                                    aggregate::max_docs(),
+                                    Some(&host),
+                                )?;
+                                check_find_deadline(deadline)?;
+                                return Ok(out);
+                            }
+                        }
                     }
                 }
             }
@@ -10939,22 +11282,35 @@ impl<'e> Collection<'e> {
                 ));
             }
         };
-        let store = self
-            .store
-            .ok_or_else(|| Error::Query("$unionWith requires a store-backed collection".into()))?;
-        let Some(foreign) = store.collection_at(rtxn, from)? else {
-            return Ok(Vec::new());
-        };
         let max_docs = aggregate::max_docs();
-        let docs = match pipeline {
-            Some(pipeline) => foreign.aggregate_in(rtxn, pipeline)?,
-            None => foreign.find_in(
-                rtxn,
-                &FindQuery {
-                    limit: Some(max_docs.saturating_add(1)),
-                    ..Default::default()
-                },
-            )?,
+        let docs = if from == self.name {
+            match pipeline {
+                Some(pipeline) => self.aggregate_in(rtxn, pipeline)?,
+                None => self.find_in(
+                    rtxn,
+                    &FindQuery {
+                        limit: Some(max_docs.saturating_add(1)),
+                        ..Default::default()
+                    },
+                )?,
+            }
+        } else {
+            let store = self.store.ok_or_else(|| {
+                Error::Query("$unionWith requires a store-backed collection".into())
+            })?;
+            let Some(foreign) = store.collection_at(rtxn, from)? else {
+                return Ok(Vec::new());
+            };
+            match pipeline {
+                Some(pipeline) => foreign.aggregate_in(rtxn, pipeline)?,
+                None => foreign.find_in(
+                    rtxn,
+                    &FindQuery {
+                        limit: Some(max_docs.saturating_add(1)),
+                        ..Default::default()
+                    },
+                )?,
+            }
         };
         if docs.len() > max_docs {
             return Err(Error::Query(format!(
