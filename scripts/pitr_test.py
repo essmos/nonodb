@@ -241,12 +241,19 @@ def wal_retention(tmp: Path) -> None:
             docs.insert({"_id": f"r{index}", "payload": payload})
             time.sleep(0.1)
         wal = data / "default" / "wal"
-        before = sum(path.stat().st_size for path in wal.glob("*.wal"))
-        wait_for(
-            lambda: sum(path.stat().st_size for path in wal.glob("*.wal")) < before,
-            8,
-            "snapshot-covered WAL pruning",
-        )
+
+        def wal_bytes() -> int:
+            total = 0
+            for path in wal.glob("*.wal"):
+                try:
+                    total += path.stat().st_size
+                except FileNotFoundError:
+                    # Pruning can remove a file between glob() and stat().
+                    pass
+            return total
+
+        before = wal_bytes()
+        wait_for(lambda: wal_bytes() < before, 8, "snapshot-covered WAL pruning")
         snapshots = list((tmp / "retention-snapshots").glob("**/data-*.mdb"))
         # The default snapshot directory is below the database when no
         # NONODB_SNAPSHOT_DIR is configured.
