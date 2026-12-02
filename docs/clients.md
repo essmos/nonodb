@@ -842,9 +842,10 @@ vault := client.Vault("acme", "acme:v1", os.Getenv("ACME_VAULT_KEY"))
 docs := vault.Collection("vault")
 ```
 
-All four handles use the normal CRUD methods. In a vault collection, only
-`_id`/`tenant_id` filters and single-document update/delete are valid. `batch`,
-`write_batch`, search, fuzzy, aggregation, and indexes are rejected by the
+All four handles use the normal CRUD methods and send the tenant and key on
+every request. Clear fields keep normal filters, ranges, sorting, aggregation,
+and indexes; encrypted fields support equality through a blind index. `batch`,
+`write_batch`, search, fuzzy, vector, graph, and `lookup` are rejected by the
 daemon. See [Vault collections](vault.md).
 
 ## API coverage

@@ -708,7 +708,6 @@ mod tests {
                 id: id.into(),
                 before: None,
                 after: Some(serde_json::json!({"_id": id})),
-                vault: false,
                 ttl_at: None,
             }],
         );

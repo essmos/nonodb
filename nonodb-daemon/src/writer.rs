@@ -51,31 +51,6 @@ impl ReplicationContext {
             id: id.to_string(),
             before: before.cloned(),
             after: after.cloned(),
-            vault: false,
-            ttl_at: None,
-        });
-        self.ops.push(ReplicationOp::Document { change });
-    }
-
-    fn capture_vault(
-        &mut self,
-        collection: &str,
-        op: &str,
-        id: &str,
-        before: Option<&Value>,
-        after: Option<&Value>,
-    ) {
-        if self.origin.is_none() {
-            return;
-        }
-        let change = self.changes.len();
-        self.changes.push(ReplicationChange {
-            collection: collection.to_string(),
-            op: op.to_string(),
-            id: id.to_string(),
-            before: before.cloned(),
-            after: after.cloned(),
-            vault: true,
             ttl_at: None,
         });
         self.ops.push(ReplicationOp::Document { change });
@@ -150,7 +125,6 @@ pub(crate) fn capture_sql_replication(
             id: id.to_string(),
             before: before.cloned(),
             after: after.cloned(),
-            vault: false,
             ttl_at: None,
         });
     });
@@ -512,9 +486,6 @@ fn write_collection<'a>(
         }
     }
     let c = store.collection_in(wtxn, coll)?;
-    if vault.is_none() && c.profile().is_document_vault() {
-        return Err(vault::standard_write_forbidden().into());
-    }
     if c.profile().is_field_vault() {
         let auth = vault.ok_or_else(vault::key_required)?;
         return Ok(c.with_field_vault(auth.key.clone(), &auth.tenant, &auth.kid)?);
@@ -552,12 +523,6 @@ fn event_config(
     wtxn: &nonodb_core::heed::RwTxn<'_>,
     coll: &str,
 ) -> Result<Option<events::EventConfig>, ApiError> {
-    if store
-        .collection_profile_in_rw(wtxn, coll)?
-        .is_some_and(|profile| profile.is_document_vault())
-    {
-        return Ok(None);
-    }
     if coll == events::EVENTS_COLLECTION {
         return if replication_enabled() {
             Ok(Some(events::EventConfig::default()))
@@ -1025,16 +990,11 @@ fn aggregate_write(
         }
     }
     let docs = match store.collection_at(&*wtxn, coll)? {
-        Some(source) => {
-            if source.profile().is_document_vault() {
-                return Err(vault::unsupported("aggregation on vault collections").into());
-            }
-            source.aggregate_in_with_options(
-                &*wtxn,
-                &pipeline[..pipeline.len() - 1],
-                max_time_ms,
-            )?
-        }
+        Some(source) => source.aggregate_in_with_options(
+            &*wtxn,
+            &pipeline[..pipeline.len() - 1],
+            max_time_ms,
+        )?,
         None => Vec::new(),
     };
     match spec.kind {
@@ -1699,37 +1659,21 @@ fn execute(
                 }
                 let c = store.collection_in(wtxn, &entry.coll)?;
                 let config = event_config(store, wtxn, &entry.coll)?;
-                let vault_before = if c.profile().is_document_vault() {
-                    c.vault_stored_txn(&*wtxn, &entry.id)?
-                } else {
-                    None
-                };
                 if let Some(before) =
                     c.expire_txn_with_doc(wtxn, &entry.id, entry.expected_ttl_at)?
                 {
-                    if let Some(before) = vault_before.as_ref() {
-                        replication.capture_vault(
+                    if let Some(config) = config.as_ref() {
+                        emit_event(
+                            store,
+                            wtxn,
                             &entry.coll,
                             "delete",
                             &entry.id,
-                            Some(before),
+                            Some(&before),
                             None,
-                        );
-                    }
-                    if let Some(config) = config.as_ref() {
-                        if !c.profile().is_document_vault() {
-                            emit_event(
-                                store,
-                                wtxn,
-                                &entry.coll,
-                                "delete",
-                                &entry.id,
-                                Some(&before),
-                                None,
-                                config,
-                                replication,
-                            )?;
-                        }
+                            config,
+                            replication,
+                        )?;
                     }
                     expired += 1;
                 }
@@ -1743,36 +1687,26 @@ fn execute(
         WriteReq::Insert { coll, doc, vault } => {
             let c = write_collection(store, wtxn, coll, vault.as_ref())?;
             let config = event_config(store, wtxn, coll)?;
-            if c.profile().is_document_vault() {
-                let auth = vault.as_ref().ok_or_else(vault::key_required)?;
-                let id =
-                    c.insert_vault_txn(wtxn, doc.clone(), &auth.key, &auth.tenant, &auth.kid)?;
-                if let Some(after) = c.vault_stored_txn(&*wtxn, &id)? {
-                    replication.capture_vault(coll, "insert", &id, None, Some(&after));
-                }
-                Ok(json!({ "inserted_id": id }))
-            } else {
-                if vault.is_some() && !c.profile().is_field_vault() {
-                    return Err(vault::key_unexpected().into());
-                }
-                let inserted_id = doc.get("_id").cloned();
-                let id = c.insert_one_txn(wtxn, doc.clone())?;
-                if let Some(config) = &config {
-                    emit_by_id(
-                        store,
-                        wtxn,
-                        &c,
-                        coll,
-                        "insert",
-                        &id,
-                        None,
-                        config,
-                        replication,
-                    )?;
-                }
-                let inserted_id = inserted_id.unwrap_or(Value::String(id));
-                Ok(json!({ "inserted_id": inserted_id }))
+            if vault.is_some() && !c.profile().is_field_vault() {
+                return Err(vault::key_unexpected().into());
             }
+            let inserted_id = doc.get("_id").cloned();
+            let id = c.insert_one_txn(wtxn, doc.clone())?;
+            if let Some(config) = &config {
+                emit_by_id(
+                    store,
+                    wtxn,
+                    &c,
+                    coll,
+                    "insert",
+                    &id,
+                    None,
+                    config,
+                    replication,
+                )?;
+            }
+            let inserted_id = inserted_id.unwrap_or(Value::String(id));
+            Ok(json!({ "inserted_id": inserted_id }))
         }
         WriteReq::InsertMany {
             coll,
@@ -1782,64 +1716,46 @@ fn execute(
         } => {
             let c = write_collection(store, wtxn, coll, vault.as_ref())?;
             let config = event_config(store, wtxn, coll)?;
-            if c.profile().is_document_vault() {
-                if *ignore_duplicates {
-                    return Err(nonodb_core::Error::Query(
-                        "`ignore_duplicates` is not supported for vault collections".into(),
-                    )
-                    .into());
-                }
-                let auth = vault.as_ref().ok_or_else(vault::key_required)?;
-                let ids =
-                    c.insert_many_vault_txn(wtxn, docs, &auth.key, &auth.tenant, &auth.kid)?;
-                for id in &ids {
-                    if let Some(after) = c.vault_stored_txn(&*wtxn, id)? {
-                        replication.capture_vault(coll, "insert", id, None, Some(&after));
-                    }
-                }
-                Ok(json!({ "inserted_ids": ids }))
-            } else {
-                if vault.is_some() && !c.profile().is_field_vault() {
-                    return Err(vault::key_unexpected().into());
-                }
-                let mut ids = Vec::with_capacity(docs.len());
-                let mut skipped = 0usize;
-                if *ignore_duplicates {
-                    for doc in docs {
-                        match c.insert_one_txn(wtxn, doc.clone()) {
-                            Ok(id) => ids.push(id),
-                            Err(nonodb_core::Error::DuplicateKey(_)) => skipped += 1,
-                            Err(error) => return Err(error.into()),
-                        }
-                    }
-                } else {
-                    ids = c.insert_many_txn(wtxn, docs)?;
-                }
-                let inserted_ids = ids
-                    .iter()
-                    .map(|id| Value::String(id.clone()))
-                    .collect::<Vec<_>>();
-                if let Some(config) = &config {
-                    for id in &ids {
-                        emit_by_id(
-                            store,
-                            wtxn,
-                            &c,
-                            coll,
-                            "insert",
-                            id,
-                            None,
-                            config,
-                            replication,
-                        )?;
-                    }
-                }
-                Ok(json!({
-                    "inserted_ids": inserted_ids,
-                    "inserted": ids.len(),
-                    "skipped": skipped,
-                }))
+            if vault.is_some() && !c.profile().is_field_vault() {
+                return Err(vault::key_unexpected().into());
             }
+            let mut ids = Vec::with_capacity(docs.len());
+            let mut skipped = 0usize;
+            if *ignore_duplicates {
+                for doc in docs {
+                    match c.insert_one_txn(wtxn, doc.clone()) {
+                        Ok(id) => ids.push(id),
+                        Err(nonodb_core::Error::DuplicateKey(_)) => skipped += 1,
+                        Err(error) => return Err(error.into()),
+                    }
+                }
+            } else {
+                ids = c.insert_many_txn(wtxn, docs)?;
+            }
+            let inserted_ids = ids
+                .iter()
+                .map(|id| Value::String(id.clone()))
+                .collect::<Vec<_>>();
+            if let Some(config) = &config {
+                for id in &ids {
+                    emit_by_id(
+                        store,
+                        wtxn,
+                        &c,
+                        coll,
+                        "insert",
+                        id,
+                        None,
+                        config,
+                        replication,
+                    )?;
+                }
+            }
+            Ok(json!({
+                "inserted_ids": inserted_ids,
+                "inserted": ids.len(),
+                "skipped": skipped,
+            }))
         }
         WriteReq::ExportGraphResult { coll, kind, result } => {
             let c = standard_collection(store, wtxn, coll)?;
@@ -1935,7 +1851,7 @@ fn execute(
         } => {
             let c = write_collection(store, wtxn, coll, vault.as_ref())?;
             let config = event_config(store, wtxn, coll)?;
-            let before_docs = if config.is_some() && !c.profile().is_document_vault() {
+            let before_docs = if config.is_some() {
                 c.find_stored_in(
                     &*wtxn,
                     &FindQuery {
@@ -1952,125 +1868,77 @@ fn execute(
             } else {
                 Vec::new()
             };
-            let vault_before = if c.profile().is_document_vault() {
-                let auth = vault.as_ref().ok_or_else(vault::key_required)?;
-                let id = vault::exact_id_filter(filter, &auth.tenant).ok();
-                match id {
-                    Some(id) => c.vault_stored_txn(&*wtxn, &id)?.map(|doc| (id, doc)),
-                    None => None,
-                }
-            } else {
-                None
-            };
-            let out = if c.profile().is_document_vault() {
-                let auth = vault.as_ref().ok_or_else(vault::key_required)?;
-                c.update_vault_txn_filtered(
-                    wtxn,
-                    filter,
-                    update,
-                    *multi,
-                    *upsert,
-                    &auth.key,
-                    &auth.tenant,
-                    &auth.kid,
-                    array_filters,
-                )?
-            } else {
-                if vault.is_some() && !c.profile().is_field_vault() {
-                    return Err(vault::key_unexpected().into());
-                }
-                c.update_opts_txn_filtered_with_id(
-                    wtxn,
-                    filter,
-                    update,
-                    *multi,
-                    *upsert,
-                    array_filters,
-                    default_id.as_ref(),
-                )?
-            };
+            if vault.is_some() && !c.profile().is_field_vault() {
+                return Err(vault::key_unexpected().into());
+            }
+            let out = c.update_opts_txn_filtered_with_id(
+                wtxn,
+                filter,
+                update,
+                *multi,
+                *upsert,
+                array_filters,
+                default_id.as_ref(),
+            )?;
             if let Some(config) = &config {
-                if !c.profile().is_document_vault() {
-                    if let Some(id) = &out.upserted_id {
+                if let Some(id) = &out.upserted_id {
+                    emit_by_id(
+                        store,
+                        wtxn,
+                        &c,
+                        coll,
+                        "insert",
+                        id,
+                        None,
+                        config,
+                        replication,
+                    )?;
+                } else {
+                    for before in &before_docs {
+                        let id = id::key_from_document(before).ok_or_else(|| ApiError {
+                            code: "invalid_id".into(),
+                            message: "document has no valid _id".into(),
+                        })?;
+                        if out.moved.iter().any(|(old, _)| old == &id) {
+                            continue;
+                        }
+                        emit_by_id(
+                            store,
+                            wtxn,
+                            &c,
+                            coll,
+                            "update",
+                            &id,
+                            Some(before),
+                            config,
+                            replication,
+                        )?;
+                    }
+                    // Time-series rows that moved buckets: replay as delete+insert.
+                    for (old, new_id) in &out.moved {
+                        emit_event(
+                            store,
+                            wtxn,
+                            coll,
+                            "delete",
+                            old,
+                            None,
+                            None,
+                            config,
+                            replication,
+                        )?;
                         emit_by_id(
                             store,
                             wtxn,
                             &c,
                             coll,
                             "insert",
-                            id,
+                            new_id,
                             None,
                             config,
                             replication,
                         )?;
-                    } else {
-                        for before in &before_docs {
-                            let id = id::key_from_document(before).ok_or_else(|| ApiError {
-                                code: "invalid_id".into(),
-                                message: "document has no valid _id".into(),
-                            })?;
-                            if out.moved.iter().any(|(old, _)| old == &id) {
-                                continue;
-                            }
-                            emit_by_id(
-                                store,
-                                wtxn,
-                                &c,
-                                coll,
-                                "update",
-                                &id,
-                                Some(before),
-                                config,
-                                replication,
-                            )?;
-                        }
-                        // Time-series rows that moved buckets: replay as delete+insert.
-                        for (old, new_id) in &out.moved {
-                            emit_event(
-                                store,
-                                wtxn,
-                                coll,
-                                "delete",
-                                old,
-                                None,
-                                None,
-                                config,
-                                replication,
-                            )?;
-                            emit_by_id(
-                                store,
-                                wtxn,
-                                &c,
-                                coll,
-                                "insert",
-                                new_id,
-                                None,
-                                config,
-                                replication,
-                            )?;
-                        }
                     }
-                }
-            }
-            if c.profile().is_document_vault() {
-                let id = out
-                    .upserted_id
-                    .clone()
-                    .or_else(|| vault_before.as_ref().map(|(id, _)| id.clone()));
-                if let Some(id) = id {
-                    let after = c.vault_stored_txn(&*wtxn, &id)?;
-                    let op = if vault_before.is_some() {
-                        "update"
-                    } else {
-                        "insert"
-                    };
-                    replication.capture_vault(
-                        coll,
-                        op,
-                        &id,
-                        vault_before.as_ref().map(|(_, doc)| doc),
-                        after.as_ref(),
-                    );
                 }
             }
             Ok(json!({
@@ -2094,7 +1962,7 @@ fn execute(
         } => {
             let c = write_collection(store, wtxn, coll, vault.as_ref())?;
             let config = event_config(store, wtxn, coll)?;
-            let before = if config.is_some() && !c.profile().is_document_vault() {
+            let before = if config.is_some() {
                 c.find_stored_in(
                     &*wtxn,
                     &FindQuery {
@@ -2123,49 +1991,46 @@ fn execute(
                 array_filters,
                 projection: projection.as_ref(),
             };
-            let vault_before = if c.profile().is_document_vault() {
-                let auth = vault.as_ref().ok_or_else(vault::key_required)?;
-                let id = vault::exact_id_filter(filter, &auth.tenant).ok();
-                match id {
-                    Some(id) => c.vault_stored_txn(&*wtxn, &id)?.map(|doc| (id, doc)),
-                    None => None,
-                }
-            } else {
-                None
-            };
-            let out = if c.profile().is_document_vault() {
-                let auth = vault.as_ref().ok_or_else(vault::key_required)?;
-                c.find_and_modify_vault_txn(wtxn, &opts, &auth.key, &auth.tenant, &auth.kid)?
-            } else {
-                if vault.is_some() && !c.profile().is_field_vault() {
-                    return Err(vault::key_unexpected().into());
-                }
-                c.find_and_modify_txn_with_id(wtxn, &opts, default_id.as_ref())?
-            };
+            if vault.is_some() && !c.profile().is_field_vault() {
+                return Err(vault::key_unexpected().into());
+            }
+            let out = c.find_and_modify_txn_with_id(wtxn, &opts, default_id.as_ref())?;
             if let Some(config) = &config {
-                if !c.profile().is_document_vault() {
-                    if let Some(id) = &out.upserted_id {
-                        emit_by_id(
+                if let Some(id) = &out.upserted_id {
+                    emit_by_id(
+                        store,
+                        wtxn,
+                        &c,
+                        coll,
+                        "insert",
+                        id,
+                        None,
+                        config,
+                        replication,
+                    )?;
+                } else if let Some(before) = &before {
+                    let id = before
+                        .get("_id")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| ApiError {
+                            code: "invalid_id".into(),
+                            message: "document has no string _id".into(),
+                        })?;
+                    if *remove {
+                        emit_event(
                             store,
                             wtxn,
-                            &c,
                             coll,
-                            "insert",
+                            "delete",
                             id,
+                            Some(before),
                             None,
                             config,
                             replication,
                         )?;
-                    } else if let Some(before) = &before {
-                        let id =
-                            before
-                                .get("_id")
-                                .and_then(Value::as_str)
-                                .ok_or_else(|| ApiError {
-                                    code: "invalid_id".into(),
-                                    message: "document has no string _id".into(),
-                                })?;
-                        if *remove {
+                    } else if out.modified > 0 {
+                        let moved = out.new_id.as_deref().is_some_and(|new_id| new_id != id);
+                        if moved {
                             emit_event(
                                 store,
                                 wtxn,
@@ -2177,71 +2042,33 @@ fn execute(
                                 config,
                                 replication,
                             )?;
-                        } else if out.modified > 0 {
-                            let moved = out.new_id.as_deref().is_some_and(|new_id| new_id != id);
-                            if moved {
-                                emit_event(
-                                    store,
-                                    wtxn,
-                                    coll,
-                                    "delete",
-                                    id,
-                                    Some(before),
-                                    None,
-                                    config,
-                                    replication,
-                                )?;
-                                if let Some(new_id) = &out.new_id {
-                                    emit_by_id(
-                                        store,
-                                        wtxn,
-                                        &c,
-                                        coll,
-                                        "insert",
-                                        new_id,
-                                        None,
-                                        config,
-                                        replication,
-                                    )?;
-                                }
-                            } else {
+                            if let Some(new_id) = &out.new_id {
                                 emit_by_id(
                                     store,
                                     wtxn,
                                     &c,
                                     coll,
-                                    "update",
-                                    id,
-                                    Some(before),
+                                    "insert",
+                                    new_id,
+                                    None,
                                     config,
                                     replication,
                                 )?;
                             }
+                        } else {
+                            emit_by_id(
+                                store,
+                                wtxn,
+                                &c,
+                                coll,
+                                "update",
+                                id,
+                                Some(before),
+                                config,
+                                replication,
+                            )?;
                         }
                     }
-                }
-            }
-            if c.profile().is_document_vault() {
-                let id = out
-                    .upserted_id
-                    .clone()
-                    .or_else(|| vault_before.as_ref().map(|(id, _)| id.clone()));
-                if let Some(id) = id {
-                    let after = c.vault_stored_txn(&*wtxn, &id)?;
-                    let op = if *remove {
-                        "delete"
-                    } else if vault_before.is_some() {
-                        "update"
-                    } else {
-                        "insert"
-                    };
-                    replication.capture_vault(
-                        coll,
-                        op,
-                        &id,
-                        vault_before.as_ref().map(|(_, doc)| doc),
-                        after.as_ref(),
-                    );
                 }
             }
             Ok(json!({
@@ -2259,7 +2086,7 @@ fn execute(
         } => {
             let c = write_collection(store, wtxn, coll, vault.as_ref())?;
             let config = event_config(store, wtxn, coll)?;
-            let before_docs = if config.is_some() && !c.profile().is_document_vault() {
+            let before_docs = if config.is_some() {
                 c.find_stored_in(
                     &*wtxn,
                     &FindQuery {
@@ -2276,49 +2103,27 @@ fn execute(
             } else {
                 Vec::new()
             };
-            let vault_before = if c.profile().is_document_vault() {
-                let auth = vault.as_ref().ok_or_else(vault::key_required)?;
-                let id = vault::exact_id_filter(filter, &auth.tenant).ok();
-                match id {
-                    Some(id) => c.vault_stored_txn(&*wtxn, &id)?.map(|doc| (id, doc)),
-                    None => None,
-                }
-            } else {
-                None
-            };
-            let n = if c.profile().is_document_vault() {
-                let auth = vault.as_ref().ok_or_else(vault::key_required)?;
-                c.delete_vault_txn(wtxn, filter, *multi, &auth.key, &auth.tenant, &auth.kid)?
-            } else {
-                if vault.is_some() && !c.profile().is_field_vault() {
-                    return Err(vault::key_unexpected().into());
-                }
-                c.delete_txn(wtxn, filter, *multi)?
-            };
-            if let Some(config) = &config {
-                if !c.profile().is_document_vault() {
-                    for before in &before_docs {
-                        let id = id::key_from_document(before).ok_or_else(|| ApiError {
-                            code: "invalid_id".into(),
-                            message: "document has no valid _id".into(),
-                        })?;
-                        emit_event(
-                            store,
-                            wtxn,
-                            coll,
-                            "delete",
-                            &id,
-                            Some(before),
-                            None,
-                            config,
-                            replication,
-                        )?;
-                    }
-                }
+            if vault.is_some() && !c.profile().is_field_vault() {
+                return Err(vault::key_unexpected().into());
             }
-            if c.profile().is_document_vault() {
-                if let Some((id, before)) = vault_before.as_ref() {
-                    replication.capture_vault(coll, "delete", id, Some(before), None);
+            let n = c.delete_txn(wtxn, filter, *multi)?;
+            if let Some(config) = &config {
+                for before in &before_docs {
+                    let id = id::key_from_document(before).ok_or_else(|| ApiError {
+                        code: "invalid_id".into(),
+                        message: "document has no valid _id".into(),
+                    })?;
+                    emit_event(
+                        store,
+                        wtxn,
+                        coll,
+                        "delete",
+                        &id,
+                        Some(before),
+                        None,
+                        config,
+                        replication,
+                    )?;
                 }
             }
             Ok(json!({ "deleted": n }))

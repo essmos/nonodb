@@ -35,10 +35,6 @@ pub struct ReplicationChange {
     pub before: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after: Option<Value>,
-    /// The payload is an already-encrypted vault envelope; apply it directly
-    /// instead of routing it through the standard document write path.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub vault: bool,
     /// Absolute TTL expiry (Unix ms) captured from the primary.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ttl_at: Option<u64>,
@@ -289,7 +285,6 @@ mod tests {
                     id: "o1".into(),
                     before: None,
                     after: Some(serde_json::json!({"_id": "o1", "total": 10})),
-                    vault: false,
                     ttl_at: None,
                 }],
             )
@@ -308,7 +303,6 @@ mod tests {
                         id: "o1".into(),
                         before: Some(serde_json::json!({"_id": "o1", "total": 10})),
                         after: Some(serde_json::json!({"_id": "o1", "total": 20})),
-                        vault: false,
                         ttl_at: None,
                     },
                     ReplicationChange {
@@ -317,7 +311,6 @@ mod tests {
                         id: "p1".into(),
                         before: None,
                         after: Some(serde_json::json!({"_id": "p1", "total": 20})),
-                        vault: false,
                         ttl_at: None,
                     },
                 ],
@@ -376,7 +369,6 @@ mod tests {
             id: id.into(),
             before: None,
             after: Some(serde_json::json!({"_id": id})),
-            vault: false,
             ttl_at: None,
         };
         let first = ReplicationTxn::new_with_epoch(1, "node-a", 2, vec![change("o1")]);
@@ -403,7 +395,6 @@ mod tests {
                 id: "o1".into(),
                 before: None,
                 after: Some(serde_json::json!({"_id": "o1", "total": 10})),
-                vault: false,
                 ttl_at: None,
             }],
         );
@@ -431,7 +422,6 @@ mod tests {
                 id: "o1".into(),
                 before: Some(serde_json::json!({"_id": "o1", "total": 10})),
                 after: Some(serde_json::json!({"_id": "o1", "total": 20})),
-                vault: false,
                 ttl_at: None,
             }],
         );
@@ -461,7 +451,6 @@ mod tests {
                 id: "o1".into(),
                 before: Some(serde_json::json!({"_id": "o1", "total": 20})),
                 after: None,
-                vault: false,
                 ttl_at: None,
             }],
         );

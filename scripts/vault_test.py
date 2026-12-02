@@ -576,6 +576,7 @@ def main() -> int:
         # per-tenant keys and automatic tenant isolation in one collection
         k3 = base64.b64encode(bytes([9]) * 32).decode()
         call({"op": "create_collection", "coll": "orgs", "profile": "vault", "encryption": policy})
+        call({"op": "set_collection_history", "coll": "orgs", "max_versions": 10})
         call(
             {
                 "op": "insert",
@@ -619,6 +620,30 @@ def main() -> int:
             {"op": "find", "coll": "orgs", "filter": {"email": "acme@example.com"}},
             headers(k3, "beta:v1", "beta"),
         )["result"]
+        # lookup and history must not bypass tenant isolation or key headers
+        for payload in (
+            {"op": "lookup", "coll": "orgs", "by": "_id", "values": ["acme-doc"]},
+            {"op": "explain_lookup", "coll": "orgs", "by": "_id", "values": ["acme-doc"]},
+        ):
+            denied = call(payload, headers(k3, "beta:v1", "beta"), expect=400)
+            assert denied["error"]["code"] == "unsupported_encrypted_operation", denied
+            denied = call(payload, {}, expect=400)
+            assert denied["error"]["code"] == "unsupported_encrypted_operation", denied
+        own_history = call(
+            {"op": "history", "coll": "orgs", "id": "acme-doc", "include_docs": True}
+        )["result"]["revisions"]
+        assert own_history and own_history[0]["doc"]["username"] == "Acme", own_history
+        for payload in (
+            {"op": "history", "coll": "orgs", "id": "acme-doc", "include_docs": True},
+            {"op": "get_version", "coll": "orgs", "id": "acme-doc", "version": own_history[0]["rev"]},
+        ):
+            for attacker in (headers(k3, "beta:v1", "beta"), {}):
+                denied = call(payload, attacker, expect=400)
+                assert denied["error"]["code"] in {
+                    "decryption_failed",
+                    "tenant_mismatch",
+                    "vault_key_required",
+                }, (payload, attacker, denied)
         wrong_tenant = call(
             {"op": "find", "coll": "orgs", "filter": {"_id": "acme-doc"}},
             headers(k3, "acme:v1", "acme"),

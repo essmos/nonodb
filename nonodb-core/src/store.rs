@@ -740,7 +740,7 @@ impl Store {
     }
 
     fn field_vault_key(name: &str) -> String {
-        format!("vault_fields:{name}")
+        format!("field_vault:{name}")
     }
 
     fn field_vault_policy_from_ro(
@@ -1345,14 +1345,8 @@ impl Store {
         if field.trim().is_empty() {
             return Err(Error::InvalidTtl("TTL field must not be empty".into()));
         }
-        let Some(profile) = self.collection_profile_in_rw(wtxn, name)? else {
+        if self.collection_profile_in_rw(wtxn, name)?.is_none() {
             return Err(Error::Query(format!("collection `{name}` does not exist")));
-        };
-        if profile.is_document_vault() {
-            return Err(Error::Vault {
-                code: "vault_ttl_field_unsupported",
-                message: "date-field TTL is not supported for vault collections".into(),
-            });
         }
         Self::validate_ttl(ttl_seconds)?;
         let meta = self
@@ -3755,7 +3749,7 @@ impl Store {
         let exact = [
             format!("collection:{name}"),
             format!("profile:{name}"),
-            format!("vault_fields:{name}"),
+            format!("field_vault:{name}"),
             format!("history:{name}"),
             format!("events:{name}"),
             format!("ttl:{name}"),
@@ -4297,23 +4291,13 @@ impl Store {
                     Error::Query("replication document index out of range".into())
                 })?;
                 let collection = self.collection_in(wtxn, &change.collection)?;
-                if change.vault {
-                    collection.apply_vault_replication_txn(
-                        wtxn,
-                        &change.op,
-                        &change.id,
-                        change.after.as_ref(),
-                        change.ttl_at,
-                    )
-                } else {
-                    collection.apply_replication_change_txn(
-                        wtxn,
-                        &change.op,
-                        &change.id,
-                        change.after.as_ref(),
-                        change.ttl_at,
-                    )
-                }
+                collection.apply_replication_change_txn(
+                    wtxn,
+                    &change.op,
+                    &change.id,
+                    change.after.as_ref(),
+                    change.ttl_at,
+                )
             }
             ReplicationOp::CollectionCreate {
                 name,

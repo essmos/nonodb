@@ -7421,7 +7421,6 @@ mod tests {
                 id: id.clone(),
                 before: None,
                 after: Some(doc.clone()),
-                vault: false,
                 ttl_at: None,
             });
             ops.push(ReplicationOp::Document { change });
@@ -7488,7 +7487,6 @@ mod tests {
                 id: doomed_id.clone(),
                 before: Some(doomed),
                 after: None,
-                vault: false,
                 ttl_at: None,
             }],
             vec![ReplicationOp::Document { change: 0 }],
@@ -9792,7 +9790,6 @@ mod tests {
                 id: id.clone(),
                 before: None,
                 after: Some(doc),
-                vault: false,
                 ttl_at: None,
             });
             ops.push(ReplicationOp::Document {
@@ -9825,7 +9822,6 @@ mod tests {
                 id: target.clone(),
                 before: Some(before),
                 after: Some(after),
-                vault: false,
                 ttl_at: None,
             }],
             vec![ReplicationOp::Document { change: 0 }],
@@ -9861,7 +9857,6 @@ mod tests {
                     id: target.clone(),
                     before: None,
                     after: None,
-                    vault: false,
                     ttl_at: None,
                 },
                 ReplicationChange {
@@ -9870,7 +9865,6 @@ mod tests {
                     id: new_id.clone(),
                     before: None,
                     after: Some(after),
-                    vault: false,
                     ttl_at: None,
                 },
             ],

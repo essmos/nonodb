@@ -2124,12 +2124,6 @@ fn cursor_page(
     let kind = state.kind.clone();
     let coll = kind.coll().to_string();
     let c = read_collection(store, &coll, auth)?;
-    if c.profile().is_document_vault() {
-        return Err(ApiError {
-            code: "unsupported_encrypted_operation".to_string(),
-            message: "cursors are not supported for vault collections".to_string(),
-        });
-    }
     let ascending = state.ascending();
     let filter = match &kind {
         cursor::Kind::Find { filter, sort, .. } => {
@@ -2775,8 +2769,8 @@ async fn watch_stream_inner(
             );
             return respond(Err(err)).into_response();
         }
-        let profile = match state.store.collection_profile(&coll) {
-            Ok(Some(profile)) => profile,
+        match state.store.collection_profile(&coll) {
+            Ok(Some(_)) => {}
             Ok(None) => {
                 let err = ApiError {
                     code: "invalid_request".into(),
@@ -2786,13 +2780,6 @@ async fn watch_stream_inner(
             }
             Err(err) => return respond(Err(ApiError::from(err))).into_response(),
         };
-        if profile.is_document_vault() {
-            let err = ApiError {
-                code: "invalid_request".into(),
-                message: "live subscriptions are not supported for vault collections".into(),
-            };
-            return respond(Err(err)).into_response();
-        }
         let mut subscription = nonodb_core::subscriptions::Subscription {
             name: name.unwrap_or_else(|| "live".into()),
             ops: ops.unwrap_or_default(),
@@ -3237,20 +3224,12 @@ async fn exec_inner(
                     max_time_ms,
                     hint,
                 };
-                if c.profile().is_document_vault() {
-                    let auth = auth.as_ref().ok_or_else(vault::key_required)?;
-                    let rtxn = store.read_txn()?;
-                    let out = c.find_vault_in(&rtxn, &query, &auth.key, &auth.tenant, &auth.kid)?;
-                    rtxn.commit().map_err(nonodb_core::Error::from)?;
-                    Ok::<FindOutput, ApiError>(FindOutput::Value(Value::Array(out)))
-                } else {
-                    if auth.is_some() && !c.profile().is_field_vault() {
-                        return Err(vault::key_unexpected().into());
-                    }
-                    match c.find_raw(&query)? {
-                        Some(docs) => Ok(FindOutput::Raw(docs)),
-                        None => Ok(FindOutput::Value(Value::Array(c.find(&query)?))),
-                    }
+                if auth.is_some() && !c.profile().is_field_vault() {
+                    return Err(vault::key_unexpected().into());
+                }
+                match c.find_raw(&query)? {
+                    Some(docs) => Ok(FindOutput::Raw(docs)),
+                    None => Ok(FindOutput::Value(Value::Array(c.find(&query)?))),
                 }
             });
             read_find_result(joined).await
@@ -3511,18 +3490,10 @@ async fn exec_inner(
                     max_time_ms,
                     hint,
                 };
-                if c.profile().is_document_vault() {
-                    let auth = auth.as_ref().ok_or_else(vault::key_required)?;
-                    let rtxn = store.read_txn()?;
-                    let out = c.find_vault_in(&rtxn, &query, &auth.key, &auth.tenant, &auth.kid)?;
-                    rtxn.commit().map_err(nonodb_core::Error::from)?;
-                    Ok::<Value, ApiError>(out.into_iter().next().unwrap_or(Value::Null))
-                } else {
-                    if auth.is_some() && !c.profile().is_field_vault() {
-                        return Err(vault::key_unexpected().into());
-                    }
-                    Ok::<Value, ApiError>(c.find(&query)?.into_iter().next().unwrap_or(Value::Null))
+                if auth.is_some() && !c.profile().is_field_vault() {
+                    return Err(vault::key_unexpected().into());
                 }
+                Ok::<Value, ApiError>(c.find(&query)?.into_iter().next().unwrap_or(Value::Null))
             });
             read_result(joined).await
         }
@@ -3539,7 +3510,7 @@ async fn exec_inner(
             let joined = tokio::task::spawn_blocking(move || {
                 let started = std::time::Instant::now();
                 let c = read_collection(&store, &coll, auth.as_ref())?;
-                reject_vault_read(&c, auth.as_ref(), "lookup on vault collections")?;
+                reject_vault_lookup(&c, auth.as_ref(), "lookup on vault collections")?;
                 let by = by
                     .unwrap_or(LookupBy::Field("_id".to_string()))
                     .into_fields();
@@ -3562,7 +3533,7 @@ async fn exec_inner(
             let joined = tokio::task::spawn_blocking(move || {
                 let started = std::time::Instant::now();
                 let c = read_collection(&store, &coll, auth.as_ref())?;
-                reject_vault_read(&c, auth.as_ref(), "explain_lookup on vault collections")?;
+                reject_vault_lookup(&c, auth.as_ref(), "explain_lookup on vault collections")?;
                 let by = by
                     .unwrap_or(LookupBy::Field("_id".to_string()))
                     .into_fields();
@@ -3776,20 +3747,12 @@ async fn exec_inner(
             let auth = vault_auth.clone();
             let joined = tokio::task::spawn_blocking(move || {
                 let c = read_collection(&store, &coll, auth.as_ref())?;
-                if c.profile().is_document_vault() {
-                    let auth = auth.as_ref().ok_or_else(vault::key_required)?;
-                    let rtxn = store.read_txn()?;
-                    let n = c.count_vault_in(&rtxn, &filter, &auth.tenant)?;
-                    rtxn.commit().map_err(nonodb_core::Error::from)?;
-                    Ok::<Value, ApiError>(json!({ "count": n }))
-                } else {
-                    if auth.is_some() && !c.profile().is_field_vault() {
-                        return Err(vault::key_unexpected().into());
-                    }
-                    Ok::<Value, ApiError>(
-                        json!({ "count": c.count_with_options(&filter, max_time_ms)? }),
-                    )
+                if auth.is_some() && !c.profile().is_field_vault() {
+                    return Err(vault::key_unexpected().into());
                 }
+                Ok::<Value, ApiError>(
+                    json!({ "count": c.count_with_options(&filter, max_time_ms)? }),
+                )
             });
             read_result(joined).await
         }
@@ -4224,22 +4187,13 @@ async fn exec_inner(
             let auth = vault_auth.clone();
             let joined = tokio::task::spawn_blocking(move || {
                 let c = read_collection(&store, &coll, auth.as_ref())?;
-                if c.profile().is_document_vault() {
-                    let auth = auth.as_ref().ok_or_else(vault::key_required)?;
+                if c.profile().is_field_vault() {
                     let rtxn = store.read_txn()?;
-                    let revisions = c.history_vault_in(
-                        &rtxn,
-                        &id,
-                        limit,
-                        include_docs,
-                        &auth.key,
-                        &auth.tenant,
-                        &auth.kid,
-                    )?;
+                    let revisions = c.history_field_vault_in(&rtxn, &id, limit, include_docs)?;
                     rtxn.commit().map_err(nonodb_core::Error::from)?;
                     Ok::<Value, ApiError>(json!({ "revisions": revisions }))
                 } else {
-                    if auth.is_some() && !c.profile().is_field_vault() {
+                    if auth.is_some() {
                         return Err(vault::key_unexpected().into());
                     }
                     Ok::<Value, ApiError>(json!({
@@ -4255,21 +4209,13 @@ async fn exec_inner(
             let auth = vault_auth.clone();
             let joined = tokio::task::spawn_blocking(move || {
                 let c = read_collection(&store, &coll, auth.as_ref())?;
-                let entry = if c.profile().is_document_vault() {
-                    let auth = auth.as_ref().ok_or_else(vault::key_required)?;
+                let entry = if c.profile().is_field_vault() {
                     let rtxn = store.read_txn()?;
-                    let entry = c.get_version_vault_in(
-                        &rtxn,
-                        &id,
-                        version,
-                        &auth.key,
-                        &auth.tenant,
-                        &auth.kid,
-                    )?;
+                    let entry = c.get_version_field_vault_in(&rtxn, &id, version)?;
                     rtxn.commit().map_err(nonodb_core::Error::from)?;
                     entry
                 } else {
-                    if auth.is_some() && !c.profile().is_field_vault() {
+                    if auth.is_some() {
                         return Err(vault::key_unexpected().into());
                     }
                     c.get_version(&id, version)?
@@ -6239,13 +6185,22 @@ fn read_collection<'a>(
 fn reject_vault_read(
     c: &nonodb_core::Collection<'_>,
     auth: Option<&VaultAuth>,
-    operation: &str,
+    _operation: &str,
 ) -> Result<(), ApiError> {
-    if c.profile().is_document_vault() {
-        return Err(vault::unsupported(operation).into());
-    }
     if auth.is_some() && !c.profile().is_field_vault() {
         return Err(vault::key_unexpected().into());
+    }
+    Ok(())
+}
+
+fn reject_vault_lookup(
+    c: &nonodb_core::Collection<'_>,
+    auth: Option<&VaultAuth>,
+    operation: &str,
+) -> Result<(), ApiError> {
+    reject_vault_read(c, auth, operation)?;
+    if c.profile().is_field_vault() {
+        return Err(vault::unsupported(operation).into());
     }
     Ok(())
 }
@@ -6338,9 +6293,6 @@ fn execute_read(
             let Some(c) = store.collection_at(rtxn, &coll)? else {
                 return Ok(json!([]));
             };
-            if c.profile().is_document_vault() {
-                return Err(vault::unsupported("batch reads on vault collections").into());
-            }
             let query = FindQuery {
                 filter,
                 projection,
@@ -6364,9 +6316,6 @@ fn execute_read(
             let Some(c) = store.collection_at(rtxn, &coll)? else {
                 return Ok(Value::Null);
             };
-            if c.profile().is_document_vault() {
-                return Err(vault::unsupported("batch reads on vault collections").into());
-            }
             let query = FindQuery {
                 filter,
                 projection,
@@ -6408,7 +6357,7 @@ fn execute_read(
                     "found": 0,
                 }));
             };
-            reject_vault_read(&c, None, "lookup on vault collections")?;
+            reject_vault_lookup(&c, None, "lookup on vault collections")?;
             let report = c.lookup_fields_report_in(rtxn, &by, &values, projection.as_ref());
             lookup_response(&coll, &by, report, started.elapsed(), false)
         }
@@ -6461,7 +6410,7 @@ fn execute_read(
                     "elapsed_ms": started.elapsed().as_secs_f64() * 1000.0,
                 }));
             };
-            reject_vault_read(&c, None, "explain_lookup on vault collections")?;
+            reject_vault_lookup(&c, None, "explain_lookup on vault collections")?;
             let report = c.lookup_fields_report_in(rtxn, &by, &values, projection.as_ref());
             lookup_response(&coll, &by, report, started.elapsed(), true)
         }
@@ -6484,9 +6433,6 @@ fn execute_read(
                     "actual_returned": 0,
                 }));
             };
-            if c.profile().is_document_vault() {
-                return Err(vault::unsupported("batch reads on vault collections").into());
-            }
             let query = FindQuery {
                 filter,
                 sort,
@@ -6508,9 +6454,6 @@ fn execute_read(
             let Some(c) = store.collection_at(rtxn, &coll)? else {
                 return Ok(json!({ "count": 0 }));
             };
-            if c.profile().is_document_vault() {
-                return Err(vault::unsupported("batch reads on vault collections").into());
-            }
             Ok(json!({ "count": c.count_in_with_options(rtxn, &filter, max_time_ms)? }))
         }
         Request::Aggregate {
@@ -6529,9 +6472,6 @@ fn execute_read(
             let Some(c) = store.collection_at(rtxn, &coll)? else {
                 return Ok(json!({ "results": [] }));
             };
-            if c.profile().is_document_vault() {
-                return Err(vault::unsupported("batch reads on vault collections").into());
-            }
             Ok(json!({ "results": c.aggregate_in_with_options(rtxn, &pipeline, max_time_ms)? }))
         }
         Request::Sql { query, params, .. } => {
@@ -6615,9 +6555,6 @@ fn execute_read(
             let Some(c) = store.collection_at(rtxn, &coll)? else {
                 return Ok(json!({ "indexes": [] }));
             };
-            if c.profile().is_document_vault() {
-                return Err(vault::unsupported("batch reads on vault collections").into());
-            }
             let list: Vec<Value> = c
                 .index_defs_in(rtxn)?
                 .into_iter()
@@ -6642,18 +6579,12 @@ fn execute_read(
             let Some(c) = store.collection_at(rtxn, &coll)? else {
                 return Ok(json!({ "text_indexes": [] }));
             };
-            if c.profile().is_document_vault() {
-                return Err(vault::unsupported("batch reads on vault collections").into());
-            }
             Ok(json!({ "text_indexes": c.list_text_indexes_in(rtxn)? }))
         }
         Request::IndexStatus { coll } => {
-            let Some(c) = store.collection_at(rtxn, &coll)? else {
+            let Some(_) = store.collection_at(rtxn, &coll)? else {
                 return Ok(json!({ "builds": [] }));
             };
-            if c.profile().is_document_vault() {
-                return Err(vault::unsupported("batch reads on vault collections").into());
-            }
             let builds: Vec<_> = nonodb_core::progress::snapshot()
                 .into_iter()
                 .filter(|build| build.collection == coll)
@@ -6664,18 +6595,12 @@ fn execute_read(
             let Some(c) = store.collection_at(rtxn, &coll)? else {
                 return Ok(json!({ "fuzzy_indexes": [] }));
             };
-            if c.profile().is_document_vault() {
-                return Err(vault::unsupported("batch reads on vault collections").into());
-            }
             Ok(json!({ "fuzzy_indexes": c.list_fuzzy_indexes_in(rtxn)? }))
         }
         Request::ListVectorIndexes { coll } => {
             let Some(c) = store.collection_at(rtxn, &coll)? else {
                 return Ok(json!({ "vector_indexes": [] }));
             };
-            if c.profile().is_document_vault() {
-                return Err(vault::unsupported("batch reads on vault collections").into());
-            }
             let list: Vec<Value> = c
                 .list_vector_indexes_in(rtxn)?
                 .into_iter()
@@ -6705,9 +6630,6 @@ fn execute_read(
                 ))
                 .into());
             };
-            if c.profile().is_document_vault() {
-                return Err(vault::unsupported("batch reads on vault collections").into());
-            }
             Ok(json!({
                 "results": c.vector_search_in(rtxn, &field, &vector, &filter, skip, limit)?
             }))
@@ -6726,9 +6648,6 @@ fn execute_read(
                 ))
                 .into());
             };
-            if c.profile().is_document_vault() {
-                return Err(vault::unsupported("batch reads on vault collections").into());
-            }
             Ok(json!({
                 "results": c.search_in(rtxn, &field, &query, &filter, skip, limit)?
             }))
@@ -6747,9 +6666,6 @@ fn execute_read(
                 ))
                 .into());
             };
-            if c.profile().is_document_vault() {
-                return Err(vault::unsupported("batch reads on vault collections").into());
-            }
             let distance = max_distance.unwrap_or(DEFAULT_FUZZY_DISTANCE);
             Ok(json!({
                 "results": c.fuzzy_search_in(rtxn, &field, &query, distance, &filter, limit)?
@@ -6763,9 +6679,6 @@ fn execute_read(
                 ))
                 .into());
             };
-            if c.profile().is_document_vault() {
-                return Err(vault::unsupported("batch reads on vault collections").into());
-            }
             Ok(search_all_response(c.search_all_in(rtxn, &request)?))
         }
         Request::History {
@@ -6777,9 +6690,6 @@ fn execute_read(
             let Some(c) = store.collection_at(rtxn, &coll)? else {
                 return Ok(json!({ "revisions": [] }));
             };
-            if c.profile().is_document_vault() {
-                return Err(vault::unsupported("batch reads on vault collections").into());
-            }
             Ok(json!({
                 "revisions": c.history_in(rtxn, &id, limit, include_docs)?
             }))
@@ -6788,9 +6698,6 @@ fn execute_read(
             let Some(c) = store.collection_at(rtxn, &coll)? else {
                 return Ok(Value::Null);
             };
-            if c.profile().is_document_vault() {
-                return Err(vault::unsupported("batch reads on vault collections").into());
-            }
             let entry = c.get_version_in(rtxn, &id, version)?;
             Ok(serde_json::to_value(entry).map_err(nonodb_core::Error::from)?)
         }

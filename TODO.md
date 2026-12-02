@@ -21,9 +21,6 @@ deliberate limitations are documented in [docs/roadmap.md](docs/roadmap.md).
       may present; today the key authenticates data but the tenant header is
       not bound to a principal.
 
-- [ ] Delete the now-unreachable whole-document vault implementation and its
-      dead tests after the consolidation is verified.
-
 - [ ] Add vault awareness to change-event filters and projections. Events
       currently carry the stored document (ciphertext plus `bidx`).
 - [ ] Add a KMS/key-provider integration. Keys are supplied per request today.

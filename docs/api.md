@@ -3399,11 +3399,17 @@ file. The response also contains a `quota` object with the same fields as
 
 ### Vault operation summary
 
-For a vault collection, `insert`, `insert_many`, `find`, `find_one`, `count`,
-`update`, `delete`, `history`, and `get_version` require the vault headers.
-Only exact `_id` / `tenant_id` filters are accepted, update/delete require one
-exact `_id`, and sort is limited to `_id`. Search, fuzzy search, aggregation,
-indexes, `batch`, and `write_batch` are rejected with
+A vault collection requires the encryption headers for every document read or
+write. The policy's `tenant_field` is injected into writes and filters and must
+equal `X-NonoDB-Tenant`; a mismatch returns `tenant_mismatch`.
+
+Clear fields keep normal filters, ranges, sorting, aggregation, and indexes.
+Encrypted fields support only equality through a declared blind index
+(`bidx`), including `$eq` and `$in`; ranges, sorting, regex, full-text, fuzzy,
+and vector operations return `unsupported_encrypted_operation` or
+`encrypted_field_not_searchable`. `history` and `get_version` decrypt snapshots
+after checking the tenant. `lookup`, `explain_lookup`, SQL, search/fuzzy/vector,
+graph, watch, `batch`, and `write_batch` are rejected with
 `unsupported_encrypted_operation`.
 
 See [Vault collections](vault.md).
