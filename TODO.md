@@ -18,6 +18,8 @@ deliberate limitations are documented in [docs/roadmap.md](docs/roadmap.md).
       confirm which `kid` a request used without logging key material.
 - [ ] Expose `encrypted`/`search` per index in `list_indexes`, and warn when a
       policy-declared indexed field has no matching index definition.
+- [ ] Replace the current `casefold` normalization with full Unicode case
+      folding and add locale-sensitive tests.
 
 ## P2 — follow-ups after v0.37.1
 

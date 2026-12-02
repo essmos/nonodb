@@ -230,6 +230,112 @@ def main() -> int:
         # wrong key is rejected by AAD when the document is read directly
         call({"op": "find", "coll": "users", "filter": {"_id": "u3"}}, headers(k2, "acme:v2"), expect=400)
 
+        # unique and compound blind indexes, plus per-field normalization
+        identity_policy = {
+            "key_scope": "tenant",
+            "tenant_field": "tenant_id",
+            "fields": {
+                "tenant_id": {"encrypted": False, "type": "string", "index": True},
+                "email": {
+                    "encrypted": True,
+                    "type": "string",
+                    "index": True,
+                    "unique": True,
+                    "search": "equality",
+                    "normalize": "lower",
+                },
+                "handle": {
+                    "encrypted": True,
+                    "type": "string",
+                    "index": True,
+                    "search": "equality",
+                    "normalize": "lower",
+                },
+                "code": {
+                    "encrypted": True,
+                    "type": "string",
+                    "index": True,
+                    "search": "equality",
+                    "normalize": "trim",
+                },
+            },
+        }
+        call(
+            {
+                "op": "create_collection",
+                "coll": "identities",
+                "profile": "vault_fields",
+                "encryption": identity_policy,
+            }
+        )
+        for i, (email, handle, code) in enumerate(
+            [
+                ("Ada@Example.com", "ada", "  ALPHA "),
+                ("grace@example.com", "grace", "BETA"),
+            ]
+        ):
+            call(
+                {
+                    "op": "insert",
+                    "coll": "identities",
+                    "doc": {
+                        "_id": f"i{i + 1}",
+                        "tenant_id": "acme",
+                        "email": email,
+                        "handle": handle,
+                        "code": code,
+                        "secret": f"identity-secret-{i}",
+                    },
+                }
+            )
+        call(
+            {
+                "op": "insert",
+                "coll": "identities",
+                "doc": {
+                    "_id": "dup-email",
+                    "tenant_id": "acme",
+                    "email": "ADA@example.com",
+                    "handle": "other",
+                    "code": "GAMMA",
+                },
+            },
+            expect=400,
+        )
+        assert call({"op": "find", "coll": "identities", "filter": {"email": {"$in": ["ada@example.com", "GRACE@example.com"]}}})["result"]
+        assert call({"op": "find", "coll": "identities", "filter": {"code": "ALPHA"}})["result"]
+        assert call({"op": "find", "coll": "identities", "filter": {"code": "  ALPHA "}})["result"]
+        assert not call({"op": "find", "coll": "identities", "filter": {"code": "alpha"}})["result"]
+
+        # compound unique on two blind indexes
+        call({"op": "create_index", "coll": "identities", "fields": ["email", "handle"], "unique": True})
+        call(
+            {
+                "op": "insert",
+                "coll": "identities",
+                "doc": {
+                    "_id": "dup-combo",
+                    "tenant_id": "acme",
+                    "email": "ada@example.com",
+                    "handle": "ada",
+                    "code": "DELTA",
+                },
+            },
+            expect=400,
+        )
+        # update collision is rejected and the old blind index entry survives
+        call(
+            {
+                "op": "update",
+                "coll": "identities",
+                "filter": {"_id": "i2"},
+                "update": {"$set": {"email": "ada@example.com"}},
+                "multi": False,
+            },
+            expect=400,
+        )
+        assert call({"op": "find", "coll": "identities", "filter": {"email": "grace@example.com"}})["result"]
+
         # rotation
         call(
             {"op": "rotate_vault_fields_key", "coll": "users", "old_key_id": "acme:v1", "old_key": k1},
@@ -272,7 +378,18 @@ def main() -> int:
 
         # no plaintext for encrypted fields anywhere in the main LMDB file
         raw = (tmp / "data" / "default" / "data.mdb").read_bytes()
-        for needle in (b"Alice@Example.com", b"bob@example.com", b"new@example.com", b"carol@example.com", b"secret-0", b"legacy@example.com"):
+        for needle in (
+            b"Alice@Example.com",
+            b"bob@example.com",
+            b"new@example.com",
+            b"carol@example.com",
+            b"secret-0",
+            b"legacy@example.com",
+            b"Ada@Example.com",
+            b"grace@example.com",
+            b"ALPHA",
+            b"identity-secret-0",
+        ):
             assert needle not in raw, needle
     finally:
         proc.terminate()
