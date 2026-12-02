@@ -11096,8 +11096,69 @@ impl<'e> Collection<'e> {
                 }
             }
             // `$bucket` can be expressed as a `$switch` group. Feed the
-            // limited input directly into that group instead of materializing
-            // every document just to discard all but the bucket accumulators.
+            // input directly into that group instead of materializing every
+            // document just to discard all but the bucket accumulators. This
+            // also covers an unbounded terminal `$bucket`, which otherwise
+            // falls back to the generic projected-document pipeline.
+            if plan.sort.is_empty()
+                && plan.skip == 0
+                && plan.limit.is_none()
+                && !self.ttl_filter_active(rtxn)?
+                && !crate::columnar::has_non_bucket_docs(rtxn, self.env, &self.name)?
+            {
+                if let Some(bucket_spec) = remaining.first().and_then(|stage| stage.get("$bucket"))
+                {
+                    if let Some((group_spec, boundaries)) = bucket_as_group(bucket_spec) {
+                        let builder = aggregate::GroupBuilder::new(&group_spec)?;
+                        if builder.order_independent() {
+                            let mut groups = crate::columnar::group_parallel(
+                                rtxn,
+                                self.env,
+                                &self.name,
+                                &plan.filter,
+                                &group_spec,
+                                aggregate_workers(),
+                            )?;
+                            let rank = |doc: &Value| {
+                                boundaries
+                                    .iter()
+                                    .position(|boundary| doc.get("_id") == Some(boundary))
+                                    .unwrap_or(boundaries.len())
+                            };
+                            groups.sort_by_key(rank);
+                            let host = LookupHost { coll: self, rtxn };
+                            let out = aggregate::run_with_host(
+                                groups,
+                                &remaining[1..],
+                                aggregate::max_docs(),
+                                Some(&host),
+                            )?;
+                            check_find_deadline(deadline)?;
+                            return Ok(out);
+                        }
+                    }
+                }
+            }
+            // A terminal `$facet` can run each sub-pipeline through the
+            // columnar fast paths independently. This avoids materializing
+            // the whole input just to fan it out into every facet bucket.
+            if plan.next == 0 && !self.ttl_filter_active(rtxn)? {
+                if let Some(facet) = remaining.first().and_then(|stage| stage.get("$facet")) {
+                    if let Some(facet) = facet.as_object() {
+                        let mut out = Map::new();
+                        for (field, subpipeline) in facet {
+                            let Some(subpipeline) = subpipeline.as_array() else {
+                                return Err(Error::Query("$facet values must be pipelines".into()));
+                            };
+                            let rows = self.aggregate_in_deadline(rtxn, subpipeline, deadline)?;
+                            out.insert(field.clone(), Value::Array(rows));
+                        }
+                        return Ok(vec![Value::Object(out)]);
+                    }
+                }
+            }
+            // `$bucket` with a limit can also feed the limited input directly
+            // into the same group, avoiding a materialized intermediate.
             if plan.sort.is_empty()
                 && plan.skip == 0
                 && plan.limit.is_some_and(|limit| limit >= 1_000)

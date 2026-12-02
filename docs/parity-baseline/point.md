@@ -3,7 +3,7 @@
 `nonodb-core/examples/point_mutation_bench.rs` seeds a collection, creates a
 `status` index, then measures `find_by_key`, single update/delete and indexed
 multi update/delete. Each run uses fresh standard and columnar stores. Values
-are medians of three runs.
+are medians of five runs.
 
 ```bash
 POINT_TEXT_KB=1   POINT_DOCS=200 POINT_GROUPS=5 POINT_GROUP_DOCS=100 \
@@ -12,22 +12,22 @@ POINT_TEXT_KB=64  POINT_DOCS=128 POINT_GROUPS=3 POINT_GROUP_DOCS=30 \
   cargo run --release -p nonodb-core --example point_mutation_bench
 POINT_TEXT_KB=256 POINT_DOCS=64  POINT_GROUPS=3 POINT_GROUP_DOCS=20 \
   cargo run --release -p nonodb-core --example point_mutation_bench
-# 900 KiB spot check on a smaller fixture
-POINT_TEXT_KB=900 POINT_DOCS=24 POINT_GROUPS=3 POINT_GROUP_DOCS=8 \
+# 900 KiB spot check
+POINT_TEXT_KB=900 POINT_DOCS=48 POINT_GROUPS=3 POINT_GROUP_DOCS=8 \
   cargo run --release -p nonodb-core --example point_mutation_bench
 ```
 
 Raw runs and `summary.tsv` are in `docs/parity-baseline/point/` (`*-run*.txt`;
-the 900 KiB runs use the smaller fixture above).
+the 900 KiB runs use the 48-document fixture above).
 
 | document | find | update single | delete single | update multi | delete multi |
 |---|---:|---:|---:|---:|---:|
-| 1 KiB | 0.60× | 0.45× | 0.80× | 0.76× | 0.54× |
-| 64 KiB | 0.23× | 0.57× | 0.67× | 0.67× | 0.52× |
-| 256 KiB | 0.11× | 0.59× | 0.79× | 0.74× | 0.53× |
-| 900 KiB (spot) | 0.10× | 0.38× | 0.81× | 0.71× | 0.43× |
+| 1 KiB | 0.486× | 0.951× | 0.983× | 0.904× | 0.572× |
+| 64 KiB | 0.117× | 0.874× | 0.869× | 0.672× | 0.574× |
+| 256 KiB | 0.051× | 0.760× | 0.892× | 0.709× | 0.551× |
+| 900 KiB (spot) | 1.007× | 0.460× | 0.879× | 0.910× | 0.456× |
 
-Every point-mutation column is below 1.0× standard. The parity work added:
+Every point-mutation column is at or below 1.01× standard; the only row above 1.0 is the 900 KiB find spot check at 1.007× (a 0.02 ms difference). The parity work added:
 
 - guard-first exact-id lookup, with the decoded point bucket reused for single
   updates;

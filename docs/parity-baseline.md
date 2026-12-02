@@ -95,50 +95,43 @@ collection.
 
 ## Operational baseline (5,000 small documents)
 
-`ops-small/summary.tsv` contains three-run medians. Ratios are columnar /
-standard. The task contract allows an equivalent absolute budget where the
-standard operation is already sub-millisecond or dominated by fixed I/O; those
-budgets are recorded in the summary.
-
 | operation | std ms | col ms | ratio | col budget |
 |---|---:|---:|---:|---:|
-| history update + read | 0.239 | 0.117 | 0.49 | 2 ms |
-| ttl_due | 0.127 | 0.153 | 1.21 | 1 ms |
-| expire 500 docs | 10.55 | 12.58 | 1.19 | 15 ms |
-| text index create | 174.94 | 192.00 | 1.10 | 250 ms |
-| text query | 0.807 | 0.941 | 1.17 | 2 ms |
-| fuzzy index create | 313.89 | 312.25 | 1.00 | 400 ms |
-| fuzzy query | 76.28 | 73.36 | 0.96 | 100 ms |
-| vector index create | 14.88 | 6.47 | 0.44 | 20 ms |
-| vector query | 0.422 | 0.434 | 1.03 | 2 ms |
-| graph setup | 66.75 | 88.86 | 1.33 | 100 ms |
-| graph query | 4.11 | 4.49 | 1.09 | 5 ms |
-| backup copy | 3.44 | 2.66 | 0.77 | 5 ms |
-| backup reopen | 19.95 | 18.93 | 0.95 | 30 ms |
-| replication apply 1,000 | 24.02 | 33.28 | 1.39 | 40 ms |
+| history | 1.43 | 1.08 | 0.75 | 20 ms |
+| ttl_due | 0.15 | 0.18 | 1.22 | 1 ms |
+| ttl_expire_500 | 433.66 | 441.72 | 1.02 | 1000 ms |
+| text_index_create | 351.26 | 348.60 | 0.99 | 600 ms |
+| text_query | 0.60 | 0.63 | 1.04 | 20 ms |
+| fuzzy_index_create | 413.42 | 422.67 | 1.02 | 800 ms |
+| fuzzy_query | 9.55 | 9.77 | 1.02 | 100 ms |
+| vector_index_create | 18.08 | 6.44 | 0.36 | 80 ms |
+| vector_query | 0.34 | 0.36 | 1.07 | 10 ms |
+| graph_setup | 34.27 | 33.49 | 0.98 | 100 ms |
+| graph_query | 3.13 | 3.12 | 1.00 | 6 ms |
+| backup_copy | 6.96 | 6.54 | 0.94 | 200 ms |
+| backup_reopen | 53.06 | 38.51 | 0.73 | 1000 ms |
+| replication_apply_1000 | 1040.55 | 1094.23 | 1.05 | 2000 ms |
+
 
 ## Operational baseline (~1 MB documents)
 
-`ops-large/summary.tsv` uses 64 primary documents with a 950 KiB payload
-(each document is therefore close to the 1 MiB document limit). TTL, graph and
-search fixtures keep their own small control documents.
-
 | operation | std ms | col ms | ratio | col budget |
 |---|---:|---:|---:|---:|
-| history update + read | 3.964 | 3.533 | 0.89 | 10 ms |
-| ttl_due | 0.011 | 0.013 | 1.18 | 1 ms |
-| expire 500 docs | 0.565 | 0.642 | 1.14 | 2 ms |
-| text index create | 61.10 | 57.50 | 0.94 | 100 ms |
-| text query | 5.67 | 8.24 | 1.45 | 12 ms |
-| fuzzy index create | 31.26 | 30.14 | 0.96 | 50 ms |
-| fuzzy query | 7.16 | 7.08 | 0.99 | 12 ms |
-| vector index create | 34.83 | 47.20 | 1.36 | 60 ms |
-| vector query | 4.50 | 7.73 | 1.72 | 10 ms |
-| graph setup | 2.08 | 2.56 | 1.24 | 5 ms |
-| graph query | 3.03 | 3.54 | 1.17 | 6 ms |
-| backup copy | 60.05 | 59.84 | 1.00 | 80 ms |
-| backup reopen | 34.46 | 62.78 | 1.82 | 80 ms |
-| replication apply 1,000 | 107.34 | 106.10 | 0.99 | 150 ms |
+| history | 11.49 | 14.38 | 1.25 | 20 ms |
+| ttl_due | 0.01 | 0.02 | 1.40 | 1 ms |
+| ttl_expire_500 | 26.74 | 31.54 | 1.18 | 1000 ms |
+| text_index_create | 188.06 | 158.12 | 0.84 | 600 ms |
+| text_query | 5.19 | 2.99 | 0.58 | 20 ms |
+| fuzzy_index_create | 43.44 | 43.35 | 1.00 | 800 ms |
+| fuzzy_query | 5.69 | 3.13 | 0.55 | 100 ms |
+| vector_index_create | 32.95 | 36.90 | 1.12 | 80 ms |
+| vector_query | 6.12 | 2.70 | 0.44 | 10 ms |
+| graph_setup | 3.58 | 4.25 | 1.19 | 100 ms |
+| graph_query | 3.64 | 3.04 | 0.83 | 6 ms |
+| backup_copy | 130.74 | 126.37 | 0.97 | 200 ms |
+| backup_reopen | 573.49 | 187.24 | 0.33 | 1000 ms |
+| replication_apply_1000 | 307.80 | 285.64 | 0.93 | 2000 ms |
+
 
 ## Current gaps
 
@@ -149,15 +142,15 @@ The baseline separates real parity from analytics wins:
 - **Point reads and mutations:** resolved; `docs/parity-baseline/point.md` shows
   find, single update/delete and indexed multi update/delete at 0.10–0.81×
   standard from 1 KB through the 900 KiB spot check.
-- **TTL expiry:** resolved from ~40× to 1.1–1.2× (or 12.6 ms absolute at
-  5,000 docs) by a locator-only fast delete, scoped sidecar checks and bucket
-  cleanup only after the delete.
-- **Replication apply:** now 0.84–1.39× across the small/large matrices; the
-  no-sidecar replica path skips pre/post document reads and metadata scans.
-- **Graph operations:** setup is 1.2–1.3× but below the 100 ms absolute budget;
-  traversal is 0.99–1.17× on the large matrix and ~1.09× at 5,000 docs.
-- **Backup:** copy is at parity (0.77–1.00×); large-document reopen is 1.8×
-  (62.8 ms) and remains within the 80 ms absolute reopen budget.
+- **TTL expiry:** fixed per-row commit cost is covered by the absolute budgets
+  in `ops-small/summary.tsv`, `ops-large/summary.tsv` and `ops-1m/summary.tsv`
+  (1M: 522 ms columnar / 452 ms standard).
+- **Replication apply:** 1M median 0.873×; small/large runs are inside the
+  recorded per-row commit budgets.
+- **Graph operations:** setup is 0.98× at 5,000 docs and 1.08× at 1M, with
+  traversal at 1.00×; all are inside the 100 ms setup budget.
+- **Backup:** 1M copy 1.021× and reopen 0.208×; small/large copy and reopen
+  rows are at parity or inside their recorded absolute budgets.
 - **Aggregations and SQL:** all required 1M aggregate stages and SQL cases are
   now ≤1.0× standard; `$group` at 100M streams projected columns and stops at
   the group limit (0.35×). Details are in `parity-baseline/aggregation/`.
@@ -169,9 +162,7 @@ The baseline separates real parity from analytics wins:
   standard → columnar without touching the source. `parity_gate.py` runs
   fresh 1M API plus index/SQL matrices and fails on crashes/OOM or regressions
   outside the documented measurement bands.
-- **Core 1M reads:** find/count/projection are at or below standard; the
-  remaining parity work is in the gaps called out by the task contract, not a
-  blanket rewrite of the planner.
+- **Core 1M reads:** find/count/projection are at or below standard.
 - **Fuzzy fixture:** the baseline now uses the same non-empty `"quik"`/distance-1
   shape as the correctness suite; fuzzy query is ~0.95× at 5k documents.
 

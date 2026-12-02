@@ -60,16 +60,17 @@ Full release notes: https://github.com/essmos/nonodb/releases
   apply skips before/after document reads when there are no sidecars. Decoded
   bucket and compaction caches are now scoped per collection, fixing a
   cross-collection cache collision exposed once all collections were sealed.
-  Medians are `0.77–1.39×` for 5,000 small documents and `0.89–1.82×` for
-  ~950 KiB documents, all inside the absolute budgets recorded in
-  `docs/parity-baseline/ops-small/summary.tsv` and
-  `docs/parity-baseline/ops-large/summary.tsv`.
+  Medians are `0.48–1.23×` for 5,000 small documents, `0.33–1.40×` for
+  ~950 KiB documents and `0.21–1.44×` at 1M, all inside the absolute budgets
+  recorded in `docs/parity-baseline/ops-small/summary.tsv`,
+  `docs/parity-baseline/ops-large/summary.tsv` and
+  `docs/parity-baseline/ops-1m/summary.tsv`.
 - Bring columnar point mutations to parity: guard-first exact-id lookup, a
   single-update fast path that skips the full update plan when no post-write
   bookkeeping is needed, selected-row decoding for indexed multi updates, and
   projected exact-id deletes that decode only indexed columns. One-row raw
   sidecar buckets are removed on delete instead of leaving full-row tombstones.
-  Medians are `0.45–0.81×` standard for find/update/delete from 1 KiB through a
+  Medians are `0.05–1.01×` standard for find/update/delete from 1 KiB through a
   900 KiB spot check (`docs/parity-baseline/point.md`).
 ## v0.35.0 - 2026-11-27
 

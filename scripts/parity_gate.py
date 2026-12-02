@@ -87,10 +87,19 @@ def generate_fixture(work: Path, docs: int) -> tuple[Path, Path]:
     return std, col
 
 
-def read_api_tsv(path: Path) -> dict[str, float]:
+def read_api_tsv(path: Path) -> dict[str, tuple[float, int, str]]:
     with path.open(newline="") as handle:
         rows = list(csv.DictReader(handle, delimiter="\t"))
-    return {row["key"]: float(row["ms"]) for row in rows if row.get("key")}
+    out: dict[str, tuple[float, int, str]] = {}
+    for row in rows:
+        key = (row.get("key") or "").strip()
+        if not key:
+            raise SystemExit(f"{path}: row without a key")
+        note = (row.get("note") or "").strip()
+        if note:
+            raise SystemExit(f"{path}: {key} was not measured: {note}")
+        out[key] = (float(row["ms"]), int(float(row["rows"])), note)
+    return out
 
 
 def run_api_matrix(work: Path, std: Path, col: Path, docs: int, runs: int) -> dict[str, tuple[float, float]]:
@@ -118,10 +127,15 @@ def run_api_matrix(work: Path, std: Path, col: Path, docs: int, runs: int) -> di
         )
         standard = read_api_tsv(Path(f"{base}.standard.tsv"))
         columnar = read_api_tsv(Path(f"{base}.columnar.tsv"))
-        for key in set(standard) & set(columnar):
+        missing = (set(standard) ^ set(columnar))
+        if missing:
+            raise SystemExit(
+                f"API matrix row sets differ: {', '.join(sorted(missing))}"
+            )
+        for key in standard:
             values = samples.setdefault(key, ([], []))
-            values[0].append(standard[key])
-            values[1].append(columnar[key])
+            values[0].append(standard[key][0])
+            values[1].append(columnar[key][0])
         shutil.rmtree(std_run, ignore_errors=True)
         shutil.rmtree(col_run, ignore_errors=True)
     return {

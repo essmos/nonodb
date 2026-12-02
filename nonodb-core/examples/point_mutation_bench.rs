@@ -110,7 +110,10 @@ fn run(
     }
     let find = p50(times);
 
-    let single = docs_count.min(50);
+    // Keep the updated and deleted rows disjoint so both medians describe an
+    // independent single-row operation rather than a delete of the row that
+    // was just rewritten in the previous phase.
+    let single = (docs_count / 2).clamp(1, 50);
     let mut times = Vec::with_capacity(single);
     for index in 0..single {
         let filter = json!({"_id": format!("base-{index:08}")});

@@ -1,6 +1,16 @@
-standard done
-columnar done
+# 100M index backfill: direct repeated runs
 
-| op | std ms | col ms | ratio | rows |
-|---|---:|---:|---:|---:|
-| index_backfill | 171391.521 | 239600.082 | 1.398 | 1/1 |
+Each run is a separate process, with the index dropped after creation so run
+order and LMDB free pages cannot favour one profile. Command:
+`SPARSE=1 create_index <store> region` (three runs per profile).
+
+| run | standard s | columnar s |
+|---:|---:|---:|
+| 1 | 184.308 | 162.949 |
+| 2 | 185.639 | 160.620 |
+| 3 | 184.549 | 159.680 |
+| median | 184.549 | 160.620 |
+
+`index_backfill` ratio = 0.870x (columnar faster). Earlier
+`api_100m_spot` artifact showing 1.398x was a single-process ordering/cache
+artifact and is superseded by these repeated direct runs.

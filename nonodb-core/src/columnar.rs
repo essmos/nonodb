@@ -1371,12 +1371,20 @@ fn read_docs_selected(
             }
             if let Some(raw) = db.get(txn, &open_row_key(bucket, row))? {
                 if db.get(txn, &deleted_key(bucket, row))?.is_none() {
-                    docs.insert(locator, serde_json::from_slice(raw)?);
+                    docs.insert(
+                        locator,
+                        sonic_rs::from_slice(raw)
+                            .map_err(|error| Error::JsonFast(error.to_string()))?,
+                    );
                 }
                 continue;
             }
             if let Some(raw) = db.get(txn, &overlay_key(bucket, row))? {
-                docs.insert(locator, serde_json::from_slice(raw)?);
+                docs.insert(
+                    locator,
+                    sonic_rs::from_slice(raw)
+                        .map_err(|error| Error::JsonFast(error.to_string()))?,
+                );
                 continue;
             }
             if db.get(txn, &deleted_key(bucket, row))?.is_some() {
@@ -1385,7 +1393,11 @@ fn read_docs_selected(
             if let Some(raw) = db.get(txn, &open_doc_key(id))? {
                 let (open_locator, encoded) = decode_open_doc(raw)?;
                 if open_locator == locator {
-                    docs.insert(locator, serde_json::from_slice(encoded)?);
+                    docs.insert(
+                        locator,
+                        sonic_rs::from_slice(encoded)
+                            .map_err(|error| Error::JsonFast(error.to_string()))?,
+                    );
                     continue;
                 }
             }
@@ -1396,7 +1408,10 @@ fn read_docs_selected(
         }
     }
     for (locator, raw) in raw_docs {
-        docs.insert(locator, serde_json::from_slice(raw)?);
+        docs.insert(
+            locator,
+            sonic_rs::from_slice(raw).map_err(|error| Error::JsonFast(error.to_string()))?,
+        );
     }
     for (bucket, wanted) in buckets {
         let Some(raw) = db.get(txn, &bucket_key(bucket))? else {
@@ -3081,6 +3096,13 @@ pub fn find_by_id_cached(
     if let Some(raw) = db.get(rtxn, &guard_key(id))? {
         let locator = decode_raw_locator(raw)?;
         return find_located_cached(scope, rtxn, &db, locator, cache);
+    }
+    // Adaptive raw sidecars use a direct hash key and need no locator probe.
+    let raw_bucket = fnv1a64(id.as_bytes()) | RAW_BUCKET_BIT;
+    if let Some(raw) = db.get(rtxn, &raw_doc_key(raw_bucket))? {
+        return Ok(Some(
+            sonic_rs::from_slice(raw).map_err(|error| Error::JsonFast(error.to_string()))?,
+        ));
     }
     for locator in read_remaining_locators(rtxn, &db, id)? {
         let (bucket, row) = locator;
@@ -6787,7 +6809,11 @@ pub(crate) fn delete_ids_with_docs(
         let mut found = None;
         for locator in read_id_locators(&*wtxn, &db, id)? {
             let (bucket, row) = locator;
-            let doc = if let Some(raw) = db.get(&*wtxn, &open_row_key(bucket, row))? {
+            let doc = if bucket & RAW_BUCKET_BIT != 0 {
+                db.get(&*wtxn, &raw_doc_key(bucket))?
+                    .map(serde_json::from_slice)
+                    .transpose()?
+            } else if let Some(raw) = db.get(&*wtxn, &open_row_key(bucket, row))? {
                 if db.get(&*wtxn, &deleted_key(bucket, row))?.is_some() {
                     None
                 } else {
@@ -7098,9 +7124,9 @@ pub(crate) fn delete_id_projected(
             };
             let doc = project_raw_paths(raw, wanted)?;
             if doc_id(&doc)? == id {
+                // Raw sidecars are self-contained: the raw key is the only
+                // row storage, so no tombstone or staging key is needed.
                 db.delete(&mut *wtxn, &raw_doc_key(bucket))?;
-                db.delete(&mut *wtxn, &open_id_key(id))?;
-                db.put(&mut *wtxn, &deleted_key(bucket, row), b"")?;
                 db.delete(&mut *wtxn, &guard_key(id))?;
                 return Ok(Some((id.to_string(), doc)));
             }
@@ -7938,12 +7964,13 @@ pub fn compact(wtxn: &mut RwTxn<'_>, env: &Env, name: &str, settings: &Settings)
                 settings,
             )?;
             bucket += 1;
-            let payload = encode_bucket_raw_parts(std::slice::from_ref(&encoded));
-            db.put(&mut *wtxn, &bucket_key(bucket), &payload)?;
-            locators
-                .entry(fnv1a64(id.as_bytes()))
-                .or_default()
-                .push((id, (bucket, 0)));
+            // Keep large rows as direct raw sidecars during compaction, just
+            // like the initial insert path. A sequential bucket wrapper would
+            // force point reads to decode a bucket header and lose the direct
+            // id-hash lookup.
+            let raw_bucket = fnv1a64(id.as_bytes()) | RAW_BUCKET_BIT;
+            db.put(&mut *wtxn, &raw_doc_key(raw_bucket), &encoded)?;
+            mark_raw(env, name, &db, wtxn)?;
             bucket += 1;
             continue;
         }

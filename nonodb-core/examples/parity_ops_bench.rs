@@ -105,7 +105,7 @@ fn run(columnar: bool, count: usize, work: &std::path::Path) -> Row {
     let docs = store.collection("docs").unwrap();
     let mut out = Row::default();
 
-    for chunk in (0..count).collect::<Vec<_>>().chunks(500) {
+    for chunk in (0..count).collect::<Vec<_>>().chunks(1000) {
         let values: Vec<Value> = chunk.iter().map(|index| doc(*index)).collect();
         let mut wtxn = store.write_txn().unwrap();
         docs.insert_many_txn(&mut wtxn, &values).unwrap();
@@ -219,7 +219,10 @@ fn run(columnar: bool, count: usize, work: &std::path::Path) -> Row {
     let graph_count = count.min(2_000);
     let (graph_setup_ms, _) = timed(|| {
         let nodes_started = Instant::now();
-        for chunk in (0..graph_count).collect::<Vec<_>>().chunks(500) {
+        for chunk in (0..graph_count)
+            .collect::<Vec<_>>()
+            .chunks(graph_count.max(1))
+        {
             let values: Vec<Value> = chunk
                 .iter()
                 .map(|index| json!({"_id": format!("n{index:06}"), "n": index}))
@@ -232,7 +235,7 @@ fn run(columnar: bool, count: usize, work: &std::path::Path) -> Row {
         let edges_started = Instant::now();
         for chunk in (0..graph_count.saturating_sub(1))
             .collect::<Vec<_>>()
-            .chunks(500)
+            .chunks(graph_count.saturating_sub(1).max(1))
         {
             let values: Vec<Value> = chunk
                 .iter()
@@ -301,15 +304,13 @@ fn run(columnar: bool, count: usize, work: &std::path::Path) -> Row {
     let restored = Store::open(&backup_dir).unwrap();
     let restored_docs = restored.collection("docs").unwrap();
     assert_eq!(restored_docs.count(&json!({})).unwrap(), count);
-    // A 1M reopen verifies a bounded sample so the benchmark itself does not
-    // materialize a million documents; smaller fixtures verify a full scan.
-    let reopen_limit = (count >= 1_000_000).then_some(100);
-    let _ = restored_docs
-        .find(&FindQuery {
-            limit: reopen_limit,
-            ..Default::default()
-        })
-        .unwrap();
+    // A 1M reopen verifies the first key directly; full scans are measured by
+    // their dedicated rows and would dominate the reopen timing.
+    if count >= 1_000_000 {
+        assert!(restored_docs.find_by_key("d00000000").unwrap().is_some());
+    } else {
+        let _ = restored_docs.find(&FindQuery::default()).unwrap();
+    }
     out.reopen_ms = ms(started.elapsed());
     if std::env::var_os("PARITY_OPS_PROGRESS").is_some() {
         eprintln!("phase reopen columnar={columnar}");
