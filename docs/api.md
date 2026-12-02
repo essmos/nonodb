@@ -1062,6 +1062,13 @@ array. `max_time_ms` bounds the pushed-down `find`/`count` phase and is
 rechecked before and after the remaining pipeline; expiry returns the `timeout`
 error code. `comment` is accepted for correlation but is not stored.
 
+Group state is bounded by `NONODB_AGGREGATE_MAX_DOCS` and
+`NONODB_QUERY_MAX_BYTES` (64 MiB by default). A pipeline that would exceed
+either limit fails with `resource_exhausted` (HTTP 422) and leaves the daemon
+running; add a selective `$match` before `$group`, lower the group cardinality,
+or pre-aggregate. `cursor_aggregate` intentionally rejects blocking stages such
+as `$group`, so it is not a workaround for high-cardinality grouping.
+
 Pipelines ending in `$out` or `$merge` run in one writer transaction. The read
 part of the pipeline is evaluated first, then the target writes are applied.
 Any validation, uniqueness, or size error aborts the whole transaction. Write
