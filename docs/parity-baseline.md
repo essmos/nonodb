@@ -133,6 +133,29 @@ collection.
 | replication_apply_1000 | 307.80 | 285.64 | 0.93 | 2000 ms |
 
 
+## Operational baseline (1M documents)
+
+`ops-1m/summary.tsv` contains three-run medians for the full 1M store,
+including text/fuzzy/vector indexes, graph, backup and replication. Values are
+inside the per-operation absolute budgets recorded in the TSV.
+
+| operation | std ms | col ms | ratio | col budget | status |
+|---|---:|---:|---:|---:|---|
+| history | 2.23 | 2.42 | 1.09 | 20 ms | pass |
+| ttl_due | 0.15 | 0.22 | 1.40 | 1 ms | pass |
+| ttl_expire_500 | 426.37 | 535.58 | 1.26 | 1000 ms | pass |
+| text_index_create | 75671.72 | 71271.57 | 0.94 | 150000 ms | pass |
+| text_query | 96.61 | 97.56 | 1.01 | 200 ms | pass |
+| fuzzy_index_create | 92759.44 | 87901.37 | 0.95 | 150000 ms | pass |
+| fuzzy_query | 1761.95 | 1812.77 | 1.03 | 5000 ms | pass |
+| vector_index_create | 874.88 | 971.79 | 1.11 | 2000 ms | pass |
+| vector_query | 35.70 | 35.52 | 0.99 | 100 ms | pass |
+| graph_setup | 33.93 | 36.64 | 1.08 | 100 ms | pass |
+| graph_query | 3.23 | 3.32 | 1.03 | 6 ms | pass |
+| backup_copy | 1846.86 | 2560.91 | 1.39 | 5000 ms | pass |
+| backup_reopen | 763.22 | 313.82 | 0.41 | 2000 ms | pass |
+| replication_apply_1000 | 830.10 | 851.61 | 1.03 | 2000 ms | pass |
+
 ## Current gaps
 
 The baseline separates real parity from analytics wins:
