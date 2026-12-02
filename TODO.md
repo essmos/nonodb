@@ -9,6 +9,13 @@ deliberate limitations are documented in [docs/roadmap.md](docs/roadmap.md).
 - [ ] Add a graph traversal and Neo4j benchmark section to the project website /
       landing page, linking `docs/graph.md` and `docs/graph-benchmark.md`.
 
+## P2 — follow-ups after v0.37.0
+
+- [ ] Add an optional `upsert_many` for callers that want server-side
+      match-or-insert without first creating a compound unique index.
+- [ ] Extend the stream watch warning to the continuous `/v1/watch` ready frame
+      so legacy-id collections are visible there too.
+
 ## P2 — stream follow-ups after v0.35.0
 
 - [ ] Add a targeted replication test where a dead letter below

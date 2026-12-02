@@ -21,7 +21,8 @@ pub fn authorize_request(
         | Request::InsertMany { coll, .. }
         | Request::Update { coll, .. }
         | Request::FindAndModify { coll, .. }
-        | Request::Delete { coll, .. } => {
+        | Request::Delete { coll, .. }
+        | Request::DeleteMany { coll, .. } => {
             allow(principal, Action::Write, database, coll, req.op_name())
         }
 
@@ -79,6 +80,7 @@ pub fn authorize_request(
         | Request::History { coll, .. }
         | Request::GetVersion { coll, .. }
         | Request::GetCollectionTtl { coll }
+        | Request::DescribeCollection { coll }
         | Request::GetCollectionTimeSeries { coll }
         | Request::GetCollectionHistory { coll }
         | Request::GetCollectionEvents { coll }

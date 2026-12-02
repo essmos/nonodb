@@ -28,6 +28,13 @@ use crate::query::path;
 /// result. Override with `NONODB_AGGREGATE_MAX_DOCS`.
 pub const MAX_AGGREGATE_DOCS: usize = 100_000;
 
+/// Default memory budget for an aggregation result and its intermediate
+/// group state. Override with `NONODB_QUERY_MAX_BYTES`.
+pub const DEFAULT_QUERY_MEMORY_BYTES: usize = 64 * 1024 * 1024;
+
+/// Hard upper bound for the configurable aggregation memory budget (1 GiB).
+pub const MAX_QUERY_MEMORY_BYTES: usize = 1024 * 1024 * 1024;
+
 /// Effective aggregation document budget. A missing, invalid, or zero value
 /// falls back to [`MAX_AGGREGATE_DOCS`].
 pub fn max_docs() -> usize {
@@ -36,6 +43,39 @@ pub fn max_docs() -> usize {
         .and_then(|value| value.parse::<usize>().ok())
         .filter(|value| *value > 0)
         .unwrap_or(MAX_AGGREGATE_DOCS)
+}
+
+/// Effective aggregation memory budget. A missing, invalid, or zero value
+/// falls back to [`DEFAULT_QUERY_MEMORY_BYTES`]; values above
+/// [`MAX_QUERY_MEMORY_BYTES`] are clamped.
+pub fn max_bytes() -> usize {
+    std::env::var("NONODB_QUERY_MAX_BYTES")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .filter(|value| *value > 0)
+        .map(|value| value.min(MAX_QUERY_MEMORY_BYTES))
+        .unwrap_or(DEFAULT_QUERY_MEMORY_BYTES)
+}
+
+/// Approximate in-memory size of a JSON value, including container and key
+/// overhead. Used by aggregation group state to reject runaway results before
+/// the allocator is exhausted.
+pub(crate) fn estimate_value_bytes(value: &Value) -> usize {
+    match value {
+        Value::Null => 8,
+        Value::Bool(_) => 1,
+        Value::Number(_) => 16,
+        Value::String(text) => text.len().saturating_add(24),
+        Value::Array(items) => items.iter().fold(24usize, |total, item| {
+            total.saturating_add(estimate_value_bytes(item))
+        }),
+        Value::Object(object) => object.iter().fold(24usize, |total, (key, value)| {
+            total
+                .saturating_add(key.len())
+                .saturating_add(24)
+                .saturating_add(estimate_value_bytes(value))
+        }),
+    }
 }
 
 /// Terminal aggregation stages that write their result into a collection.
@@ -1130,6 +1170,9 @@ pub(crate) struct GroupBuilder {
     accumulators: Vec<(String, String, Value)>,
     groups: BTreeMap<String, GroupState>,
     vars: BTreeMap<String, Value>,
+    max_groups: usize,
+    max_bytes: usize,
+    bytes: usize,
 }
 
 #[derive(Default)]
@@ -1144,6 +1187,15 @@ impl GroupBuilder {
     }
 
     pub(crate) fn new_with_vars(spec: &Value, vars: &BTreeMap<String, Value>) -> Result<Self> {
+        Self::new_with_limits(spec, vars, max_docs(), max_bytes())
+    }
+
+    pub(crate) fn new_with_limits(
+        spec: &Value,
+        vars: &BTreeMap<String, Value>,
+        max_groups: usize,
+        max_bytes: usize,
+    ) -> Result<Self> {
         let spec = spec
             .as_object()
             .ok_or_else(|| Error::Query("$group requires an object".into()))?;
@@ -1199,7 +1251,21 @@ impl GroupBuilder {
             accumulators,
             groups: BTreeMap::new(),
             vars: vars.clone(),
+            max_groups,
+            max_bytes,
+            bytes: 0,
         })
+    }
+
+    fn charge(&mut self, bytes: usize) -> Result<()> {
+        self.bytes = self.bytes.saturating_add(bytes);
+        if self.bytes > self.max_bytes {
+            return Err(Error::ResourceExhausted(format!(
+                "aggregation group state exceeded {} bytes; add a `$match` before `$group` or raise NONODB_QUERY_MAX_BYTES",
+                self.max_bytes
+            )));
+        }
+        Ok(())
     }
 
     /// True when the result does not depend on input document order.
@@ -1226,6 +1292,26 @@ impl GroupBuilder {
     pub(crate) fn update(&mut self, doc: Value) -> Result<()> {
         let id = eval_expr_vars(&doc, &self.id_expr, &self.vars)?;
         let key = serde_json::to_string(&id)?;
+        if !self.groups.contains_key(&key) {
+            if self.groups.len() >= self.max_groups {
+                return Err(Error::ResourceExhausted(format!(
+                    "$group produced more than {} groups; add a `$match` before `$group` or raise NONODB_AGGREGATE_MAX_DOCS",
+                    self.max_groups
+                )));
+            }
+            let overhead = key
+                .len()
+                .saturating_add(estimate_value_bytes(&id))
+                .saturating_add(self.accumulators.len().saturating_mul(64));
+            self.charge(overhead)?;
+        }
+        let growing = self.accumulators.iter().any(|(_, op, _)| {
+            matches!(
+                op.as_str(),
+                "$push" | "$addToSet" | "$percentile" | "$median" | "$histogram"
+            )
+        });
+        let mut growing_bytes = 0usize;
         let group = self.groups.entry(key).or_insert_with(|| GroupState {
             id: id.clone(),
             values: self
@@ -1279,6 +1365,17 @@ impl GroupBuilder {
                 eval_expr_vars(&doc, arg, &self.vars)?
             };
             state.update(op, &value)?;
+            if growing
+                && matches!(
+                    op.as_str(),
+                    "$push" | "$addToSet" | "$percentile" | "$median" | "$histogram"
+                )
+            {
+                growing_bytes = growing_bytes.saturating_add(estimate_value_bytes(&value));
+            }
+        }
+        if growing_bytes > 0 {
+            self.charge(growing_bytes)?;
         }
         Ok(())
     }
@@ -1286,9 +1383,17 @@ impl GroupBuilder {
     /// Merges another partial builder into this one. Only used for
     /// order-independent accumulators, so group iteration order is irrelevant.
     pub(crate) fn merge(&mut self, other: GroupBuilder) -> Result<()> {
+        let other_bytes = other.bytes;
         for (key, other_group) in other.groups {
+            let at_limit = self.groups.len() >= self.max_groups;
             match self.groups.entry(key) {
                 Entry::Vacant(slot) => {
+                    if at_limit {
+                        return Err(Error::ResourceExhausted(format!(
+                            "$group produced more than {} groups; add a `$match` before `$group` or raise NONODB_AGGREGATE_MAX_DOCS",
+                            self.max_groups
+                        )));
+                    }
                     slot.insert(other_group);
                 }
                 Entry::Occupied(mut slot) => {
@@ -1302,6 +1407,7 @@ impl GroupBuilder {
                 }
             }
         }
+        self.charge(other_bytes)?;
         Ok(())
     }
 
@@ -8655,6 +8761,25 @@ mod tests {
         assert_eq!(grouped[0]["median"], json!(2));
         assert!((grouped[0]["sd_pop"].as_f64().unwrap() - 1.0).abs() < 1e-12);
     }
+    #[test]
+    fn group_builder_rejects_runaway_cardinality_and_memory() {
+        let spec = json!({"_id": "$x", "n": {"$sum": 1}});
+        let vars = BTreeMap::new();
+        let mut builder = GroupBuilder::new_with_limits(&spec, &vars, 2, usize::MAX).unwrap();
+        builder.update(json!({"x": 1})).unwrap();
+        builder.update(json!({"x": 2})).unwrap();
+        let cardinality = builder.update(json!({"x": 3})).unwrap_err();
+        assert!(matches!(cardinality, Error::ResourceExhausted(_)));
+        assert!(cardinality.to_string().contains("more than 2 groups"));
+
+        let mut builder = GroupBuilder::new_with_limits(&spec, &vars, 100, 64).unwrap();
+        let memory = builder
+            .update(json!({"x": "a long group key"}))
+            .unwrap_err();
+        assert!(matches!(memory, Error::ResourceExhausted(_)));
+        assert!(memory.to_string().contains("group state exceeded 64 bytes"));
+    }
+
     #[test]
     fn histogram_counts_half_open_boundaries() {
         let docs = vec![

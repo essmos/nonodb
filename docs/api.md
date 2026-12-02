@@ -350,8 +350,13 @@ Response:
 Response:
 
 ```json
-{"ok": true, "result": {"inserted_ids": ["...", "..."]}}
+{"ok": true, "result": {"inserted_ids": ["...", "..."], "inserted": 2, "skipped": 0}}
 ```
+
+Set `"ignore_duplicates": true` to skip documents that violate a unique index
+instead of aborting the batch; the response reports `inserted` and `skipped`.
+This is useful for idempotent ingest when a unique compound index protects the
+natural key. It is not supported for vault collections.
 
 `insert_many` is a single write request, but it is not the API for guaranteed
 all-or-nothing groups. Use [`write_batch`](#atomic-write-batch) when a group of
@@ -613,13 +618,16 @@ Response:
   "timed_out": false,
   "has_more": false,
   "truncated": false,
-  "oldest": null
+  "oldest": null,
+  "waited_ms": 1000
 }
 ```
 
 - `after` is optional. Omit it to start from the beginning of the collection.
 - `limit` defaults to `100`; values are clamped to `1..=1000`.
-- `timeout_ms` defaults to `1000`; values are clamped to `0..=25000`.
+- `timeout_ms` (alias `wait_ms`) defaults to `1000`; values are clamped to
+  `0..=NONODB_WATCH_MAX_WAIT_MS` (default `30000`, hard maximum `300000`).
+  The response includes `waited_ms`, the actual time spent waiting.
 - `types` filters event documents by their `type` field.
 - `filter` applies an additional MongoDB-style filter.
 - `projection` is optional; `_id` is always retained for the resume token.
@@ -987,8 +995,10 @@ Response:
 {"ok": true, "result": {"deleted": 42}}
 ```
 
-`multi` defaults to `false`, which deletes only the first match. Deletion
-removes secondary, text, fuzzy, and vector index entries in the same write transaction.
+`multi` defaults to `false`, which deletes only the first match. The
+`{"op":"delete_many", "coll":"...", "filter":{...}}` spelling is equivalent to
+`multi: true`. Deletion removes secondary, text, fuzzy, and vector index entries
+in the same write transaction.
 
 ## count
 
@@ -1061,6 +1071,13 @@ read-only `batch` operation. A missing collection produces an empty `results`
 array. `max_time_ms` bounds the pushed-down `find`/`count` phase and is
 rechecked before and after the remaining pipeline; expiry returns the `timeout`
 error code. `comment` is accepted for correlation but is not stored.
+
+Group state is bounded by `NONODB_AGGREGATE_MAX_DOCS` and
+`NONODB_QUERY_MAX_BYTES` (64 MiB by default). A pipeline that would exceed
+either limit fails with `resource_exhausted` (HTTP 422) and leaves the daemon
+running; add a selective `$match` before `$group`, lower the group cardinality,
+or pre-aggregate. `cursor_aggregate` intentionally rejects blocking stages such
+as `$group`, so it is not a workaround for high-cardinality grouping.
 
 Pipelines ending in `$out` or `$merge` run in one writer transaction. The read
 part of the pipeline is evaluated first, then the target writes are applied.
@@ -2071,6 +2088,20 @@ Response:
 }
 ```
 
+### describe_collection
+
+Returns the stored profile, TTL, time-series settings, row/series/bucket stats,
+and indexes without guessing from the create response.
+
+```json
+{"op": "describe_collection", "coll": "bars"}
+```
+
+The result includes `profile` (`standard`, `vault`, or `timeseries`),
+`ttl_seconds`, `ttl_field`, `purge_history`, `timeseries`, `stats`, and an
+`indexes` array. For time-series collections `ttl_seconds` is the effective
+`expireAfterSeconds` retention applied to the time field.
+
 ### create_indexes
 
 Creates several indexes in one collection scan. Parsing and key encoding run in
@@ -2095,7 +2126,10 @@ Response:
 ```
 
 Each entry accepts either `field` or `fields`, plus optional `name`,
-`directions`, `unique`, `sparse`, `partial_filter_expression`, and `include`. Use this for migrations that add
+`directions`, `unique`, `sparse`, `partial_filter_expression`, and `include`.
+`fields` accepts names (`["tenant","created_at"]`) or MongoDB-style pairs
+(`[["tenant",1],["created_at",-1]]`); pair directions override `directions`.
+Use this for migrations that add
 multiple indexes at once; it avoids re-reading and re-parsing the whole
 collection for every index.
 
@@ -3392,7 +3426,7 @@ additive.
       }
     }
   },
-  "limits": {"document_bytes": 1048576, "aggregate_docs": 100000, "search_results": 1000}
+  "limits": {"document_bytes": 1048576, "aggregate_docs": 100000, "query_max_bytes": 67108864, "search_results": 1000}
 }
 ```
 

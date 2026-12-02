@@ -761,6 +761,15 @@ fn init_tracing() {
     } else {
         tracing_subscriber::fmt().with_env_filter(filter).init();
     }
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let location = info
+            .location()
+            .map(|location| format!("{}:{}", location.file(), location.line()))
+            .unwrap_or_else(|| "unknown".into());
+        tracing::error!(panic = %info, %location, "daemon panicked");
+        default_hook(info);
+    }));
 }
 
 fn drain_timeout() -> Duration {
@@ -3269,9 +3278,22 @@ async fn exec_inner(
             let store = state.store.clone();
             let auth = vault_auth.clone();
             let limit = limit.unwrap_or(100).clamp(1, 1_000);
-            let timeout_ms = timeout_ms.unwrap_or(1_000).min(25_000);
+            let timeout_ms = timeout_ms.unwrap_or(1_000).min(watch_max_wait_ms());
+            let watch_started = Instant::now();
             let types = types.unwrap_or_default();
             let after = after.unwrap_or_default();
+            let guard_store = store.clone();
+            let guard_coll = coll.clone();
+            let guard_after = after.clone();
+            let guard = tokio::task::spawn_blocking(move || {
+                watch_id_guard(&guard_store, &guard_coll, &guard_after)
+            })
+            .await;
+            let warnings = match guard {
+                Ok(Ok(warnings)) => warnings,
+                Ok(Err(err)) => return respond(Err(err)),
+                Err(e) => return respond(Err(ApiError::internal(format!("join error: {e}")))),
+            };
             let status_store = store.clone();
             let status_coll = coll.clone();
             let status_auth = auth.clone();
@@ -3336,6 +3358,8 @@ async fn exec_inner(
                         "has_more": has_more,
                         "truncated": truncated,
                         "oldest": oldest,
+                        "waited_ms": watch_started.elapsed().as_millis() as u64,
+                        "warnings": warnings,
                     })));
                 }
                 tokio::time::sleep(Duration::from_millis(50)).await;
@@ -4115,6 +4139,53 @@ async fn exec_inner(
             read_result(joined).await
         }
 
+        Request::DescribeCollection { coll } => {
+            let store = state.store.clone();
+            let joined = tokio::task::spawn_blocking(move || {
+                let c = read_collection(&store, &coll, None)?;
+                let profile = c.profile();
+                let ttl_seconds = store.collection_ttl(&coll)?;
+                let ttl_field = store.collection_ttl_after(&coll)?.map(|(field, _)| field);
+                let timeseries = store.timeseries_settings(&coll)?;
+                let stats = store.timeseries_stats(&coll)?;
+                let rows = match &stats {
+                    Some(stats) => stats.rows,
+                    None => c.count(&json!({}))? as u64,
+                };
+                let indexes: Vec<Value> = c
+                    .list_index_defs()?
+                    .into_iter()
+                    .map(|def| {
+                        json!({
+                            "name": def.name(),
+                            "fields": def.effective_fields(),
+                            "directions": def.directions(),
+                            "unique": def.unique,
+                            "sparse": def.sparse,
+                        })
+                    })
+                    .collect();
+                Ok::<Value, ApiError>(json!({
+                    "coll": coll,
+                    "profile": profile.as_str(),
+                    "ttl_seconds": ttl_seconds.or_else(|| timeseries.as_ref().and_then(|s| s.expire_after_seconds)),
+                    "ttl_field": ttl_field,
+                    "purge_history": c.ttl_purge_history(),
+                    "timeseries": timeseries,
+                    "stats": stats.map(|stats| json!({
+                        "rows": stats.rows,
+                        "series": stats.series,
+                        "buckets": stats.buckets,
+                        "open_buckets": stats.open_buckets,
+                        "bytes": stats.total_bytes(),
+                        "deleted_rows": stats.deleted_rows,
+                    })).unwrap_or_else(|| json!({"rows": rows})),
+                    "indexes": indexes,
+                }))
+            });
+            read_result(joined).await
+        }
+
         Request::GetCollectionTimeSeries { coll } => {
             let store = state.store.clone();
             let joined = tokio::task::spawn_blocking(move || {
@@ -4128,6 +4199,7 @@ async fn exec_inner(
                 Ok::<Value, ApiError>(json!({
                     "coll": coll,
                     "profile": "timeseries",
+                    "ttl_seconds": settings.expire_after_seconds,
                     "timeseries": settings,
                     "stats": stats,
                 }))
@@ -4422,9 +4494,15 @@ async fn exec_inner(
                     doc,
                     vault: vault_auth.clone(),
                 },
-                Request::InsertMany { coll, docs, .. } => WriteReq::InsertMany {
+                Request::InsertMany {
                     coll,
                     docs,
+                    ignore_duplicates,
+                    ..
+                } => WriteReq::InsertMany {
+                    coll,
+                    docs,
+                    ignore_duplicates,
                     vault: vault_auth.clone(),
                 },
                 Request::Update {
@@ -4480,13 +4558,31 @@ async fn exec_inner(
                     multi,
                     vault: vault_auth.clone(),
                 },
+                Request::DeleteMany { coll, filter, .. } => WriteReq::Delete {
+                    coll,
+                    filter,
+                    multi: true,
+                    vault: vault_auth.clone(),
+                },
                 Request::CreateCollection {
                     coll,
                     profile,
                     ttl_seconds,
                     ttl_purge_history,
                     timeseries,
+                    extra,
                 } => {
+                    if !extra.is_empty() {
+                        let mut fields = extra.keys().cloned().collect::<Vec<_>>();
+                        fields.sort();
+                        return respond(Err(ApiError {
+                            code: "invalid_query".into(),
+                            message: format!(
+                                "unknown create_collection field(s): {}; allowed: coll, profile, ttl_seconds, ttl_purge_history, timeseries",
+                                fields.join(", ")
+                            ),
+                        }));
+                    }
                     let profile = match profile {
                         Some(raw) => match CollectionProfile::parse(&raw) {
                             Ok(p) => p,
@@ -4751,7 +4847,7 @@ async fn exec_inner(
                     geo,
                 } => {
                     let fields = match (fields, field) {
-                        (Some(fields), _) => fields,
+                        (Some(fields), _) => fields.into_parts(Vec::new()).0,
                         (None, Some(field)) => vec![field],
                         (None, None) => {
                             return respond(Err(ApiError {
@@ -4773,9 +4869,9 @@ async fn exec_inner(
                 Request::CreateIndexes { coll, indexes } => {
                     let mut specs = Vec::with_capacity(indexes.len());
                     for index in indexes {
-                        let fields = match (index.fields, index.field) {
-                            (Some(fields), _) => fields,
-                            (None, Some(field)) => vec![field],
+                        let (fields, directions) = match (index.fields, index.field) {
+                            (Some(fields), _) => fields.into_parts(index.directions),
+                            (None, Some(field)) => (vec![field], index.directions),
                             (None, None) => {
                                 return respond(Err(ApiError {
                                     code: "invalid_query".into(),
@@ -4788,7 +4884,7 @@ async fn exec_inner(
                         specs.push(nonodb_core::IndexSpec {
                             fields,
                             name: index.name,
-                            directions: index.directions,
+                            directions,
                             unique: index.unique,
                             sparse: index.sparse,
                             partial_filter_expression: index.partial_filter_expression,
@@ -5650,6 +5746,59 @@ async fn watch_group_stream_loop(
     }
 }
 
+/// Rejects unsafe legacy/mixed stream ids and warns when an existing stream
+/// collection still contains 0.35-style ids.
+fn watch_id_guard(store: &Store, coll: &str, after: &str) -> Result<Vec<String>, ApiError> {
+    let rtxn = store.read_txn()?;
+    let Some(_def) = store.collection_stream_in(&rtxn, coll)? else {
+        return Ok(Vec::new());
+    };
+    if !after.is_empty() && !nonodb_core::events::valid_stream_event_id(after) {
+        return Err(ApiError {
+            code: "invalid_query".into(),
+            message: "stream `after` must be a 26-character sortable stream id; legacy or random `_id` values cannot be used as watch cursors. Rebuild or re-id the stream before upgrading consumers."
+                .into(),
+        });
+    }
+    let Some(c) = store.collection_at(&rtxn, coll)? else {
+        return Ok(Vec::new());
+    };
+    let mut legacy = false;
+    for direction in [1i32, -1] {
+        let docs = c.find_in(
+            &rtxn,
+            &FindQuery {
+                filter: json!({}),
+                projection: Some(json!({"_id": 1})),
+                sort: vec![("_id".to_string(), direction)],
+                skip: 0,
+                limit: Some(1),
+                comment: None,
+                max_time_ms: None,
+                hint: None,
+            },
+        )?;
+        if let Some(id) = docs
+            .first()
+            .and_then(|doc| doc.get("_id"))
+            .and_then(Value::as_str)
+        {
+            if !nonodb_core::events::valid_stream_event_id(id) {
+                legacy = true;
+            }
+        }
+    }
+    rtxn.commit().map_err(nonodb_core::Error::from)?;
+    if legacy {
+        Ok(vec![
+            "stream contains legacy or non-sortable `_id` values; `_id` order may differ from `_seq` order. Rebuild or re-id the stream before relying on `after`."
+                .into(),
+        ])
+    } else {
+        Ok(Vec::new())
+    }
+}
+
 /// Returns `(truncated, oldest_retained_id)` when `after` is no longer present
 /// and events older than it may have expired or been deleted.
 fn watch_status(
@@ -5692,6 +5841,17 @@ fn watch_status(
         .and_then(Value::as_str)
         .map(str::to_owned);
     Ok((oldest.as_deref().is_some_and(|id| id > after), oldest))
+}
+
+/// Effective long-poll watch timeout ceiling. `NONODB_WATCH_MAX_WAIT_MS`
+/// defaults to 30 seconds and is clamped to 5 minutes.
+fn watch_max_wait_ms() -> u64 {
+    std::env::var("NONODB_WATCH_MAX_WAIT_MS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .filter(|value| *value > 0)
+        .map(|value| value.min(300_000))
+        .unwrap_or(30_000)
 }
 
 fn ttl_cache_deadline(store: &Store) -> Option<Instant> {
@@ -5737,6 +5897,7 @@ fn cacheable(req: &Request) -> bool {
             | Request::VectorSearch { .. }
             | Request::ListCollections
             | Request::GetCollectionTtl { .. }
+            | Request::DescribeCollection { .. }
             | Request::GetCollectionTimeSeries { .. }
             | Request::GetCollectionHistory { .. }
             | Request::GetCollectionEvents { .. }
@@ -6461,6 +6622,10 @@ mod stream_error_status_tests {
         assert_eq!(status("commit_out_of_order"), StatusCode::CONFLICT);
         assert_eq!(status("stream_truncated"), StatusCode::GONE);
         assert_eq!(status("invalid_query"), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            status("resource_exhausted"),
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
         // Unknown codes stay server faults.
         assert_eq!(status("weird"), StatusCode::INTERNAL_SERVER_ERROR);
     }
@@ -6498,6 +6663,7 @@ pub(crate) fn error_status(err: &ApiError) -> StatusCode {
         "rate_limited" => StatusCode::TOO_MANY_REQUESTS,
         "document_too_large" => StatusCode::PAYLOAD_TOO_LARGE,
         "result_too_large" => StatusCode::PAYLOAD_TOO_LARGE,
+        "resource_exhausted" => StatusCode::UNPROCESSABLE_ENTITY,
         _ => StatusCode::INTERNAL_SERVER_ERROR,
     }
 }

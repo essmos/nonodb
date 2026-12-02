@@ -142,6 +142,7 @@ pub fn capabilities() -> Value {
         "limits": {
             "document_bytes": nonodb_core::MAX_DOCUMENT_BYTES,
             "aggregate_docs": nonodb_core::MAX_AGGREGATE_DOCS,
+            "query_max_bytes": nonodb_core::aggregate::max_bytes(),
             "search_results": 1000,
             "lookup_values": nonodb_core::MAX_LOOKUP_VALUES,
             "graph_start_ids": 10_000,

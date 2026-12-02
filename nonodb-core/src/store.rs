@@ -1761,6 +1761,32 @@ impl Store {
             .and_then(|raw| serde_json::from_slice(raw).ok()))
     }
 
+    /// Returns the stream defined for a collection inside a read transaction.
+    pub fn collection_stream_in(&self, rtxn: &RoTxn<'_>, coll: &str) -> Result<Option<StreamDef>> {
+        let Some(meta) = self
+            .env
+            .open_database::<Bytes, Bytes>(rtxn, Some(META_DB))?
+        else {
+            return Ok(None);
+        };
+        let Some(name) = meta
+            .get(rtxn, Self::stream_coll_key(coll).as_bytes())?
+            .and_then(|raw| std::str::from_utf8(raw).ok())
+            .map(str::to_string)
+        else {
+            return Ok(None);
+        };
+        self.stream_in(rtxn, &name)
+    }
+
+    /// Returns the stream defined for a collection, if any.
+    pub fn collection_stream(&self, coll: &str) -> Result<Option<StreamDef>> {
+        let rtxn = self.read_txn()?;
+        let out = self.collection_stream_in(&rtxn, coll);
+        rtxn.commit()?;
+        out
+    }
+
     /// Returns the stream defined for a collection, if any.
     ///
     /// This runs on the insert path, so it uses the reverse `stream:coll:<coll>`
@@ -4618,6 +4644,36 @@ mod tests {
         assert!(report.collections.contains_key("orders"));
         assert!(!report.collections.contains_key("users"));
         assert_eq!(report.history_entries, 0);
+    }
+
+    #[test]
+    fn drop_timeseries_collection_clears_profile_for_recreation() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = super::Store::open(dir.path()).unwrap();
+        let settings = crate::timeseries::Settings {
+            time_field: "ts".into(),
+            ..Default::default()
+        };
+        drop(
+            store
+                .create_timeseries_collection("metrics", &settings)
+                .unwrap(),
+        );
+        assert_eq!(
+            store.collection_profile("metrics").unwrap(),
+            Some(crate::vault::CollectionProfile::TimeSeries)
+        );
+        assert!(store.drop_collection("metrics").unwrap());
+        assert_eq!(store.collection_profile("metrics").unwrap(), None);
+        drop(
+            store
+                .create_timeseries_collection("metrics", &settings)
+                .unwrap(),
+        );
+        assert_eq!(
+            store.collection_profile("metrics").unwrap(),
+            Some(crate::vault::CollectionProfile::TimeSeries)
+        );
     }
 
     #[test]
