@@ -11,6 +11,9 @@ deliberate limitations are documented in [docs/roadmap.md](docs/roadmap.md).
 
 ## P2 — vault follow-ups
 
+- [ ] Re-encrypt historical revisions during key rotation. Rotation currently
+      updates current documents only; old history entries keep the old `kid`.
+
 - [ ] Let authz restrict which `X-NonoDB-Tenant`/`X-NonoDB-Key-Id` pair a principal
       may present; today the key authenticates data but the tenant header is
       not bound to a principal.

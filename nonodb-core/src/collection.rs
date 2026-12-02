@@ -817,6 +817,10 @@ impl<'e> Collection<'e> {
                 message: "key rotation must keep the same tenant".into(),
             });
         }
+        let tenant_field = policy.tenant_field.as_deref().ok_or_else(|| Error::Vault {
+            code: "invalid_encryption_policy",
+            message: "vault policy has no tenant field".into(),
+        })?;
         let mut out = Vec::new();
         for item in self.db.iter(&*wtxn)? {
             let (key, bytes) = item?;
@@ -824,6 +828,18 @@ impl<'e> Collection<'e> {
                 .map_err(|e| Error::Query(e.to_string()))?
                 .to_string();
             let old_doc: Value = parse_json(bytes)?;
+            match old_doc.get(tenant_field).and_then(Value::as_str) {
+                Some(tenant) if tenant == old.tenant() => {}
+                Some(_) => continue,
+                None => {
+                    return Err(Error::Vault {
+                        code: "tenant_mismatch",
+                        message: format!(
+                            "stored document `{id}` is missing clear tenant field `{tenant_field}`"
+                        ),
+                    })
+                }
+            }
             let logical =
                 crate::field_vault::decrypt_document(&old_doc, policy, old, &self.name, &id)?;
             let new_doc =

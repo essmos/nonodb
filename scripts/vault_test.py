@@ -633,6 +633,48 @@ def main() -> int:
             headers(k3, "beta:v1", "beta"),
             expect=400,
         )
+        k4 = base64.b64encode(bytes([10]) * 32).decode()
+        dry_org = call(
+            {
+                "op": "rotate_vault_key",
+                "coll": "orgs",
+                "old_key_id": "acme:v1",
+                "old_key": k1,
+                "dry_run": True,
+            },
+            headers(k4, "acme:v3", "acme"),
+        )["result"]
+        assert dry_org["dry_run"] is True and dry_org["rotated"] == 0, dry_org
+        assert dry_org["documents"] == 1, dry_org
+        assert call(
+            {"op": "find", "coll": "orgs", "filter": {"_id": "acme-doc"}}
+        )["result"]
+        assert call(
+            {"op": "find", "coll": "orgs", "filter": {"_id": "beta-doc"}},
+            headers(k3, "beta:v1", "beta"),
+        )["result"]
+        rotated_org = call(
+            {
+                "op": "rotate_vault_key",
+                "coll": "orgs",
+                "old_key_id": "acme:v1",
+                "old_key": k1,
+            },
+            headers(k4, "acme:v3", "acme"),
+        )["result"]
+        assert rotated_org["rotated"] == 1, rotated_org
+        assert call(
+            {"op": "find", "coll": "orgs", "filter": {"_id": "acme-doc"}},
+            headers(k4, "acme:v3", "acme"),
+        )["result"]
+        call(
+            {"op": "find", "coll": "orgs", "filter": {"_id": "acme-doc"}},
+            expect=400,
+        )
+        assert call(
+            {"op": "find", "coll": "orgs", "filter": {"_id": "beta-doc"}},
+            headers(k3, "beta:v1", "beta"),
+        )["result"]
 
         # native backup/restore preserves the same invariants
         stop()
