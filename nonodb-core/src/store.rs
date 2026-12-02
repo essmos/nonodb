@@ -964,6 +964,20 @@ impl Store {
         Ok(rows)
     }
 
+    /// Forces a full columnar rewrite into fresh buckets using the current
+    /// settings, even when append-only re-encoding would be sufficient. Used by
+    /// parity fixtures to match the canonical 512-row bucket layout.
+    pub fn full_compact_columnar(&self, name: &str) -> Result<usize> {
+        let mut wtxn = self.write_txn()?;
+        let collection = self.collection_in(&mut wtxn, name)?;
+        let Some(settings) = collection.columnar_settings_in(&wtxn)? else {
+            return Ok(0);
+        };
+        let rows = crate::columnar::compact(&mut wtxn, &self.env, name, &settings)?;
+        wtxn.commit()?;
+        Ok(rows)
+    }
+
     /// Recomputes the columnar visible-row count cache.
     pub fn refresh_columnar_stats(&self, name: &str) -> Result<u64> {
         let mut wtxn = self.write_txn()?;

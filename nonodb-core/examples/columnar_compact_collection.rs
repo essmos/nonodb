@@ -41,6 +41,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mode = std::env::var("MODE").unwrap_or_default();
     let compacted = if mode == "reencode" {
         store.reencode_compact_columnar(name)?
+    } else if mode == "full" {
+        store.full_compact_columnar(name)?
     } else if mode == "refresh" {
         let rows = store.refresh_columnar_stats(name)?;
         println!("refreshed rows={rows}");

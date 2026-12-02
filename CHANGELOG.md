@@ -20,6 +20,15 @@ Full release notes: https://github.com/essmos/nonodb/releases
   Rust/Python/Node.js/Go clients, CLI, and GUI.
 - Add columnar bucket version/settings guards and migration support via
   `scripts/nonodb-migrate.py --target-profile columnar`.
+- Bring columnar secondary, geo, text, fuzzy and vector index backfill to
+  parity: projected column decoding, prepared top-level keys, compact geo
+  entries, streaming geo candidates that stop at the requested limit, batched
+  vector appends, and 500-row canonical bucket/CI fixtures. Add
+  `full_compact_columnar` for deterministic fixture/rewrite compaction.
+- Add `scripts/parity_gate.py` and the CI `parity-gate` job: fresh 1M API plus
+  100k index/SQL matrices, explicit p50 noise/fSync bands, crash/OOM failure,
+  and an uploaded report. Final results and exceptions are in
+  `docs/parity-baseline/final-report.md`.
 - Add `nonodb_core::migration::migrate_to_columnar` for standard → columnar
   migration. It copies visible documents, deleted-id history, indexes, TTL and
   history retention into a new columnar collection, verifies counts, a

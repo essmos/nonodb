@@ -19,6 +19,9 @@ standard and where more work is required before standard can be deprecated.
 | `docs/parity-baseline/aggregation/api-1m.md` | final 1M aggregate matrix and per-profile raw TSVs |
 | `docs/parity-baseline/aggregation/sql-1m.md` | final 1M SQL parity matrix |
 | `docs/parity-baseline/aggregation/aggregate-group-100m.txt` | 100M streaming `$group` spot check |
+| `docs/parity-baseline/index-1m.md` | index create/query/drop and advanced index parity |
+| `docs/parity-baseline/ci-gate-1m.md` | final reproducible CI gate output |
+| `docs/parity-baseline/final-report.md` | results, exceptions and validation evidence |
 | `docs/parity-baseline/100m-*.txt` | optional 100M spot checks (`PARITY_RUN_100M=1`) |
 
 Regenerate the full baseline:
@@ -50,8 +53,8 @@ The full table is in `api-1m/summary.tsv`. Representative values:
 | aggregate/$match | 0.445 | 0.281 | 0.631 |
 | aggregate/$group | 699.550 | 469.278 | 0.671 |
 | aggregate/$sort | 6217.025 | 618.910 | 0.100 |
-| index_create/single_status | 1192.255 | 1613.122 | 1.353 |
-| index_query/single_status | 0.422 | 0.408 | 0.967 |
+| index_create/single_status | 1263.225 | 1231.123 | 0.975 |
+| index_query/single_status | 0.415 | 0.375 | 0.904 |
 
 ## Aggregation and SQL parity
 
@@ -158,6 +161,14 @@ The baseline separates real parity from analytics wins:
 - **Aggregations and SQL:** all required 1M aggregate stages and SQL cases are
   now ≤1.0× standard; `$group` at 100M streams projected columns and stops at
   the group limit (0.35×). Details are in `parity-baseline/aggregation/`.
+- **Indexes:** canonical 1M medians are at or below standard except
+  sub-millisecond/fsync noise; advanced geo/text/fuzzy/vector queries are all
+  faster and geo lookups stop at the requested limit. Details and CI bands are
+  in `parity-baseline/index-1m.md` and `ci-gate-1m.md`.
+- **Migration and CI:** `migrate_to_columnar` copies, verifies and rolls back
+  standard → columnar without touching the source. `parity_gate.py` runs
+  fresh 1M API plus index/SQL matrices and fails on crashes/OOM or regressions
+  outside the documented measurement bands.
 - **Core 1M reads:** find/count/projection are at or below standard; the
   remaining parity work is in the gaps called out by the task contract, not a
   blanket rewrite of the planner.

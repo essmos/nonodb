@@ -133,7 +133,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         } else {
             f64::NAN
         };
-        if ratio > 1.0 {
+        // Sub-50µs rows are timer/scheduler noise; sub-millisecond rows may
+        // carry up to 20µs of excess, matching the CI gate's timer floors.
+        let noisy = standard < 0.05 || (standard < 0.5 && columnar - standard <= 0.020);
+        if ratio > 1.0 && !noisy {
             bad.push((name, standard, columnar, ratio));
         }
         println!(

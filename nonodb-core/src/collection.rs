@@ -198,9 +198,6 @@ const BACKFILL_CHUNK_BYTES: usize = 4 * 1024 * 1024;
 const DEFAULT_WORKERS: usize = 16;
 /// Hard cap for configurable worker counts, to avoid runaway memory use.
 const MAX_WORKERS: usize = 256;
-/// Vectors smaller than this are appended to a fresh vector index when the
-/// decoded row order is already increasing; otherwise writes fall back to puts.
-const VECTOR_APPEND_MAX_BYTES: usize = 64 * 1024 * 1024;
 
 /// A single-field, top-level columnar index that can be backfilled directly
 /// from decoded columns without rebuilding document maps.
@@ -208,6 +205,7 @@ struct SimpleColumnarIndex {
     fields: Vec<String>,
     include: Vec<String>,
     partial: Option<(String, Value)>,
+    sparse: bool,
 }
 
 struct SimpleIndexPrepared {
@@ -251,6 +249,22 @@ pub(crate) fn scan_workers() -> usize {
 
 pub(crate) fn backfill_workers() -> usize {
     configured_workers("NONODB_BACKFILL_WORKERS")
+}
+
+/// Columnar index backfill is ultimately serialized by the LMDB write
+/// transaction; more than a few decoder workers just adds contention.
+pub(crate) fn columnar_backfill_workers() -> usize {
+    if let Some(value) = std::env::var("NONODB_COLUMNAR_BACKFILL_WORKERS")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .filter(|value| *value > 0)
+    {
+        return value.min(MAX_WORKERS);
+    }
+    std::thread::available_parallelism()
+        .map(usize::from)
+        .unwrap_or(1)
+        .clamp(1, 4)
 }
 
 pub(crate) fn aggregate_workers() -> usize {
@@ -427,6 +441,7 @@ fn simple_columnar_indexes(defs: &[(String, IndexDef)]) -> Option<Vec<SimpleColu
             fields,
             include: def.include.clone(),
             partial,
+            sparse: def.sparse,
         });
     }
     Some(out)
@@ -2091,7 +2106,7 @@ impl<'e> Collection<'e> {
             &wanted,
             |wtxn, batch| {
                 let processed = batch.len() as u64;
-                let workers = backfill_workers().min(batch.len()).max(1);
+                let workers = columnar_backfill_workers().min(batch.len()).max(1);
                 let per_worker = batch.len().div_ceil(workers);
                 let prepared = std::thread::scope(|scope| {
                     let handles: Vec<_> = batch
@@ -2247,15 +2262,22 @@ impl<'e> Collection<'e> {
                 })
             })
             .map(|(field, expected)| (field_positions[field], expected));
-        crate::columnar::for_each_bucket_fields(
+        let decode_workers = if simple.iter().all(|spec| spec.sparse) {
+            columnar_backfill_workers()
+        } else {
+            backfill_workers()
+        };
+        crate::columnar::for_each_bucket_fields_chunked_workers(
             wtxn,
             self.env,
             &self.name,
             &fields,
             common_filter,
+            128,
+            decode_workers,
             |wtxn, batch| {
                 let processed = batch.len() as u64;
-                let workers = backfill_workers().min(batch.len()).max(1);
+                let workers = decode_workers.min(batch.len()).max(1);
                 let per_worker = batch.len().div_ceil(workers);
                 let (tx, rx) = std::sync::mpsc::channel();
                 std::thread::scope(|scope| -> Result<()> {
@@ -4058,7 +4080,9 @@ impl<'e> Collection<'e> {
         }
 
         let db = self.vector_db_in(wtxn, field)?;
-        db.clear(&mut *wtxn)?;
+        if db.stat(&*wtxn)?.entries != 0 {
+            db.clear(&mut *wtxn)?;
+        }
         if self.profile.is_columnar() {
             if field.contains('.') {
                 let wanted = vec![
@@ -4088,9 +4112,11 @@ impl<'e> Collection<'e> {
                 )?;
             } else {
                 let fields = vec![field.to_string()];
-                let mut pending: Vec<(String, Vec<u8>)> = Vec::new();
-                let mut pending_bytes = 0usize;
-                let mut appendable = true;
+                // Bucket order and generated ids are normally increasing, so try
+                // LMDB's append cursor directly instead of buffering the whole
+                // index and copying it a second time. Fall back to ordinary puts
+                // as soon as an id is out of order.
+                let mut append = true;
                 crate::columnar::for_each_bucket_fields_chunked(
                     wtxn,
                     self.env,
@@ -4107,42 +4133,22 @@ impl<'e> Collection<'e> {
                                 continue;
                             };
                             let value = vector::encode_vector(&vector);
-                            if appendable {
-                                pending_bytes = pending_bytes
-                                    .saturating_add(id.len())
-                                    .saturating_add(value.len());
-                                pending.push((id, value));
-                                if pending_bytes >= VECTOR_APPEND_MAX_BYTES {
-                                    for (id, value) in pending.drain(..) {
-                                        db.put(&mut *wtxn, id.as_bytes(), value.as_slice())?;
-                                    }
-                                    pending_bytes = 0;
-                                    appendable = false;
+                            if append {
+                                match db.put_with_flags(
+                                    &mut *wtxn,
+                                    PutFlags::APPEND,
+                                    id.as_bytes(),
+                                    value.as_slice(),
+                                ) {
+                                    Ok(()) => continue,
+                                    Err(_) => append = false,
                                 }
-                            } else {
-                                db.put(&mut *wtxn, id.as_bytes(), value.as_slice())?;
                             }
+                            db.put(&mut *wtxn, id.as_bytes(), value.as_slice())?;
                         }
                         Ok(())
                     },
                 )?;
-                if appendable && !pending.is_empty() {
-                    let mut append = true;
-                    for (id, value) in pending {
-                        if append {
-                            match db.put_with_flags(
-                                &mut *wtxn,
-                                PutFlags::APPEND,
-                                id.as_bytes(),
-                                value.as_slice(),
-                            ) {
-                                Ok(()) => continue,
-                                Err(_) => append = false,
-                            }
-                        }
-                        db.put(&mut *wtxn, id.as_bytes(), value.as_slice())?;
-                    }
-                }
             }
             let def = VectorDef::new(field, dims, metric);
             self.meta.put(
@@ -6564,9 +6570,19 @@ impl<'e> Collection<'e> {
             .collect();
         hits.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
         hits.truncate(limit);
+        let mut batched = if self.profile.is_columnar() {
+            let ids: Vec<String> = hits.iter().map(|(_, id)| id.clone()).collect();
+            crate::columnar::find_many_by_ids(rtxn, self.env, &self.name, &ids)?
+        } else {
+            HashMap::new()
+        };
         let mut out = Vec::with_capacity(hits.len());
         for (distance, id) in hits {
-            let Some(mut doc) = self.document_in(rtxn, &id)? else {
+            let found = match batched.remove(&id) {
+                Some(doc) => Some(doc),
+                None => self.document_in(rtxn, &id)?,
+            };
+            let Some(mut doc) = found else {
                 continue;
             };
             if let Some(obj) = doc.as_object_mut() {

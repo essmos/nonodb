@@ -345,12 +345,47 @@ pub fn levenshtein(a: &str, b: &str, max: usize) -> Option<usize> {
 /// Best distance for a query: the whole text or a single token.
 pub fn fuzzy_distance(value: &str, query: &str, max: usize) -> Option<usize> {
     let v = normalize(value);
-    if let Some(d) = levenshtein(&v, query, max) {
-        return Some(d);
+    fuzzy_distance_normalized(&v, query, max)
+}
+
+/// Like [`fuzzy_distance`], for a value already passed through
+/// [`normalize`]. Segment values are stored normalized, so this avoids
+/// re-normalizing (and allocating) every candidate.
+pub fn fuzzy_distance_normalized(value: &str, query: &str, max: usize) -> Option<usize> {
+    let ascii_bounds = value.is_ascii() && query.is_ascii();
+    if !ascii_bounds || value.len().abs_diff(query.len()) <= max {
+        if let Some(d) = levenshtein(value, query, max) {
+            return Some(d);
+        }
     }
     let mut best: Option<usize> = None;
-    for tok in tokenize(&v) {
-        if let Some(d) = levenshtein(&tok, query, max) {
+    if ascii_bounds {
+        // Stored segment values are normalized ASCII. Split without building
+        // token strings and reject length-incompatible tokens before the
+        // allocation-heavy edit-distance loop.
+        for token in value.split(|ch: char| !ch.is_ascii_alphanumeric()) {
+            if !token.is_empty() && token.len().abs_diff(query.len()) <= max {
+                if let Some(d) = levenshtein(token, query, max) {
+                    best = Some(best.map_or(d, |b: usize| b.min(d)));
+                }
+            }
+        }
+        return best;
+    }
+    let mut start = None;
+    for (idx, ch) in value.char_indices() {
+        if ch.is_alphanumeric() {
+            start.get_or_insert(idx);
+        } else if let Some(token_start) = start.take() {
+            let token = &value[token_start..idx];
+            if let Some(d) = levenshtein(token, query, max) {
+                best = Some(best.map_or(d, |b: usize| b.min(d)));
+            }
+        }
+    }
+    if let Some(token_start) = start {
+        let token = &value[token_start..];
+        if let Some(d) = levenshtein(token, query, max) {
             best = Some(best.map_or(d, |b: usize| b.min(d)));
         }
     }

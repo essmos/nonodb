@@ -191,6 +191,33 @@ jobs:
           NONODB_CLI: target/release/nonodb-cli
         run: python3 scripts/security_check.py
 
+  parity-gate:
+    name: Columnar parity gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run standard vs columnar parity gate
+        run: |
+          python3 scripts/parity_gate.py             --docs 1000000 --index-docs 100000 --runs 3
+
+      - name: Upload parity gate report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: parity-gate-report
+          path: target/parity-gate/summary.md
+
   mongodb-compat:
     name: MongoDB compatibility
     runs-on: ubuntu-latest

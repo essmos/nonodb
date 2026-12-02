@@ -118,6 +118,49 @@ where
     );
 }
 
+fn record_create_median<C, D>(
+    out: &mut Results,
+    group: &str,
+    name: &str,
+    iterations: usize,
+    mut create: C,
+    mut drop: D,
+) where
+    C: FnMut() -> nonodb_core::Result<()>,
+    D: FnMut() -> nonodb_core::Result<bool>,
+{
+    let key = key(group, name);
+    let iterations = iterations.max(1);
+    let mut times = Vec::with_capacity(iterations);
+    for iteration in 0..iterations {
+        let started = Instant::now();
+        if let Err(error) = create() {
+            out.insert(
+                key,
+                Point {
+                    ms: 0.0,
+                    rows: 0,
+                    note: Some(error.to_string()),
+                },
+            );
+            return;
+        }
+        times.push(ms(started.elapsed()));
+        if iteration + 1 < iterations {
+            let _ = drop();
+        }
+    }
+    times.sort_by(f64::total_cmp);
+    out.insert(
+        key,
+        Point {
+            ms: times[times.len() / 2],
+            rows: 1,
+            note: None,
+        },
+    );
+}
+
 fn record_median<F>(out: &mut Results, group: &str, name: &str, runs: usize, mut f: F)
 where
     F: FnMut() -> nonodb_core::Result<usize>,
@@ -558,15 +601,25 @@ fn run_profile(label: &str, dir: &str, name: &str) -> Result<Results, Box<dyn st
         ),
     ];
     let skip_index = std::env::var("API_SKIP_INDEX").ok().as_deref() == Some("1");
+    let create_iters = std::env::var("API_INDEX_CREATE_ITERS")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(1);
     for (name, spec, filter, sort) in index_cases {
         if skip_index {
             continue;
         }
-        let create_name = name;
-        record(&mut out, "index_create", create_name, false, || {
-            coll.create_indexes(std::slice::from_ref(&spec))?;
-            Ok(1)
-        });
+        record_create_median(
+            &mut out,
+            "index_create",
+            name,
+            create_iters,
+            || {
+                coll.create_indexes(std::slice::from_ref(&spec))?;
+                Ok(())
+            },
+            || coll.drop_index(&spec.name),
+        );
         record_median(&mut out, "index_query", name, 3, || {
             Ok(coll
                 .find(&FindQuery {
@@ -581,7 +634,6 @@ fn run_profile(label: &str, dir: &str, name: &str) -> Result<Results, Box<dyn st
             let dropped = coll.drop_index(&spec.name)?;
             Ok(usize::from(dropped))
         });
-        let _ = create_name;
     }
 
     // ---- aggregate stages ----

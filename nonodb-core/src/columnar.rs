@@ -2901,7 +2901,7 @@ pub fn seal_all(wtxn: &mut RwTxn<'_>, env: &Env, name: &str, settings: &Settings
     if buckets.is_empty() {
         return Ok(0);
     }
-    let stats_before = read_visible_stats(&db, &*wtxn)?;
+    let visible_before = visible_rows(&*wtxn, env, name)? as u64;
     let mut sealed = 0usize;
     let mut last_bucket = pointer.0;
     for bucket in &buckets {
@@ -2915,11 +2915,9 @@ pub fn seal_all(wtxn: &mut RwTxn<'_>, env: &Env, name: &str, settings: &Settings
         .map_or(last_bucket.saturating_add(1), |(bucket, _, _)| bucket)
         .max(last_bucket.saturating_add(1));
     db.put(&mut *wtxn, &pointer_key(), &encode_pointer(next, 0, 0))?;
-    if let Some(rows) = stats_before {
-        // Sealing rewrites storage but does not change visibility; undo the
-        // per-bucket direct-row adjustment from `seal_current`.
-        write_visible_stats(&db, wtxn, rows)?;
-    }
+    // Sealing rewrites storage but does not change visibility; restore the
+    // pre-seal count (the cached counter can lag behind direct open docs).
+    write_visible_stats(&db, wtxn, visible_before)?;
     compact_overlays(wtxn, env, name, settings)?;
     Ok(sealed)
 }
@@ -4071,6 +4069,35 @@ pub fn for_each_bucket_fields_chunked<F>(
     fields: &[String],
     filter: Option<(usize, &Value)>,
     chunk_buckets: usize,
+    emit: F,
+) -> Result<()>
+where
+    F: FnMut(&mut RwTxn<'_>, FieldBatch) -> Result<()>,
+{
+    let workers = crate::collection::columnar_backfill_workers();
+    for_each_bucket_fields_chunked_workers(
+        wtxn,
+        env,
+        name,
+        fields,
+        filter,
+        chunk_buckets,
+        workers,
+        emit,
+    )
+}
+
+/// Like [`for_each_bucket_fields_chunked`] with an explicit decoder worker
+/// count. Callers that know their rows are sparse can avoid oversubscribing.
+#[allow(clippy::too_many_arguments)]
+pub fn for_each_bucket_fields_chunked_workers<F>(
+    wtxn: &mut RwTxn<'_>,
+    env: &Env,
+    name: &str,
+    fields: &[String],
+    filter: Option<(usize, &Value)>,
+    chunk_buckets: usize,
+    workers: usize,
     mut emit: F,
 ) -> Result<()>
 where
@@ -4120,9 +4147,7 @@ where
                 raw_chunk.push((key.clone(), value.to_vec()));
             }
         }
-        let workers = crate::collection::backfill_workers()
-            .min(raw_chunk.len())
-            .max(1);
+        let workers = workers.min(raw_chunk.len()).max(1);
         let decoded = if workers <= 1 {
             let mut out = Vec::new();
             for (key, value) in &raw_chunk {
@@ -4225,7 +4250,7 @@ where
                 raw_chunk.push((key.clone(), value.to_vec()));
             }
         }
-        let workers = crate::collection::backfill_workers()
+        let workers = crate::collection::columnar_backfill_workers()
             .min(raw_chunk.len())
             .max(1);
         let decoded = if workers <= 1 {
@@ -8202,6 +8227,7 @@ mod tests {
             }))
             .unwrap();
         }
+        store.seal_columnar("docs").unwrap();
         let wtxn = store.read_txn().unwrap();
         let db = store
             .env()

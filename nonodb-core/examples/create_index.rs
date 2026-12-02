@@ -33,7 +33,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             geo: false,
         }])?;
     } else {
-        coll.create_index_fields(&fields, false, &[])?;
+        let sparse = std::env::var("SPARSE").ok().as_deref() == Some("1");
+        let unique = std::env::var("UNIQUE").ok().as_deref() == Some("1");
+        let include: Vec<String> = std::env::var("INCLUDE")
+            .ok()
+            .map(|value| value.split(',').map(str::to_string).collect())
+            .unwrap_or_default();
+        if sparse || unique || !include.is_empty() {
+            coll.create_indexes(&[IndexSpec {
+                fields: fields.clone(),
+                name: String::new(),
+                directions: Vec::new(),
+                unique,
+                sparse,
+                partial_filter_expression: None,
+                include,
+                geo: false,
+            }])?;
+        } else {
+            coll.create_index_fields(&fields, false, &[])?;
+        }
     }
     println!("created {:?} in {:?}", fields, started.elapsed());
     if std::env::var("DROP").ok().as_deref() == Some("1") {

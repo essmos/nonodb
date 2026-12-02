@@ -488,6 +488,24 @@ publishes the GitHub Release. Linux and macOS use `.tar.gz`; Windows uses
 `.zip`. Tags such as `v0.24.0-beta.1` and `v0.24.0-rc.1` are marked as
 pre-releases automatically.
 
+### Columnar parity gate
+
+CI runs `scripts/parity_gate.py` on Linux. It generates fresh standard and
+columnar fixtures, compacts the columnar store, then repeats the API, advanced
+index and SQL matrices. The gate fails on a target crash/OOM or a median row
+over `1.0x` standard, except for rows below a documented timer floor,
+fsync-bound index drops with at most 20 ms of absolute excess, a 10% band on
+fresh-store index creation, an 8% advanced-index create band, and a 10% band on
+short advanced-index queries. Results are
+uploaded as `parity-gate-report`; the same command can be run locally:
+
+```bash
+python3 scripts/parity_gate.py --docs 1000000 --index-docs 100000 --runs 3
+```
+
+macOS and Windows continue to run the cross-platform build and functional
+columnar suites; the release binaries are built for both platforms.
+
 ### Manual release
 
 Use **Actions → Release → Run workflow** and provide:
