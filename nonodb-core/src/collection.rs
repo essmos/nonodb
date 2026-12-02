@@ -7988,6 +7988,14 @@ impl<'e> Collection<'e> {
                 ));
             }
             let (name, value) = object.iter().next().expect("checked one field");
+            if let Some(blocked) = Self::field_vault_cross_collection_stage(value) {
+                return Err(Error::Vault {
+                    code: "unsupported_encrypted_operation",
+                    message: format!(
+                        "aggregation stage `{blocked}` cannot read or write another collection from a vault collection"
+                    ),
+                });
+            }
             match name.as_str() {
                 "$match" => {
                     rewritten.push(json!({"$match": self.field_vault_rewrite_filter(value)?}));
@@ -8068,6 +8076,34 @@ impl<'e> Collection<'e> {
             }
         }
         Ok(out)
+    }
+
+    fn field_vault_cross_collection_stage(value: &Value) -> Option<&'static str> {
+        match value {
+            Value::Object(map) => {
+                for (key, value) in map {
+                    let found = match key.as_str() {
+                        "$lookup" => Some("$lookup"),
+                        "$graphLookup" => Some("$graphLookup"),
+                        "$unionWith" => Some("$unionWith"),
+                        "$out" => Some("$out"),
+                        "$merge" => Some("$merge"),
+                        _ => None,
+                    };
+                    if found.is_some() {
+                        return found;
+                    }
+                    if let Some(found) = Self::field_vault_cross_collection_stage(value) {
+                        return Some(found);
+                    }
+                }
+                None
+            }
+            Value::Array(items) => items
+                .iter()
+                .find_map(Self::field_vault_cross_collection_stage),
+            _ => None,
+        }
     }
 
     fn field_vault_references_encrypted(

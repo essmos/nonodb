@@ -652,6 +652,7 @@ def main() -> int:
             [{"$unionWith": {"coll": "orgs", "pipeline": []}}],
             [{"$graphLookup": {"from": "orgs", "startWith": "$_id", "connectFromField": "_id", "connectToField": "_id", "as": "other"}}],
             [{"$out": "orgs_copy"}],
+            [{"$facet": {"leak": [{"$lookup": {"from": "orgs", "pipeline": [], "as": "other"}}]}}],
         ):
             denied = call({"op": "aggregate", "coll": "orgs", "pipeline": pipeline}, expect=400)
             assert denied["error"]["code"] == "unsupported_encrypted_operation", (pipeline, denied)
