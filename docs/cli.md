@@ -26,10 +26,25 @@ nonodb-cli create-collection --help
 nonodb-cli help --search ttl
 ```
 
-`help --search <term>` searches command names, aliases, options, examples, and
-summaries. When nothing matches it prints the documentation index and the
-repository URL. The same index is available at
-<https://nonodb.com/docs/>.
+`help --search <term>` searches command names, aliases, options, examples,
+summaries, and the Markdown documentation embedded in the binary. When nothing
+matches it prints the documentation index and the repository URL.
+
+`docs` lists the embedded documents and `docs <term>` searches their headings
+and body text. The bundle contains `docs/**/*.md` and `README.md`; it does not
+contain `CHANGELOG.md` or `articles/`, so release history does not grow the
+binary. Search works offline and does not need a daemon:
+
+```bash
+nonodb-cli docs
+nonodb-cli docs ttl
+nonodb-cli docs resource_exhausted
+nonodb-cli help --search aggregate
+```
+
+Results name the Markdown file and section, for example
+`docs/operations.md → Working-set guidance`. The same public documentation is
+available at <https://nonodb.com/docs/>.
 
 Every daemon-facing command accepts `--db <name>` or `NONODB_DB=<name>` to select
 a database. Without it, `default` is used. See

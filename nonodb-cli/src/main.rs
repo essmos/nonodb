@@ -18,6 +18,7 @@ use nonodb_core::heed::{CompactionOption, EnvFlags, EnvOpenOptions};
 use serde_json::{json, Value};
 
 mod branch;
+mod docs;
 mod gui;
 mod help;
 
@@ -72,6 +73,7 @@ fn run() -> Result<(), String> {
             let res = http_get("/v1/capabilities")?;
             println!("{}", serde_json::to_string_pretty(&res).unwrap());
         }
+        "docs" => docs::run(&args[1..])?,
         "backup-keygen" => {
             let path = PathBuf::from(
                 args.get(1)

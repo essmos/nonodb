@@ -36,7 +36,10 @@ no longer fail silently.
   option list with defaults and an example, `help --search <term>` searches
   command help, and `capabilities.schema_version` is `2` with every `limits`
   entry carrying `value`, `unit`, `scope`, and a one-line `hint` describing the
-  failure and workaround.
+  failure and workaround. `docs <term>` and `help --search <term>` also search
+  the compressed Markdown documentation embedded in the CLI (`docs/**/*.md`
+  and `README.md`, not `CHANGELOG.md` or `articles/`), so docs and command help
+  ship as one offline source of truth without a daemon.
 - **Tests and docs.** New HTTP end-to-end checks:
   `scripts/aggregate_memory_test.py`, `scripts/timeseries_create_test.py`,
   `scripts/timeseries_ingest_test.py`, `scripts/watch_wait_test.py`, and
