@@ -3101,7 +3101,14 @@ Rules:
 {
   "op": "create_collection",
   "coll": "vault",
-  "profile": "vault"
+  "profile": "vault",
+  "encryption": {
+    "tenant_field": "tenant_id",
+    "fields": {
+      "tenant_id": {"encrypted": false, "type": "string", "index": true},
+      "email": {"encrypted": true, "type": "string", "search": "equality"}
+    }
+  }
 }
 ```
 

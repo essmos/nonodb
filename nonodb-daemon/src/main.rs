@@ -4235,6 +4235,19 @@ async fn exec_inner(
                     vault::unsupported("batch reads on vault collections").into()
                 ));
             }
+            for op in &ops {
+                for coll in op.collections() {
+                    if matches!(
+                        state.store.collection_profile(&coll),
+                        Ok(Some(profile)) if profile.is_field_vault()
+                    ) {
+                        return respond(Err(vault::unsupported(
+                            "batch reads on vault collections",
+                        )
+                        .into()));
+                    }
+                }
+            }
             let store = state.store.clone();
             let principal = principal.clone();
             let n = ops.len();

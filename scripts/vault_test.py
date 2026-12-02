@@ -656,6 +656,13 @@ def main() -> int:
         ):
             denied = call({"op": "aggregate", "coll": "orgs", "pipeline": pipeline}, expect=400)
             assert denied["error"]["code"] == "unsupported_encrypted_operation", (pipeline, denied)
+        for batch_ops in (
+            [{"op": "history", "coll": "orgs", "id": "acme-doc", "include_docs": True}],
+            [{"op": "get_version", "coll": "orgs", "id": "acme-doc", "version": 1}],
+            [{"op": "find", "coll": "orgs", "filter": {}}],
+        ):
+            denied = call({"op": "batch", "ops": batch_ops}, {}, expect=400)
+            assert denied["error"]["code"] == "unsupported_encrypted_operation", (batch_ops, denied)
         own_history = call(
             {"op": "history", "coll": "orgs", "id": "acme-doc", "include_docs": True}
         )["result"]["revisions"]
