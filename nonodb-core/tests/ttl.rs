@@ -1,4 +1,4 @@
-use nonodb_core::{ttl, CollectionProfile, FindQuery, Store, VaultKey};
+use nonodb_core::{ttl, CollectionProfile, FindQuery, Store};
 use serde_json::json;
 use std::time::Duration;
 use tempfile::TempDir;

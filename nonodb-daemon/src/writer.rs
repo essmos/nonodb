@@ -2612,7 +2612,7 @@ fn execute(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nonodb_core::{IndexSpec, Store};
+    use nonodb_core::{CollectionProfile, IndexSpec, Store};
     use serde_json::json;
     use tempfile::TempDir;
 
