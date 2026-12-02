@@ -655,14 +655,19 @@ pub fn decrypt_document(
     Ok(Value::Object(out))
 }
 
+fn contains_expr(value: &Value) -> bool {
+    match value {
+        Value::Object(map) => map.contains_key("$expr") || map.values().any(contains_expr),
+        Value::Array(items) => items.iter().any(contains_expr),
+        _ => false,
+    }
+}
+
 /// Rewrites logical filter field names to their physical encrypted paths and
 /// computes blind-index values for equality predicates.
 pub fn rewrite_filter(filter: &Value, policy: &Policy, ctx: &Context) -> Result<Value> {
     policy.validate()?;
-    if filter
-        .as_object()
-        .is_some_and(|object| object.contains_key("$expr"))
-    {
+    if contains_expr(filter) {
         return Err(Error::Vault {
             code: "unsupported_encrypted_operation",
             message: "`$expr` is not supported on vault collections".into(),
