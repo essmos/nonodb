@@ -979,8 +979,7 @@ changing the document.
 
 Vault collections use the encryption policy: filters may target clear fields
 or encrypted equality blind indexes, the clear tenant field is injected, and
-projection is applied after decryption. Filters that cannot identify one
-document return `invalid_query`.
+projection is applied after decryption.
 
 ## delete
 
