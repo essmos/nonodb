@@ -208,7 +208,8 @@ pub enum Request {
         after: Option<String>,
         #[serde(default)]
         limit: Option<usize>,
-        #[serde(default)]
+        /// Long-poll timeout. `wait_ms` is accepted as an alias.
+        #[serde(default, alias = "wait_ms")]
         timeout_ms: Option<u64>,
         #[serde(default)]
         types: Option<Vec<String>>,

@@ -3278,7 +3278,10 @@ async fn exec_inner(
             let store = state.store.clone();
             let auth = vault_auth.clone();
             let limit = limit.unwrap_or(100).clamp(1, 1_000);
-            let timeout_ms = timeout_ms.unwrap_or(1_000).min(25_000);
+            let timeout_ms = timeout_ms
+                .unwrap_or(1_000)
+                .min(watch_max_wait_ms());
+            let watch_started = Instant::now();
             let types = types.unwrap_or_default();
             let after = after.unwrap_or_default();
             let status_store = store.clone();
@@ -3345,6 +3348,7 @@ async fn exec_inner(
                         "has_more": has_more,
                         "truncated": truncated,
                         "oldest": oldest,
+                        "waited_ms": watch_started.elapsed().as_millis() as u64,
                     })));
                 }
                 tokio::time::sleep(Duration::from_millis(50)).await;
@@ -5761,6 +5765,17 @@ fn watch_status(
         .and_then(Value::as_str)
         .map(str::to_owned);
     Ok((oldest.as_deref().is_some_and(|id| id > after), oldest))
+}
+
+/// Effective long-poll watch timeout ceiling. `NONODB_WATCH_MAX_WAIT_MS`
+/// defaults to 30 seconds and is clamped to 5 minutes.
+fn watch_max_wait_ms() -> u64 {
+    std::env::var("NONODB_WATCH_MAX_WAIT_MS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .filter(|value| *value > 0)
+        .map(|value| value.min(300_000))
+        .unwrap_or(30_000)
 }
 
 fn ttl_cache_deadline(store: &Store) -> Option<Instant> {

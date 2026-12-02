@@ -618,13 +618,16 @@ Response:
   "timed_out": false,
   "has_more": false,
   "truncated": false,
-  "oldest": null
+  "oldest": null,
+  "waited_ms": 1000
 }
 ```
 
 - `after` is optional. Omit it to start from the beginning of the collection.
 - `limit` defaults to `100`; values are clamped to `1..=1000`.
-- `timeout_ms` defaults to `1000`; values are clamped to `0..=25000`.
+- `timeout_ms` (alias `wait_ms`) defaults to `1000`; values are clamped to
+  `0..=NONODB_WATCH_MAX_WAIT_MS` (default `30000`, hard maximum `300000`).
+  The response includes `waited_ms`, the actual time spent waiting.
 - `types` filters event documents by their `type` field.
 - `filter` applies an additional MongoDB-style filter.
 - `projection` is optional; `_id` is always retained for the resume token.
