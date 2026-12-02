@@ -734,9 +734,9 @@ Fields:
 
 `explain` executes the query to produce exact `actual_*` counts. Use a small
 `limit` when explaining a broad query. It is read-only and does not create or
-modify indexes. Whole-document `vault` collections do not support `explain`. `vault_fields`
-collections support it; the plan uses `bidx` internally but reports logical
-field names, and the response never contains ciphertext or keys.
+modify indexes. Vault collections support `explain`; the plan uses `bidx`
+internally but reports logical field names, and the response never contains
+ciphertext or keys.
 
 ## update
 
@@ -2103,8 +2103,8 @@ and indexes without guessing from the create response.
 {"op": "describe_collection", "coll": "bars"}
 ```
 
-The result includes `profile` (`standard`, `vault`, `vault_fields`, or
-`timeseries`), `encryption` for `vault_fields`, `ttl_seconds`, `ttl_field`,
+The result includes `profile` (`standard`, `vault`, or `timeseries`),
+`encryption` for `vault`, `ttl_seconds`, `ttl_field`,
 `purge_history`, `timeseries`, `last_ttl_run`, `stats`, and an `indexes` array.
 The encryption policy never includes a key or key material. For time-series collections `ttl_seconds` is
 the effective `expireAfterSeconds` retention applied to the time field.
@@ -3110,19 +3110,19 @@ Response:
 {"ok": true, "result": {"created": "vault", "profile": "vault", "ttl_seconds": null, "purge_history": false}}
 ```
 
-`profile` is `standard` (default), `vault`, `vault_fields`, or `timeseries`. An
-existing collection cannot be converted between profiles; the request fails
-with `vault_profile_immutable`.
+`profile` is `standard` (default), `vault`, or `timeseries`. An existing
+collection cannot be converted between profiles; the request fails with
+`vault_profile_immutable`.
 
-`vault_fields` requires an `encryption` policy. Clear fields are explicit;
-unlisted fields are encrypted by default and encrypted fields are stored in
-`_enc.fields`. See [Vault collections](vault.md#field-level-vault-vault_fields).
+`vault` requires an `encryption` policy with a clear, declared `tenant_field`.
+Unlisted fields are encrypted by default and encrypted fields are stored in
+`_enc.fields`. See [Vault collections](vault.md).
 
 ```json
 {
   "op": "create_collection",
   "coll": "users",
-  "profile": "vault_fields",
+  "profile": "vault",
   "encryption": {
     "version": 1,
     "key_scope": "tenant",
@@ -3141,33 +3141,15 @@ With `search: "equality"`, `=`, `$eq`, and `$in` are rewritten to the hidden
 `bidx` field and support unique and compound indexes. Range, sort, regex,
 full-text, fuzzy, and vector queries on encrypted fields are rejected.
 
-### migrate_vault_fields
+### rotate_vault_key
 
-Converts a whole-document `vault` collection to a new `vault_fields` collection.
-Target credentials are the vault headers; source credentials are in the body.
-Use `dry_run` first; it validates the source key and policy and reports the
-document count without creating the target or writing documents.
-
-```json
-{
-  "op": "migrate_vault_fields",
-  "source": "users_v1",
-  "target": "users",
-  "encryption": { "...": "policy" },
-  "source_key_id": "acme:v1",
-  "source_key": "<base64-source-key>",
-  "dry_run": true
-}
-```
-
-### rotate_vault_fields_key
-
-Re-encrypts every field and rebuilds blind indexes using the key in the vault
-headers. The previous key is supplied in the body.
+Re-encrypts the current tenant's fields and blind indexes using the key in the
+vault headers. The previous key is supplied in the body. Other tenants are
+untouched.
 
 ```json
 {
-  "op": "rotate_vault_fields_key",
+  "op": "rotate_vault_key",
   "coll": "users",
   "old_key_id": "acme:v1",
   "old_key": "<base64-old-key>",
@@ -3175,9 +3157,9 @@ headers. The previous key is supplied in the body.
 }
 ```
 
-`dry_run: true` validates the old key against every document and returns the
-document count without writing. A real rotation returns `rotated` equal to the
-number of documents and `dry_run: false`.
+`dry_run: true` validates the old key against every document of the current
+tenant and returns that count without writing. A real rotation returns
+`rotated` equal to the number of rotated tenant documents and `dry_run: false`.
 
 A `timeseries` profile requires a `timeseries` settings object with `timeField`;
 see [Time-series collections](timeseries.md) for the bucketed columnar format,

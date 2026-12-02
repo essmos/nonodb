@@ -17,7 +17,7 @@ quick-start instructions, and a feature overview.
 | [MongoDB compatibility](mongodb-compatibility.md) | Evaluators, migrating teams | Documented MongoDB-compatible subset, supported drivers, known differences, and migration assessment |
 | [MongoDB wire shadow mode](mongodb-shadow.md) | Evaluators, migration engineers | Opt-in prototype dual-write to MongoDB, JSONL diff report, and limitations |
 | [SQL queries](sql.md) | Analysts, reporting jobs, application developers | `SELECT`, `INSERT`, `UPDATE`, `DELETE`, filters, aggregates, parameters, limits, client examples |
-| [Vault collections](vault.md) | Application developers, security reviewers | Optional whole-document encryption, tenant keys, restrictions, operations, key rotation |
+| [Vault collections](vault.md) | Application developers, security reviewers | Optional field-level encryption, per-tenant keys, tenant isolation, clear/bidx indexes, operations, rotation |
 | [Document TTL](ttl.md) | Application developers, operators | Collection defaults, date-field MongoDB TTL, per-document overrides, strict read visibility, update semantics, limits |
 | [Dates and time zones](dates.md) | Application developers | BSON-compatible dates, RFC 3339 input, filtering, indexes, sorting, timezone semantics |
 | [Time-series collections](timeseries.md) | Application developers, evaluators | `profile: "timeseries"`, per-series/window buckets, columnar codecs, aggregation, retention, indexes, SQL, replication, limits |

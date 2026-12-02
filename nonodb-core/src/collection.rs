@@ -775,13 +775,13 @@ impl<'e> Collection<'e> {
         self.profile
     }
 
-    /// Attaches request-scoped key material for a `vault_fields` collection.
+    /// Attaches request-scoped key material for a vault collection.
     pub fn with_field_vault(mut self, key: VaultKey, tenant: &str, kid: &str) -> Result<Self> {
         if !self.profile.is_field_vault() {
             return Err(Error::Vault {
                 code: "not_a_vault_collection",
                 message: format!(
-                    "collection `{}` is not a vault_fields collection",
+                    "collection `{}` is not a vault collection",
                     self.name
                 ),
             });
@@ -860,7 +860,7 @@ impl<'e> Collection<'e> {
         Ok(out.len())
     }
 
-    /// Stored field-level vault policy, if this is a `vault_fields` collection.
+    /// Stored field-level vault policy, if this is a vault collection.
     pub fn field_vault_policy(&self) -> Option<&crate::field_vault::Policy> {
         self.field_vault_policy.as_ref()
     }
@@ -879,7 +879,7 @@ impl<'e> Collection<'e> {
             Error::Vault {
                 code: "vault_key_required",
                 message: format!(
-                    "vault_fields collection `{}` requires X-NonoDB-Tenant, X-NonoDB-Key-Id, and X-NonoDB-Key headers",
+                    "vault collection `{}` requires X-NonoDB-Tenant, X-NonoDB-Key-Id, and X-NonoDB-Key headers",
                     self.name
                 ),
             }

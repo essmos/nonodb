@@ -777,7 +777,7 @@ impl Store {
         if !profile.is_field_vault() {
             return Err(Error::Vault {
                 code: "invalid_encryption_policy",
-                message: format!("collection `{name}` is not a vault_fields collection"),
+                message: format!("collection `{name}` is not a vault collection"),
             });
         }
         let meta = self

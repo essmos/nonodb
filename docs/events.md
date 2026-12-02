@@ -123,9 +123,8 @@ Enable events for one collection:
 - With the default `fields=[]` and no filter, every `insert`/`update`/`delete`
   emits when events are enabled.
 - The event is written in the same writer transaction as the data change.
-- Events are written to `_events`; whole-document `vault` collections are not
-  auto-evented. `vault_fields` events carry the stored envelope (ciphertext and
-  `bidx`), never decrypted field values.
+- Events are written to `_events`; vault events carry the stored envelope
+  (ciphertext and `bidx`), never decrypted field values.
 - `insert`, `insert_many`, `update`, `delete`, `find_and_modify`, TTL expiry,
   and SQL `INSERT`/`UPDATE`/`DELETE` emit events.
 - No global daemon switch is required.

@@ -173,26 +173,27 @@ A practical key policy:
 
 ## Vault boundaries
 
-Vault collections encrypt the whole document body with a per-tenant key. The
-stored envelope keeps `_id`, `tenant_id`, and `kid` in plaintext so the primary
-key and tenant isolation work; indexes, collection metadata, TTL metadata, and
+Vault collections encrypt declared fields with a per-tenant key. The stored
+envelope keeps `_id`, the clear tenant field, other declared clear fields, field
+names inside `_enc.fields`, and `kid` in plaintext so tenant isolation, routing,
+and indexes work. Index structures, collection metadata, TTL metadata, and
 query access patterns are outside the encrypted payload. Vault is not
 end-to-end encryption: the daemon receives the plaintext and the raw key in
 memory while serving a request.
 
 Vault also has operational limits:
 
-- no search, fuzzy search, vector search, aggregation, secondary indexes, or
-  sorting over encrypted documents;
-- `batch` and `write_batch` are rejected for vault collections;
-- date-field TTL is not supported;
-- key rotation is an offline read-with-old-key/write-with-new-key procedure; the
-  daemon does not keep a keyring of retired keys.
+- range queries, sorting, regex, full-text, fuzzy, and vector search are not
+  supported over encrypted fields;
+- encrypted fields support equality only when `search: "equality"` is declared;
+- `bidx` leaks equality patterns and frequency;
+- key rotation is per tenant and requires the previous key; the daemon does not
+  keep a keyring of retired keys.
 
 Back up tenant keys separately from the database. A vault backup without the
-tenant key still contains `_id`, `tenant_id`, and `kid`, but not readable
-document bodies. Losing the key means losing those bodies. See
-[Vault collections](vault.md#cache-snapshots-and-backups).
+tenant key still contains clear fields, ciphertext, and `kid`, but not readable
+encrypted values. Losing the key means losing those encrypted values. See
+[Vault collections](vault.md).
 
 For data that must be unreadable to the daemon itself, use client-side
 encryption and store the resulting ciphertext as an ordinary field. NonoDB can

@@ -215,7 +215,7 @@ impl Policy {
     }
 }
 
-/// Per-request key material for a `vault_fields` collection.
+/// Per-request key material for a vault collection.
 #[derive(Clone)]
 pub struct Context {
     key: VaultKey,

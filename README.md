@@ -71,7 +71,7 @@ You get production features in one MIT-licensed binary, with no paid tiers or
 feature gates:
 
 - **[Document versioning](docs/api.md#document-history)** — per-collection revision history with global revision IDs and configurable retention.
-- **[Tenant encryption](docs/vault.md)** — vault collections with whole-document or field-level encryption, equality blind indexes, and per-tenant keys through the native client/HTTP path.
+- **[Tenant encryption](docs/vault.md)** — field-level encryption with per-tenant keys, clear indexed fields, equality blind indexes, and automatic tenant isolation.
 - **[Extremely low RAM usage](docs/operations.md#capacity-and-memory)** — about 5 MB idle with a 1M-document database and three indexes, plus [small and tiny profiles](docs/operations.md#small-deployment-profiles) for 512 MB–2 GB VMs.
 - **[Automatic indexes](docs/operations.md#automatic-indexes)** — opt-in creation of indexes for frequent query shapes, with cleanup of unused automatic indexes.
 - **[Embedded GUI in the box](docs/gui.md)** — a local browser console for documents, a SQL + JSON playground, indexes, backups, credentials, cluster state, and metrics, with no separate frontend service.
@@ -413,27 +413,23 @@ Expired documents are hidden from reads immediately. See
 [Document TTL](docs/ttl.md) for date-field TTL, update semantics, maintenance,
 and limits.
 
-### Vault collections (optional encryption)
+### Vault collections (optional field encryption)
 
-- Opt-in `profile: "vault"` or `profile: "vault_fields"`; standard collections
-  are unchanged.
-- Whole-document XChaCha20-Poly1305 encryption in `vault`; only `_id` and
-  `tenant_id` remain plaintext.
+- Opt-in `profile: "vault"`; standard and time-series collections are unchanged.
+- Field-level XChaCha20-Poly1305 encryption with a per-request, per-tenant key.
+- Required clear `tenant_field` (for example `tenant_id` or `org_id`) and
+  automatic tenant injection into writes and filters.
+- Declared clear fields keep normal B-tree indexes; encrypted fields can expose
+  deterministic equality `bidx`.
 - Per-request tenant key in headers: `X-NonoDB-Tenant`,
   `X-NonoDB-Key-Id`, `X-NonoDB-Key`.
-- AAD binds ciphertext to collection, tenant, `_id`, and key id.
-- Restricted API: CRUD by `_id`, list/count by `tenant_id`, history; no search,
-  fuzzy, aggregation, secondary indexes, arbitrary filters, or sorting.
+- AAD binds ciphertext to collection, tenant, `_id`, field, key id, and policy
+  version.
 - The MongoDB wire listener does not carry vault headers; use the native
   client/HTTP API for vault collections. See
   [tenant encryption](docs/mongodb-compatibility.md#tenant-ids-and-encryption).
-- `profile: "vault_fields"` encrypts only undeclared or explicitly encrypted
-  fields, keeps declared clear fields searchable with normal B-tree indexes, and
-  offers deterministic `bidx` equality for encrypted fields. See
-  [field-level vault](docs/vault.md#field-level-vault-vault_fields).
-- History stores ciphertext and decrypts snapshots only for an authenticated
-  key.
-- Cache and automatic indexes are disabled for vault collections.
+- `bidx` leaks equality patterns; encrypted field names remain visible in
+  `_enc.fields`. See [Vault collections](docs/vault.md).
 
 Create and use a vault collection:
 
@@ -442,7 +438,7 @@ KEY=$(python3 -c 'import base64, os; print(base64.b64encode(os.urandom(32)).deco
 
 curl -s --unix-socket /tmp/nonodb.sock \
   -H 'content-type: application/json' \
-  -d '{"op":"create_collection","coll":"vault","profile":"vault"}' \
+  -d '{"op":"create_collection","coll":"vault","profile":"vault","encryption":{"tenant_field":"tenant_id","fields":{"tenant_id":{"encrypted":false,"type":"string","index":true},"email":{"encrypted":true,"type":"string","search":"equality"},"notes":{"encrypted":true,"type":"string"}}}}' \
   http://localhost/v1/exec
 
 curl -s --unix-socket /tmp/nonodb.sock \
@@ -450,15 +446,15 @@ curl -s --unix-socket /tmp/nonodb.sock \
   -H 'X-NonoDB-Tenant: acme' \
   -H 'X-NonoDB-Key-Id: acme:v1' \
   -H "X-NonoDB-Key: $KEY" \
-  -d '{"op":"insert","coll":"vault","doc":{"tenant_id":"acme","notes":"secret"}}' \
+  -d '{"op":"insert","coll":"vault","doc":{"tenant_id":"acme","email":"a@example.com","notes":"secret"}}' \
   http://localhost/v1/exec
 ```
 
 This is daemon-side encryption, not end-to-end encryption: the daemon sees
 plaintext and the raw key in memory. Use it for encryption at rest when you can
-accept the loss of query features. See
-[Vault collections](docs/vault.md) for the full contract, limitations, key
-rotation, and best-fit guidance.
+accept equality-only lookup on encrypted fields. See
+[Vault collections](docs/vault.md) for the full contract, tenant isolation,
+rotation, limitations, and best-fit guidance.
 
 ### Operations
 

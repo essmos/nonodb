@@ -810,16 +810,16 @@ backup directory permissions compatible with that user.
 
 ## Vault collections
 
-Vault backups contain ciphertext plus `_id`, `tenant_id`, and `kid`. They are
-not readable without the tenant keys:
+Vault backups contain ciphertext plus `_id`, clear tenant/other clear fields,
+and `kid`. Encrypted values are not readable without the tenant keys:
 
 - back up keys separately from the database;
 - use a secret manager and a documented recovery procedure;
 - test key recovery as part of the restore drill;
-- losing the key means losing document bodies, although `_id` and `tenant_id`
-  remain.
+- losing the key means losing encrypted values, although `_id`, the tenant
+  field, and other clear fields remain.
 
-See [Vault collections](vault.md#cache-snapshots-and-backups).
+See [Vault collections](vault.md#backup-restore-replication-and-pitr).
 
 ## Authorization and audit state
 
