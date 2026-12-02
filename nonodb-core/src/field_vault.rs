@@ -893,6 +893,84 @@ mod tests {
         assert!(decrypt_document(&moved, &p, &c, "users", "u-1").is_err());
     }
 
+    fn vault_code(error: Error) -> &'static str {
+        match error {
+            Error::Vault { code, .. } => code,
+            _ => "unexpected",
+        }
+    }
+
+    #[test]
+    fn aad_failures_use_decryption_failed_code() {
+        let p = policy();
+        let c = ctx();
+        let doc = serde_json::json!({"_id": "u-1", "tenant_id": "acme", "email": "a@x"});
+        let stored = encrypt_document(&doc, &p, &c, "users", "u-1").unwrap();
+        let wrong_tenant = Context::new(key(), "other", "acme:v1").unwrap();
+        assert_eq!(
+            vault_code(decrypt_document(&stored, &p, &wrong_tenant, "users", "u-1").unwrap_err()),
+            "decryption_failed"
+        );
+        let wrong_kid = Context::new(key(), "acme", "acme:v2").unwrap();
+        assert_eq!(
+            vault_code(decrypt_document(&stored, &p, &wrong_kid, "users", "u-1").unwrap_err()),
+            "decryption_failed"
+        );
+        assert_eq!(
+            vault_code(decrypt_document(&stored, &p, &c, "other", "u-1").unwrap_err()),
+            "decryption_failed"
+        );
+        assert_eq!(
+            vault_code(decrypt_document(&stored, &p, &c, "users", "u-2").unwrap_err()),
+            "decryption_failed"
+        );
+        let mut moved = stored;
+        let email = moved["_enc"]["fields"]["email"].clone();
+        moved["_enc"]["fields"]["other"] = email;
+        moved["_enc"]["fields"]
+            .as_object_mut()
+            .unwrap()
+            .remove("email");
+        assert_eq!(
+            vault_code(decrypt_document(&moved, &p, &c, "users", "u-1").unwrap_err()),
+            "decryption_failed"
+        );
+    }
+
+    #[test]
+    fn enc_and_idx_subkeys_are_domain_separated() {
+        let c = ctx();
+        assert_eq!(c.enc_key("email"), c.enc_key("email"));
+        assert_eq!(c.idx_key("email"), c.idx_key("email"));
+        assert_ne!(c.enc_key("email"), c.idx_key("email"));
+        assert_ne!(c.enc_key("email"), c.enc_key("nickname"));
+        let other_kid = Context::new(key(), "acme", "acme:v2").unwrap();
+        assert_eq!(other_kid.enc_key("email"), c.enc_key("email"));
+    }
+
+    fn hex(input: &str) -> Vec<u8> {
+        input
+            .as_bytes()
+            .chunks(2)
+            .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn hkdf_sha256_matches_rfc5869_case_1() {
+        let ikm = vec![0x0b; 22];
+        let salt = hex("000102030405060708090a0b0c");
+        let info = hex("f0f1f2f3f4f5f6f7f8f9");
+        let hk = Hkdf::<Sha256>::new(Some(&salt), &ikm);
+        let mut okm = [0u8; 42];
+        hk.expand(&info, &mut okm).unwrap();
+        assert_eq!(
+            okm.as_slice(),
+            hex("3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865")
+                .as_slice()
+        );
+    }
+
     #[test]
     fn missing_tenant_is_injected() {
         let p = policy();

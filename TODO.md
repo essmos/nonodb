@@ -14,6 +14,8 @@ deliberate limitations are documented in [docs/roadmap.md](docs/roadmap.md).
 - [ ] Add field-vault awareness to change-event filters and projections.
       Events currently carry the stored document (ciphertext plus `bidx`).
 - [ ] Add a KMS/key-provider integration. Keys are supplied per request today.
+- [ ] Add a non-secret key fingerprint to rotation diagnostics so operators can
+      confirm which `kid` a request used without logging key material.
 
 ## P2 — follow-ups after v0.37.1
 
