@@ -573,6 +573,67 @@ def main() -> int:
         rows = call({"op": "find", "coll": "identities", "filter": {"email": "grace@example.com"}})["result"]
         assert rows, rows
 
+        # per-tenant keys and automatic tenant isolation in one collection
+        k3 = base64.b64encode(bytes([9]) * 32).decode()
+        call({"op": "create_collection", "coll": "orgs", "profile": "vault", "encryption": policy})
+        call(
+            {
+                "op": "insert",
+                "coll": "orgs",
+                "doc": {
+                    "_id": "acme-doc",
+                    "tenant_id": "acme",
+                    "user_id": "acme-1",
+                    "username": "Acme",
+                    "email": "acme@example.com",
+                },
+            }
+        )
+        call(
+            {
+                "op": "insert",
+                "coll": "orgs",
+                "doc": {
+                    "_id": "beta-doc",
+                    "tenant_id": "beta",
+                    "user_id": "beta-1",
+                    "username": "Beta",
+                    "email": "beta@example.com",
+                },
+            },
+            headers(k3, "beta:v1", "beta"),
+        )
+        acme_rows = call({"op": "find", "coll": "orgs", "filter": {}})["result"]
+        assert [row["_id"] for row in acme_rows] == ["acme-doc"], acme_rows
+        beta_rows = call(
+            {"op": "find", "coll": "orgs", "filter": {}}, headers(k3, "beta:v1", "beta")
+        )["result"]
+        assert [row["_id"] for row in beta_rows] == ["beta-doc"], beta_rows
+        assert not call(
+            {"op": "find", "coll": "orgs", "filter": {"_id": "beta-doc"}}
+        )["result"]
+        wrong_tenant = call(
+            {"op": "find", "coll": "orgs", "filter": {"_id": "acme-doc"}},
+            headers(k3, "acme:v1", "acme"),
+            expect=400,
+        )
+        assert wrong_tenant["error"]["code"] in {"decryption_failed", "tenant_mismatch"}, wrong_tenant
+        call(
+            {
+                "op": "insert",
+                "coll": "orgs",
+                "doc": {
+                    "_id": "bad-tenant",
+                    "tenant_id": "acme",
+                    "user_id": "bad-1",
+                    "username": "Bad",
+                    "email": "bad@example.com",
+                },
+            },
+            headers(k3, "beta:v1", "beta"),
+            expect=400,
+        )
+
         # native backup/restore preserves the same invariants
         stop()
         backup = tmp / "native-backup"

@@ -11,6 +11,10 @@ deliberate limitations are documented in [docs/roadmap.md](docs/roadmap.md).
 
 ## P2 — vault follow-ups
 
+- [ ] Let authz restrict which `X-NonoDB-Tenant`/`X-NonoDB-Key-Id` pair a principal
+      may present; today the key authenticates data but the tenant header is
+      not bound to a principal.
+
 - [ ] Delete the now-unreachable whole-document vault implementation and its
       dead tests after the consolidation is verified.
 

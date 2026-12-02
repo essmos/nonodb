@@ -137,13 +137,20 @@ impl Policy {
                 self.version
             )));
         }
-        if let Some(tenant_field) = &self.tenant_field {
-            validate_field_name(tenant_field)?;
-            if let Some(field) = self.fields.get(tenant_field) {
-                if field.encrypted {
-                    return Err(invalid_policy("`tenant_field` must name a clear field"));
-                }
-            }
+        let Some(tenant_field) = &self.tenant_field else {
+            return Err(invalid_policy("`tenant_field` is required"));
+        };
+        validate_field_name(tenant_field)?;
+        let Some(field) = self.fields.get(tenant_field) else {
+            return Err(invalid_policy(format!(
+                "`tenant_field` must be declared explicitly as `{tenant_field}` with `encrypted: false`"
+            )));
+        };
+        if field.encrypted {
+            return Err(invalid_policy("`tenant_field` must name a clear field"));
+        }
+        if field.kind != FieldType::String {
+            return Err(invalid_policy("`tenant_field` must have type `string`"));
         }
         for (name, field) in &self.fields {
             validate_field_name(name)?;
@@ -629,6 +636,22 @@ pub fn decrypt_document(
         })?;
         out.insert(name.clone(), value);
     }
+    if let Some(tenant_field) = &policy.tenant_field {
+        match out.get(tenant_field).and_then(Value::as_str) {
+            Some(actual) if actual == ctx.tenant => {}
+            Some(_) => {
+                return Err(Error::Vault {
+                    code: "tenant_mismatch",
+                    message: "stored document tenant does not match the request tenant".into(),
+                })
+            }
+            None => {
+                return Err(decryption_failed(format!(
+                    "stored document is missing clear tenant field `{tenant_field}`"
+                )))
+            }
+        }
+    }
     Ok(Value::Object(out))
 }
 
@@ -995,6 +1018,51 @@ mod tests {
             okm.as_slice(),
             hex("3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865")
                 .as_slice()
+        );
+    }
+
+    #[test]
+    fn policy_requires_a_clear_string_tenant_field() {
+        let mut p = policy();
+        p.tenant_field = None;
+        assert_eq!(
+            vault_code(p.validate().unwrap_err()),
+            "invalid_encryption_policy"
+        );
+        p.tenant_field = Some("missing".into());
+        assert_eq!(
+            vault_code(p.validate().unwrap_err()),
+            "invalid_encryption_policy"
+        );
+        p.tenant_field = Some("tenant_id".into());
+        p.fields.get_mut("tenant_id").unwrap().encrypted = true;
+        assert_eq!(
+            vault_code(p.validate().unwrap_err()),
+            "invalid_encryption_policy"
+        );
+        p.fields.get_mut("tenant_id").unwrap().encrypted = false;
+        p.fields.get_mut("tenant_id").unwrap().kind = FieldType::Int;
+        assert_eq!(
+            vault_code(p.validate().unwrap_err()),
+            "invalid_encryption_policy"
+        );
+    }
+
+    #[test]
+    fn decrypt_rejects_a_different_clear_tenant() {
+        let p = policy();
+        let c = ctx();
+        let doc = serde_json::json!({"_id": "u-1", "tenant_id": "acme", "email": "a@x"});
+        let mut stored = encrypt_document(&doc, &p, &c, "users", "u-1").unwrap();
+        stored["tenant_id"] = Value::String("other".into());
+        assert_eq!(
+            vault_code(decrypt_document(&stored, &p, &c, "users", "u-1").unwrap_err()),
+            "tenant_mismatch"
+        );
+        stored.as_object_mut().unwrap().remove("tenant_id");
+        assert_eq!(
+            vault_code(decrypt_document(&stored, &p, &c, "users", "u-1").unwrap_err()),
+            "decryption_failed"
         );
     }
 
