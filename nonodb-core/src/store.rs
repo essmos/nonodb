@@ -4621,6 +4621,36 @@ mod tests {
     }
 
     #[test]
+    fn drop_timeseries_collection_clears_profile_for_recreation() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = super::Store::open(dir.path()).unwrap();
+        let settings = crate::timeseries::Settings {
+            time_field: "ts".into(),
+            ..Default::default()
+        };
+        drop(
+            store
+                .create_timeseries_collection("metrics", &settings)
+                .unwrap(),
+        );
+        assert_eq!(
+            store.collection_profile("metrics").unwrap(),
+            Some(crate::vault::CollectionProfile::TimeSeries)
+        );
+        assert!(store.drop_collection("metrics").unwrap());
+        assert_eq!(store.collection_profile("metrics").unwrap(), None);
+        drop(
+            store
+                .create_timeseries_collection("metrics", &settings)
+                .unwrap(),
+        );
+        assert_eq!(
+            store.collection_profile("metrics").unwrap(),
+            Some(crate::vault::CollectionProfile::TimeSeries)
+        );
+    }
+
+    #[test]
     fn drop_collection_cleans_graph_metadata_and_adjacency() {
         let dir = tempfile::tempdir().unwrap();
         let store = super::Store::open(dir.path()).unwrap();

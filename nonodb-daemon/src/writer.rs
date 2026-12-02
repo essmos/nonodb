@@ -1060,6 +1060,7 @@ fn execute(
             )?;
             if let Some(settings) = timeseries {
                 c.set_timeseries_settings_in(wtxn, settings)?;
+                nonodb_core::timeseries::init_bucket_index(wtxn, store.env(), coll)?;
             }
             replication.capture_op(ReplicationOp::CollectionCreate {
                 name: coll.clone(),
@@ -1073,10 +1074,15 @@ fn execute(
                     .transpose()
                     .map_err(nonodb_core::Error::from)?,
             });
+            let ttl_seconds = c.ttl_default_seconds().or_else(|| {
+                timeseries
+                    .as_ref()
+                    .and_then(|settings| settings.expire_after_seconds)
+            });
             Ok(json!({
                 "created": coll,
                 "profile": profile.as_str(),
-                "ttl_seconds": c.ttl_default_seconds(),
+                "ttl_seconds": ttl_seconds,
                 "purge_history": c.ttl_purge_history(),
             }))
         }
@@ -1126,6 +1132,7 @@ fn execute(
                 .into());
             }
             c.set_timeseries_settings_in(wtxn, settings)?;
+            nonodb_core::timeseries::ensure_bucket_index(wtxn, store.env(), coll)?;
             replication.capture_op(ReplicationOp::TimeSeriesSettings {
                 coll: coll.clone(),
                 settings: settings.clone(),
@@ -2676,6 +2683,32 @@ mod tests {
             json!(2),
             "watch event carries the threshold count"
         );
+    }
+
+    #[test]
+    fn create_timeseries_collection_initializes_bucket_index() {
+        let (_dir, store) = setup();
+        execute_commit(
+            &store,
+            &WriteReq::CreateCollection {
+                coll: "metrics".into(),
+                profile: CollectionProfile::TimeSeries,
+                ttl_seconds: None,
+                ttl_purge_history: None,
+                timeseries: Some(nonodb_core::timeseries::Settings {
+                    time_field: "ts".into(),
+                    ..Default::default()
+                }),
+            },
+        )
+        .unwrap();
+        let mut wtxn = store.write_txn().unwrap();
+        assert!(
+            !nonodb_core::timeseries::ensure_bucket_index(&mut wtxn, store.env(), "metrics")
+                .unwrap(),
+            "a newly created time-series collection must already have a complete bucket index"
+        );
+        wtxn.commit().unwrap();
     }
 
     #[test]

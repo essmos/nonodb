@@ -54,6 +54,7 @@ secrets.
 | `NONODB_REQUEST_TIMEOUT` | `30` | Server-side request timeout in seconds for normal operations |
 | `NONODB_INDEX_TIMEOUT` | `3600` | Server-side timeout in seconds for index/text/fuzzy/vector builds |
 | `NONODB_AGGREGATE_MAX_DOCS` | `100000` | Maximum intermediate aggregation result size |
+| `NONODB_QUERY_MAX_BYTES` | `67108864` (64 MiB) | Maximum aggregation group-state memory; values above 1 GiB are clamped |
 | `NONODB_SCAN_WORKERS` | min(CPUs, 16) | Workers for parallel full scans/sorts; capped at 256 |
 | `NONODB_BACKFILL_WORKERS` | min(CPUs, 16) | Workers for index/text/fuzzy/vector backfill parsing; capped at 256 |
 | `NONODB_AGGREGATE_WORKERS` | min(CPUs, 16) | Workers for parallel order-independent `$group`; capped at 256 |
@@ -965,8 +966,11 @@ restart drops process RSS to a few MB; the OS may keep pages cached.
   in-memory key map. Peak memory is therefore bounded by the queue size, not by
   the collection size.
 - Aggregation top-K bounds `$sort`+`$limit` memory, and a leading `$group`
-  streams input, but group state is held in memory. Lower
-  `NONODB_AGGREGATE_MAX_DOCS` or reduce group cardinality for constrained hosts.
+  streams input, but group state is held in memory. The daemon rejects a group
+  that grows past `NONODB_AGGREGATE_MAX_DOCS` groups or
+  `NONODB_QUERY_MAX_BYTES` of estimated state with `resource_exhausted`
+  (HTTP 422) instead of exhausting the process. Add a `$match` before `$group`,
+  lower the limits, or pre-aggregate for constrained hosts.
 - If `map_size` is much larger than needed, virtual size grows but RSS does not
   automatically do so.
 

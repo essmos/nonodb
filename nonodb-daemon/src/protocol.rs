@@ -108,7 +108,7 @@ pub enum Durability {
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(tag = "op", rename_all = "snake_case")]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 #[allow(clippy::large_enum_variant)]
 pub enum Request {
     Insert {
@@ -1742,6 +1742,7 @@ impl From<nonodb_core::Error> for ApiError {
             E::InvalidCollectionName(_) => "invalid_collection",
             E::DocumentTooLarge(_, _) => "document_too_large",
             E::ResultTooLarge(_, _) => "result_too_large",
+            E::ResourceExhausted(_) => "resource_exhausted",
             E::InvalidTtl(_) => "invalid_ttl",
             E::InvalidDate(_) => "invalid_date",
             E::InvalidNumeric(_) => "invalid_numeric",
@@ -1857,6 +1858,32 @@ mod tests {
         }))
         .unwrap();
         assert!(matches!(canonical, Request::SetCollectionTimeSeries { .. }));
+    }
+
+    #[test]
+    fn create_collection_rejects_unknown_fields() {
+        let valid: Request = serde_json::from_value(serde_json::json!({
+            "op": "create_collection",
+            "coll": "bars",
+            "profile": "timeseries",
+            "timeseries": {"timeField": "t", "metaField": "sym"}
+        }))
+        .unwrap();
+        assert!(
+            matches!(valid, Request::CreateCollection { profile: Some(profile), .. } if profile == "timeseries")
+        );
+
+        let unknown = serde_json::from_value::<Request>(serde_json::json!({
+            "op": "create_collection",
+            "coll": "bars",
+            "type": "timeseries",
+            "timeField": "t",
+            "metaField": "sym"
+        }));
+        assert!(
+            unknown.is_err(),
+            "unknown create_collection fields must be rejected"
+        );
     }
 
     #[test]

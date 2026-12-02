@@ -761,6 +761,15 @@ fn init_tracing() {
     } else {
         tracing_subscriber::fmt().with_env_filter(filter).init();
     }
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let location = info
+            .location()
+            .map(|location| format!("{}:{}", location.file(), location.line()))
+            .unwrap_or_else(|| "unknown".into());
+        tracing::error!(panic = %info, %location, "daemon panicked");
+        default_hook(info);
+    }));
 }
 
 fn drain_timeout() -> Duration {
@@ -4128,6 +4137,7 @@ async fn exec_inner(
                 Ok::<Value, ApiError>(json!({
                     "coll": coll,
                     "profile": "timeseries",
+                    "ttl_seconds": settings.expire_after_seconds,
                     "timeseries": settings,
                     "stats": stats,
                 }))
@@ -6461,6 +6471,10 @@ mod stream_error_status_tests {
         assert_eq!(status("commit_out_of_order"), StatusCode::CONFLICT);
         assert_eq!(status("stream_truncated"), StatusCode::GONE);
         assert_eq!(status("invalid_query"), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            status("resource_exhausted"),
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
         // Unknown codes stay server faults.
         assert_eq!(status("weird"), StatusCode::INTERNAL_SERVER_ERROR);
     }
@@ -6498,6 +6512,7 @@ pub(crate) fn error_status(err: &ApiError) -> StatusCode {
         "rate_limited" => StatusCode::TOO_MANY_REQUESTS,
         "document_too_large" => StatusCode::PAYLOAD_TOO_LARGE,
         "result_too_large" => StatusCode::PAYLOAD_TOO_LARGE,
+        "resource_exhausted" => StatusCode::UNPROCESSABLE_ENTITY,
         _ => StatusCode::INTERNAL_SERVER_ERROR,
     }
 }

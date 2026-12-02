@@ -40,6 +40,10 @@ pub enum Error {
     #[error("result too large: {0} bytes (limit {1})")]
     ResultTooLarge(usize, usize),
 
+    /// A read-only query exceeded a configured memory or group budget.
+    #[error("resource exhausted: {0}")]
+    ResourceExhausted(String),
+
     #[error("invalid TTL: {0}")]
     InvalidTtl(String),
 

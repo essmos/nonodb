@@ -3392,7 +3392,7 @@ additive.
       }
     }
   },
-  "limits": {"document_bytes": 1048576, "aggregate_docs": 100000, "search_results": 1000}
+  "limits": {"document_bytes": 1048576, "aggregate_docs": 100000, "query_max_bytes": 67108864, "search_results": 1000}
 }
 ```
 
