@@ -64,6 +64,21 @@ fn timed<T>(f: impl FnOnce() -> nonodb_core::Result<T>) -> (f64, T) {
     (ms(started.elapsed()), out)
 }
 
+/// Median of repeated reads. The first call may fault index pages; p50 should
+/// describe the steady-state query path.
+fn timed_median<T>(iterations: usize, mut f: impl FnMut() -> nonodb_core::Result<T>) -> (f64, T) {
+    let mut times = Vec::with_capacity(iterations.max(1));
+    let mut last = None;
+    for _ in 0..iterations.max(1) {
+        let started = Instant::now();
+        let out = f().unwrap();
+        times.push(ms(started.elapsed()));
+        last = Some(out);
+    }
+    times.sort_by(f64::total_cmp);
+    (times[times.len() / 2], last.unwrap())
+}
+
 #[derive(Default)]
 struct Row {
     history_ms: f64,
@@ -98,6 +113,9 @@ fn run(columnar: bool, count: usize, work: &std::path::Path) -> Row {
     }
     if columnar {
         store.seal_columnar("docs").unwrap();
+    }
+    if std::env::var_os("PARITY_OPS_PROGRESS").is_some() {
+        eprintln!("phase inserted/sealed count={count} columnar={columnar}");
     }
 
     // History: update one document and read its revisions.
@@ -152,8 +170,12 @@ fn run(columnar: bool, count: usize, work: &std::path::Path) -> Row {
     // Text and fuzzy indexes on the same field.
     let (text_index_ms, _) = timed(|| docs.create_text_index("body"));
     out.text_index_ms = text_index_ms;
-    let (text_query_ms, text_rows) =
-        timed(|| docs.search("body", "quick fox", &json!({}), 0, Some(10)));
+    if std::env::var_os("PARITY_OPS_PROGRESS").is_some() {
+        eprintln!("phase text-index columnar={columnar}");
+    }
+    let (text_query_ms, text_rows) = timed_median(5, || {
+        docs.search("body", "quick fox", &json!({}), 0, Some(10))
+    });
     out.text_query_ms = text_query_ms;
     if text_rows.is_empty() {
         out.notes.push_str("text-empty;");
@@ -163,8 +185,12 @@ fn run(columnar: bool, count: usize, work: &std::path::Path) -> Row {
     }
     let (fuzzy_index_ms, _) = timed(|| docs.create_fuzzy_index("body"));
     out.fuzzy_index_ms = fuzzy_index_ms;
-    let (fuzzy_query_ms, fuzzy_rows) =
-        timed(|| docs.fuzzy_search("body", "quik", 1, &json!({}), Some(10)));
+    if std::env::var_os("PARITY_OPS_PROGRESS").is_some() {
+        eprintln!("phase fuzzy-index columnar={columnar}");
+    }
+    let (fuzzy_query_ms, fuzzy_rows) = timed_median(5, || {
+        docs.fuzzy_search("body", "quik", 1, &json!({}), Some(10))
+    });
     out.fuzzy_query_ms = fuzzy_query_ms;
     if fuzzy_rows.is_empty() {
         out.notes.push_str("fuzzy-empty;");
@@ -173,8 +199,12 @@ fn run(columnar: bool, count: usize, work: &std::path::Path) -> Row {
     // Exact vector index.
     let (vector_index_ms, _) = timed(|| docs.create_vector_index("vec", 4, VectorMetric::L2));
     out.vector_index_ms = vector_index_ms;
-    let (vector_query_ms, vector_rows) =
-        timed(|| docs.vector_search("vec", &[1.0, 2.0, 1.0, 0.5], &json!({}), 0, Some(10)));
+    if std::env::var_os("PARITY_OPS_PROGRESS").is_some() {
+        eprintln!("phase vector-index columnar={columnar}");
+    }
+    let (vector_query_ms, vector_rows) = timed_median(5, || {
+        docs.vector_search("vec", &[1.0, 2.0, 1.0, 0.5], &json!({}), 0, Some(10))
+    });
     out.vector_query_ms = vector_query_ms;
     if vector_rows.is_empty() {
         out.notes.push_str("vector-empty;");
@@ -189,18 +219,35 @@ fn run(columnar: bool, count: usize, work: &std::path::Path) -> Row {
     let graph_count = count.min(2_000);
     let (graph_setup_ms, _) = timed(|| {
         let nodes_started = Instant::now();
-        for index in 0..graph_count {
-            nodes.insert_one(json!({"_id": format!("n{index:06}"), "n": index}))?;
+        for chunk in (0..graph_count).collect::<Vec<_>>().chunks(500) {
+            let values: Vec<Value> = chunk
+                .iter()
+                .map(|index| json!({"_id": format!("n{index:06}"), "n": index}))
+                .collect();
+            let mut wtxn = store.write_txn()?;
+            nodes.insert_many_txn(&mut wtxn, &values)?;
+            wtxn.commit()?;
         }
         let nodes_done = nodes_started.elapsed();
         let edges_started = Instant::now();
-        for index in 0..graph_count.saturating_sub(1) {
-            edges.insert_one(json!({
-                "_id": format!("e{index:06}"),
-                "from": format!("n{index:06}"),
-                "to": format!("n{:06}", index + 1),
-                "weight": 1.0,
-            }))?;
+        for chunk in (0..graph_count.saturating_sub(1))
+            .collect::<Vec<_>>()
+            .chunks(500)
+        {
+            let values: Vec<Value> = chunk
+                .iter()
+                .map(|index| {
+                    json!({
+                        "_id": format!("e{index:06}"),
+                        "from": format!("n{index:06}"),
+                        "to": format!("n{:06}", index + 1),
+                        "weight": 1.0,
+                    })
+                })
+                .collect();
+            let mut wtxn = store.write_txn()?;
+            edges.insert_many_txn(&mut wtxn, &values)?;
+            wtxn.commit()?;
         }
         let edges_done = edges_started.elapsed();
         let def: GraphDef = serde_json::from_value(json!({
@@ -220,6 +267,9 @@ fn run(columnar: bool, count: usize, work: &std::path::Path) -> Row {
         Ok(())
     });
     out.graph_setup_ms = graph_setup_ms;
+    if std::env::var_os("PARITY_OPS_PROGRESS").is_some() {
+        eprintln!("phase graph columnar={columnar}");
+    }
     let opts: TraverseOptions = serde_json::from_value(json!({
         "start": ["n000000"],
         "max_depth": 64,
@@ -227,7 +277,7 @@ fn run(columnar: bool, count: usize, work: &std::path::Path) -> Row {
         "limit_edges": 2000,
     }))
     .unwrap();
-    let (graph_query_ms, traversal) = timed(|| nodes.graph_traverse(opts.clone()));
+    let (graph_query_ms, traversal) = timed_median(5, || nodes.graph_traverse(opts.clone()));
     out.graph_query_ms = graph_query_ms;
     let _ = traversal;
 
@@ -238,6 +288,9 @@ fn run(columnar: bool, count: usize, work: &std::path::Path) -> Row {
     let (backup_ms, _) =
         timed(|| store.copy_to_file(&backup_path, nonodb_core::heed::CompactionOption::Enabled));
     out.backup_ms = backup_ms;
+    if std::env::var_os("PARITY_OPS_PROGRESS").is_some() {
+        eprintln!("phase backup columnar={columnar}");
+    }
     drop(docs);
     drop(ttl);
     drop(nodes);
@@ -248,8 +301,19 @@ fn run(columnar: bool, count: usize, work: &std::path::Path) -> Row {
     let restored = Store::open(&backup_dir).unwrap();
     let restored_docs = restored.collection("docs").unwrap();
     assert_eq!(restored_docs.count(&json!({})).unwrap(), count);
-    let _ = restored_docs.find(&FindQuery::default()).unwrap();
+    // A 1M reopen verifies a bounded sample so the benchmark itself does not
+    // materialize a million documents; smaller fixtures verify a full scan.
+    let reopen_limit = (count >= 1_000_000).then_some(100);
+    let _ = restored_docs
+        .find(&FindQuery {
+            limit: reopen_limit,
+            ..Default::default()
+        })
+        .unwrap();
     out.reopen_ms = ms(started.elapsed());
+    if std::env::var_os("PARITY_OPS_PROGRESS").is_some() {
+        eprintln!("phase reopen columnar={columnar}");
+    }
 
     // Replication apply into a fresh same-profile replica.
     let replica_dir = work.join("replica");

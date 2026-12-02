@@ -1,14 +1,14 @@
 documents=128 text_kb=64
 | metric | standard | columnar | ratio |
 |---|---:|---:|---:|
-| insert | 31.756 ms | 14.809 ms | 0.466 |
-| insert single p50 | 0.249 ms | 0.145 ms | 0.583 |
-| maintenance | 0.000 ms | 0.049 ms | n/a |
-| point read p50 | 0.203 ms | 0.160 ms | 0.787 |
-| projected scan | 30.779 ms | 14.978 ms | 0.487 |
-| nested filter | 23.558 ms | 13.029 ms | 0.553 |
-| aggregate unwind | 307.764 ms | 148.385 ms | 0.482 |
-| backup copy | 6.618 ms | 6.453 ms | 0.975 |
-| backup reopen | 0.518 ms | 0.586 ms | 1.130 |
+| insert | 36.273 ms | 15.419 ms | 0.425 |
+| insert single p50 | 0.282 ms | 0.179 ms | 0.636 |
+| maintenance | 0.000 ms | 0.046 ms | n/a |
+| point read p50 | 0.223 ms | 0.159 ms | 0.711 |
+| projected scan | 36.302 ms | 10.665 ms | 0.294 |
+| nested filter | 30.313 ms | 15.449 ms | 0.510 |
+| aggregate unwind | 358.762 ms | 168.735 ms | 0.470 |
+| backup copy | 6.840 ms | 6.692 ms | 0.978 |
+| backup reopen | 0.491 ms | 0.511 ms | 1.040 |
 | data bytes | 10641408 | 10641408 | 1.000 |
 rows=128/128

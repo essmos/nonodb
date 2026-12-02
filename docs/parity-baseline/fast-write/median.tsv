@@ -1,37 +1,41 @@
 size_kb	docs	metric	standard_median	columnar_median	ratio_median
-1	128	insert	8.476	5.467	0.645
+1	128	insert	9.200	7.047	0.766
 1	128	insert single p50	0.081	0.064	0.790
-1	128	maintenance	0.000	42.626	nan
-1	128	point read p50	0.068	0.039	0.574
-1	128	projected scan	14.088	10.685	0.758
-1	128	nested filter	11.691	12.627	1.080
-1	128	aggregate unwind	164.005	157.179	0.958
-1	128	backup copy	10.204	0.689	0.068
-1	128	backup reopen	0.460	8.887	19.320
-64	128	insert	29.842	15.208	0.510
-64	128	insert single p50	0.249	0.145	0.582
-64	128	maintenance	0.000	0.050	nan
-64	128	point read p50	0.197	0.159	0.807
-64	128	projected scan	30.779	13.310	0.432
-64	128	nested filter	23.558	14.726	0.625
-64	128	aggregate unwind	307.764	148.908	0.484
-64	128	backup copy	6.618	6.762	1.022
-64	128	backup reopen	0.480	0.529	1.102
-256	128	insert	93.192	45.426	0.487
-256	128	insert single p50	0.513	0.380	0.741
-256	128	maintenance	0.000	0.055	nan
-256	128	point read p50	0.384	0.434	1.130
-256	128	projected scan	80.358	21.861	0.272
-256	128	nested filter	62.796	27.600	0.440
-256	128	aggregate unwind	755.434	233.927	0.310
-256	128	backup copy	19.417	27.236	1.403
-256	128	backup reopen	1.380	0.899	0.651
-900	48	insert	114.768	56.471	0.492
-900	48	insert single p50	1.641	1.310	0.798
-900	48	maintenance	0.000	0.130	nan
-900	48	point read p50	1.239	1.395	1.126
-900	48	projected scan	87.330	64.947	0.744
-900	48	nested filter	67.265	69.795	1.038
-900	48	aggregate unwind	821.054	249.725	0.304
-900	48	backup copy	28.386	134.767	4.748
-900	48	backup reopen	1.727	14.683	8.502
+1	128	maintenance	0.000	42.867	nan
+1	128	point read p50	0.067	0.038	0.567
+1	128	projected scan	13.824	10.613	0.768
+1	128	nested filter	11.417	12.449	1.090
+1	128	aggregate unwind	160.974	145.673	0.905
+1	128	backup copy	10.069	0.566	0.056
+1	128	backup reopen	0.441	1.030	2.336
+1	128	data bytes	1204224.000	274432.000	0.228
+64	128	insert	33.602	17.277	0.514
+64	128	insert single p50	0.271	0.179	0.661
+64	128	maintenance	0.000	0.048	nan
+64	128	point read p50	0.207	0.229	1.106
+64	128	projected scan	35.835	12.397	0.346
+64	128	nested filter	30.313	12.951	0.427
+64	128	aggregate unwind	358.204	151.274	0.422
+64	128	backup copy	7.004	6.692	0.955
+64	128	backup reopen	0.694	0.511	0.736
+64	128	data bytes	10641408.000	10641408.000	1.000
+256	128	insert	98.885	47.056	0.476
+256	128	insert single p50	0.529	0.554	1.047
+256	128	maintenance	0.000	0.053	nan
+256	128	point read p50	0.384	0.435	1.133
+256	128	projected scan	91.503	20.956	0.229
+256	128	nested filter	73.360	25.188	0.343
+256	128	aggregate unwind	819.104	234.534	0.286
+256	128	backup copy	20.045	20.112	1.003
+256	128	backup reopen	0.753	0.788	1.046
+256	128	data bytes	39542784.000	39542784.000	1.000
+900	48	insert	124.397	58.505	0.470
+900	48	insert single p50	1.814	1.678	0.925
+900	48	maintenance	0.000	0.050	nan
+900	48	point read p50	1.567	1.352	0.863
+900	48	projected scan	116.437	21.405	0.184
+900	48	nested filter	90.656	27.859	0.307
+900	48	aggregate unwind	919.609	203.608	0.221
+900	48	backup copy	30.066	30.827	1.025
+900	48	backup reopen	1.662	1.744	1.049
+900	48	data bytes	60841984.000	60841984.000	1.000

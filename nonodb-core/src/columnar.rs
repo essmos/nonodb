@@ -1132,7 +1132,6 @@ fn decode_bucket_projected(data: &[u8], wanted: &[Vec<String>]) -> Result<Vec<Ma
 }
 
 /// Decodes only the column block that contains `row`.
-#[allow(dead_code)]
 fn decode_bucket_row(data: &[u8], row: usize) -> Result<Option<Map<String, Value>>> {
     if data.starts_with(WRITE_MAGIC) {
         if data.len() < 4 {
@@ -1341,6 +1340,12 @@ fn read_doc_at(
     let Some(raw) = db.get(txn, &bucket_key(bucket))? else {
         return Ok(None);
     };
+    // A cold point read should decode only its block. Full-bucket decoding is
+    // worthwhile for small buckets that will serve more reads, but a 1 KiB+
+    // document bucket can be hundreds of KiB and delays the first reopen read.
+    if raw.len() > 16 * 1024 {
+        return decode_bucket_row(raw, row as usize);
+    }
     let rows = cached_bucket_rows(scope, raw, bucket)?;
     Ok(rows.get(row as usize).cloned().flatten())
 }
@@ -2929,6 +2934,9 @@ type BucketRows = Vec<Option<Map<String, Value>>>;
 pub struct PointBucketCache {
     buckets: std::collections::HashMap<u64, BucketRows>,
     order: std::collections::VecDeque<u64>,
+    rows: std::collections::HashMap<Locator, Map<String, Value>>,
+    row_order: std::collections::VecDeque<Locator>,
+    partial: std::collections::HashSet<u64>,
     missing: std::collections::HashSet<String>,
     generation: u64,
 }
@@ -2937,6 +2945,9 @@ impl PointBucketCache {
     pub fn clear(&mut self) {
         self.buckets.clear();
         self.order.clear();
+        self.rows.clear();
+        self.row_order.clear();
+        self.partial.clear();
         self.missing.clear();
     }
 
@@ -2957,12 +2968,25 @@ impl PointBucketCache {
 
     fn insert(&mut self, bucket: u64, rows: BucketRows) {
         const MAX_BUCKETS: usize = 128;
+        self.partial.remove(&bucket);
         if self.buckets.insert(bucket, rows).is_none() {
             self.order.push_back(bucket);
         }
         while self.order.len() > MAX_BUCKETS {
             if let Some(old) = self.order.pop_front() {
                 self.buckets.remove(&old);
+            }
+        }
+    }
+
+    fn insert_row(&mut self, locator: Locator, doc: Map<String, Value>) {
+        const MAX_ROWS: usize = 512;
+        if self.rows.insert(locator, doc).is_none() {
+            self.row_order.push_back(locator);
+        }
+        while self.row_order.len() > MAX_ROWS {
+            if let Some(old) = self.row_order.pop_front() {
+                self.rows.remove(&old);
             }
         }
     }
@@ -3008,7 +3032,19 @@ fn find_located_cached(
     cache: &mut PointBucketCache,
 ) -> Result<Option<Value>> {
     let (bucket, row) = locator;
+    if let Some(doc) = cache.rows.get(&locator) {
+        return Ok(Some(Value::Object(doc.clone())));
+    }
     if !cache.buckets.contains_key(&bucket) {
+        if let Some(raw) = db.get(rtxn, &bucket_key(bucket))? {
+            if raw.len() > 16 * 1024 && cache.partial.insert(bucket) {
+                let Some(doc) = read_doc_at(scope, rtxn, db, locator)? else {
+                    return Ok(None);
+                };
+                cache.insert_row(locator, doc.clone());
+                return Ok(Some(Value::Object(doc)));
+            }
+        }
         match load_point_bucket(rtxn, db, bucket)? {
             Some(rows) => cache.insert(bucket, rows),
             None => {
