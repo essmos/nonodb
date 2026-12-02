@@ -15,6 +15,8 @@ COPY nonodb-core ./nonodb-core
 COPY nonodb-daemon ./nonodb-daemon
 COPY nonodb-cli ./nonodb-cli
 COPY nonodb-client ./nonodb-client
+COPY docs ./docs
+COPY README.md ./README.md
 COPY --from=gui /src/gui/dist ./gui/dist
 RUN cargo build --release --bin nonodb-daemon --bin nonodb-cli
 
