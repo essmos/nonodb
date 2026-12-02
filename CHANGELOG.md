@@ -2,6 +2,43 @@
 
 Full release notes: https://github.com/essmos/nonodb/releases
 
+## v0.37.0 - 2026-12-02
+
+Reliability and ingest release for the issues found while loading 175k-document
+time-series data: aggregation is memory-bounded, collection creation rejects
+typos, time-series profiles survive create/drop consistently, and watch cursors
+no longer fail silently.
+
+- **Aggregation is bounded and failure is visible.** Group builds now stop at
+  `NONODB_AGGREGATE_MAX_DOCS` (default 100,000 groups) or
+  `NONODB_QUERY_MAX_BYTES` (default 64 MiB, max 1 GiB). An overrun returns
+  `resource_exhausted` (HTTP 422, `cursor_aggregate` unsupported) instead of
+  consuming memory until the daemon restarts, and the panic hook now logs a
+  `daemon panicked` line with its location. Selective `$match` pipelines still
+  aggregate large collections.
+- **`create_collection` validates its fields.** Unknown options such as
+  `type` or `timeField` now fail with `invalid_query` instead of silently
+  creating a standard collection. HTTP and CLI time-series creation both
+  initialize the bucket index and report `ttl_seconds`; `describe_collection`
+  exposes the stored profile, TTL, stats, and indexes; dropping a collection
+  clears its profile so the name can be recreated. `expire-after` is honored as
+  `ttl_seconds`.
+- **Ingest helpers.** `insert_many` accepts `ignore_duplicates` and reports
+  `inserted`/`skipped`; `delete_many` is an alias for `multi: true`; and
+  `create_indexes` accepts MongoDB-style field pairs. That enables compound
+  unique indexes such as `(metaField, timeField)` for time-series collections.
+- **Watch waits and cursors.** `wait_ms` is an alias for `timeout_ms`, the
+  effective ceiling is `NONODB_WATCH_MAX_WAIT_MS` (default 30,000 ms), and the
+  response reports `waited_ms`. Stream collections that contain legacy 0.35
+  UUID ids now return a migration warning, and an unsafe `after` cursor fails
+  with `invalid_query` instead of silently losing or reordering events.
+- **Tests and docs.** New HTTP end-to-end checks:
+  `scripts/aggregate_memory_test.py`, `scripts/timeseries_create_test.py`,
+  `scripts/timeseries_ingest_test.py`, `scripts/watch_wait_test.py`, and
+  `scripts/watch_id_test.py`. `docs/api.md`, `docs/streams.md`,
+  `docs/operations.md`, and the roadmap document the limits, errors, and
+  0.35 stream migration.
+
 ## v0.36.0 - 2026-11-29
 
 Streams operations and durability release: an operable streams console, pause/seek/health, cheaper interval-synced `relaxed` durability, offset-ordered stream ids with ~14x less write amplification, and a Redis Streams/Kafka comparison benchmark.
