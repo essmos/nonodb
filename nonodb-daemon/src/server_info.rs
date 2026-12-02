@@ -59,9 +59,13 @@ pub fn snapshot() -> ServerInfo {
 }
 
 /// Public, versioned capability description for clients and migration tools.
+fn limit(value: u64, unit: &str, scope: &str, hint: &str) -> Value {
+    json!({"value": value, "unit": unit, "scope": scope, "hint": hint})
+}
+
 pub fn capabilities() -> Value {
     json!({
-        "schema_version": 1,
+        "schema_version": 2,
         "server_version": env!("CARGO_PKG_VERSION"),
         "api": {
             "http_json": true,
@@ -140,16 +144,66 @@ pub fn capabilities() -> Value {
             },
         },
         "limits": {
-            "document_bytes": nonodb_core::MAX_DOCUMENT_BYTES,
-            "aggregate_docs": nonodb_core::MAX_AGGREGATE_DOCS,
-            "query_max_bytes": nonodb_core::aggregate::max_bytes(),
-            "search_results": 1000,
-            "lookup_values": nonodb_core::MAX_LOOKUP_VALUES,
-            "graph_start_ids": 10_000,
-            "graph_depth": nonodb_core::graph::MAX_GRAPH_DEPTH,
-            "graph_nodes": nonodb_core::graph::DEFAULT_GRAPH_NODES,
-            "graph_edges": nonodb_core::graph::DEFAULT_GRAPH_EDGES,
-            "graph_bytes": nonodb_core::graph::DEFAULT_GRAPH_BYTES,
+            "document_bytes": limit(
+                nonodb_core::MAX_DOCUMENT_BYTES as u64,
+                "bytes",
+                "document",
+                "a single serialized document is rejected with document_too_large above this size"
+            ),
+            "aggregate_docs": limit(
+                nonodb_core::MAX_AGGREGATE_DOCS as u64,
+                "documents",
+                "query",
+                "aggregate scans this many documents at most; narrow with $match/$limit or use cursor_aggregate"
+            ),
+            "query_max_bytes": limit(
+                nonodb_core::aggregate::max_bytes() as u64,
+                "bytes",
+                "query",
+                "group and sort state above this returns resource_exhausted (HTTP 422); reduce groups, project fewer fields, or split the query"
+            ),
+            "search_results": limit(
+                1000,
+                "documents",
+                "search",
+                "search_all returns at most this many hits; page with skip/limit or narrow the filter"
+            ),
+            "lookup_values": limit(
+                nonodb_core::MAX_LOOKUP_VALUES as u64,
+                "values",
+                "query",
+                "$lookup/$in above this is rejected with invalid_query; chunk the input values"
+            ),
+            "graph_start_ids": limit(
+                10_000,
+                "ids",
+                "graph",
+                "a traversal accepts this many start ids at most; split the seed set"
+            ),
+            "graph_depth": limit(
+                nonodb_core::graph::MAX_GRAPH_DEPTH as u64,
+                "hops",
+                "graph",
+                "deeper traversal is rejected; raise the limit in config only when needed"
+            ),
+            "graph_nodes": limit(
+                nonodb_core::graph::DEFAULT_GRAPH_NODES as u64,
+                "nodes",
+                "graph",
+                "traversal stops at this node budget; narrow labels/edge_filter or reduce max_depth"
+            ),
+            "graph_edges": limit(
+                nonodb_core::graph::DEFAULT_GRAPH_EDGES as u64,
+                "edges",
+                "graph",
+                "traversal stops at this edge budget; narrow labels/edge_filter or reduce max_depth"
+            ),
+            "graph_bytes": limit(
+                nonodb_core::graph::DEFAULT_GRAPH_BYTES as u64,
+                "bytes",
+                "graph",
+                "traversal working memory; reduce max_depth, labels, or projection"
+            ),
         },
     })
 }
@@ -161,8 +215,15 @@ mod tests {
     #[test]
     fn capabilities_are_versioned_and_secret_free() {
         let value = capabilities();
-        assert_eq!(value["schema_version"], 1);
+        assert_eq!(value["schema_version"], 2);
         assert_eq!(value["features"]["ttl"]["date_field"], true);
+        let aggregate = &value["limits"]["aggregate_docs"];
+        assert_eq!(aggregate["unit"], "documents");
+        assert_eq!(aggregate["scope"], "query");
+        assert!(aggregate["hint"]
+            .as_str()
+            .is_some_and(|hint| hint.contains("$match")));
+        assert!(value["limits"]["query_max_bytes"]["value"].is_number());
         assert_eq!(value["features"]["aggregation"]["convert"], true);
         assert_eq!(value["features"]["graph"]["vector_seed"], true);
         assert!(value.get("token").is_none());

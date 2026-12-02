@@ -32,10 +32,15 @@ no longer fail silently.
   response reports `waited_ms`. Stream collections that contain legacy 0.35
   UUID ids now return a migration warning, and an unsafe `after` cursor fails
   with `invalid_query` instead of silently losing or reordering events.
+- **CLI discovery.** `help <command>` and `<command> --help` now print the full
+  option list with defaults and an example, `help --search <term>` searches
+  command help, and `capabilities.schema_version` is `2` with every `limits`
+  entry carrying `value`, `unit`, `scope`, and a one-line `hint` describing the
+  failure and workaround.
 - **Tests and docs.** New HTTP end-to-end checks:
   `scripts/aggregate_memory_test.py`, `scripts/timeseries_create_test.py`,
   `scripts/timeseries_ingest_test.py`, `scripts/watch_wait_test.py`, and
-  `scripts/watch_id_test.py`. `docs/api.md`, `docs/streams.md`,
+  `scripts/watch_id_test.py`, and `scripts/cli_help_test.py`. `docs/api.md`, `docs/cli.md`, `docs/streams.md`,
   `docs/operations.md`, and the roadmap document the limits, errors, and
   0.35 stream migration.
 

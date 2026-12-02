@@ -122,16 +122,16 @@ def main() -> int:
                     "timeField": "t",
                     "metaField": "sym",
                     "granularity": "minutes",
-                    "expireAfterSeconds": 1,
+                    "expireAfterSeconds": 60,
                 },
             },
         )
         assert created["profile"] == "timeseries", created
-        assert created["ttl_seconds"] == 1, created
+        assert created["ttl_seconds"] == 60, created
 
         described = request(sock, api, {"op": "get_collection_timeseries", "coll": "bars"})
         assert described["profile"] == "timeseries", described
-        assert described["ttl_seconds"] == 1, described
+        assert described["ttl_seconds"] == 60, described
         assert described["stats"]["rows"] == 0, described
 
         now = int(time.time() * 1000)
@@ -153,6 +153,22 @@ def main() -> int:
         assert (
             described["stats"]["buckets"] + described["stats"]["open_buckets"] >= 1
         ), described
+
+        # Lower the retention so the already-old rows must be purged.
+        request(
+            sock,
+            api,
+            {
+                "op": "set_collection_timeseries",
+                "coll": "bars",
+                "timeseries": {
+                    "timeField": "t",
+                    "metaField": "sym",
+                    "granularity": "minutes",
+                    "expireAfterSeconds": 1,
+                },
+            },
+        )
 
         # Unknown create fields are rejected instead of silently creating a
         # standard collection.
