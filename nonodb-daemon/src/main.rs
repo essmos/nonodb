@@ -1979,7 +1979,7 @@ fn materialize_cursor_group(
     max_time_ms: Option<u64>,
 ) -> Result<Vec<Value>, ApiError> {
     let c = read_collection(store, coll, auth)?;
-    reject_vault_read(&c, auth, "cursor aggregation on vault collections")?;
+    reject_field_vault_read(&c, auth, "cursor aggregation on vault collections")?;
     let mut filter = json!({});
     let mut prefix = Vec::new();
     let mut group_spec = None;
@@ -3510,7 +3510,7 @@ async fn exec_inner(
             let joined = tokio::task::spawn_blocking(move || {
                 let started = std::time::Instant::now();
                 let c = read_collection(&store, &coll, auth.as_ref())?;
-                reject_vault_lookup(&c, auth.as_ref(), "lookup on vault collections")?;
+                reject_field_vault_read(&c, auth.as_ref(), "lookup on vault collections")?;
                 let by = by
                     .unwrap_or(LookupBy::Field("_id".to_string()))
                     .into_fields();
@@ -3533,7 +3533,7 @@ async fn exec_inner(
             let joined = tokio::task::spawn_blocking(move || {
                 let started = std::time::Instant::now();
                 let c = read_collection(&store, &coll, auth.as_ref())?;
-                reject_vault_lookup(&c, auth.as_ref(), "explain_lookup on vault collections")?;
+                reject_field_vault_read(&c, auth.as_ref(), "explain_lookup on vault collections")?;
                 let by = by
                     .unwrap_or(LookupBy::Field("_id".to_string()))
                     .into_fields();
@@ -3822,7 +3822,7 @@ async fn exec_inner(
                 let joined = tokio::task::spawn_blocking(move || {
                     let coll = prepared.collection().to_string();
                     let c = read_collection(&store, &coll, auth.as_ref())?;
-                    reject_vault_read(&c, auth.as_ref(), "SQL")?;
+                    reject_field_vault_read(&c, auth.as_ref(), "SQL")?;
                     Ok::<Value, ApiError>(json!({
                         "results": prepared.execute(&c, &params)?,
                     }))
@@ -3851,7 +3851,7 @@ async fn exec_inner(
             let joined = tokio::task::spawn_blocking(move || {
                 let coll = nonodb_core::sql::collection_name(&query)?;
                 let c = read_collection(&store, &coll, auth.as_ref())?;
-                reject_vault_read(&c, auth.as_ref(), "SQL explain")?;
+                reject_field_vault_read(&c, auth.as_ref(), "SQL explain")?;
                 Ok::<Value, ApiError>(nonodb_core::sql::explain(&c, &query, &params)?)
             });
             read_result(joined).await
@@ -3959,7 +3959,7 @@ async fn exec_inner(
             let auth = vault_auth.clone();
             let joined = tokio::task::spawn_blocking(move || {
                 let c = read_collection(&store, &coll, auth.as_ref())?;
-                reject_vault_read(&c, auth.as_ref(), "vector search")?;
+                reject_field_vault_read(&c, auth.as_ref(), "vector search")?;
                 Ok::<Value, ApiError>(json!({
                     "results": c.vector_search(&field, &vector, &filter, skip, limit)?
                 }))
@@ -3972,7 +3972,7 @@ async fn exec_inner(
             let auth = vault_auth.clone();
             let joined = tokio::task::spawn_blocking(move || {
                 let c = read_collection(&store, &coll, auth.as_ref())?;
-                reject_vault_read(&c, auth.as_ref(), "graph")?;
+                reject_field_vault_read(&c, auth.as_ref(), "graph")?;
                 Ok::<Value, ApiError>(json!({ "graph": c.get_graph()? }))
             });
             read_result(joined).await
@@ -3993,7 +3993,7 @@ async fn exec_inner(
             let auth = vault_auth.clone();
             let joined = tokio::task::spawn_blocking(move || {
                 let c = read_collection(&store, &coll, auth.as_ref())?;
-                reject_vault_read(&c, auth.as_ref(), "graph traversal")?;
+                reject_field_vault_read(&c, auth.as_ref(), "graph traversal")?;
                 c.graph_traverse(options).map_err(ApiError::from)
             });
             read_result(joined).await
@@ -4004,7 +4004,7 @@ async fn exec_inner(
             let auth = vault_auth.clone();
             let joined = tokio::task::spawn_blocking(move || {
                 let c = read_collection(&store, &coll, auth.as_ref())?;
-                reject_vault_read(&c, auth.as_ref(), "graph traversal")?;
+                reject_field_vault_read(&c, auth.as_ref(), "graph traversal")?;
                 c.graph_shortest_path(options).map_err(ApiError::from)
             });
             read_result(joined).await
@@ -4015,7 +4015,7 @@ async fn exec_inner(
             let auth = vault_auth.clone();
             let joined = tokio::task::spawn_blocking(move || {
                 let c = read_collection(&store, &coll, auth.as_ref())?;
-                reject_vault_read(&c, auth.as_ref(), "graph traversal")?;
+                reject_field_vault_read(&c, auth.as_ref(), "graph traversal")?;
                 c.graph_cypher(options).map_err(ApiError::from)
             });
             read_result(joined).await
@@ -4026,7 +4026,7 @@ async fn exec_inner(
             let auth = vault_auth.clone();
             let joined = tokio::task::spawn_blocking(move || {
                 let c = read_collection(&store, &coll, auth.as_ref())?;
-                reject_vault_read(&c, auth.as_ref(), "graph traversal")?;
+                reject_field_vault_read(&c, auth.as_ref(), "graph traversal")?;
                 c.graph_all_shortest_paths(options).map_err(ApiError::from)
             });
             read_result(joined).await
@@ -4037,7 +4037,7 @@ async fn exec_inner(
             let auth = vault_auth.clone();
             let joined = tokio::task::spawn_blocking(move || {
                 let c = read_collection(&store, &coll, auth.as_ref())?;
-                reject_vault_read(&c, auth.as_ref(), "graph traversal")?;
+                reject_field_vault_read(&c, auth.as_ref(), "graph traversal")?;
                 c.graph_match(options).map_err(ApiError::from)
             });
             read_result(joined).await
@@ -4048,7 +4048,7 @@ async fn exec_inner(
             let auth = vault_auth.clone();
             let joined = tokio::task::spawn_blocking(move || {
                 let c = read_collection(&store, &coll, auth.as_ref())?;
-                reject_vault_read(&c, auth.as_ref(), "graph traversal")?;
+                reject_field_vault_read(&c, auth.as_ref(), "graph traversal")?;
                 c.graph_algorithm(options).map_err(ApiError::from)
             });
             read_result(joined).await
@@ -4059,7 +4059,8 @@ async fn exec_inner(
                 Ok(collection) => collection,
                 Err(err) => return respond(Err(err)),
             };
-            if let Err(err) = reject_vault_read(&collection, vault_auth.as_ref(), "graph traversal")
+            if let Err(err) =
+                reject_field_vault_read(&collection, vault_auth.as_ref(), "graph traversal")
             {
                 return respond(Err(err));
             }
@@ -4106,7 +4107,7 @@ async fn exec_inner(
             let auth = vault_auth.clone();
             let joined = tokio::task::spawn_blocking(move || {
                 let c = read_collection(&store, &coll, auth.as_ref())?;
-                reject_vault_read(&c, auth.as_ref(), "graph traversal")?;
+                reject_field_vault_read(&c, auth.as_ref(), "graph traversal")?;
                 c.hybrid_search(options).map_err(ApiError::from)
             });
             read_result(joined).await
@@ -4117,7 +4118,7 @@ async fn exec_inner(
             let auth = vault_auth.clone();
             let joined = tokio::task::spawn_blocking(move || {
                 let c = read_collection(&store, &coll, auth.as_ref())?;
-                reject_vault_read(&c, auth.as_ref(), "graph traversal")?;
+                reject_field_vault_read(&c, auth.as_ref(), "graph traversal")?;
                 c.graph_neighbors(options).map_err(ApiError::from)
             });
             read_result(joined).await
@@ -4135,7 +4136,7 @@ async fn exec_inner(
             let auth = vault_auth.clone();
             let joined = tokio::task::spawn_blocking(move || {
                 let c = read_collection(&store, &coll, auth.as_ref())?;
-                reject_vault_read(&c, auth.as_ref(), "full-text search")?;
+                reject_field_vault_read(&c, auth.as_ref(), "full-text search")?;
                 Ok::<Value, ApiError>(json!({
                     "results": c.search(&field, &query, &filter, skip, limit)?
                 }))
@@ -4155,7 +4156,7 @@ async fn exec_inner(
             let auth = vault_auth.clone();
             let joined = tokio::task::spawn_blocking(move || {
                 let c = read_collection(&store, &coll, auth.as_ref())?;
-                reject_vault_read(&c, auth.as_ref(), "fuzzy search")?;
+                reject_field_vault_read(&c, auth.as_ref(), "fuzzy search")?;
                 let distance = max_distance.unwrap_or(DEFAULT_FUZZY_DISTANCE);
                 Ok::<Value, ApiError>(json!({
                     "results": c.fuzzy_search(&field, &query, distance, &filter, limit)?
@@ -4170,7 +4171,7 @@ async fn exec_inner(
             let coll = request.coll.clone();
             let joined = tokio::task::spawn_blocking(move || {
                 let c = read_collection(&store, &coll, auth.as_ref())?;
-                reject_vault_read(&c, auth.as_ref(), "unified search")?;
+                reject_field_vault_read(&c, auth.as_ref(), "unified search")?;
                 let out = c.search_all(&request)?;
                 Ok::<Value, ApiError>(search_all_response(out))
             });
@@ -5523,7 +5524,7 @@ fn watch_late_scan(
     projection: Option<&Value>,
 ) -> Result<Vec<Value>, ApiError> {
     let c = read_collection(store, coll, auth)?;
-    reject_vault_read(&c, auth, "watch on vault collections")?;
+    reject_field_vault_read(&c, auth, "watch on vault collections")?;
     let mut clauses = vec![json!({"_id": {"$gt": floor, "$lte": after}})];
     if !types.is_empty() {
         clauses.push(json!({"type": {"$in": types}}));
@@ -5562,7 +5563,7 @@ fn watch_once(
     projection: Option<&Value>,
 ) -> Result<(Vec<Value>, String, bool), ApiError> {
     let c = read_collection(store, coll, auth)?;
-    reject_vault_read(&c, auth, "watch on vault collections")?;
+    reject_field_vault_read(&c, auth, "watch on vault collections")?;
     let query = FindQuery {
         filter: watch_filter(after, types, filter),
         projection: watch_projection(projection),
@@ -5722,7 +5723,7 @@ fn watch_seq_range(
     projection: Option<&Value>,
 ) -> Result<Vec<Value>, ApiError> {
     let c = read_collection(store, coll, auth)?;
-    reject_vault_read(&c, auth, "watch on vault collections")?;
+    reject_field_vault_read(&c, auth, "watch on vault collections")?;
     let mut clauses = vec![json!({"_seq": {"$gte": from_seq, "$lte": to_seq}})];
     if !types.is_empty() {
         clauses.push(json!({"type": {"$in": types}}));
@@ -6006,7 +6007,7 @@ fn watch_status(
     after: &str,
 ) -> Result<(bool, Option<String>), ApiError> {
     let c = read_collection(store, coll, auth)?;
-    reject_vault_read(&c, auth, "watch on vault collections")?;
+    reject_field_vault_read(&c, auth, "watch on vault collections")?;
     if after.is_empty() {
         return Ok((false, None));
     }
@@ -6193,7 +6194,7 @@ fn reject_vault_read(
     Ok(())
 }
 
-fn reject_vault_lookup(
+fn reject_field_vault_read(
     c: &nonodb_core::Collection<'_>,
     auth: Option<&VaultAuth>,
     operation: &str,
@@ -6357,7 +6358,7 @@ fn execute_read(
                     "found": 0,
                 }));
             };
-            reject_vault_lookup(&c, None, "lookup on vault collections")?;
+            reject_field_vault_read(&c, None, "lookup on vault collections")?;
             let report = c.lookup_fields_report_in(rtxn, &by, &values, projection.as_ref());
             lookup_response(&coll, &by, report, started.elapsed(), false)
         }
@@ -6410,7 +6411,7 @@ fn execute_read(
                     "elapsed_ms": started.elapsed().as_secs_f64() * 1000.0,
                 }));
             };
-            reject_vault_lookup(&c, None, "explain_lookup on vault collections")?;
+            reject_field_vault_read(&c, None, "explain_lookup on vault collections")?;
             let report = c.lookup_fields_report_in(rtxn, &by, &values, projection.as_ref());
             lookup_response(&coll, &by, report, started.elapsed(), true)
         }
@@ -6486,7 +6487,7 @@ fn execute_read(
             let Some(c) = store.collection_at(rtxn, &coll)? else {
                 return Ok(json!({ "results": [] }));
             };
-            reject_vault_read(&c, None, "SQL in a read batch")?;
+            reject_field_vault_read(&c, None, "SQL in a read batch")?;
             Ok(json!({ "results": prepared.execute_in(&c, rtxn, &params)? }))
         }
         Request::ExplainSql { query, params } => {
@@ -6500,7 +6501,7 @@ fn execute_read(
                     "actual_returned": 0,
                 }));
             };
-            reject_vault_read(&c, None, "SQL explain in a read batch")?;
+            reject_field_vault_read(&c, None, "SQL explain in a read batch")?;
             Ok(nonodb_core::sql::explain_in(&c, rtxn, &query, &params)?)
         }
         Request::GetCollectionHistory { coll } => {
