@@ -222,13 +222,77 @@ def main() -> int:
         assert len(rows) >= 2, rows
         for payload in (
             {"op": "aggregate", "coll": "users", "pipeline": [{"$group": {"_id": "$email", "n": {"$sum": 1}}}]},
+            {"op": "aggregate", "coll": "users", "pipeline": [{"$project": {"e": "$email"}}]},
             {"op": "find", "coll": "users", "filter": {"age": {"$gt": 20}}},
             {"op": "find", "coll": "users", "filter": {"email": {"$regex": "@example"}}},
+            {"op": "find", "coll": "users", "filter": {"tenant_id": "acme"}, "sort": [["email", 1]]},
+            {"op": "count", "coll": "users", "filter": {"age": {"$gte": 18}}},
+            {"op": "update", "coll": "users", "filter": {"age": {"$gt": 20}}, "update": {"$set": {"username": "Nope"}}, "multi": True},
+            {"op": "delete_many", "coll": "users", "filter": {"age": {"$gt": 20}}},
+            {"op": "search", "coll": "users", "field": "email", "query": "example"},
+            {"op": "fuzzy", "coll": "users", "field": "email", "query": "example"},
+            {"op": "vector_search", "coll": "users", "field": "email", "vector": [0.1, 0.2]},
         ):
-            call(payload, expect=400)
+            response = call(payload, expect=400)
+            assert response["error"]["code"] in (
+                "unsupported_encrypted_operation",
+                "encrypted_field_not_searchable",
+            ), (payload, response)
 
         # wrong key is rejected by AAD when the document is read directly
         call({"op": "find", "coll": "users", "filter": {"_id": "u3"}}, headers(k2, "acme:v2"), expect=400)
+
+        # count, update, delete_many, aggregate and projection on a field vault
+        call(
+            {
+                "op": "insert",
+                "coll": "users",
+                "doc": {
+                    "_id": "u4",
+                    "tenant_id": "acme",
+                    "user_id": "4",
+                    "username": "Delete",
+                    "email": "delete@example.com",
+                    "score": 40,
+                    "age": 60,
+                },
+            }
+        )
+        assert call({"op": "count", "coll": "users", "filter": {"email": "delete@example.com"}})["result"]["count"] == 1
+        call(
+            {
+                "op": "update",
+                "coll": "users",
+                "filter": {"email": "delete@example.com"},
+                "update": {"$set": {"score": 41}},
+                "multi": False,
+            }
+        )
+        assert call({"op": "find", "coll": "users", "filter": {"email": "delete@example.com"}})["result"][0]["score"] == 41
+        projected = call(
+            {
+                "op": "find",
+                "coll": "users",
+                "filter": {"email": "delete@example.com"},
+                "projection": {"email": 1, "_id": 0},
+            }
+        )["result"]
+        assert projected == [{"email": "delete@example.com"}], projected
+        aggregate_rows = call(
+            {
+                "op": "aggregate",
+                "coll": "users",
+                "pipeline": [
+                    {"$match": {"email": "carol@example.com"}},
+                    {"$project": {"_id": 0, "username": 1, "email": 1}},
+                ],
+            }
+        )["result"]["results"]
+        assert aggregate_rows == [{"username": "Carol", "email": "carol@example.com"}], aggregate_rows
+        call(
+            {"op": "delete_many", "coll": "users", "filter": {"email": "delete@example.com"}}
+        )
+        assert call({"op": "count", "coll": "users", "filter": {"email": "delete@example.com"}})["result"]["count"] == 0
 
         # unique and compound blind indexes, plus per-field normalization
         identity_policy = {

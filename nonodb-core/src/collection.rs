@@ -3413,6 +3413,7 @@ impl<'e> Collection<'e> {
         skip: usize,
         limit: Option<usize>,
     ) -> Result<Vec<Value>> {
+        self.field_vault_require_clear(field)?;
         if !self.ttl_filter_active(rtxn)? {
             return self.vector_search_in_unfiltered(rtxn, field, query, filter, skip, limit);
         }
@@ -5187,6 +5188,7 @@ impl<'e> Collection<'e> {
         skip: usize,
         limit: Option<usize>,
     ) -> Result<Vec<Value>> {
+        self.field_vault_require_clear(field)?;
         self.search_text_index_in(
             rtxn,
             field,
@@ -5350,6 +5352,9 @@ impl<'e> Collection<'e> {
         let Some(def) = self.search_index_def(rtxn, SearchKind::Text, name)? else {
             return Err(Error::Query(format!("no text index `{name}`")));
         };
+        for field in &def.fields {
+            self.field_vault_require_clear(&field.path)?;
+        }
         let parsed = search::parse_text_query(query);
         if parsed.positive_terms.is_empty()
             && parsed.phrases.is_empty()
@@ -5535,6 +5540,7 @@ impl<'e> Collection<'e> {
         filter: &Value,
         limit: Option<usize>,
     ) -> Result<Vec<Value>> {
+        self.field_vault_require_clear(field)?;
         if !self.ttl_filter_active(rtxn)? {
             return self.fuzzy_search_in_unfiltered(
                 rtxn,
@@ -8573,8 +8579,25 @@ impl<'e> Collection<'e> {
                     }
                     rewritten.push(stage.clone());
                 }
-                "$project" | "$addFields" | "$set" | "$unset" | "$replaceRoot" | "$replaceWith"
-                | "$lookup" | "$unwind" => {
+                "$project" => {
+                    let safe_projection = value.as_object().is_some_and(|object| {
+                        object.iter().all(|(key, value)| {
+                            key.starts_with('$')
+                                || !policy.encrypted(key)
+                                || value.is_boolean()
+                                || value.as_f64().is_some()
+                        })
+                    });
+                    if !safe_projection || self.field_vault_references_encrypted(value, policy) {
+                        return Err(Error::Vault {
+                            code: "unsupported_encrypted_operation",
+                            message: "aggregation `$project` supports only inclusion/exclusion of encrypted fields; computed expressions are not supported".into(),
+                        });
+                    }
+                    rewritten.push(stage.clone());
+                }
+                "$addFields" | "$set" | "$unset" | "$replaceRoot" | "$replaceWith" | "$lookup"
+                | "$unwind" => {
                     let field_keys = value.as_object().is_some_and(|object| {
                         object.iter().any(|(key, _)| {
                             !key.starts_with('$')

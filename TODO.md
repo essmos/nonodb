@@ -20,6 +20,8 @@ deliberate limitations are documented in [docs/roadmap.md](docs/roadmap.md).
       policy-declared indexed field has no matching index definition.
 - [ ] Replace the current `casefold` normalization with full Unicode case
       folding and add locale-sensitive tests.
+- [ ] Support computed `$project` expressions over decrypted vault fields;
+      inclusion/exclusion works today, `"alias": "$encrypted_field"` does not.
 
 ## P2 — follow-ups after v0.37.1
 
