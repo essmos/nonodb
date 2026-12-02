@@ -11,6 +11,11 @@ on:
         required: false
         type: string
         default: ""
+      source_ref:
+        description: "Optional ref to build, e.g. main when retrying an existing tag"
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -29,7 +34,7 @@ jobs:
         uses: actions/checkout@v5
         with:
           fetch-depth: 0
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+          ref: ${{ inputs.source_ref || (github.event_name == 'workflow_dispatch' && inputs.tag || github.ref) }}
 
       - name: Resolve image metadata
         id: meta
