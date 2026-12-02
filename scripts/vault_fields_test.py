@@ -6,6 +6,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -25,9 +26,29 @@ def main() -> int:
     sock = tmp / "nonodb.sock"
     env = os.environ.copy()
     env.update(NONODB_DATA=str(tmp / "data"), NONODB_SOCK=str(sock), NONODB_LOG="warn")
-    proc = subprocess.Popen(
-        [str(BIN)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
-    )
+    proc: subprocess.Popen[bytes] | None = None
+
+    def start() -> None:
+        nonlocal proc
+        if sock.exists():
+            sock.unlink()
+        proc = subprocess.Popen(
+            [str(BIN)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+        )
+
+    def stop() -> None:
+        nonlocal proc
+        if proc is None:
+            return
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=10)
+        proc = None
+
+    start()
     k1 = base64.b64encode(bytes([7]) * 32).decode()
     k2 = base64.b64encode(bytes([8]) * 32).decode()
 
@@ -65,10 +86,16 @@ def main() -> int:
     def wait_socket() -> None:
         deadline = time.monotonic() + 15
         while time.monotonic() < deadline:
-            if sock.exists():
-                return
-            if proc.poll() is not None:
+            if proc is not None and proc.poll() is not None:
                 raise RuntimeError(f"daemon exited with {proc.returncode}")
+            if sock.exists():
+                try:
+                    with socket.socket(socket.AF_UNIX) as conn:
+                        conn.settimeout(0.5)
+                        conn.connect(str(sock))
+                    return
+                except OSError:
+                    pass
             time.sleep(0.05)
         raise RuntimeError("daemon socket did not appear")
 
@@ -409,13 +436,28 @@ def main() -> int:
             {"op": "find", "coll": "users", "filter": {"_id": "u3"}}, headers(k2, "acme:v2")
         )["result"]
         assert rows[0]["username"] == "Carol", rows
+        rows = call(
+            {"op": "find", "coll": "users", "filter": {"email": "carol@example.com"}},
+            headers(k2, "acme:v2"),
+        )["result"]
+        assert rows and rows[0]["username"] == "Carol", rows
+        stale = call(
+            {"op": "find", "coll": "users", "filter": {"_id": "u3"}},
+            headers(k1, "acme:v1"),
+            expect=400,
+        )
+        assert stale["error"]["code"] == "decryption_failed", stale
 
         # whole-document vault -> field-level vault migration
         call({"op": "create_collection", "coll": "legacy", "profile": "vault"})
         call(
             {"op": "insert", "coll": "legacy", "doc": {"_id": "m1", "tenant_id": "acme", "email": "legacy@example.com", "note": "secret"}}
         )
-        call(
+        source_rows = call(
+            {"op": "find", "coll": "legacy", "filter": {"_id": "m1"}}, headers(k1, "acme:v1")
+        )["result"]
+        assert source_rows[0]["note"] == "secret", source_rows
+        dry = call(
             {
                 "op": "migrate_vault_fields",
                 "source": "legacy",
@@ -425,8 +467,10 @@ def main() -> int:
                 "source_key": k1,
                 "dry_run": True,
             }
-        )
-        call(
+        )["result"]
+        assert dry["dry_run"] is True and dry["documents"] == 1, dry
+        assert "migrated" not in call({"op": "list_collections"})["result"]["collections"]
+        migrated = call(
             {
                 "op": "migrate_vault_fields",
                 "source": "legacy",
@@ -436,9 +480,38 @@ def main() -> int:
                 "source_key": k1,
                 "dry_run": False,
             }
-        )
+        )["result"]
+        assert migrated["documents"] == 1, migrated
+        # the source remains readable with its old key
+        source_rows = call(
+            {"op": "find", "coll": "legacy", "filter": {"_id": "m1"}}, headers(k1, "acme:v1")
+        )["result"]
+        assert source_rows[0]["note"] == "secret", source_rows
         rows = call({"op": "find", "coll": "migrated", "filter": {"email": "legacy@example.com"}})["result"]
         assert rows[0]["note"] == "secret", rows
+
+        # restart keeps ciphertext, kid and blind indexes usable
+        stop()
+        start()
+        wait_socket()
+        rows = call({"op": "find", "coll": "migrated", "filter": {"email": "legacy@example.com"}})["result"]
+        assert rows[0]["note"] == "secret", rows
+
+        # backup/restore of the data directory preserves the same invariants
+        stop()
+        backup = tmp / "backup"
+        shutil.copytree(tmp / "data", backup)
+        start()
+        wait_socket()
+        assert call({"op": "find", "coll": "migrated", "filter": {"email": "legacy@example.com"}})["result"]
+        stop()
+        shutil.rmtree(tmp / "data")
+        shutil.copytree(backup, tmp / "data")
+        start()
+        wait_socket()
+        rows = call({"op": "find", "coll": "migrated", "filter": {"email": "legacy@example.com"}})["result"]
+        assert rows[0]["note"] == "secret", rows
+        assert call({"op": "find", "coll": "identities", "filter": {"email": "grace@example.com"}})["result"]
 
         # no plaintext for encrypted fields anywhere in the main LMDB file
         raw = (tmp / "data" / "default" / "data.mdb").read_bytes()
@@ -456,11 +529,7 @@ def main() -> int:
         ):
             assert needle not in raw, needle
     finally:
-        proc.terminate()
-        try:
-            proc.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            proc.kill()
+        stop()
     print("vault_fields_test: ok")
     return 0
 

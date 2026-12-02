@@ -22,6 +22,8 @@ deliberate limitations are documented in [docs/roadmap.md](docs/roadmap.md).
       folding and add locale-sensitive tests.
 - [ ] Support computed `$project` expressions over decrypted vault fields;
       inclusion/exclusion works today, `"alias": "$encrypted_field"` does not.
+- [ ] Make `migrate_vault_fields` resumable and idempotent when the target
+      already contains some of the source `_id` values.
 
 ## P2 — follow-ups after v0.37.1
 

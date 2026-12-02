@@ -1111,16 +1111,6 @@ fn execute(
                         message: "migrating into a new collection requires `encryption`".into(),
                     })?;
                     policy.validate()?;
-                    let _ = store.create_collection_with_ttl_and_purge_in(
-                        wtxn,
-                        target,
-                        CollectionProfile::VaultFields,
-                        None,
-                        None,
-                    )?;
-                    store.set_field_vault_policy_in(wtxn, target, &policy)?;
-                    let c = store.collection_in(wtxn, target)?;
-                    create_field_vault_indexes(&c, wtxn, &policy)?;
                     policy
                 }
                 Some(CollectionProfile::VaultFields) => {
@@ -1169,6 +1159,18 @@ fn execute(
                 return Ok(
                     json!({ "source": source, "target": target, "documents": docs.len(), "dry_run": true }),
                 );
+            }
+            if store.collection_profile_in_rw(wtxn, target)?.is_none() {
+                let _ = store.create_collection_with_ttl_and_purge_in(
+                    wtxn,
+                    target,
+                    CollectionProfile::VaultFields,
+                    None,
+                    None,
+                )?;
+                store.set_field_vault_policy_in(wtxn, target, &policy)?;
+                let created = store.collection_in(wtxn, target)?;
+                create_field_vault_indexes(&created, wtxn, &policy)?;
             }
             let target_c = store.collection_in(wtxn, target)?;
             let target_c = target_c.with_field_vault(auth.key.clone(), &auth.tenant, &auth.kid)?;
