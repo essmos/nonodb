@@ -151,6 +151,42 @@ def main() -> int:
         )["result"]
         assert len(rows) == 1, rows
 
+        # compound clear index is selected by the planner
+        plan = call(
+            {
+                "op": "explain",
+                "coll": "users",
+                "filter": {"tenant_id": "acme", "email": "bob@example.com"},
+            }
+        )["result"]
+        assert plan["index_used"] is True, plan
+        assert plan["index"]["fields"] == ["tenant_id", "email"], plan
+
+        # a clear field gets a normal B-tree for equality, $in, range and sort
+        for filter_ in (
+            {"username": "Bob"},
+            {"username": {"$in": ["Bob", "Carol"]}},
+            {"score": {"$gt": 10, "$lte": 30}},
+        ):
+            rows = call({"op": "find", "coll": "users", "filter": filter_})["result"]
+            assert rows, (filter_, rows)
+        plan = call(
+            {"op": "explain", "coll": "users", "filter": {"score": {"$gt": 10}}}
+        )["result"]
+        assert plan["index_used"] is True and plan["index"]["fields"] == ["score"], plan
+
+        call({"op": "create_index", "coll": "users", "fields": ["tenant_id", "score"]})
+        plan = call(
+            {
+                "op": "explain",
+                "coll": "users",
+                "filter": {"tenant_id": "acme", "score": {"$gte": 10}},
+                "hint": "tenant_id+score",
+            }
+        )["result"]
+        assert plan["index_used"] is True
+        assert plan["index"]["fields"] == ["tenant_id", "score"], plan
+
         # update re-encrypts and moves the blind index
         call(
             {
@@ -163,6 +199,17 @@ def main() -> int:
         )
         assert not call({"op": "find", "coll": "users", "filter": {"email": "alice@example.com"}})["result"]
         assert call({"op": "find", "coll": "users", "filter": {"email": "new@example.com"}})["result"][0]["username"] == "Alice2"
+        assert not call({"op": "find", "coll": "users", "filter": {"username": "Alice"}})["result"]
+        assert call({"op": "find", "coll": "users", "filter": {"username": "Alice2"}})["result"]
+        plan = call(
+            {
+                "op": "explain",
+                "coll": "users",
+                "filter": {"username": "Alice2"},
+                "hint": "username",
+            }
+        )["result"]
+        assert plan["index_used"] is True and plan["index"]["fields"] == ["username"], plan
 
         # $unset removes the ciphertext and blind index
         call({"op": "update", "coll": "users", "filter": {"_id": "u2"}, "update": {"$unset": {"email": ""}}, "multi": False})

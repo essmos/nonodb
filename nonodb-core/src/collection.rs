@@ -11295,7 +11295,32 @@ impl<'e> Collection<'e> {
         let normalized = normalized_find_query(query)?;
         let query = normalized.as_ref();
         crate::query::validate::validate_filter(&query.filter)?;
-        let mut out = self.explain_plan(rtxn, query)?;
+        let plan_query = if self.profile.is_field_vault() {
+            self.field_vault_validate_sort(&query.sort)?;
+            let mut plan_query = query.clone();
+            plan_query.filter = self.field_vault_rewrite_filter(&query.filter)?;
+            plan_query
+        } else {
+            query.clone()
+        };
+        let mut out = self.explain_plan(rtxn, &plan_query)?;
+        if self.profile.is_field_vault() {
+            if let Some(fields) = out
+                .get_mut("index")
+                .and_then(Value::as_object_mut)
+                .and_then(|index| index.get_mut("fields"))
+                .and_then(Value::as_array_mut)
+            {
+                for field in fields {
+                    if let Some(name) = field.as_str().and_then(|path| {
+                        path.strip_prefix("_enc.fields.")
+                            .and_then(|path| path.strip_suffix(".bidx"))
+                    }) {
+                        *field = Value::String(name.to_string());
+                    }
+                }
+            }
+        }
         let matched = self.count_in(rtxn, &query.filter)?;
         let returned = self.find_in(rtxn, query)?.len();
         let obj = out

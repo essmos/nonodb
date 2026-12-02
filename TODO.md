@@ -16,6 +16,8 @@ deliberate limitations are documented in [docs/roadmap.md](docs/roadmap.md).
 - [ ] Add a KMS/key-provider integration. Keys are supplied per request today.
 - [ ] Add a non-secret key fingerprint to rotation diagnostics so operators can
       confirm which `kid` a request used without logging key material.
+- [ ] Expose `encrypted`/`search` per index in `list_indexes`, and warn when a
+      policy-declared indexed field has no matching index definition.
 
 ## P2 — follow-ups after v0.37.1
 
