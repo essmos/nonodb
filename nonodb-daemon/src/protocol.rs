@@ -819,6 +819,8 @@ pub enum Request {
         coll: String,
         old_key_id: String,
         old_key: String,
+        #[serde(default)]
+        dry_run: bool,
     },
     /// Returns the stored profile, TTL, time-series settings, stats, and indexes.
     DescribeCollection {
@@ -1077,6 +1079,7 @@ pub enum WriteReq {
         coll: String,
         old_key_id: String,
         old_key: String,
+        dry_run: bool,
         vault: Option<VaultAuth>,
     },
     CreateCollection {

@@ -461,7 +461,60 @@ def main() -> int:
         )
         assert call({"op": "find", "coll": "identities", "filter": {"email": "grace@example.com"}})["result"]
 
+        # find_and_modify returns decrypted post-images, including upserts
+        fm = call(
+            {
+                "op": "find_and_modify",
+                "coll": "users",
+                "filter": {"_id": "fm1"},
+                "update": {
+                    "$set": {
+                        "tenant_id": "acme",
+                        "user_id": "fm",
+                        "username": "FM",
+                        "email": "fm@example.com",
+                        "score": 50,
+                    }
+                },
+                "upsert": True,
+                "new": True,
+            }
+        )["result"]
+        assert fm["value"]["email"] == "fm@example.com", fm
+        assert "_enc" not in json.dumps(fm), fm
+        fm = call(
+            {
+                "op": "find_and_modify",
+                "coll": "users",
+                "filter": {"_id": "fm1"},
+                "update": {"$set": {"username": "FM2"}},
+                "new": True,
+            }
+        )["result"]
+        assert fm["value"]["username"] == "FM2" and fm["value"]["email"] == "fm@example.com", fm
+
         # rotation
+        before_rotation = call({"op": "count", "coll": "users", "filter": {}})["result"]["count"]
+        dry = call(
+            {
+                "op": "rotate_vault_fields_key",
+                "coll": "users",
+                "old_key_id": "acme:v1",
+                "old_key": k1,
+                "dry_run": True,
+            },
+            headers(k2, "acme:v2"),
+        )["result"]
+        assert dry["dry_run"] is True and dry["rotated"] == 0, dry
+        assert dry["documents"] == before_rotation, dry
+        assert call(
+            {"op": "find", "coll": "users", "filter": {"_id": "u3"}}, headers(k1, "acme:v1")
+        )["result"]
+        call(
+            {"op": "find", "coll": "users", "filter": {"_id": "u3"}},
+            headers(k2, "acme:v2"),
+            expect=400,
+        )
         call(
             {"op": "rotate_vault_fields_key", "coll": "users", "old_key_id": "acme:v1", "old_key": k1},
             headers(k2, "acme:v2"),

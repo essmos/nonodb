@@ -4797,10 +4797,12 @@ async fn exec_inner(
                     coll,
                     old_key_id,
                     old_key,
+                    dry_run,
                 } => WriteReq::RotateVaultFieldsKey {
                     coll,
                     old_key_id,
                     old_key,
+                    dry_run,
                     vault: vault_auth.clone(),
                 },
                 Request::CreateCollection {

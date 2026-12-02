@@ -3170,9 +3170,14 @@ headers. The previous key is supplied in the body.
   "op": "rotate_vault_fields_key",
   "coll": "users",
   "old_key_id": "acme:v1",
-  "old_key": "<base64-old-key>"
+  "old_key": "<base64-old-key>",
+  "dry_run": true
 }
 ```
+
+`dry_run: true` validates the old key against every document and returns the
+document count without writing. A real rotation returns `rotated` equal to the
+number of documents and `dry_run: false`.
 
 A `timeseries` profile requires a `timeseries` settings object with `timeField`;
 see [Time-series collections](timeseries.md) for the bucketed columnar format,

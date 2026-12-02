@@ -27,6 +27,9 @@ deliberate limitations are documented in [docs/roadmap.md](docs/roadmap.md).
 - [ ] Add first-class CLI commands for `rotate_vault_fields_key` and
       `migrate_vault_fields`; these are HTTP operations today because the CLI
       does not send vault headers.
+- [ ] Audit write-request deserialization with `deny_unknown_fields` (or an
+      explicit warning) so a typo such as `dryrun` is rejected instead of
+      silently ignored.
 
 ## P2 — follow-ups after v0.37.1
 

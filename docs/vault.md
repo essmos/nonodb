@@ -169,9 +169,14 @@ and the previous key in the body:
   "op": "rotate_vault_fields_key",
   "coll": "users",
   "old_key_id": "acme:v1",
-  "old_key": "<base64-old-key>"
+  "old_key": "<base64-old-key>",
+  "dry_run": true
 }
 ```
+
+`dry_run: true` decrypts and re-encrypts in memory to validate every document
+and reports `documents` without writing. `rotated` is `0` and `dry_run` is
+`true`. Omit `dry_run` or set it to `false` to perform the rotation.
 
 `migrate_vault_fields` converts a whole-document `vault` collection into a new
 `vault_fields` collection. Source credentials are in the body; target

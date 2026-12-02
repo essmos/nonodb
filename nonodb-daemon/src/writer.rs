@@ -1191,6 +1191,7 @@ fn execute(
             coll,
             old_key_id,
             old_key,
+            dry_run,
             vault,
         } => {
             let auth = vault.as_ref().ok_or_else(vault::key_required)?;
@@ -1209,8 +1210,23 @@ fn execute(
                 auth.tenant.clone(),
                 auth.kid.clone(),
             )?;
-            let rotated = c.reencrypt_field_vault_txn(wtxn, &old, &new)?;
-            Ok(json!({ "rotated": rotated, "old_key_id": old_key_id, "new_key_id": auth.kid }))
+            let rotated = c.reencrypt_field_vault_txn(wtxn, &old, &new, *dry_run)?;
+            if *dry_run {
+                return Ok(json!({
+                    "rotated": 0,
+                    "documents": rotated,
+                    "dry_run": true,
+                    "old_key_id": old_key_id,
+                    "new_key_id": auth.kid,
+                }));
+            }
+            Ok(json!({
+                "rotated": rotated,
+                "documents": rotated,
+                "dry_run": false,
+                "old_key_id": old_key_id,
+                "new_key_id": auth.kid,
+            }))
         }
         WriteReq::CreateCollection {
             coll,

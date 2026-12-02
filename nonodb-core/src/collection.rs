@@ -802,6 +802,7 @@ impl<'e> Collection<'e> {
         wtxn: &mut RwTxn<'_>,
         old: &crate::field_vault::Context,
         new: &crate::field_vault::Context,
+        dry_run: bool,
     ) -> Result<usize> {
         let policy = self
             .field_vault_policy
@@ -828,6 +829,9 @@ impl<'e> Collection<'e> {
             let new_doc =
                 crate::field_vault::encrypt_document(&logical, policy, new, &self.name, &id)?;
             out.push((key.to_vec(), old_doc, new_doc, id));
+        }
+        if dry_run {
+            return Ok(out.len());
         }
         for (key, old_doc, new_doc, id) in &out {
             let bytes = serde_json::to_vec(new_doc)?;
@@ -6371,11 +6375,8 @@ impl<'e> Collection<'e> {
                 .db
                 .get(&*wtxn, id.as_bytes())?
                 .ok_or_else(|| Error::Query("upserted document disappeared".into()))?;
-            Some(apply_projection(
-                parse_json(raw)?,
-                opts.projection,
-                Some(opts.filter),
-            ))
+            let doc = self.field_vault_decrypt(&parse_json(raw)?, &id)?;
+            Some(apply_projection(doc, opts.projection, Some(opts.filter)))
         } else {
             None
         };
