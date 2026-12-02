@@ -41,10 +41,10 @@ documents), final CI seven-run medians:
 
 | index | create ratio | query ratio |
 |---|---:|---:|
-| geo | 1.014 | 0.004 |
-| text | 0.925 | 1.010 |
-| fuzzy | 0.973 | 1.052 |
-| vector | 1.041 | 0.978 |
+| geo | 0.840 | 0.004 |
+| text | 0.965 | 1.007 |
+| fuzzy | 0.963 | 1.057 |
+| vector | 0.926 | 1.027 |
 
 Geo streaming candidate lookup makes `$geoWithin` stop after the requested
 rows (query 0.004×). Short advanced create/query rows are inside the documented

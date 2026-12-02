@@ -6,55 +6,55 @@ Failures: 0
 
 | key | standard ms | columnar ms | ratio |
 |---|---:|---:|---:|
-| collection/columnar_stats | 0.000159 | 0.006050 | 38.050 |
-| collection/storage_stats | 0.002474 | 0.007406 | 2.994 |
-| collection/store_id | 0.000053 | 0.000109 | 2.057 |
-| store/storage_stats | 0.000341 | 0.000570 | 1.672 |
-| store/collection_profile | 0.006419 | 0.009710 | 1.513 |
-| read/history_id | 0.003970 | 0.004387 | 1.105 |
-| index_drop/include_status_amount | 6.489099 | 6.944947 | 1.070 |
-| collection/search_index_defs | 0.000981 | 0.001049 | 1.069 |
-| collection/columnar_settings | 0.008912 | 0.009240 | 1.037 |
-| index_create/include_status_amount | 1851.812324 | 1845.525604 | 0.997 |
-| read/find_raw | 0.000418 | 0.000416 | 0.995 |
-| aggregate/$count | 0.003897 | 0.003795 | 0.974 |
-| index_drop/partial_status | 1.442324 | 1.360701 | 0.943 |
-| index_query/descending_ts | 0.380531 | 0.355981 | 0.935 |
-| index_create/descending_ts | 1514.200829 | 1408.096307 | 0.930 |
-| collection/profile | 0.000606 | 0.000543 | 0.896 |
-| index_create/multikey_tags | 2681.408547 | 2385.645845 | 0.890 |
-| index_create/single_status | 1273.192806 | 1124.726237 | 0.883 |
-| store/streams | 0.004954 | 0.004373 | 0.883 |
-| index_create/sparse_region | 1293.093011 | 1134.384347 | 0.877 |
-| index_query/unique_ts | 0.016478 | 0.014375 | 0.872 |
-| index_drop/single_status | 3.609906 | 3.089929 | 0.856 |
-| collection/ttl_default_seconds | 0.000053 | 0.000045 | 0.849 |
-| collection/list_indexes | 0.006234 | 0.005189 | 0.832 |
-| collection/list_index_defs | 0.005144 | 0.004226 | 0.822 |
-| aggregate/$bucket | 92.514662 | 75.942025 | 0.821 |
-| store/replication_applied_global | 0.005983 | 0.004864 | 0.813 |
-| index_query/sparse_region | 0.433434 | 0.350056 | 0.808 |
-| index_query/include_status_amount | 0.537197 | 0.433062 | 0.806 |
-| read/for_each_document | 2374.987437 | 1907.032760 | 0.803 |
+| collection/columnar_stats | 0.000075 | 0.006502 | 86.693 |
+| collection/storage_stats | 0.001257 | 0.008299 | 6.602 |
+| collection/store_id | 0.000040 | 0.000112 | 2.800 |
+| collection/ttl_default_seconds | 0.000043 | 0.000107 | 2.488 |
+| store/storage_stats | 0.000251 | 0.000595 | 2.371 |
+| store/collection_profile | 0.004569 | 0.009680 | 2.119 |
+| collection/search_index_defs | 0.000523 | 0.000992 | 1.897 |
+| collection/columnar_settings | 0.005355 | 0.009759 | 1.822 |
+| index_drop/include_status_amount | 6.620003 | 10.149713 | 1.533 |
+| collection/list_indexes | 0.004048 | 0.005079 | 1.255 |
+| store/replication_applied_global | 0.004302 | 0.004700 | 1.093 |
+| read/history_id | 0.003958 | 0.004322 | 1.092 |
+| collection/profile | 0.000487 | 0.000524 | 1.076 |
+| collection/list_fuzzy_indexes | 0.004214 | 0.004468 | 1.060 |
+| store/replication_head | 0.003926 | 0.004150 | 1.057 |
+| collection/list_text_indexes | 0.004398 | 0.004647 | 1.057 |
+| collection/list_vector_indexes | 0.003954 | 0.004155 | 1.051 |
+| collection/list_index_defs | 0.003969 | 0.004163 | 1.049 |
+| read/find_raw | 0.000370 | 0.000383 | 1.035 |
+| index_drop/partial_status | 1.401202 | 1.432135 | 1.022 |
+| index_drop/multikey_tags | 13.850645 | 14.145146 | 1.021 |
+| store/streams | 0.004123 | 0.004179 | 1.014 |
+| index_create/include_status_amount | 1836.850789 | 1853.330943 | 1.009 |
+| aggregate/$count | 0.003919 | 0.003860 | 0.985 |
+| collection/strict_ttl_reads | 0.000044 | 0.000042 | 0.955 |
+| index_create/single_status | 1246.133382 | 1182.072555 | 0.949 |
+| index_create/compound_status_ts | 1752.777090 | 1645.057278 | 0.939 |
+| index_query/descending_ts | 0.380071 | 0.354196 | 0.932 |
+| index_drop/sparse_region | 3.015336 | 2.782668 | 0.923 |
+| index_create/sparse_region | 1275.689456 | 1167.425117 | 0.915 |
 
 ## Advanced indexes
 
 | index | create ratio | query ratio |
 |---|---:|---:|
-| fuzzy | 0.973 | 1.052 |
-| geo | 1.014 | 0.004 |
-| text | 0.925 | 1.010 |
-| vector | 1.041 | 0.978 |
+| fuzzy | 0.963 | 1.057 |
+| geo | 0.840 | 0.004 |
+| text | 0.965 | 1.007 |
+| vector | 0.926 | 1.027 |
 
 ## SQL
 
 ```
 | case | standard ms | columnar ms | ratio | std rows | col rows |
 |---|---:|---:|---:|---:|---:|
-| COUNT(*) | 32.127 | 0.008 | 0.000 | 1 | 1 |
-| GROUP BY team | 37.412 | 35.788 | 0.957 | 100 | 100 |
-| DISTINCT aggregates | 50.469 | 10.917 | 0.216 | 1 | 1 |
-| indexed equality | 0.014 | 0.012 | 0.843 | 1 | 1 |
-| filtered aggregate | 40.476 | 23.902 | 0.591 | 50 | 50 |
-| ORDER BY LIMIT | 41.367 | 17.452 | 0.422 | 20 | 20 |
+| COUNT(*) | 36.535 | 0.008 | 0.000 | 1 | 1 |
+| GROUP BY team | 44.293 | 33.780 | 0.763 | 100 | 100 |
+| DISTINCT aggregates | 56.689 | 10.724 | 0.189 | 1 | 1 |
+| indexed equality | 0.013 | 0.012 | 0.918 | 1 | 1 |
+| filtered aggregate | 40.595 | 24.275 | 0.598 | 50 | 50 |
+| ORDER BY LIMIT | 39.379 | 19.181 | 0.487 | 20 | 20 |
 ```

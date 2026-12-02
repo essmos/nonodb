@@ -26,10 +26,10 @@ The last full gate (`--docs 1000000 --index-docs 100000 --runs 3`) reports
 - 1M API: `$bucket` 0.821x, `$bucketAuto` 0.416x, `$facet` 0.607x,
   `$sample` 0.185x, `$unionWith` 0.553x, `for_each_document` 0.803x.
 - 1M indexes: create 0.877-0.997x for the gated cases; query 0.806-0.935x;
-  advanced geo 1.014/0.004x, text 0.925/1.010x, fuzzy 0.973/1.052x and vector
-  1.041/0.978x (create/query).
-- 1M SQL: COUNT(*) 0.000x, GROUP BY 0.957x, DISTINCT 0.216x, filtered
-  aggregate 0.591x, ORDER BY LIMIT 0.422x.
+  advanced geo 0.840/0.004x, text 0.965/1.007x, fuzzy 0.963/1.057x and vector
+  0.926/1.027x (create/query).
+- 1M SQL: COUNT(*) 0.000x, GROUP BY 0.763x, DISTINCT 0.189x, filtered
+  aggregate 0.598x, ORDER BY LIMIT 0.487x.
 - 1M operational medians: text index 0.942x, fuzzy index 0.948x, vector index
   1.111x, backup reopen 0.411x, replication apply 1.026x. Large-row
   single-row updates use direct raw sidecars; compaction keeps large rows in
