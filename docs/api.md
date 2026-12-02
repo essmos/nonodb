@@ -350,8 +350,13 @@ Response:
 Response:
 
 ```json
-{"ok": true, "result": {"inserted_ids": ["...", "..."]}}
+{"ok": true, "result": {"inserted_ids": ["...", "..."], "inserted": 2, "skipped": 0}}
 ```
+
+Set `"ignore_duplicates": true` to skip documents that violate a unique index
+instead of aborting the batch; the response reports `inserted` and `skipped`.
+This is useful for idempotent ingest when a unique compound index protects the
+natural key. It is not supported for vault collections.
 
 `insert_many` is a single write request, but it is not the API for guaranteed
 all-or-nothing groups. Use [`write_batch`](#atomic-write-batch) when a group of
@@ -987,8 +992,10 @@ Response:
 {"ok": true, "result": {"deleted": 42}}
 ```
 
-`multi` defaults to `false`, which deletes only the first match. Deletion
-removes secondary, text, fuzzy, and vector index entries in the same write transaction.
+`multi` defaults to `false`, which deletes only the first match. The
+`{"op":"delete_many", "coll":"...", "filter":{...}}` spelling is equivalent to
+`multi: true`. Deletion removes secondary, text, fuzzy, and vector index entries
+in the same write transaction.
 
 ## count
 
@@ -2078,6 +2085,20 @@ Response:
 }
 ```
 
+### describe_collection
+
+Returns the stored profile, TTL, time-series settings, row/series/bucket stats,
+and indexes without guessing from the create response.
+
+```json
+{"op": "describe_collection", "coll": "bars"}
+```
+
+The result includes `profile` (`standard`, `vault`, or `timeseries`),
+`ttl_seconds`, `ttl_field`, `purge_history`, `timeseries`, `stats`, and an
+`indexes` array. For time-series collections `ttl_seconds` is the effective
+`expireAfterSeconds` retention applied to the time field.
+
 ### create_indexes
 
 Creates several indexes in one collection scan. Parsing and key encoding run in
@@ -2102,7 +2123,10 @@ Response:
 ```
 
 Each entry accepts either `field` or `fields`, plus optional `name`,
-`directions`, `unique`, `sparse`, `partial_filter_expression`, and `include`. Use this for migrations that add
+`directions`, `unique`, `sparse`, `partial_filter_expression`, and `include`.
+`fields` accepts names (`["tenant","created_at"]`) or MongoDB-style pairs
+(`[["tenant",1],["created_at",-1]]`); pair directions override `directions`.
+Use this for migrations that add
 multiple indexes at once; it avoids re-reading and re-parsing the whole
 collection for every index.
 

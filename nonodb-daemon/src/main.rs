@@ -4124,6 +4124,53 @@ async fn exec_inner(
             read_result(joined).await
         }
 
+        Request::DescribeCollection { coll } => {
+            let store = state.store.clone();
+            let joined = tokio::task::spawn_blocking(move || {
+                let c = read_collection(&store, &coll, None)?;
+                let profile = c.profile();
+                let ttl_seconds = store.collection_ttl(&coll)?;
+                let ttl_field = store.collection_ttl_after(&coll)?.map(|(field, _)| field);
+                let timeseries = store.timeseries_settings(&coll)?;
+                let stats = store.timeseries_stats(&coll)?;
+                let rows = match &stats {
+                    Some(stats) => stats.rows,
+                    None => c.count(&json!({}))? as u64,
+                };
+                let indexes: Vec<Value> = c
+                    .list_index_defs()?
+                    .into_iter()
+                    .map(|def| {
+                        json!({
+                            "name": def.name(),
+                            "fields": def.effective_fields(),
+                            "directions": def.directions(),
+                            "unique": def.unique,
+                            "sparse": def.sparse,
+                        })
+                    })
+                    .collect();
+                Ok::<Value, ApiError>(json!({
+                    "coll": coll,
+                    "profile": profile.as_str(),
+                    "ttl_seconds": ttl_seconds.or_else(|| timeseries.as_ref().and_then(|s| s.expire_after_seconds)),
+                    "ttl_field": ttl_field,
+                    "purge_history": c.ttl_purge_history(),
+                    "timeseries": timeseries,
+                    "stats": stats.map(|stats| json!({
+                        "rows": stats.rows,
+                        "series": stats.series,
+                        "buckets": stats.buckets,
+                        "open_buckets": stats.open_buckets,
+                        "bytes": stats.total_bytes(),
+                        "deleted_rows": stats.deleted_rows,
+                    })).unwrap_or_else(|| json!({"rows": rows})),
+                    "indexes": indexes,
+                }))
+            });
+            read_result(joined).await
+        }
+
         Request::GetCollectionTimeSeries { coll } => {
             let store = state.store.clone();
             let joined = tokio::task::spawn_blocking(move || {
@@ -4432,9 +4479,15 @@ async fn exec_inner(
                     doc,
                     vault: vault_auth.clone(),
                 },
-                Request::InsertMany { coll, docs, .. } => WriteReq::InsertMany {
+                Request::InsertMany {
                     coll,
                     docs,
+                    ignore_duplicates,
+                    ..
+                } => WriteReq::InsertMany {
+                    coll,
+                    docs,
+                    ignore_duplicates,
                     vault: vault_auth.clone(),
                 },
                 Request::Update {
@@ -4488,6 +4541,12 @@ async fn exec_inner(
                     coll,
                     filter,
                     multi,
+                    vault: vault_auth.clone(),
+                },
+                Request::DeleteMany { coll, filter, .. } => WriteReq::Delete {
+                    coll,
+                    filter,
+                    multi: true,
                     vault: vault_auth.clone(),
                 },
                 Request::CreateCollection {
@@ -4761,7 +4820,7 @@ async fn exec_inner(
                     geo,
                 } => {
                     let fields = match (fields, field) {
-                        (Some(fields), _) => fields,
+                        (Some(fields), _) => fields.into_parts(Vec::new()).0,
                         (None, Some(field)) => vec![field],
                         (None, None) => {
                             return respond(Err(ApiError {
@@ -4783,9 +4842,9 @@ async fn exec_inner(
                 Request::CreateIndexes { coll, indexes } => {
                     let mut specs = Vec::with_capacity(indexes.len());
                     for index in indexes {
-                        let fields = match (index.fields, index.field) {
-                            (Some(fields), _) => fields,
-                            (None, Some(field)) => vec![field],
+                        let (fields, directions) = match (index.fields, index.field) {
+                            (Some(fields), _) => fields.into_parts(index.directions),
+                            (None, Some(field)) => (vec![field], index.directions),
                             (None, None) => {
                                 return respond(Err(ApiError {
                                     code: "invalid_query".into(),
@@ -4798,7 +4857,7 @@ async fn exec_inner(
                         specs.push(nonodb_core::IndexSpec {
                             fields,
                             name: index.name,
-                            directions: index.directions,
+                            directions,
                             unique: index.unique,
                             sparse: index.sparse,
                             partial_filter_expression: index.partial_filter_expression,
@@ -5747,7 +5806,8 @@ fn cacheable(req: &Request) -> bool {
             | Request::VectorSearch { .. }
             | Request::ListCollections
             | Request::GetCollectionTtl { .. }
-            | Request::GetCollectionTimeSeries { .. }
+            | Request::DescribeCollection { .. }
+        | Request::GetCollectionTimeSeries { .. }
             | Request::GetCollectionHistory { .. }
             | Request::GetCollectionEvents { .. }
             | Request::GetStream { .. }

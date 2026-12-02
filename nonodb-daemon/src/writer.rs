@@ -1681,10 +1681,21 @@ fn execute(
                 Ok(json!({ "inserted_id": inserted_id }))
             }
         }
-        WriteReq::InsertMany { coll, docs, vault } => {
+        WriteReq::InsertMany {
+            coll,
+            docs,
+            ignore_duplicates,
+            vault,
+        } => {
             let c = write_collection(store, wtxn, coll, vault.as_ref())?;
             let config = event_config(store, wtxn, coll)?;
             if c.profile().is_vault() {
+                if *ignore_duplicates {
+                    return Err(nonodb_core::Error::Query(
+                        "`ignore_duplicates` is not supported for vault collections".into(),
+                    )
+                    .into());
+                }
                 let auth = vault.as_ref().ok_or_else(vault::key_required)?;
                 let ids =
                     c.insert_many_vault_txn(wtxn, docs, &auth.key, &auth.tenant, &auth.kid)?;
@@ -1698,7 +1709,19 @@ fn execute(
                 if vault.is_some() {
                     return Err(vault::key_unexpected().into());
                 }
-                let ids = c.insert_many_txn(wtxn, docs)?;
+                let mut ids = Vec::with_capacity(docs.len());
+                let mut skipped = 0usize;
+                if *ignore_duplicates {
+                    for doc in docs {
+                        match c.insert_one_txn(wtxn, doc.clone()) {
+                            Ok(id) => ids.push(id),
+                            Err(nonodb_core::Error::DuplicateKey(_)) => skipped += 1,
+                            Err(error) => return Err(error.into()),
+                        }
+                    }
+                } else {
+                    ids = c.insert_many_txn(wtxn, docs)?;
+                }
                 let inserted_ids = ids
                     .iter()
                     .map(|id| Value::String(id.clone()))
@@ -1718,7 +1741,11 @@ fn execute(
                         )?;
                     }
                 }
-                Ok(json!({ "inserted_ids": inserted_ids }))
+                Ok(json!({
+                    "inserted_ids": inserted_ids,
+                    "inserted": ids.len(),
+                    "skipped": skipped,
+                }))
             }
         }
         WriteReq::ExportGraphResult { coll, kind, result } => {
@@ -2683,6 +2710,61 @@ mod tests {
             json!(2),
             "watch event carries the threshold count"
         );
+    }
+
+    #[test]
+    fn compound_unique_index_is_enforced_for_timeseries_writes() {
+        let (_dir, store) = setup();
+        execute_commit(
+            &store,
+            &WriteReq::CreateCollection {
+                coll: "bars".into(),
+                profile: CollectionProfile::TimeSeries,
+                ttl_seconds: None,
+                ttl_purge_history: None,
+                timeseries: Some(nonodb_core::timeseries::Settings {
+                    time_field: "t".into(),
+                    meta_field: Some("sym".into()),
+                    ..Default::default()
+                }),
+            },
+        )
+        .unwrap();
+        execute_commit(
+            &store,
+            &WriteReq::CreateIndexes {
+                coll: "bars".into(),
+                indexes: vec![nonodb_core::IndexSpec {
+                    fields: vec!["sym".into(), "t".into()],
+                    name: "uniq_sym_t".into(),
+                    directions: Vec::new(),
+                    unique: true,
+                    sparse: false,
+                    partial_filter_expression: None,
+                    include: Vec::new(),
+                    geo: false,
+                }],
+            },
+        )
+        .unwrap();
+        execute_commit(
+            &store,
+            &WriteReq::Insert {
+                coll: "bars".into(),
+                doc: json!({"sym": "a", "t": 1, "v": 1}),
+                vault: None,
+            },
+        )
+        .unwrap();
+        let duplicate = execute_commit(
+            &store,
+            &WriteReq::Insert {
+                coll: "bars".into(),
+                doc: json!({"sym": "a", "t": 1, "v": 2}),
+                vault: None,
+            },
+        );
+        assert!(duplicate.is_err(), "duplicate compound key was accepted");
     }
 
     #[test]

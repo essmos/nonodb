@@ -30,13 +30,31 @@ impl std::fmt::Debug for VaultAuth {
     }
 }
 
+/// Index field list: names only (`["a","b"]`) or MongoDB-style pairs
+/// (`[["a",1],["b",-1]]`).
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum IndexFields {
+    Names(Vec<String>),
+    Pairs(Vec<(String, i8)>),
+}
+
+impl IndexFields {
+    pub fn into_parts(self, directions: Vec<i8>) -> (Vec<String>, Vec<i8>) {
+        match self {
+            Self::Names(fields) => (fields, directions),
+            Self::Pairs(pairs) => pairs.into_iter().unzip(),
+        }
+    }
+}
+
 /// One index entry for `create_indexes`.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct IndexRequest {
     #[serde(default)]
     pub field: Option<String>,
     #[serde(default)]
-    pub fields: Option<Vec<String>>,
+    pub fields: Option<IndexFields>,
     /// Explicit index name; empty means the default name.
     #[serde(default)]
     pub name: String,
@@ -120,6 +138,10 @@ pub enum Request {
     InsertMany {
         coll: String,
         docs: Vec<Value>,
+        /// Skip documents that violate a unique index instead of aborting the
+        /// whole batch. Returns `skipped` in the result.
+        #[serde(default)]
+        ignore_duplicates: bool,
         #[serde(default)]
         durability: Option<Durability>,
     },
@@ -294,6 +316,14 @@ pub enum Request {
         #[serde(default)]
         durability: Option<Durability>,
     },
+    /// Deletes every document matching `filter`.
+    DeleteMany {
+        coll: String,
+        #[serde(default)]
+        filter: Value,
+        #[serde(default)]
+        durability: Option<Durability>,
+    },
     Count {
         coll: String,
         #[serde(default)]
@@ -378,7 +408,7 @@ pub enum Request {
         #[serde(default)]
         field: Option<String>,
         #[serde(default)]
-        fields: Option<Vec<String>>,
+        fields: Option<IndexFields>,
         #[serde(default)]
         unique: bool,
         #[serde(default)]
@@ -762,6 +792,10 @@ pub enum Request {
         coll: String,
         before: Value,
     },
+    /// Returns the stored profile, TTL, time-series settings, stats, and indexes.
+    DescribeCollection {
+        coll: String,
+    },
     /// Reads the time-series settings of a collection.
     #[serde(alias = "get_collection_timeseries")]
     GetCollectionTimeSeries {
@@ -962,6 +996,7 @@ pub enum WriteReq {
     InsertMany {
         coll: String,
         docs: Vec<Value>,
+        ignore_duplicates: bool,
         vault: Option<VaultAuth>,
     },
     /// Atomically materialize a completed analytics result as documents.
@@ -1312,6 +1347,7 @@ impl Request {
             Self::Update { .. } => "update",
             Self::FindAndModify { .. } => "find_and_modify",
             Self::Delete { .. } => "delete",
+            Self::DeleteMany { .. } => "delete_many",
             Self::Count { .. } => "count",
             Self::Aggregate { .. } => "aggregate",
             Self::Sql { .. } => "sql",
@@ -1368,6 +1404,7 @@ impl Request {
             Self::SetQuota { .. } => "set_quota",
             Self::CreateCollection { .. } => "create_collection",
             Self::DropCollection { .. } => "drop_collection",
+            Self::DescribeCollection { .. } => "describe_collection",
             Self::GetCollectionTimeSeries { .. } => "get_collection_timeseries",
             Self::SetCollectionTimeSeries { .. } => "set_collection_timeseries",
             Self::SetCollectionTtl { .. } => "set_collection_ttl",
@@ -1425,6 +1462,7 @@ impl Request {
             | Self::Update { durability, .. }
             | Self::FindAndModify { durability, .. }
             | Self::Delete { durability, .. }
+            | Self::DeleteMany { durability, .. }
             | Self::Aggregate { durability, .. }
             | Self::Sql { durability, .. }
             | Self::WriteBatch { durability, .. } => durability.unwrap_or_default(),
@@ -1510,6 +1548,7 @@ impl Request {
             | Self::Update { coll, .. }
             | Self::FindAndModify { coll, .. }
             | Self::Delete { coll, .. }
+            | Self::DeleteMany { coll, .. }
             | Self::Count { coll, .. }
             | Self::CursorFind { coll, .. }
             | Self::CursorAggregate { coll, .. }
@@ -1549,6 +1588,7 @@ impl Request {
             | Self::GetVersion { coll, .. }
             | Self::CreateCollection { coll, .. }
             | Self::DropCollection { coll }
+            | Self::DescribeCollection { coll }
             | Self::GetCollectionTimeSeries { coll }
             | Self::SetCollectionTimeSeries { coll, .. }
             | Self::SetCollectionTtl { coll, .. }
@@ -1697,6 +1737,7 @@ impl From<WriteOp> for WriteReq {
             WriteOp::InsertMany { coll, docs } => WriteReq::InsertMany {
                 coll,
                 docs,
+                ignore_duplicates: false,
                 vault: None,
             },
             WriteOp::Update {

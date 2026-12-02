@@ -8811,6 +8811,27 @@ mod tests {
         drop(wtxn);
         assert_eq!(c.count(&json!({"seq": 9})).unwrap(), 0);
 
+        let compound_settings = Settings {
+            time_field: "ts".into(),
+            meta_field: Some("sym".into()),
+            ..Settings::default()
+        };
+        let compound = store
+            .create_timeseries_collection("compound", &compound_settings)
+            .unwrap();
+        compound
+            .create_index_fields(&["sym".into(), "ts".into()], true, &[])
+            .unwrap();
+        compound
+            .insert_one(json!({"ts": 1, "sym": "a", "v": 1}))
+            .unwrap();
+        assert!(compound
+            .insert_one(json!({"ts": 1, "sym": "a", "v": 2}))
+            .is_err());
+        compound
+            .insert_one(json!({"ts": 1, "sym": "b", "v": 3}))
+            .unwrap();
+
         let d = store
             .create_timeseries_collection("dups", &settings)
             .unwrap();
