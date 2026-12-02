@@ -461,6 +461,29 @@ def main() -> int:
         )
         assert call({"op": "find", "coll": "identities", "filter": {"email": "grace@example.com"}})["result"]
 
+        # change events must store the encrypted pre-image, never plaintext
+        events = call(
+            {
+                "op": "set_collection_events",
+                "coll": "identities",
+                "enabled": True,
+                "ops": ["update"],
+                "include_before": True,
+                "include_after": True,
+            }
+        )
+        assert events.get("ok"), events
+        fm = call(
+            {
+                "op": "find_and_modify",
+                "coll": "identities",
+                "filter": {"_id": "i1"},
+                "update": {"$set": {"email": "event-new@example.com"}},
+                "new": True,
+            }
+        )["result"]
+        assert fm["value"]["email"] == "event-new@example.com", fm
+
         # find_and_modify returns decrypted post-images, including upserts
         fm = call(
             {
@@ -633,6 +656,7 @@ def main() -> int:
             b"grace@example.com",
             b"ALPHA",
             b"identity-secret-0",
+            b"event-new@example.com",
         )
         for needle in needles:
             assert needle not in raw, needle

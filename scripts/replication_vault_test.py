@@ -212,12 +212,32 @@ def main() -> int:
             timeout=20,
         ).json()
         assert inserted.get("ok"), inserted
+        fm = httpx.post(
+            f"http://127.0.0.1:{ports['primary']}/v1/exec",
+            headers={**auth_headers, **vault_headers},
+            json={
+                "op": "find_and_modify",
+                "coll": "people",
+                "filter": {"_id": "p1"},
+                "update": {
+                    "$set": {
+                        "email": "fm-plain-marker@example.com",
+                        "secret": "fm-plain-marker-secret",
+                    }
+                },
+                "new": True,
+            },
+            timeout=20,
+        ).json()
+        assert fm.get("ok"), fm
+        assert fm["result"]["value"]["secret"] == "fm-plain-marker-secret", fm
+        assert "_enc" not in json.dumps(fm), fm
 
         def replicated_field() -> bool:
             result = httpx.post(
                 f"http://127.0.0.1:{ports['replica']}/v1/exec",
                 headers={**auth_headers, **vault_headers},
-                json={"op": "find", "coll": "people", "filter": {"email": "field@example.com"}},
+                json={"op": "find", "coll": "people", "filter": {"email": "fm-plain-marker@example.com"}},
                 timeout=20,
             ).json()
             return result.get("ok") and len(result.get("result", [])) == 1
@@ -229,7 +249,15 @@ def main() -> int:
             json={"op": "find", "coll": "people", "filter": {"_id": "p1"}},
             timeout=20,
         ).json()["result"][0]
-        assert field_doc["secret"] == "field-secret", field_doc
+        assert field_doc["secret"] == "fm-plain-marker-secret", field_doc
+        raw = (temp / "primary-data" / "default" / "data.mdb").read_bytes()
+        for needle in (
+            b"field@example.com",
+            b"field-secret",
+            b"fm-plain-marker@example.com",
+            b"fm-plain-marker-secret",
+        ):
+            assert needle not in raw, needle
 
         print(
             json.dumps(

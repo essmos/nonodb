@@ -2196,7 +2196,7 @@ fn execute(
             let c = write_collection(store, wtxn, coll, vault.as_ref())?;
             let config = event_config(store, wtxn, coll)?;
             let before = if config.is_some() && !c.profile().is_vault() {
-                c.find_in(
+                c.find_stored_in(
                     &*wtxn,
                     &FindQuery {
                         filter: filter.clone(),
