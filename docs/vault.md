@@ -153,6 +153,11 @@ fields return `unsupported_encrypted_operation`.
 logical field names, and never returns ciphertext or keys. Whole-document
 `vault` collections still do not support `explain`.
 
+Automatic change events and replication capture the stored document, never the
+decrypted image. An event for a `vault_fields` update therefore contains `_enc`
+with ciphertext and `bidx`; filters and projections see stored paths, not
+logical field names.
+
 Equality leaks patterns: identical normalized values produce the same `bidx`.
 An observer with LMDB access can therefore group equal values and estimate
 frequency. The ciphertext itself remains randomized. Do not use `bidx` for

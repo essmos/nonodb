@@ -483,6 +483,14 @@ def main() -> int:
             }
         )["result"]
         assert fm["value"]["email"] == "event-new@example.com", fm
+        event_rows = call(
+            {"op": "find", "coll": "_events", "filter": {"type": "identities.update"}},
+            hdrs={},
+        )["result"]
+        assert event_rows, "field-vault update event was not written"
+        before_payload = event_rows[-1]["payload"]["before"]
+        assert "email" not in before_payload, before_payload
+        assert "_enc" in before_payload, before_payload
 
         # find_and_modify returns decrypted post-images, including upserts
         fm = call(
