@@ -5447,7 +5447,16 @@ impl<'e> Collection<'e> {
         }
 
         let id = match obj.get("_id") {
-            Some(value) => id::key_from_value(value).ok_or(Error::InvalidId)?,
+            Some(value) => {
+                let id = id::key_from_value(value).ok_or(Error::InvalidId)?;
+                if streamed_seq.is_some() && !crate::events::valid_stream_event_id(&id) {
+                    return Err(Error::Query(
+                        "stream `_id` must be a 26-character sortable stream id; omit `_id` to let the writer derive it from `_seq`"
+                            .into(),
+                    ));
+                }
+                id
+            }
             None => {
                 let id = match streamed_seq {
                     Some(seq) => crate::events::new_stream_event_id(seq),

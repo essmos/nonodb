@@ -244,6 +244,16 @@ pub fn id_timestamp_ms(id: &str) -> Option<i64> {
 /// same leaf and the same batch amortizes the page copies. The 48-bit timestamp
 /// prefix keeps [`id_timestamp_ms`] working, which is what age retention uses when
 /// a document has no `created_at`.
+/// Whether an id has the fixed-width, lexicographically sortable form used
+/// by stream writers since 0.36.
+pub fn valid_stream_event_id(id: &str) -> bool {
+    const CROCKFORD: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    id.len() == 26
+        && id
+            .bytes()
+            .all(|byte| CROCKFORD.contains(&byte))
+}
+
 pub fn new_stream_event_id(seq: u64) -> String {
     const CROCKFORD: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
     let timestamp = monotonic_id_ms() & ((1u64 << 48) - 1);

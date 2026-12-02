@@ -3284,6 +3284,18 @@ async fn exec_inner(
             let watch_started = Instant::now();
             let types = types.unwrap_or_default();
             let after = after.unwrap_or_default();
+            let guard_store = store.clone();
+            let guard_coll = coll.clone();
+            let guard_after = after.clone();
+            let guard = tokio::task::spawn_blocking(move || {
+                watch_id_guard(&guard_store, &guard_coll, &guard_after)
+            })
+            .await;
+            let warnings = match guard {
+                Ok(Ok(warnings)) => warnings,
+                Ok(Err(err)) => return respond(Err(err)),
+                Err(e) => return respond(Err(ApiError::internal(format!("join error: {e}")))),
+            };
             let status_store = store.clone();
             let status_coll = coll.clone();
             let status_auth = auth.clone();
@@ -3349,6 +3361,7 @@ async fn exec_inner(
                         "truncated": truncated,
                         "oldest": oldest,
                         "waited_ms": watch_started.elapsed().as_millis() as u64,
+                        "warnings": warnings,
                     })));
                 }
                 tokio::time::sleep(Duration::from_millis(50)).await;
@@ -5720,6 +5733,55 @@ async fn watch_group_stream_loop(
             _ = live::stream_notify().notified() => {}
             _ = tokio::time::sleep(Duration::from_millis(50)) => {}
         }
+    }
+}
+
+/// Rejects unsafe legacy/mixed stream ids and warns when an existing stream
+/// collection still contains 0.35-style ids.
+fn watch_id_guard(store: &Store, coll: &str, after: &str) -> Result<Vec<String>, ApiError> {
+    let rtxn = store.read_txn()?;
+    let Some(_def) = store.collection_stream_in(&rtxn, coll)? else {
+        return Ok(Vec::new());
+    };
+    if !after.is_empty() && !nonodb_core::events::valid_stream_event_id(after) {
+        return Err(ApiError {
+            code: "invalid_query".into(),
+            message: "stream `after` must be a 26-character sortable stream id; legacy or random `_id` values cannot be used as watch cursors. Rebuild or re-id the stream before upgrading consumers."
+                .into(),
+        });
+    }
+    let Some(c) = store.collection_at(&rtxn, coll)? else {
+        return Ok(Vec::new());
+    };
+    let mut legacy = false;
+    for direction in [1i32, -1] {
+        let docs = c.find_in(
+            &rtxn,
+            &FindQuery {
+                filter: json!({}),
+                projection: Some(json!({"_id": 1})),
+                sort: vec![("_id".to_string(), direction)],
+                skip: 0,
+                limit: Some(1),
+                comment: None,
+                max_time_ms: None,
+                hint: None,
+            },
+        )?;
+        if let Some(id) = docs.first().and_then(|doc| doc.get("_id")).and_then(Value::as_str) {
+            if !nonodb_core::events::valid_stream_event_id(id) {
+                legacy = true;
+            }
+        }
+    }
+    rtxn.commit().map_err(nonodb_core::Error::from)?;
+    if legacy {
+        Ok(vec![
+            "stream contains legacy or non-sortable `_id` values; `_id` order may differ from `_seq` order. Rebuild or re-id the stream before relying on `after`."
+                .into(),
+        ])
+    } else {
+        Ok(Vec::new())
     }
 }
 

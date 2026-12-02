@@ -120,7 +120,7 @@ resume cursor. Reconnect creates a fresh subscription.
 | `coll` | Append-only event collection |
 | `after` | Last processed event `_id`; omit to start from the beginning |
 | `limit` | Maximum events in this batch, default `100`, max `1,000` |
-| `timeout_ms` | Long-poll timeout, default `1,000`, max `25,000` |
+| `timeout_ms` | Long-poll timeout (alias `wait_ms`), default `1,000`, max `NONODB_WATCH_MAX_WAIT_MS` (default `30,000`) |
 | `types` | Optional event `type` allowlist |
 | `filter` | Optional MongoDB-style filter on event documents |
 | `projection` | Optional projection; `_id` is always retained for resume |
@@ -146,7 +146,9 @@ rejected.
   "timed_out": false,
   "has_more": false,
   "truncated": false,
-  "oldest": null
+  "oldest": null,
+  "waited_ms": 1000,
+  "warnings": []
 }
 ```
 
@@ -158,9 +160,26 @@ rejected.
 | `has_more` | True when another page is immediately available |
 | `truncated` | True when `after` is older than retained events |
 | `oldest` | Oldest retained event id when `truncated` is true |
+| `waited_ms` | Actual time spent waiting, including a clamped timeout |
+| `warnings` | Migration/ordering warnings, for example legacy stream ids |
 
 When `has_more` is true, call again with `after: next`. When it is false, keep the
 same cursor and call again; the request will long-poll for new events.
+
+### Upgrading streams written by 0.35
+
+0.35 assigned random UUID `_id` values to stream inserts. 0.36 derives a
+26-character id from `_seq`, so `_id` order matches offset order. A collection
+that mixes both formats cannot be read safely by `after`, because `after` is a
+lexicographic `_id` cursor.
+
+- New stream inserts reject explicit non-26-character `_id` values.
+- On a stream containing legacy ids, `watch` without `after` returns a
+  `warnings` entry.
+- `watch` with a legacy `after` value fails with `invalid_query` instead of
+  silently returning an incomplete or out-of-order page.
+- Rebuild or re-id a 0.35 stream before upgrading consumers that rely on
+  `after`; consumer groups use `_seq` offsets and are unaffected.
 
 `truncated` means the server could not confirm that `after` still exists. Events
 between `after` and `oldest` may have expired or been deleted. A consumer that
