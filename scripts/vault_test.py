@@ -612,6 +612,13 @@ def main() -> int:
         assert not call(
             {"op": "find", "coll": "orgs", "filter": {"_id": "beta-doc"}}
         )["result"]
+        assert not call(
+            {"op": "find", "coll": "orgs", "filter": {"email": "beta@example.com"}}
+        )["result"]
+        assert not call(
+            {"op": "find", "coll": "orgs", "filter": {"email": "acme@example.com"}},
+            headers(k3, "beta:v1", "beta"),
+        )["result"]
         wrong_tenant = call(
             {"op": "find", "coll": "orgs", "filter": {"_id": "acme-doc"}},
             headers(k3, "acme:v1", "acme"),
@@ -706,9 +713,28 @@ def main() -> int:
             {"op": "find", "coll": "identities", "filter": {"email": "grace@example.com"}},
             path=restored_sock,
         )["result"]
+        assert call(
+            {"op": "find", "coll": "orgs", "filter": {"_id": "acme-doc"}},
+            hdrs=headers(k4, "acme:v3", "acme"),
+            path=restored_sock,
+        )["result"]
+        assert call(
+            {"op": "find", "coll": "orgs", "filter": {"_id": "beta-doc"}},
+            hdrs=headers(k3, "beta:v1", "beta"),
+            path=restored_sock,
+        )["result"]
+        assert not call(
+            {"op": "find", "coll": "orgs", "filter": {"_id": "beta-doc"}},
+            path=restored_sock,
+        )["result"]
         stop()
         restored_raw = (restored_data / "default" / "data.mdb").read_bytes()
-        for needle in (b"grace@example.com", b"identity-secret-0"):
+        for needle in (
+            b"grace@example.com",
+            b"identity-secret-0",
+            b"acme@example.com",
+            b"beta@example.com",
+        ):
             assert needle not in restored_raw, needle
 
         # no plaintext for encrypted fields anywhere in the main LMDB file
@@ -724,6 +750,8 @@ def main() -> int:
             b"ALPHA",
             b"identity-secret-0",
             b"event-new@example.com",
+            b"acme@example.com",
+            b"beta@example.com",
         )
         for needle in needles:
             assert needle not in raw, needle

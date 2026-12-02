@@ -11,6 +11,9 @@ deliberate limitations are documented in [docs/roadmap.md](docs/roadmap.md).
 
 ## P2 — vault follow-ups
 
+- [ ] Consider optional encrypted field names for deployments that need to hide
+      document schema as well as field values.
+
 - [ ] Re-encrypt historical revisions during key rotation. Rotation currently
       updates current documents only; old history entries keep the old `kid`.
 

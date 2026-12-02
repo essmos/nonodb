@@ -17,6 +17,17 @@ ROOT = Path(__file__).resolve().parents[1]
 BIN = Path(os.environ.get("NONODB_DAEMON", ROOT / "target/debug/nonodb-daemon"))
 CLI = Path(os.environ.get("NONODB_CLI", ROOT / "target/debug/nonodb-cli"))
 KEY = base64.b64encode(b"\x07" * 32).decode()
+BETA_KEY = base64.b64encode(b"\x09" * 32).decode()
+ACME_HEADERS = {
+    "X-NonoDB-Tenant": "acme",
+    "X-NonoDB-Key-Id": "acme:v1",
+    "X-NonoDB-Key": KEY,
+}
+BETA_HEADERS = {
+    "X-NonoDB-Tenant": "beta",
+    "X-NonoDB-Key-Id": "beta:v1",
+    "X-NonoDB-Key": BETA_KEY,
+}
 
 
 def main() -> int:
@@ -82,15 +93,19 @@ def main() -> int:
             time.sleep(0.05)
         raise RuntimeError("daemon socket did not appear")
 
-    def call(payload: dict, path: Path = sock) -> dict:
+    def call(
+        payload: dict, path: Path = sock, headers: dict[str, str] | None = None
+    ) -> dict:
         body = json.dumps(payload).encode()
-        request = (
+        selected = headers or ACME_HEADERS
+        head = (
             "POST /v1/exec HTTP/1.1\r\nHost: localhost\r\n"
             "Content-Type: application/json\r\n"
             f"Content-Length: {len(body)}\r\nConnection: close\r\n"
-            f"X-NonoDB-Tenant: acme\r\nX-NonoDB-Key-Id: acme:v1\r\n"
-            f"X-NonoDB-Key: {KEY}\r\n\r\n"
-        ).encode() + body
+        )
+        for name, value in selected.items():
+            head += f"{name}: {value}\r\n"
+        request = (head + "\r\n").encode() + body
         with socket.socket(socket.AF_UNIX) as conn:
             conn.settimeout(30)
             conn.connect(str(path))
@@ -142,6 +157,19 @@ def main() -> int:
                     "secret": "before-secret",
                 },
             }
+        )
+        call(
+            {
+                "op": "insert",
+                "coll": "people",
+                "doc": {
+                    "_id": "p2",
+                    "tenant_id": "beta",
+                    "email": "beta@example.com",
+                    "secret": "beta-secret",
+                },
+            },
+            headers=BETA_HEADERS,
         )
         created = time.time() * 1000
         snapshot_dir = snapshots / "default"
@@ -208,13 +236,31 @@ def main() -> int:
             {"op": "find", "coll": "people", "filter": {"email": "after@example.com"}},
             restore_sock,
         )["result"]
+        beta_rows = call(
+            {"op": "find", "coll": "people", "filter": {"email": "beta@example.com"}},
+            restore_sock,
+            BETA_HEADERS,
+        )["result"]
+        assert beta_rows and beta_rows[0]["secret"] == "beta-secret", beta_rows
+        assert not call(
+            {"op": "find", "coll": "people", "filter": {"_id": "p2"}},
+            restore_sock,
+        )["result"]
     finally:
         stop()
 
     raw = (restored / "default" / "data.mdb").read_bytes()
-    for needle in (b"before@example.com", b"after@example.com", b"before-secret", b"after-secret"):
+    for needle in (
+        b"before@example.com",
+        b"after@example.com",
+        b"before-secret",
+        b"after-secret",
+        b"beta@example.com",
+        b"beta-secret",
+    ):
         assert needle not in raw, needle
     assert b"acme:v1" in raw
+    assert b"beta:v1" in raw
     assert b"xchacha20poly1305-hkdf-sha256" in raw
     print("vault_pitr_test: ok")
     return 0

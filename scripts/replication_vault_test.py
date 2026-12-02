@@ -190,6 +190,28 @@ def main() -> int:
         assert fm.get("ok"), fm
         assert fm["result"]["value"]["secret"] == "fm-plain-marker-secret", fm
         assert "_enc" not in json.dumps(fm), fm
+        beta_key = base64.b64encode(os.urandom(32)).decode()
+        beta_headers = {
+            "X-NonoDB-Tenant": "beta",
+            "X-NonoDB-Key-Id": "beta:v1",
+            "X-NonoDB-Key": beta_key,
+        }
+        beta_insert = httpx.post(
+            f"http://127.0.0.1:{ports['primary']}/v1/exec",
+            headers={**auth_headers, **beta_headers},
+            json={
+                "op": "insert",
+                "coll": "people",
+                "doc": {
+                    "_id": "p2",
+                    "tenant_id": "beta",
+                    "email": "beta@example.com",
+                    "secret": "beta-secret",
+                },
+            },
+            timeout=20,
+        ).json()
+        assert beta_insert.get("ok"), beta_insert
 
         def replicated_field() -> bool:
             result = httpx.post(
@@ -201,6 +223,17 @@ def main() -> int:
             return result.get("ok") and len(result.get("result", [])) == 1
 
         wait_for(replicated_field, "vault replication")
+
+        def replicated_beta() -> bool:
+            result = httpx.post(
+                f"http://127.0.0.1:{ports['replica']}/v1/exec",
+                headers={**auth_headers, **beta_headers},
+                json={"op": "find", "coll": "people", "filter": {"email": "beta@example.com"}},
+                timeout=20,
+            ).json()
+            return result.get("ok") and len(result.get("result", [])) == 1
+
+        wait_for(replicated_beta, "second-tenant replication")
         field_doc = httpx.post(
             f"http://127.0.0.1:{ports['replica']}/v1/exec",
             headers={**auth_headers, **vault_headers},
@@ -208,14 +241,49 @@ def main() -> int:
             timeout=20,
         ).json()["result"][0]
         assert field_doc["secret"] == "fm-plain-marker-secret", field_doc
-        raw = (temp / "primary-data" / "default" / "data.mdb").read_bytes()
-        for needle in (
+        beta_doc = httpx.post(
+            f"http://127.0.0.1:{ports['replica']}/v1/exec",
+            headers={**auth_headers, **beta_headers},
+            json={"op": "find", "coll": "people", "filter": {"_id": "p2"}},
+            timeout=20,
+        ).json()["result"][0]
+        assert beta_doc["secret"] == "beta-secret", beta_doc
+        beta_rows = httpx.post(
+            f"http://127.0.0.1:{ports['replica']}/v1/exec",
+            headers={**auth_headers, **beta_headers},
+            json={"op": "find", "coll": "people", "filter": {}},
+            timeout=20,
+        ).json()
+        assert {row["_id"] for row in beta_rows["result"]} == {"p2"}, beta_rows
+        acme_rows = httpx.post(
+            f"http://127.0.0.1:{ports['replica']}/v1/exec",
+            headers={**auth_headers, **vault_headers},
+            json={"op": "find", "coll": "people", "filter": {}},
+            timeout=20,
+        ).json()
+        assert {row["_id"] for row in acme_rows["result"]} == {"p1"}, acme_rows
+        cross = httpx.post(
+            f"http://127.0.0.1:{ports['replica']}/v1/exec",
+            headers={**auth_headers, **beta_headers},
+            json={"op": "find", "coll": "people", "filter": {"_id": "p1"}},
+            timeout=20,
+        ).json()
+        assert cross.get("ok") and not cross.get("result"), cross
+        needles = (
             b"field@example.com",
             b"field-secret",
             b"fm-plain-marker@example.com",
             b"fm-plain-marker-secret",
+            b"beta@example.com",
+            b"beta-secret",
+        )
+        for path in (
+            temp / "primary-data" / "default" / "data.mdb",
+            temp / "replica-data" / "default" / "data.mdb",
         ):
-            assert needle not in raw, needle
+            raw = path.read_bytes()
+            for needle in needles:
+                assert needle not in raw, (path, needle)
 
         print(
             json.dumps(
@@ -225,8 +293,8 @@ def main() -> int:
                     "vault_update": True,
                     "vault_delete": True,
                     "wrong_key_rejected": True,
-                    "vault_fields_policy_replicated": True,
-                    "vault_fields_read": True,
+                    "vault_policy_replicated": True,
+                    "vault_tenant_isolation": True,
                 },
                 sort_keys=True,
             )
