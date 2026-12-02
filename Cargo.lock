@@ -1899,6 +1899,8 @@ dependencies = [
  "cypher-rs-zk",
  "flate2",
  "heed",
+ "hkdf",
+ "hmac",
  "memchr",
  "memmap2",
  "proptest",

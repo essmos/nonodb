@@ -9,6 +9,12 @@ deliberate limitations are documented in [docs/roadmap.md](docs/roadmap.md).
 - [ ] Add a graph traversal and Neo4j benchmark section to the project website /
       landing page, linking `docs/graph.md` and `docs/graph-benchmark.md`.
 
+## P2 — vault_fields follow-ups
+
+- [ ] Add field-vault awareness to change-event filters and projections.
+      Events currently carry the stored document (ciphertext plus `bidx`).
+- [ ] Add a KMS/key-provider integration. Keys are supplied per request today.
+
 ## P2 — follow-ups after v0.37.1
 
 - [ ] Add an optional `upsert_many` for callers that want server-side

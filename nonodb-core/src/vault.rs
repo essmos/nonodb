@@ -22,6 +22,8 @@ pub enum CollectionProfile {
     #[default]
     Standard,
     Vault,
+    /// Field-level vault: selected fields are encrypted in `_enc.fields`.
+    VaultFields,
     /// Bucketed, columnar, compressed time-series storage.
     TimeSeries,
 }
@@ -31,6 +33,7 @@ impl CollectionProfile {
         match raw.trim().to_ascii_lowercase().as_str() {
             "standard" | "" => Ok(Self::Standard),
             "vault" => Ok(Self::Vault),
+            "vault_fields" | "vault-fields" => Ok(Self::VaultFields),
             "timeseries" | "time-series" => Ok(Self::TimeSeries),
             other => Err(Error::Vault {
                 code: "invalid_collection_profile",
@@ -43,12 +46,17 @@ impl CollectionProfile {
         match self {
             Self::Standard => "standard",
             Self::Vault => "vault",
+            Self::VaultFields => "vault_fields",
             Self::TimeSeries => "timeseries",
         }
     }
 
     pub fn is_vault(self) -> bool {
         matches!(self, Self::Vault)
+    }
+
+    pub fn is_field_vault(self) -> bool {
+        matches!(self, Self::VaultFields)
     }
 
     pub fn is_timeseries(self) -> bool {
@@ -98,6 +106,10 @@ impl VaultKey {
     /// Builds a key from exactly 32 raw bytes.
     pub fn from_bytes(bytes: [u8; KEY_LEN]) -> Self {
         Self { bytes }
+    }
+
+    pub(crate) fn bytes(&self) -> &[u8; KEY_LEN] {
+        &self.bytes
     }
 
     fn cipher(&self) -> XChaCha20Poly1305 {

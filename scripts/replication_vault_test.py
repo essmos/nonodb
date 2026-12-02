@@ -164,6 +164,73 @@ def main() -> int:
         except Exception as exc:  # noqa: BLE001 - client error expected
             assert getattr(exc, "code", "") == "decryption_failed", exc
 
+        # Field-level vault policy is replicated with the collection and
+        # ciphertext is applied without the key.
+        policy = {
+            "tenant_field": "tenant_id",
+            "fields": {
+                "tenant_id": {"encrypted": False, "type": "string"},
+                "email": {
+                    "encrypted": True,
+                    "type": "string",
+                    "search": "equality",
+                    "index": True,
+                },
+            },
+        }
+        auth_headers = {"Authorization": f"Bearer {token}"}
+        vault_headers = {
+            "X-NonoDB-Tenant": "acme",
+            "X-NonoDB-Key-Id": "acme:v1",
+            "X-NonoDB-Key": key,
+        }
+        created = httpx.post(
+            f"http://127.0.0.1:{ports['primary']}/v1/exec",
+            headers=auth_headers,
+            json={
+                "op": "create_collection",
+                "coll": "people",
+                "profile": "vault_fields",
+                "encryption": policy,
+            },
+            timeout=20,
+        ).json()
+        assert created.get("ok"), created
+        inserted = httpx.post(
+            f"http://127.0.0.1:{ports['primary']}/v1/exec",
+            headers={**auth_headers, **vault_headers},
+            json={
+                "op": "insert",
+                "coll": "people",
+                "doc": {
+                    "_id": "p1",
+                    "tenant_id": "acme",
+                    "email": "field@example.com",
+                    "secret": "field-secret",
+                },
+            },
+            timeout=20,
+        ).json()
+        assert inserted.get("ok"), inserted
+
+        def replicated_field() -> bool:
+            result = httpx.post(
+                f"http://127.0.0.1:{ports['replica']}/v1/exec",
+                headers={**auth_headers, **vault_headers},
+                json={"op": "find", "coll": "people", "filter": {"email": "field@example.com"}},
+                timeout=20,
+            ).json()
+            return result.get("ok") and len(result.get("result", [])) == 1
+
+        wait_for(replicated_field, "field-vault replication")
+        field_doc = httpx.post(
+            f"http://127.0.0.1:{ports['replica']}/v1/exec",
+            headers={**auth_headers, **vault_headers},
+            json={"op": "find", "coll": "people", "filter": {"_id": "p1"}},
+            timeout=20,
+        ).json()["result"][0]
+        assert field_doc["secret"] == "field-secret", field_doc
+
         print(
             json.dumps(
                 {
@@ -172,6 +239,8 @@ def main() -> int:
                     "vault_update": True,
                     "vault_delete": True,
                     "wrong_key_rejected": True,
+                    "vault_fields_policy_replicated": True,
+                    "vault_fields_read": True,
                 },
                 sort_keys=True,
             )

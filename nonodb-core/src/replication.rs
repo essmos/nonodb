@@ -66,6 +66,9 @@ pub enum ReplicationOp {
         /// Serialized time-series settings for `profile = "timeseries"`.
         #[serde(default)]
         timeseries: Option<String>,
+        /// Field-level encryption policy for `profile = "vault_fields"`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        field_vault_policy: Option<crate::field_vault::Policy>,
     },
     CollectionDrop {
         name: String,
@@ -352,6 +355,7 @@ mod tests {
                     ttl_field: None,
                     ttl_purge_history: None,
                     timeseries: None,
+                    field_vault_policy: None,
                 },
                 ReplicationOp::CollectionDrop {
                     name: "orders".into(),

@@ -1559,6 +1559,7 @@ fn create_collection_payload(args: &[String]) -> Result<Value, String> {
     let mut compression = "balanced".to_string();
     let mut expire_after: Option<u64> = None;
     let mut ttl: Option<u64> = None;
+    let mut encryption: Option<Value> = None;
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
@@ -1598,13 +1599,40 @@ fn create_collection_payload(args: &[String]) -> Result<Value, String> {
                 );
                 i += 2;
             }
+            "--encryption-policy" | "--encryption_policy" => {
+                let path = parse_ts_flag(args, i, "--encryption-policy")?;
+                let raw = std::fs::read_to_string(&path)
+                    .map_err(|e| format!("encryption-policy {path}: {e}"))?;
+                encryption = Some(
+                    serde_json::from_str(&raw)
+                        .map_err(|e| format!("encryption-policy {path}: {e}"))?,
+                );
+                i += 2;
+            }
+            "--encryption" => {
+                encryption = Some(
+                    serde_json::from_str(&parse_ts_flag(args, i, "--encryption")?)
+                        .map_err(|e| format!("encryption: {e}"))?,
+                );
+                i += 2;
+            }
             other => return Err(format!("nieznana opcja: {other}")),
         }
     }
-    if !matches!(profile.as_str(), "standard" | "vault" | "timeseries") {
+    if !matches!(
+        profile.as_str(),
+        "standard" | "vault" | "vault_fields" | "timeseries"
+    ) {
         return Err(format!("nieznany profil: {profile}"));
     }
     let mut payload = json!({"op": "create_collection", "coll": name, "profile": profile});
+    if profile == "vault_fields" {
+        let policy =
+            encryption.ok_or("profil vault_fields wymaga --encryption-policy <plik.json>")?;
+        payload["encryption"] = policy;
+    } else if encryption.is_some() {
+        return Err("--encryption-policy wymaga --profile vault_fields".into());
+    }
     if let Some(ttl) = ttl {
         payload["ttl_seconds"] = json!(ttl);
     }

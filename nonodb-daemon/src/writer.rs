@@ -508,7 +508,8 @@ fn write_collection<'a>(
 ) -> Result<Collection<'a>, ApiError> {
     if vault.is_some() {
         match store.collection_profile_in_rw(wtxn, coll)? {
-            Some(nonodb_core::CollectionProfile::Vault) => {}
+            Some(nonodb_core::CollectionProfile::Vault)
+            | Some(nonodb_core::CollectionProfile::VaultFields) => {}
             Some(_) => return Err(vault::key_unexpected().into()),
             None => return Err(vault::not_a_vault_collection().into()),
         }
@@ -516,6 +517,10 @@ fn write_collection<'a>(
     let c = store.collection_in(wtxn, coll)?;
     if vault.is_none() && c.profile().is_vault() {
         return Err(vault::standard_write_forbidden().into());
+    }
+    if c.profile().is_field_vault() {
+        let auth = vault.ok_or_else(vault::key_required)?;
+        return Ok(c.with_field_vault(auth.key.clone(), &auth.tenant, &auth.kid)?);
     }
     Ok(c)
 }
@@ -526,6 +531,14 @@ fn standard_collection<'a>(
     coll: &str,
 ) -> Result<Collection<'a>, ApiError> {
     write_collection(store, wtxn, coll, None)
+}
+
+fn policy_collection<'a>(
+    store: &'a Store,
+    wtxn: &mut nonodb_core::heed::RwTxn<'_>,
+    coll: &str,
+) -> Result<Collection<'a>, ApiError> {
+    Ok(store.collection_in(wtxn, coll)?)
 }
 
 fn timeseries_rows(
@@ -603,7 +616,7 @@ fn emit_by_id(
     config: &events::EventConfig,
     replication: &mut ReplicationContext,
 ) -> Result<(), ApiError> {
-    let after = target.find_one_in(&*wtxn, &json!({ "_id": id }), None)?;
+    let after = target.find_one_stored_in(&*wtxn, &json!({ "_id": id }), None)?;
     emit_event(
         store,
         wtxn,
@@ -1037,6 +1050,38 @@ fn aggregate_write(
     }
 }
 
+fn create_field_vault_indexes(
+    c: &Collection<'_>,
+    wtxn: &mut nonodb_core::heed::RwTxn<'_>,
+    policy: &nonodb_core::field_vault::Policy,
+) -> Result<(), ApiError> {
+    let mut specs = Vec::new();
+    for (name, field) in &policy.fields {
+        let wanted = if field.encrypted {
+            field.search == nonodb_core::field_vault::SearchMode::Equality
+                && (field.index || field.unique)
+        } else {
+            field.index || field.unique
+        };
+        if wanted {
+            specs.push(nonodb_core::IndexSpec {
+                fields: vec![name.clone()],
+                name: String::new(),
+                directions: Vec::new(),
+                unique: field.unique,
+                sparse: false,
+                partial_filter_expression: None,
+                include: Vec::new(),
+                geo: false,
+            });
+        }
+    }
+    if !specs.is_empty() {
+        c.create_indexes_txn(wtxn, &specs)?;
+    }
+    Ok(())
+}
+
 fn execute(
     store: &Store,
     wtxn: &mut nonodb_core::heed::RwTxn<'_>,
@@ -1044,20 +1089,149 @@ fn execute(
     replication: &mut ReplicationContext,
 ) -> Result<Value, ApiError> {
     match req {
+        WriteReq::MigrateVaultFields {
+            source,
+            target,
+            encryption,
+            source_key_id,
+            source_key,
+            dry_run,
+            vault,
+        } => {
+            let auth = vault.as_ref().ok_or_else(vault::key_required)?;
+            let source_c = store.collection_in(wtxn, source)?;
+            if !source_c.profile().is_vault() {
+                return Err(vault::not_a_vault_collection().into());
+            }
+            let target_profile = store.collection_profile_in_rw(wtxn, target)?;
+            let policy = match target_profile {
+                None => {
+                    let policy = encryption.clone().ok_or_else(|| ApiError {
+                        code: "invalid_encryption_policy".into(),
+                        message: "migrating into a new collection requires `encryption`".into(),
+                    })?;
+                    policy.validate()?;
+                    let _ = store.create_collection_with_ttl_and_purge_in(
+                        wtxn,
+                        target,
+                        CollectionProfile::VaultFields,
+                        None,
+                        None,
+                    )?;
+                    store.set_field_vault_policy_in(wtxn, target, &policy)?;
+                    let c = store.collection_in(wtxn, target)?;
+                    create_field_vault_indexes(&c, wtxn, &policy)?;
+                    policy
+                }
+                Some(CollectionProfile::VaultFields) => {
+                    let stored =
+                        store
+                            .field_vault_policy_in_rw(wtxn, target)?
+                            .ok_or_else(|| ApiError {
+                                code: "invalid_encryption_policy".into(),
+                                message: "target has no field-vault policy".into(),
+                            })?;
+                    if let Some(policy) = encryption {
+                        let requested = serde_json::to_value(policy)
+                            .map_err(|e| ApiError::internal(e.to_string()))?;
+                        let existing = serde_json::to_value(&stored)
+                            .map_err(|e| ApiError::internal(e.to_string()))?;
+                        if requested != existing {
+                            return Err(ApiError {
+                                code: "invalid_encryption_policy".into(),
+                                message: "target policy differs from the migration policy".into(),
+                            });
+                        }
+                    }
+                    stored
+                }
+                Some(_) => {
+                    return Err(vault::key_unexpected().into());
+                }
+            };
+            let source_key = nonodb_core::VaultKey::from_base64(source_key)?;
+            if !source_key_id.is_empty() {
+                vault::validate_context(&auth.tenant, source_key_id)?;
+            }
+            let query = FindQuery {
+                filter: json!({ "tenant_id": auth.tenant }),
+                projection: None,
+                sort: Vec::new(),
+                skip: 0,
+                limit: None,
+                comment: None,
+                max_time_ms: None,
+                hint: None,
+            };
+            let docs =
+                source_c.find_vault_in(&*wtxn, &query, &source_key, &auth.tenant, source_key_id)?;
+            if *dry_run {
+                return Ok(
+                    json!({ "source": source, "target": target, "documents": docs.len(), "dry_run": true }),
+                );
+            }
+            let target_c = store.collection_in(wtxn, target)?;
+            let target_c = target_c.with_field_vault(auth.key.clone(), &auth.tenant, &auth.kid)?;
+            let mut inserted = 0usize;
+            for doc in docs {
+                target_c.insert_one_txn(wtxn, doc)?;
+                inserted += 1;
+            }
+            Ok(json!({
+                "source": source,
+                "target": target,
+                "documents": inserted,
+                "policy_version": policy.version,
+                "dry_run": false,
+            }))
+        }
+        WriteReq::RotateVaultFieldsKey {
+            coll,
+            old_key_id,
+            old_key,
+            vault,
+        } => {
+            let auth = vault.as_ref().ok_or_else(vault::key_required)?;
+            let c = write_collection(store, wtxn, coll, vault.as_ref())?;
+            if !c.profile().is_field_vault() {
+                return Err(vault::not_a_vault_collection().into());
+            }
+            let old_key = nonodb_core::VaultKey::from_base64(old_key)?;
+            let old = nonodb_core::field_vault::Context::new(
+                old_key,
+                auth.tenant.clone(),
+                old_key_id.clone(),
+            )?;
+            let new = nonodb_core::field_vault::Context::new(
+                auth.key.clone(),
+                auth.tenant.clone(),
+                auth.kid.clone(),
+            )?;
+            let rotated = c.reencrypt_field_vault_txn(wtxn, &old, &new)?;
+            Ok(json!({ "rotated": rotated, "old_key_id": old_key_id, "new_key_id": auth.kid }))
+        }
         WriteReq::CreateCollection {
             coll,
             profile,
+            encryption,
             ttl_seconds,
             ttl_purge_history,
             timeseries,
         } => {
-            let c = store.create_collection_with_ttl_and_purge_in(
+            let _c = store.create_collection_with_ttl_and_purge_in(
                 wtxn,
                 coll,
                 *profile,
                 *ttl_seconds,
                 *ttl_purge_history,
             )?;
+            if let Some(policy) = encryption {
+                store.set_field_vault_policy_in(wtxn, coll, policy)?;
+            }
+            let c = store.collection_in(wtxn, coll)?;
+            if let Some(policy) = encryption {
+                create_field_vault_indexes(&c, wtxn, policy)?;
+            }
             if let Some(settings) = timeseries {
                 c.set_timeseries_settings_in(wtxn, settings)?;
                 nonodb_core::timeseries::init_bucket_index(wtxn, store.env(), coll)?;
@@ -1073,6 +1247,7 @@ fn execute(
                     .map(serde_json::to_string)
                     .transpose()
                     .map_err(nonodb_core::Error::from)?,
+                field_vault_policy: encryption.clone(),
             });
             let ttl_seconds = c.ttl_default_seconds().or_else(|| {
                 timeseries
@@ -1298,6 +1473,7 @@ fn execute(
                     ttl_field: None,
                     ttl_purge_history: None,
                     timeseries: None,
+                    field_vault_policy: None,
                 });
             }
             store.set_stream_in(wtxn, &def)?;
@@ -1659,7 +1835,7 @@ fn execute(
                 }
                 Ok(json!({ "inserted_id": id }))
             } else {
-                if vault.is_some() {
+                if vault.is_some() && !c.profile().is_field_vault() {
                     return Err(vault::key_unexpected().into());
                 }
                 let inserted_id = doc.get("_id").cloned();
@@ -1706,7 +1882,7 @@ fn execute(
                 }
                 Ok(json!({ "inserted_ids": ids }))
             } else {
-                if vault.is_some() {
+                if vault.is_some() && !c.profile().is_field_vault() {
                     return Err(vault::key_unexpected().into());
                 }
                 let mut ids = Vec::with_capacity(docs.len());
@@ -1843,7 +2019,7 @@ fn execute(
             let c = write_collection(store, wtxn, coll, vault.as_ref())?;
             let config = event_config(store, wtxn, coll)?;
             let before_docs = if config.is_some() && !c.profile().is_vault() {
-                c.find_in(
+                c.find_stored_in(
                     &*wtxn,
                     &FindQuery {
                         filter: filter.clone(),
@@ -1883,7 +2059,7 @@ fn execute(
                     array_filters,
                 )?
             } else {
-                if vault.is_some() {
+                if vault.is_some() && !c.profile().is_field_vault() {
                     return Err(vault::key_unexpected().into());
                 }
                 c.update_opts_txn_filtered_with_id(
@@ -2044,7 +2220,7 @@ fn execute(
                 let auth = vault.as_ref().ok_or_else(vault::key_required)?;
                 c.find_and_modify_vault_txn(wtxn, &opts, &auth.key, &auth.tenant, &auth.kid)?
             } else {
-                if vault.is_some() {
+                if vault.is_some() && !c.profile().is_field_vault() {
                     return Err(vault::key_unexpected().into());
                 }
                 c.find_and_modify_txn_with_id(wtxn, &opts, default_id.as_ref())?
@@ -2167,7 +2343,7 @@ fn execute(
             let c = write_collection(store, wtxn, coll, vault.as_ref())?;
             let config = event_config(store, wtxn, coll)?;
             let before_docs = if config.is_some() && !c.profile().is_vault() {
-                c.find_in(
+                c.find_stored_in(
                     &*wtxn,
                     &FindQuery {
                         filter: filter.clone(),
@@ -2197,7 +2373,7 @@ fn execute(
                 let auth = vault.as_ref().ok_or_else(vault::key_required)?;
                 c.delete_vault_txn(wtxn, filter, *multi, &auth.key, &auth.tenant, &auth.kid)?
             } else {
-                if vault.is_some() {
+                if vault.is_some() && !c.profile().is_field_vault() {
                     return Err(vault::key_unexpected().into());
                 }
                 c.delete_txn(wtxn, filter, *multi)?
@@ -2239,7 +2415,7 @@ fn execute(
             include,
             geo,
         } => {
-            let c = standard_collection(store, wtxn, coll)?;
+            let c = policy_collection(store, wtxn, coll)?;
             c.create_index_fields_txn(
                 wtxn,
                 fields,
@@ -2270,7 +2446,7 @@ fn execute(
             }))
         }
         WriteReq::CreateIndexes { coll, indexes } => {
-            let c = standard_collection(store, wtxn, coll)?;
+            let c = policy_collection(store, wtxn, coll)?;
             c.create_indexes_txn(wtxn, indexes)?;
             for index in indexes {
                 replication.capture_op(ReplicationOp::IndexCreate {
@@ -2572,6 +2748,7 @@ mod tests {
         execute_commit(
             &store,
             &WriteReq::CreateCollection {
+                encryption: None,
                 coll: "metrics".into(),
                 profile: CollectionProfile::TimeSeries,
                 ttl_seconds: None,
@@ -2718,6 +2895,7 @@ mod tests {
         execute_commit(
             &store,
             &WriteReq::CreateCollection {
+                encryption: None,
                 coll: "bars".into(),
                 profile: CollectionProfile::TimeSeries,
                 ttl_seconds: None,
@@ -2773,6 +2951,7 @@ mod tests {
         execute_commit(
             &store,
             &WriteReq::CreateCollection {
+                encryption: None,
                 coll: "metrics".into(),
                 profile: CollectionProfile::TimeSeries,
                 ttl_seconds: None,
@@ -2804,6 +2983,7 @@ mod tests {
         execute_commit(
             &store,
             &WriteReq::CreateCollection {
+                encryption: None,
                 coll: "metrics".into(),
                 profile: CollectionProfile::TimeSeries,
                 ttl_seconds: None,
@@ -2967,6 +3147,7 @@ mod tests {
         execute_commit(
             &store,
             &WriteReq::CreateCollection {
+                encryption: None,
                 coll: "metrics".into(),
                 profile: CollectionProfile::TimeSeries,
                 ttl_seconds: None,
@@ -3067,6 +3248,7 @@ mod tests {
             execute_commit(
                 &store,
                 &WriteReq::CreateCollection {
+                    encryption: None,
                     coll: name.into(),
                     profile: CollectionProfile::TimeSeries,
                     ttl_seconds: None,

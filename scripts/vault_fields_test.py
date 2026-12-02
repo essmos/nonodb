@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""Field-level vault: policy, clear indexes, blind indexes, rotation, migration."""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+BIN = Path(os.environ.get("NONODB_DAEMON", ROOT / "target/debug/nonodb-daemon"))
+
+
+def main() -> int:
+    if not BIN.is_file():
+        print(f"missing binary: {BIN}; run cargo build", file=sys.stderr)
+        return 2
+    tmp = Path(tempfile.mkdtemp(prefix="nonodb-vault-fields-"))
+    sock = tmp / "nonodb.sock"
+    env = os.environ.copy()
+    env.update(NONODB_DATA=str(tmp / "data"), NONODB_SOCK=str(sock), NONODB_LOG="warn")
+    proc = subprocess.Popen(
+        [str(BIN)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+    )
+    k1 = base64.b64encode(bytes([7]) * 32).decode()
+    k2 = base64.b64encode(bytes([8]) * 32).decode()
+
+    def headers(key: str = k1, kid: str = "acme:v1", tenant: str = "acme") -> dict[str, str]:
+        return {
+            "X-NonoDB-Tenant": tenant,
+            "X-NonoDB-Key-Id": kid,
+            "X-NonoDB-Key": key,
+        }
+
+    def call(payload: dict, hdrs: dict[str, str] | None = None, expect: int = 200) -> dict:
+        body = json.dumps(payload).encode()
+        selected = headers() if hdrs is None else hdrs
+        request = (
+            "POST /v1/exec HTTP/1.1\r\nHost: localhost\r\n"
+            "Content-Type: application/json\r\n"
+            f"Content-Length: {len(body)}\r\nConnection: close\r\n"
+        )
+        for name, value in selected.items():
+            request += f"{name}: {value}\r\n"
+        with socket.socket(socket.AF_UNIX) as conn:
+            conn.settimeout(20)
+            conn.connect(str(sock))
+            conn.sendall(request.encode() + b"\r\n" + body)
+            raw = b""
+            while chunk := conn.recv(65536):
+                raw += chunk
+        head, _, data = raw.partition(b"\r\n\r\n")
+        status = int(head.split(b" ", 2)[1])
+        parsed = json.loads(data)
+        if status != expect:
+            raise AssertionError((payload, status, parsed))
+        return parsed
+
+    def wait_socket() -> None:
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            if sock.exists():
+                return
+            if proc.poll() is not None:
+                raise RuntimeError(f"daemon exited with {proc.returncode}")
+            time.sleep(0.05)
+        raise RuntimeError("daemon socket did not appear")
+
+    policy = {
+        "key_scope": "tenant",
+        "tenant_field": "tenant_id",
+        "fields": {
+            "tenant_id": {"encrypted": False, "type": "string", "index": True},
+            "user_id": {"encrypted": False, "type": "string", "index": True, "unique": True},
+            "username": {"encrypted": False, "type": "string", "index": True},
+            "score": {"encrypted": False, "type": "int", "index": True},
+            "email": {
+                "encrypted": True,
+                "type": "string",
+                "search": "equality",
+                "index": True,
+                "normalize": "lower",
+            },
+            "age": {"encrypted": True, "type": "int"},
+        },
+    }
+
+    try:
+        wait_socket()
+        call({"op": "create_collection", "coll": "users", "profile": "vault_fields", "encryption": policy})
+        for i, (uid, name, email, score, age) in enumerate(
+            [
+                ("1", "Alice", "Alice@Example.com", 10, 30),
+                ("2", "Bob", "bob@example.com", 20, 40),
+                ("3", "Carol", "carol@example.com", 30, 50),
+            ]
+        ):
+            call(
+                {
+                    "op": "insert",
+                    "coll": "users",
+                    "doc": {
+                        "_id": f"u{i + 1}",
+                        "tenant_id": "acme",
+                        "user_id": uid,
+                        "username": name,
+                        "email": email,
+                        "score": score,
+                        "age": age,
+                        "note": f"secret-{i}",
+                    },
+                }
+            )
+
+        # clear-field unique and range/sort/projection
+        call(
+            {"op": "insert", "coll": "users", "doc": {"_id": "dup", "tenant_id": "acme", "user_id": "1", "username": "Dup"}},
+            expect=400,
+        )
+        found = call(
+            {
+                "op": "find",
+                "coll": "users",
+                "filter": {"score": {"$gte": 20}},
+                "sort": [["score", -1]],
+                "projection": {"username": 1, "email": 1, "_id": 0},
+            }
+        )["result"]
+        assert [row["username"] for row in found] == ["Carol", "Bob"], found
+        assert found[0]["email"] == "carol@example.com", found
+
+        # blind-index equality and $in, including normalization
+        for filter_ in (
+            {"email": "ALICE@example.com"},
+            {"email": {"$eq": "alice@example.com"}},
+            {"email": {"$in": ["BOB@example.com"]}},
+        ):
+            rows = call({"op": "find", "coll": "users", "filter": filter_})["result"]
+            assert len(rows) == 1, (filter_, rows)
+
+        # compound clear + blind index
+        call({"op": "create_index", "coll": "users", "fields": ["tenant_id", "email"], "unique": True})
+        rows = call(
+            {"op": "find", "coll": "users", "filter": {"tenant_id": "acme", "email": "bob@example.com"}}
+        )["result"]
+        assert len(rows) == 1, rows
+
+        # update re-encrypts and moves the blind index
+        call(
+            {
+                "op": "update",
+                "coll": "users",
+                "filter": {"email": "alice@example.com"},
+                "update": {"$set": {"email": "new@example.com", "username": "Alice2"}},
+                "multi": False,
+            }
+        )
+        assert not call({"op": "find", "coll": "users", "filter": {"email": "alice@example.com"}})["result"]
+        assert call({"op": "find", "coll": "users", "filter": {"email": "new@example.com"}})["result"][0]["username"] == "Alice2"
+
+        # $unset removes the ciphertext and blind index
+        call({"op": "update", "coll": "users", "filter": {"_id": "u2"}, "update": {"$unset": {"email": ""}}, "multi": False})
+        assert not call({"op": "find", "coll": "users", "filter": {"email": "bob@example.com"}})["result"]
+
+        # aggregate and unsupported encrypted operations
+        rows = call(
+            {"op": "aggregate", "coll": "users", "pipeline": [{"$group": {"_id": "$username", "n": {"$sum": 1}}}]}
+        )["result"]["results"]
+        assert len(rows) >= 2, rows
+        for payload in (
+            {"op": "aggregate", "coll": "users", "pipeline": [{"$group": {"_id": "$email", "n": {"$sum": 1}}}]},
+            {"op": "find", "coll": "users", "filter": {"age": {"$gt": 20}}},
+            {"op": "find", "coll": "users", "filter": {"email": {"$regex": "@example"}}},
+        ):
+            call(payload, expect=400)
+
+        # wrong key is rejected by AAD when the document is read directly
+        call({"op": "find", "coll": "users", "filter": {"_id": "u3"}}, headers(k2, "acme:v2"), expect=400)
+
+        # rotation
+        call(
+            {"op": "rotate_vault_fields_key", "coll": "users", "old_key_id": "acme:v1", "old_key": k1},
+            headers(k2, "acme:v2"),
+        )
+        rows = call(
+            {"op": "find", "coll": "users", "filter": {"_id": "u3"}}, headers(k2, "acme:v2")
+        )["result"]
+        assert rows[0]["username"] == "Carol", rows
+
+        # whole-document vault -> field-level vault migration
+        call({"op": "create_collection", "coll": "legacy", "profile": "vault"})
+        call(
+            {"op": "insert", "coll": "legacy", "doc": {"_id": "m1", "tenant_id": "acme", "email": "legacy@example.com", "note": "secret"}}
+        )
+        call(
+            {
+                "op": "migrate_vault_fields",
+                "source": "legacy",
+                "target": "migrated",
+                "encryption": policy,
+                "source_key_id": "acme:v1",
+                "source_key": k1,
+                "dry_run": True,
+            }
+        )
+        call(
+            {
+                "op": "migrate_vault_fields",
+                "source": "legacy",
+                "target": "migrated",
+                "encryption": policy,
+                "source_key_id": "acme:v1",
+                "source_key": k1,
+                "dry_run": False,
+            }
+        )
+        rows = call({"op": "find", "coll": "migrated", "filter": {"email": "legacy@example.com"}})["result"]
+        assert rows[0]["note"] == "secret", rows
+
+        # no plaintext for encrypted fields anywhere in the main LMDB file
+        raw = (tmp / "data" / "default" / "data.mdb").read_bytes()
+        for needle in (b"Alice@Example.com", b"bob@example.com", b"new@example.com", b"carol@example.com", b"secret-0", b"legacy@example.com"):
+            assert needle not in raw, needle
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+    print("vault_fields_test: ok")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

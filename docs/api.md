@@ -2101,9 +2101,10 @@ and indexes without guessing from the create response.
 {"op": "describe_collection", "coll": "bars"}
 ```
 
-The result includes `profile` (`standard`, `vault`, or `timeseries`),
-`ttl_seconds`, `ttl_field`, `purge_history`, `timeseries`, `last_ttl_run`,
-`stats`, and an `indexes` array. For time-series collections `ttl_seconds` is
+The result includes `profile` (`standard`, `vault`, `vault_fields`, or
+`timeseries`), `encryption` for `vault_fields`, `ttl_seconds`, `ttl_field`,
+`purge_history`, `timeseries`, `last_ttl_run`, `stats`, and an `indexes` array.
+The encryption policy never includes a key or key material. For time-series collections `ttl_seconds` is
 the effective `expireAfterSeconds` retention applied to the time field.
 `last_ttl_run` is the RFC 3339 timestamp of the latest retention pass for that
 collection, or `null` before the first pass.
@@ -3107,9 +3108,68 @@ Response:
 {"ok": true, "result": {"created": "vault", "profile": "vault", "ttl_seconds": null, "purge_history": false}}
 ```
 
-`profile` is `standard` (default), `vault`, or `timeseries`. An existing
-collection cannot be converted between profiles; the request fails with
-`vault_profile_immutable`.
+`profile` is `standard` (default), `vault`, `vault_fields`, or `timeseries`. An
+existing collection cannot be converted between profiles; the request fails
+with `vault_profile_immutable`.
+
+`vault_fields` requires an `encryption` policy. Clear fields are explicit;
+unlisted fields are encrypted by default and encrypted fields are stored in
+`_enc.fields`. See [Vault collections](vault.md#field-level-vault-vault_fields).
+
+```json
+{
+  "op": "create_collection",
+  "coll": "users",
+  "profile": "vault_fields",
+  "encryption": {
+    "version": 1,
+    "key_scope": "tenant",
+    "tenant_field": "tenant_id",
+    "fields": {
+      "tenant_id": {"encrypted": false, "type": "string", "index": true},
+      "user_id": {"encrypted": false, "type": "string", "index": true, "unique": true},
+      "username": {"encrypted": false, "type": "string", "index": true},
+      "email": {"encrypted": true, "type": "string", "search": "equality", "index": true, "normalize": "lower"}
+    }
+  }
+}
+```
+
+With `search: "equality"`, `=`, `$eq`, and `$in` are rewritten to the hidden
+`bidx` field and support unique and compound indexes. Range, sort, regex,
+full-text, fuzzy, and vector queries on encrypted fields are rejected.
+
+### migrate_vault_fields
+
+Converts a whole-document `vault` collection to a new `vault_fields` collection.
+Target credentials are the vault headers; source credentials are in the body.
+Use `dry_run` first.
+
+```json
+{
+  "op": "migrate_vault_fields",
+  "source": "users_v1",
+  "target": "users",
+  "encryption": { "...": "policy" },
+  "source_key_id": "acme:v1",
+  "source_key": "<base64-source-key>",
+  "dry_run": true
+}
+```
+
+### rotate_vault_fields_key
+
+Re-encrypts every field and rebuilds blind indexes using the key in the vault
+headers. The previous key is supplied in the body.
+
+```json
+{
+  "op": "rotate_vault_fields_key",
+  "coll": "users",
+  "old_key_id": "acme:v1",
+  "old_key": "<base64-old-key>"
+}
+```
 
 A `timeseries` profile requires a `timeseries` settings object with `timeField`;
 see [Time-series collections](timeseries.md) for the bucketed columnar format,
@@ -3930,7 +3990,10 @@ collection, op, id, and before/after documents. Replicas reject stale epochs. Re
 | `invalid_vault_key` | 400 | Invalid or wrong-length vault key |
 | `tenant_mismatch` | 400 | Tenant/document/filter mismatch |
 | `decryption_failed` | 400 | Wrong key, tenant, key id, or corrupted envelope |
-| `unsupported_encrypted_operation` | 400 | Operation not available for vault collections |
+| `unsupported_encrypted_operation` | 400 | Operation not available for vault collections or encrypted fields |
+| `encrypted_field_not_searchable` | 400 | Encrypted field has no equality blind index |
+| `invalid_encryption_policy` | 400 | Invalid field-level vault policy |
+| `invalid_encrypted_value` | 400 | Value does not match the declared encrypted field type |
 | `invalid_vault_filter` | 400 | Vault filter or multi update/delete is not allowed |
 | `invalid_vault_document` | 400 | Invalid vault document shape |
 | `vault_profile_immutable` | 400 | Collection profile cannot be changed |

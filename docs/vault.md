@@ -9,22 +9,28 @@ exchange for whole-document encryption and per-tenant keys. Volume encryption
 and backup encryption are separate layers; see
 [Encryption at rest](encryption-at-rest.md).
 
-Use vault collections when:
+There are two vault profiles:
+
+- `vault` encrypts the whole document and supports lookup by `_id`/`tenant_id`;
+- `vault_fields` encrypts selected fields, keeps declared clear fields
+  queryable, and can build equality blind indexes for encrypted fields.
+
+Use `vault_fields` when:
 
 - you store tenant secrets, credentials, personal notes, payment metadata, or
   other sensitive payloads;
-- you need encryption at rest and can accept lookup by `_id` or `tenant_id` only;
-- you want a small number of encrypted resources without running a separate
-  secret store;
-- you accept that full-text search, fuzzy search, aggregation, secondary
-  indexes, arbitrary filters, and sorting are unavailable.
+- you need some fields, such as tenant identifiers or routing keys, to remain
+  queryable;
+- you want equality lookup on selected encrypted fields;
+- you can keep encryption keys outside the database.
 
-Do **not** use vault collections when:
+Use whole-document `vault` when you need the smallest API surface and do not
+need to query any field other than `_id` and the tenant field.
 
-- you need full-text, fuzzy, or vector search over the encrypted data;
-- you need range queries, sorting, or aggregation on encrypted fields;
-- you need per-field encryption while keeping some fields queryable (this MVP
-  encrypts the whole document body);
+Do **not** use either vault profile when:
+
+- you need full-text, fuzzy, or vector search over encrypted values;
+- you need range queries or sorting on encrypted values;
 - you need true end-to-end encryption where the daemon never sees plaintext.
 
 ## Profiles
@@ -34,13 +40,142 @@ Every collection has one immutable profile:
 | Profile | Behaviour |
 |---|---|
 | `standard` | Default. Plaintext documents, full query/index/search features. |
-| `vault` | Encrypted documents, restricted API, per-request key. |
+| `vault` | Whole-document encryption, restricted API, per-request key. |
+| `vault_fields` | Per-field encryption with clear fields and equality blind indexes. |
+| `timeseries` | Columnar, compressed time-series buckets. |
 
-A collection cannot be converted from `standard` to `vault` or back in place.
-Create a new collection and migrate the data instead.
+A collection cannot be converted from `standard` to `vault`/`vault_fields`, or
+between vault profiles, in place. Create a new collection and migrate the data
+instead.
 
 Standard collections are unchanged. The vault code path is only used when the
 collection metadata says `profile: "vault"`.
+
+## Field-level vault (`vault_fields`)
+
+`vault_fields` is the recommended choice when only part of a document is
+sensitive. The collection policy is defined by the application, not by field
+names hardcoded in NonoDB.
+
+```json
+{
+  "op": "create_collection",
+  "coll": "users",
+  "profile": "vault_fields",
+  "encryption": {
+    "version": 1,
+    "key_scope": "tenant",
+    "tenant_field": "tenant_id",
+    "fields": {
+      "tenant_id": {"encrypted": false, "type": "string", "index": true},
+      "user_id":   {"encrypted": false, "type": "string", "index": true, "unique": true},
+      "username":  {"encrypted": false, "type": "string", "index": true},
+      "email":     {"encrypted": true, "type": "string", "search": "equality",
+                    "index": true, "normalize": "lower"},
+      "profile":   {"encrypted": true, "type": "json"}
+    }
+  }
+}
+```
+
+Rules:
+
+- `encrypted: false` is explicit. Clear fields behave like standard fields and
+  keep normal B-tree indexes.
+- Any field not listed in `fields` is encrypted by default. There is no
+  plaintext fallback.
+- `type` is `string`, `int`, `float`, `bool`, `date`, `bytes`, or `json`.
+  It controls validation and blind-index canonicalization.
+- `search: "equality"` adds a deterministic `bidx` for equality lookups.
+- `normalize` is `none`, `trim`, `lower`, or `casefold`; it applies to strings.
+- `tenant_field` is optional. When set, it must name a clear field and NonoDB
+  adds it automatically to reads and writes.
+- `key_scope` documents whether keys are per tenant (`tenant`) or per collection
+  (`collection`). The key itself is always supplied by the client.
+
+### Stored format
+
+```json
+{
+  "_id": "u-1",
+  "tenant_id": "acme",
+  "user_id": "u-1",
+  "username": "alice",
+  "_enc": {
+    "v": 2,
+    "alg": "xchacha20poly1305-hkdf-sha256",
+    "kid": "acme:v3",
+    "policy": 1,
+    "fields": {
+      "email": {"n": "base64-nonce", "ct": "base64-ciphertext", "bidx": "base64-hmac"},
+      "profile": {"n": "base64-nonce", "ct": "base64-ciphertext"}
+    }
+  }
+}
+```
+
+- Every field gets a random 24-byte nonce and its own XChaCha20-Poly1305
+  ciphertext.
+- Encryption and blind-index keys are derived with HKDF-SHA256 from the tenant
+  key, separately for `enc` and `idx` and separately per field name.
+- AAD binds collection, tenant, `_id`, field name, `kid`, and policy version.
+  Copying a ciphertext to another field or document fails decryption.
+- `bidx = HMAC-SHA256(idx_key, canonical(value))`. It is deterministic and
+  leaks equality patterns and frequency; it is not order-preserving.
+- Keys are never stored in LMDB, backups, snapshots, or logs. Only `kid` is
+  stored.
+
+### Query support
+
+| Operation on a field | Clear field | Encrypted + `search: equality` | Encrypted without blind index |
+|---|---|---|---|
+| `=`, `$eq`, `$in` | ✅ | ✅ via `bidx` | ❌ `encrypted_field_not_searchable` |
+| range (`$gt`, `$gte`, `$lt`, `$lte`) | ✅ | ❌ | ❌ |
+| sort | ✅ | ❌ | ❌ |
+| regex | ✅ | ❌ | ❌ |
+| full-text / fuzzy / vector | ✅ | ❌ | ❌ |
+| `$exists` | ✅ | ❌ | ❌ |
+| unique index | ✅ | ✅ on `bidx` | ❌ |
+| compound index | ✅ | ✅ mixed with clear fields | ❌ |
+| `$group` / `$project` on field | ✅ | ❌ | ❌ |
+
+Find projections are applied after decryption. Aggregation `$match` stages are
+rewritten; stages that reference encrypted fields return
+`unsupported_encrypted_operation`.
+
+### Rotation and migration
+
+`rotate_vault_fields_key` re-encrypts every document and rebuilds every blind
+index in one writer transaction. Send the new key in the normal vault headers
+and the previous key in the body:
+
+```json
+{
+  "op": "rotate_vault_fields_key",
+  "coll": "users",
+  "old_key_id": "acme:v1",
+  "old_key": "<base64-old-key>"
+}
+```
+
+`migrate_vault_fields` converts a whole-document `vault` collection into a new
+`vault_fields` collection. Source credentials are in the body; target
+credentials are the vault headers. Use `"dry_run": true` first:
+
+```json
+{
+  "op": "migrate_vault_fields",
+  "source": "users_v1",
+  "target": "users",
+  "encryption": { "...": "policy" },
+  "source_key_id": "acme:v1",
+  "source_key": "<base64-source-key>",
+  "dry_run": true
+}
+```
+
+The target must be empty or absent. The migration is rejected when a requested
+policy differs from the target's stored policy.
 
 ## Creating a vault collection
 

@@ -20,6 +20,7 @@ pub mod cypher;
 pub mod date;
 pub mod error;
 pub mod events;
+pub mod field_vault;
 pub mod geo;
 pub mod graph;
 pub mod history;

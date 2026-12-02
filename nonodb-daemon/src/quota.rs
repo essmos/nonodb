@@ -440,6 +440,8 @@ impl Growth {
             | DeleteWebhook { .. }
             | RetainTimeSeries { .. } => Self::default(),
             CreateCollection { .. }
+            | MigrateVaultFields { .. }
+            | RotateVaultFieldsKey { .. }
             | SetGraph { .. }
             | ReindexGraph { .. }
             | StartGraphRebuild { .. }

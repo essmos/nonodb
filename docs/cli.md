@@ -221,7 +221,10 @@ nonodb-cli create-collection readings --profile timeseries \
   --compression balanced --expire-after 86400
 ```
 
-`--profile` accepts `standard` (default), `vault`, and `timeseries`. A
+`--profile` accepts `standard` (default), `vault`, `vault_fields`, and
+`timeseries`. For `vault_fields`, pass the policy file with
+`--encryption-policy <file.json>` or inline JSON with `--encryption '<json>'`.
+A
 time-series profile requires `--time-field`; `--meta-field`, `--granularity`
 (`seconds`/`minutes`/`hours`), `--compression` (`fast`/`balanced`/`max`), and
 `--expire-after` are optional.

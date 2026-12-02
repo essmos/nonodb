@@ -568,6 +568,21 @@ enum IndexHint {
     Fields(Vec<String>),
 }
 
+fn parse_sort_value(value: &Value) -> Result<Vec<(String, i32)>> {
+    let Some(object) = value.as_object() else {
+        return Err(Error::Query("$sort requires an object".into()));
+    };
+    let mut out = Vec::with_capacity(object.len());
+    for (field, direction) in object {
+        let direction = direction
+            .as_i64()
+            .filter(|direction| matches!(direction, 1 | -1))
+            .ok_or_else(|| Error::Query("$sort directions must be 1 or -1".into()))?;
+        out.push((field.clone(), direction as i32));
+    }
+    Ok(out)
+}
+
 fn parse_index_hint(hint: &Value) -> Result<IndexHint> {
     match hint {
         Value::String(name) if !name.is_empty() => Ok(IndexHint::Name(name.clone())),
@@ -672,6 +687,8 @@ pub struct Collection<'e> {
     history_max_versions: usize,
     name: String,
     profile: CollectionProfile,
+    field_vault_policy: Option<crate::field_vault::Policy>,
+    field_vault_ctx: Option<crate::field_vault::Context>,
     ttl_default_seconds: Option<u64>,
     ttl_field: Option<String>,
     ttl_purge_history: bool,
@@ -718,6 +735,7 @@ impl<'e> Collection<'e> {
         history_max_versions: usize,
         name: String,
         profile: CollectionProfile,
+        field_vault_policy: Option<crate::field_vault::Policy>,
         ttl_default_seconds: Option<u64>,
         ttl_field: Option<String>,
         ttl_purge_history: bool,
@@ -732,6 +750,8 @@ impl<'e> Collection<'e> {
             history_max_versions,
             name,
             profile,
+            field_vault_policy,
+            field_vault_ctx: None,
             ttl_default_seconds,
             ttl_field,
             ttl_purge_history,
@@ -753,6 +773,184 @@ impl<'e> Collection<'e> {
     /// Collection profile (`standard`, `vault`, or `timeseries`).
     pub fn profile(&self) -> CollectionProfile {
         self.profile
+    }
+
+    /// Attaches request-scoped key material for a `vault_fields` collection.
+    pub fn with_field_vault(mut self, key: VaultKey, tenant: &str, kid: &str) -> Result<Self> {
+        if !self.profile.is_field_vault() {
+            return Err(Error::Vault {
+                code: "not_a_vault_collection",
+                message: format!(
+                    "collection `{}` is not a vault_fields collection",
+                    self.name
+                ),
+            });
+        }
+        if self.field_vault_policy.is_none() {
+            return Err(Error::Vault {
+                code: "invalid_encryption_policy",
+                message: format!("collection `{}` has no encryption policy", self.name),
+            });
+        }
+        self.field_vault_ctx = Some(crate::field_vault::Context::new(key, tenant, kid)?);
+        Ok(self)
+    }
+
+    /// Re-encrypts every document with a new key id/key. Used for key rotation.
+    pub fn reencrypt_field_vault_txn(
+        &self,
+        wtxn: &mut RwTxn<'_>,
+        old: &crate::field_vault::Context,
+        new: &crate::field_vault::Context,
+    ) -> Result<usize> {
+        let policy = self
+            .field_vault_policy
+            .as_ref()
+            .ok_or_else(|| Error::Vault {
+                code: "invalid_encryption_policy",
+                message: format!("collection `{}` has no encryption policy", self.name),
+            })?;
+        if old.tenant() != new.tenant() {
+            return Err(Error::Vault {
+                code: "tenant_mismatch",
+                message: "key rotation must keep the same tenant".into(),
+            });
+        }
+        let mut out = Vec::new();
+        for item in self.db.iter(&*wtxn)? {
+            let (key, bytes) = item?;
+            let id = std::str::from_utf8(key)
+                .map_err(|e| Error::Query(e.to_string()))?
+                .to_string();
+            let old_doc: Value = parse_json(bytes)?;
+            let logical =
+                crate::field_vault::decrypt_document(&old_doc, policy, old, &self.name, &id)?;
+            let new_doc =
+                crate::field_vault::encrypt_document(&logical, policy, new, &self.name, &id)?;
+            out.push((key.to_vec(), old_doc, new_doc, id));
+        }
+        for (key, old_doc, new_doc, id) in &out {
+            let bytes = serde_json::to_vec(new_doc)?;
+            if bytes.len() > MAX_DOCUMENT_BYTES {
+                return Err(Error::DocumentTooLarge(bytes.len(), MAX_DOCUMENT_BYTES));
+            }
+            self.db.put(&mut *wtxn, key.as_slice(), &bytes)?;
+            self.apply_all_index_entries(wtxn, Some(old_doc), Some(new_doc), id)?;
+        }
+        Ok(out.len())
+    }
+
+    /// Stored field-level vault policy, if this is a `vault_fields` collection.
+    pub fn field_vault_policy(&self) -> Option<&crate::field_vault::Policy> {
+        self.field_vault_policy.as_ref()
+    }
+
+    fn field_vault_parts(
+        &self,
+    ) -> Result<(&crate::field_vault::Policy, &crate::field_vault::Context)> {
+        let policy = self
+            .field_vault_policy
+            .as_ref()
+            .ok_or_else(|| Error::Vault {
+                code: "invalid_encryption_policy",
+                message: format!("collection `{}` has no encryption policy", self.name),
+            })?;
+        let ctx = self.field_vault_ctx.as_ref().ok_or_else(|| {
+            Error::Vault {
+                code: "vault_key_required",
+                message: format!(
+                    "vault_fields collection `{}` requires X-NonoDB-Tenant, X-NonoDB-Key-Id, and X-NonoDB-Key headers",
+                    self.name
+                ),
+            }
+        })?;
+        Ok((policy, ctx))
+    }
+
+    fn field_vault_encrypt(&self, doc: Value, id: &str) -> Result<Value> {
+        if !self.profile.is_field_vault() {
+            return Ok(doc);
+        }
+        let (policy, ctx) = self.field_vault_parts()?;
+        crate::field_vault::encrypt_document(&doc, policy, ctx, &self.name, id)
+    }
+
+    fn field_vault_decrypt(&self, doc: &Value, id: &str) -> Result<Value> {
+        if !self.profile.is_field_vault() {
+            return Ok(doc.clone());
+        }
+        let (policy, ctx) = self.field_vault_parts()?;
+        crate::field_vault::decrypt_document(doc, policy, ctx, &self.name, id)
+    }
+
+    fn field_vault_rewrite_filter(&self, filter: &Value) -> Result<Value> {
+        if !self.profile.is_field_vault() {
+            return Ok(filter.clone());
+        }
+        let (policy, ctx) = self.field_vault_parts()?;
+        crate::field_vault::rewrite_filter(filter, policy, ctx)
+    }
+
+    fn field_vault_validate_sort(&self, sort: &[(String, i32)]) -> Result<()> {
+        if !self.profile.is_field_vault() {
+            return Ok(());
+        }
+        let (policy, _) = self.field_vault_parts()?;
+        crate::field_vault::validate_sort(sort, policy)
+    }
+
+    fn field_vault_require_clear(&self, field: &str) -> Result<()> {
+        if self.profile.is_field_vault()
+            && self
+                .field_vault_policy
+                .as_ref()
+                .is_some_and(|policy| policy.encrypted(field))
+        {
+            return Err(Error::Vault {
+                code: "unsupported_encrypted_operation",
+                message: format!(
+                    "full-text, fuzzy, and vector operations are not supported for encrypted field `{field}`"
+                ),
+            });
+        }
+        Ok(())
+    }
+
+    fn field_vault_index_fields(&self, fields: &[String]) -> Result<Vec<String>> {
+        if !self.profile.is_field_vault() {
+            return Ok(fields.to_vec());
+        }
+        let policy = self
+            .field_vault_policy
+            .as_ref()
+            .ok_or_else(|| Error::Vault {
+                code: "invalid_encryption_policy",
+                message: format!("collection `{}` has no encryption policy", self.name),
+            })?;
+        fields
+            .iter()
+            .map(|field| {
+                if field.starts_with("_enc.") {
+                    return Ok(field.clone());
+                }
+                crate::field_vault::index_field(field, policy)
+            })
+            .collect()
+    }
+
+    fn field_vault_decrypt_docs(&self, docs: Vec<Value>) -> Result<Vec<Value>> {
+        if !self.profile.is_field_vault() {
+            return Ok(docs);
+        }
+        docs.into_iter()
+            .map(|doc| {
+                let id = doc
+                    .get("_id")
+                    .and_then(id::key_from_value)
+                    .ok_or(Error::InvalidId)?;
+                self.field_vault_decrypt(&doc, &id)
+            })
+            .collect()
     }
 
     /// Time-series settings, or `None` for non-time-series collections.
@@ -1000,6 +1198,14 @@ impl<'e> Collection<'e> {
     }
 
     /// Whether strict read-time TTL filtering is enabled for this collection.
+    /// Physical row count without rewriting filters or decrypting documents.
+    pub fn physical_count(&self) -> Result<u64> {
+        let rtxn = self.read_txn()?;
+        let n = self.db.stat(&rtxn)?.entries as u64;
+        rtxn.commit()?;
+        Ok(n)
+    }
+
     pub fn strict_ttl_reads(&self) -> bool {
         self.strict_reads
     }
@@ -1324,6 +1530,51 @@ impl<'e> Collection<'e> {
         if specs.is_empty() {
             return Ok(());
         }
+        let mapped_specs: Vec<IndexSpec> = if self.profile.is_field_vault() {
+            let mut out = Vec::with_capacity(specs.len());
+            for spec in specs {
+                let logical_name = if spec.name.is_empty() && !spec.geo {
+                    IndexDef::compound(&spec.fields, spec.unique, &spec.include).name()
+                } else {
+                    spec.name.clone()
+                };
+                if spec.geo
+                    && spec.fields.iter().any(|f| {
+                        !self
+                            .field_vault_policy
+                            .as_ref()
+                            .is_some_and(|p| p.is_clear(f))
+                    })
+                {
+                    return Err(crate::field_vault::encrypted_not_searchable(
+                        &spec.fields[0],
+                    ));
+                }
+                let mut mapped = spec.clone();
+                mapped.fields = self.field_vault_index_fields(&spec.fields)?;
+                mapped.include = spec
+                    .include
+                    .iter()
+                    .map(|field| {
+                        if self
+                            .field_vault_policy
+                            .as_ref()
+                            .is_some_and(|p| p.encrypted(field))
+                        {
+                            Err(crate::field_vault::encrypted_not_searchable(field))
+                        } else {
+                            Ok(field.clone())
+                        }
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                mapped.name = logical_name;
+                out.push(mapped);
+            }
+            out
+        } else {
+            specs.to_vec()
+        };
+        let specs = &mapped_specs;
         let mut defs: Vec<(String, IndexDef)> = Vec::with_capacity(specs.len());
         let mut names = HashSet::new();
         let existing_defs = self.index_defs(&*wtxn)?;
@@ -1708,11 +1959,47 @@ impl<'e> Collection<'e> {
                 "geo indexes require exactly one field and cannot be unique or covering".into(),
             ));
         }
-        let mut def = if geo {
-            IndexDef::geo(&fields[0])
+        if self.profile.is_field_vault()
+            && geo
+            && !self
+                .field_vault_policy
+                .as_ref()
+                .is_some_and(|policy| policy.is_clear(&fields[0]))
+        {
+            return Err(crate::field_vault::encrypted_not_searchable(&fields[0]));
+        }
+        let logical_name = if geo {
+            String::new()
         } else {
-            IndexDef::compound(fields, unique, include)
+            IndexDef::compound(fields, unique, include).name()
         };
+        let mapped_fields = self.field_vault_index_fields(fields)?;
+        let mapped_include = if self.profile.is_field_vault() {
+            include
+                .iter()
+                .map(|field| {
+                    if self
+                        .field_vault_policy
+                        .as_ref()
+                        .is_some_and(|policy| policy.encrypted(field))
+                    {
+                        Err(crate::field_vault::encrypted_not_searchable(field))
+                    } else {
+                        Ok(field.clone())
+                    }
+                })
+                .collect::<Result<Vec<_>>>()?
+        } else {
+            include.to_vec()
+        };
+        let mut def = if geo {
+            IndexDef::geo(&mapped_fields[0])
+        } else {
+            IndexDef::compound(&mapped_fields, unique, &mapped_include)
+        };
+        if !logical_name.is_empty() {
+            def.name = logical_name;
+        }
         def.sparse = sparse;
         def.partial_filter_expression = partial_filter_expression;
         validate_partial_filter(def.partial_filter_expression.as_ref())?;
@@ -2869,6 +3156,7 @@ impl<'e> Collection<'e> {
         metric: VectorMetric,
     ) -> Result<()> {
         self.ensure_standard()?;
+        self.field_vault_require_clear(field)?;
         if field.is_empty() || field.contains('+') {
             return Err(Error::Query(
                 "vector index field must be non-empty and must not contain `+`".into(),
@@ -3500,6 +3788,9 @@ impl<'e> Collection<'e> {
         def: &SearchIndexDef,
     ) -> Result<()> {
         self.ensure_standard()?;
+        if let Some(field) = def.fields.first() {
+            self.field_vault_require_clear(&field.path)?;
+        }
         def.validate().map_err(Error::Query)?;
         let def_key = search::def_key(&self.name, def.kind, &def.name);
         if let Some(bytes) = self.meta.get(&*wtxn, def_key.as_bytes())? {
@@ -5470,6 +5761,7 @@ impl<'e> Collection<'e> {
             }
         };
 
+        let doc = self.field_vault_encrypt(doc, &id)?;
         if self.db.get(&*wtxn, id.as_bytes())?.is_some() {
             return Err(Error::DuplicateKey(id));
         }
@@ -5507,6 +5799,8 @@ impl<'e> Collection<'e> {
             .db
             .get(&rtxn, key.as_bytes())?
             .map(parse_json)
+            .transpose()?
+            .map(|doc| self.field_vault_decrypt(&doc, key))
             .transpose()?;
         rtxn.commit()?;
         Ok(out)
@@ -5884,7 +6178,19 @@ impl<'e> Collection<'e> {
             .and_then(id::key_from_value)
             .ok_or(Error::InvalidId)?;
         let old_ttl = self.ttl_at(&*wtxn, &id)?;
-        let mut new = old.clone();
+        let (physical_old, logical_old) = if self.profile.is_field_vault() {
+            let raw = self
+                .db
+                .get(&*wtxn, id.as_bytes())?
+                .ok_or_else(|| Error::Query("document disappeared".into()))?
+                .to_vec();
+            let physical: Value = parse_json(&raw)?;
+            let logical = self.field_vault_decrypt(&physical, &id)?;
+            (physical, logical)
+        } else {
+            (old.clone(), old.clone())
+        };
+        let mut new = logical_old;
         apply_with_options(&mut new, update, filter, array_filters)?;
         let ttl_at = match ttl::take_update_ttl_with_field(&mut new, self.ttl_field_pair())? {
             TtlUpdate::Preserve => old_ttl,
@@ -5894,6 +6200,7 @@ impl<'e> Collection<'e> {
         date::normalize_document(&mut new)?;
         numeric::normalize_document(&mut new)?;
         bson_types::normalize_document(&mut new)?;
+        let new_physical = self.field_vault_encrypt(new.clone(), &id)?;
 
         // The stream offset is reserved: updates, pipelines, and
         // find-and-modify must not rewrite or remove it, or group ordering and
@@ -5909,20 +6216,20 @@ impl<'e> Collection<'e> {
             }
         }
 
-        self.validate_graph_edge_txn(&*wtxn, &new)?;
-        self.validate_unique(&*wtxn, &new, &id)?;
-        let bytes = serde_json::to_vec(&new)?;
+        self.validate_graph_edge_txn(&*wtxn, &new_physical)?;
+        self.validate_unique(&*wtxn, &new_physical, &id)?;
+        let bytes = serde_json::to_vec(&new_physical)?;
         if bytes.len() > MAX_DOCUMENT_BYTES {
             return Err(Error::DocumentTooLarge(bytes.len(), MAX_DOCUMENT_BYTES));
         }
         self.db.put(&mut *wtxn, id.as_bytes(), &bytes)?;
-        self.apply_index_entries(wtxn, Some(&old), Some(&new), &id)?;
-        self.apply_graph_entries(wtxn, Some(&old), Some(&new))?;
-        self.apply_text_entries(wtxn, Some(&old), Some(&new), &id)?;
-        self.apply_fuzzy_entries(wtxn, Some(&old), Some(&new), &id)?;
-        self.apply_vector_entries(wtxn, Some(&old), Some(&new), &id)?;
+        self.apply_index_entries(wtxn, Some(&physical_old), Some(&new_physical), &id)?;
+        self.apply_graph_entries(wtxn, Some(&physical_old), Some(&new_physical))?;
+        self.apply_text_entries(wtxn, Some(&physical_old), Some(&new_physical), &id)?;
+        self.apply_fuzzy_entries(wtxn, Some(&physical_old), Some(&new_physical), &id)?;
+        self.apply_vector_entries(wtxn, Some(&physical_old), Some(&new_physical), &id)?;
         self.set_ttl(wtxn, &id, ttl_at)?;
-        self.record_history(wtxn, &id, "update", Some(new.clone()))?;
+        self.record_history(wtxn, &id, "update", Some(new_physical.clone()))?;
         Ok(new)
     }
 
@@ -7743,6 +8050,7 @@ impl<'e> Collection<'e> {
             crate::vault::CollectionProfile::Standard,
             None,
             None,
+            None,
             false,
             self.txn_gate,
         );
@@ -7885,6 +8193,8 @@ impl<'e> Collection<'e> {
     /// Uses the same fast paths as `find`: exact `_id`,
     /// secondary index, and only then a full scan.
     fn matching_keys(&self, txn: &RoTxn<'_>, filter: &Value, multi: bool) -> Result<Vec<Vec<u8>>> {
+        let rewritten = self.field_vault_rewrite_filter(filter)?;
+        let filter = &rewritten;
         crate::query::validate::validate_filter(filter)?;
         let mut keys = Vec::new();
         let raw = raw_prefilter(filter);
@@ -8222,7 +8532,104 @@ impl<'e> Collection<'e> {
         max_time_ms: Option<u64>,
     ) -> Result<Vec<Value>> {
         let deadline = operation_deadline(max_time_ms);
-        self.aggregate_in_deadline(rtxn, pipeline, deadline)
+        if !self.profile.is_field_vault() {
+            return self.aggregate_in_deadline(rtxn, pipeline, deadline);
+        }
+        aggregate::validate_pipeline(pipeline)?;
+        let policy = self
+            .field_vault_policy
+            .as_ref()
+            .ok_or_else(|| Error::Vault {
+                code: "invalid_encryption_policy",
+                message: format!("collection `{}` has no encryption policy", self.name),
+            })?;
+        let mut rewritten = Vec::with_capacity(pipeline.len());
+        for stage in pipeline {
+            let Some(object) = stage.as_object() else {
+                return Err(Error::Query("aggregation stage must be an object".into()));
+            };
+            if object.len() != 1 {
+                return Err(Error::Query(
+                    "aggregation stage must have exactly one field".into(),
+                ));
+            }
+            let (name, value) = object.iter().next().expect("checked one field");
+            match name.as_str() {
+                "$match" => {
+                    rewritten.push(json!({"$match": self.field_vault_rewrite_filter(value)?}));
+                }
+                "$sort" => {
+                    let sort = parse_sort_value(value)?;
+                    crate::field_vault::validate_sort(&sort, policy)?;
+                    rewritten.push(stage.clone());
+                }
+                "$group" => {
+                    if self.field_vault_references_encrypted(value, policy) {
+                        return Err(Error::Vault {
+                            code: "unsupported_encrypted_operation",
+                            message: "aggregation group on an encrypted field is not supported"
+                                .into(),
+                        });
+                    }
+                    rewritten.push(stage.clone());
+                }
+                "$project" | "$addFields" | "$set" | "$unset" | "$replaceRoot" | "$replaceWith"
+                | "$lookup" | "$unwind" => {
+                    let field_keys = value.as_object().is_some_and(|object| {
+                        object.iter().any(|(key, _)| {
+                            !key.starts_with('$')
+                                && key != "_id"
+                                && key != "_enc"
+                                && policy.encrypted(key)
+                        })
+                    });
+                    if field_keys || self.field_vault_references_encrypted(value, policy) {
+                        return Err(Error::Vault {
+                            code: "unsupported_encrypted_operation",
+                            message: format!(
+                                "aggregation stage `{name}` cannot reference encrypted fields"
+                            ),
+                        });
+                    }
+                    rewritten.push(stage.clone());
+                }
+                _ => rewritten.push(stage.clone()),
+            }
+        }
+        let docs = self.aggregate_in_deadline(rtxn, &rewritten, deadline)?;
+        let mut out = Vec::with_capacity(docs.len());
+        for doc in docs {
+            if doc.get("_enc").is_some() {
+                let id = doc
+                    .get("_id")
+                    .and_then(id::key_from_value)
+                    .ok_or(Error::InvalidId)?;
+                out.push(self.field_vault_decrypt(&doc, &id)?);
+            } else {
+                out.push(doc);
+            }
+        }
+        Ok(out)
+    }
+
+    fn field_vault_references_encrypted(
+        &self,
+        value: &Value,
+        policy: &crate::field_vault::Policy,
+    ) -> bool {
+        match value {
+            Value::String(text) => {
+                let field = text.strip_prefix('$').unwrap_or(text);
+                policy.encrypted(field)
+            }
+            Value::Array(items) => items
+                .iter()
+                .any(|item| self.field_vault_references_encrypted(item, policy)),
+            Value::Object(map) => map
+                .values()
+                .any(|value| self.field_vault_references_encrypted(value, policy)),
+            _ => false,
+        }
     }
 
     fn try_timeseries_rollup(
@@ -9179,7 +9586,8 @@ impl<'e> Collection<'e> {
         // The snapshot stays consistent: the main thread reads one `RoTxn` and sends
         // only raw bytes to workers (the LMDB cursor is not shared).
         let sorted = !query.sort.is_empty();
-        let parallel_base = !strict_ttl
+        let parallel_base = !self.profile.is_field_vault()
+            && !strict_ttl
             && query.hint.is_none()
             && limit > 0
             && want <= PARALLEL_SCAN_MAX_WANT
@@ -9229,6 +9637,7 @@ impl<'e> Collection<'e> {
         let query = normalized.as_ref();
         crate::query::validate::validate_filter(&query.filter)?;
         if self.profile().is_vault()
+            || self.profile().is_field_vault()
             || self.profile().is_timeseries()
             || query.projection.is_some()
             || !query.sort.is_empty()
@@ -10038,7 +10447,65 @@ impl<'e> Collection<'e> {
             .collect())
     }
 
+    /// Runs a find and returns stored (still encrypted) documents. Used by
+    /// replication and change events so ciphertext is never replaced by a
+    /// decrypted payload.
+    pub fn find_stored(&self, query: &FindQuery) -> Result<Vec<Value>> {
+        let rtxn = self.read_txn()?;
+        let out = self.find_stored_in(&rtxn, query);
+        rtxn.commit()?;
+        out
+    }
+
+    pub fn find_stored_in(&self, rtxn: &RoTxn<'_>, query: &FindQuery) -> Result<Vec<Value>> {
+        let mut query = query.clone();
+        if self.profile.is_field_vault() {
+            query.filter = self.field_vault_rewrite_filter(&query.filter)?;
+        }
+        query.projection = None;
+        self.find_in_physical(rtxn, &query)
+    }
+
+    pub fn find_one_stored_in(
+        &self,
+        rtxn: &RoTxn<'_>,
+        filter: &Value,
+        max_time_ms: Option<u64>,
+    ) -> Result<Option<Value>> {
+        let query = FindQuery {
+            filter: filter.clone(),
+            projection: None,
+            sort: Vec::new(),
+            skip: 0,
+            limit: Some(1),
+            comment: None,
+            max_time_ms,
+            hint: None,
+        };
+        Ok(self.find_stored_in(rtxn, &query)?.into_iter().next())
+    }
+
     pub fn find_in(&self, rtxn: &RoTxn<'_>, query: &FindQuery) -> Result<Vec<Value>> {
+        if !self.profile.is_field_vault() {
+            return self.find_in_physical(rtxn, query);
+        }
+        self.field_vault_validate_sort(&query.sort)?;
+        let logical_filter = query.filter.clone();
+        let mut physical = query.clone();
+        physical.filter = self.field_vault_rewrite_filter(&query.filter)?;
+        let projection = physical.projection.take();
+        let docs = self.find_in_physical(rtxn, &physical)?;
+        let docs = self.field_vault_decrypt_docs(docs)?;
+        match projection {
+            Some(projection) => Ok(docs
+                .into_iter()
+                .map(|doc| project(&doc, &projection, Some(&logical_filter)))
+                .collect()),
+            None => Ok(docs),
+        }
+    }
+
+    fn find_in_physical(&self, rtxn: &RoTxn<'_>, query: &FindQuery) -> Result<Vec<Value>> {
         if self.profile.is_timeseries() {
             return self.find_timeseries_in(rtxn, query);
         }
@@ -11140,6 +11607,10 @@ impl<'e> Collection<'e> {
         max_time_ms: Option<u64>,
     ) -> Result<usize> {
         let deadline = operation_deadline(max_time_ms);
+        if self.profile.is_field_vault() {
+            let rewritten = self.field_vault_rewrite_filter(filter)?;
+            return self.count_in_deadline(rtxn, &rewritten, deadline);
+        }
         self.count_in_deadline(rtxn, filter, deadline)
     }
 

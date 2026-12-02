@@ -3244,7 +3244,7 @@ async fn exec_inner(
                     rtxn.commit().map_err(nonodb_core::Error::from)?;
                     Ok::<FindOutput, ApiError>(FindOutput::Value(Value::Array(out)))
                 } else {
-                    if auth.is_some() {
+                    if auth.is_some() && !c.profile().is_field_vault() {
                         return Err(vault::key_unexpected().into());
                     }
                     match c.find_raw(&query)? {
@@ -3518,7 +3518,7 @@ async fn exec_inner(
                     rtxn.commit().map_err(nonodb_core::Error::from)?;
                     Ok::<Value, ApiError>(out.into_iter().next().unwrap_or(Value::Null))
                 } else {
-                    if auth.is_some() {
+                    if auth.is_some() && !c.profile().is_field_vault() {
                         return Err(vault::key_unexpected().into());
                     }
                     Ok::<Value, ApiError>(c.find(&query)?.into_iter().next().unwrap_or(Value::Null))
@@ -3783,7 +3783,7 @@ async fn exec_inner(
                     rtxn.commit().map_err(nonodb_core::Error::from)?;
                     Ok::<Value, ApiError>(json!({ "count": n }))
                 } else {
-                    if auth.is_some() {
+                    if auth.is_some() && !c.profile().is_field_vault() {
                         return Err(vault::key_unexpected().into());
                     }
                     Ok::<Value, ApiError>(
@@ -4239,7 +4239,7 @@ async fn exec_inner(
                     rtxn.commit().map_err(nonodb_core::Error::from)?;
                     Ok::<Value, ApiError>(json!({ "revisions": revisions }))
                 } else {
-                    if auth.is_some() {
+                    if auth.is_some() && !c.profile().is_field_vault() {
                         return Err(vault::key_unexpected().into());
                     }
                     Ok::<Value, ApiError>(json!({
@@ -4269,7 +4269,7 @@ async fn exec_inner(
                     rtxn.commit().map_err(nonodb_core::Error::from)?;
                     entry
                 } else {
-                    if auth.is_some() {
+                    if auth.is_some() && !c.profile().is_field_vault() {
                         return Err(vault::key_unexpected().into());
                     }
                     c.get_version(&id, version)?
@@ -4325,6 +4325,7 @@ async fn exec_inner(
             let joined = tokio::task::spawn_blocking(move || {
                 let c = read_collection(&store, &coll, None)?;
                 let profile = c.profile();
+                let encryption = c.field_vault_policy().cloned();
                 let ttl_seconds = store.collection_ttl(&coll)?;
                 let ttl_field = store.collection_ttl_after(&coll)?.map(|(field, _)| field);
                 let timeseries = store.timeseries_settings(&coll)?;
@@ -4339,15 +4340,27 @@ async fn exec_inner(
                 });
                 let rows = match &stats {
                     Some(stats) => stats.rows,
+                    None if c.profile().is_field_vault() => c.physical_count()?,
                     None => c.count(&json!({}))? as u64,
                 };
                 let indexes: Vec<Value> = c
                     .list_index_defs()?
                     .into_iter()
                     .map(|def| {
+                        let fields: Vec<String> = def
+                            .effective_fields()
+                            .into_iter()
+                            .map(|field| {
+                                field
+                                    .strip_prefix("_enc.fields.")
+                                    .and_then(|rest| rest.strip_suffix(".bidx"))
+                                    .unwrap_or(&field)
+                                    .to_string()
+                            })
+                            .collect();
                         json!({
                             "name": def.name(),
-                            "fields": def.effective_fields(),
+                            "fields": fields,
                             "directions": def.directions(),
                             "unique": def.unique,
                             "sparse": def.sparse,
@@ -4357,6 +4370,7 @@ async fn exec_inner(
                 Ok::<Value, ApiError>(json!({
                     "coll": coll,
                     "profile": profile.as_str(),
+                    "encryption": encryption,
                     "ttl_seconds": ttl_seconds.or_else(|| timeseries.as_ref().and_then(|s| s.expire_after_seconds)),
                     "ttl_field": ttl_field,
                     "purge_history": c.ttl_purge_history(),
@@ -4763,9 +4777,36 @@ async fn exec_inner(
                     multi: true,
                     vault: vault_auth.clone(),
                 },
+                Request::MigrateVaultFields {
+                    source,
+                    target,
+                    encryption,
+                    source_key_id,
+                    source_key,
+                    dry_run,
+                } => WriteReq::MigrateVaultFields {
+                    source,
+                    target,
+                    encryption,
+                    source_key_id,
+                    source_key,
+                    dry_run,
+                    vault: vault_auth.clone(),
+                },
+                Request::RotateVaultFieldsKey {
+                    coll,
+                    old_key_id,
+                    old_key,
+                } => WriteReq::RotateVaultFieldsKey {
+                    coll,
+                    old_key_id,
+                    old_key,
+                    vault: vault_auth.clone(),
+                },
                 Request::CreateCollection {
                     coll,
                     profile,
+                    encryption,
                     ttl_seconds,
                     ttl_purge_history,
                     timeseries,
@@ -4777,7 +4818,7 @@ async fn exec_inner(
                         return respond(Err(ApiError {
                             code: "invalid_query".into(),
                             message: format!(
-                                "unknown create_collection field(s): {}; allowed: coll, profile, ttl_seconds, ttl_purge_history, timeseries",
+                                "unknown create_collection field(s): {}; allowed: coll, profile, encryption, ttl_seconds, ttl_purge_history, timeseries",
                                 fields.join(", ")
                             ),
                         }));
@@ -4789,6 +4830,23 @@ async fn exec_inner(
                         },
                         None => CollectionProfile::Standard,
                     };
+                    if let Some(policy) = &encryption {
+                        if !profile.is_field_vault() {
+                            return respond(Err(nonodb_core::Error::Query(
+                                "`encryption` requires profile `vault_fields`".into(),
+                            )
+                            .into()));
+                        }
+                        if let Err(err) = policy.validate() {
+                            return respond(Err(err.into()));
+                        }
+                    }
+                    if profile.is_field_vault() && encryption.is_none() {
+                        return respond(Err(nonodb_core::Error::Query(
+                            "profile `vault_fields` requires an `encryption` policy".into(),
+                        )
+                        .into()));
+                    }
                     let timeseries = match timeseries {
                         Some(settings) => {
                             if !profile.is_timeseries() {
@@ -4814,6 +4872,7 @@ async fn exec_inner(
                     WriteReq::CreateCollection {
                         coll,
                         profile,
+                        encryption,
                         ttl_seconds,
                         ttl_purge_history,
                         timeseries,
@@ -6171,14 +6230,24 @@ fn read_collection<'a>(
     coll: &str,
     auth: Option<&VaultAuth>,
 ) -> Result<nonodb_core::Collection<'a>, ApiError> {
-    if auth.is_some() {
+    let profile = if auth.is_some() {
         match store.collection_profile(coll)? {
-            Some(CollectionProfile::Vault) => {}
+            Some(profile @ (CollectionProfile::Vault | CollectionProfile::VaultFields)) => profile,
             Some(_) => return Err(vault::key_unexpected().into()),
             None => return Err(vault::not_a_vault_collection().into()),
         }
+    } else {
+        CollectionProfile::Standard
+    };
+    let c = store.collection(coll)?;
+    if c.profile().is_field_vault() {
+        if let Some(auth) = auth {
+            return Ok(c.with_field_vault(auth.key.clone(), &auth.tenant, &auth.kid)?);
+        }
+    } else if profile.is_field_vault() {
+        return Err(vault::key_required().into());
     }
-    Ok(store.collection(coll)?)
+    Ok(c)
 }
 
 fn reject_vault_read(
@@ -6189,7 +6258,7 @@ fn reject_vault_read(
     if c.profile().is_vault() {
         return Err(vault::unsupported(operation).into());
     }
-    if auth.is_some() {
+    if auth.is_some() && !c.profile().is_field_vault() {
         return Err(vault::key_unexpected().into());
     }
     Ok(())
@@ -6851,6 +6920,9 @@ pub(crate) fn error_status(err: &ApiError) -> StatusCode {
         | "invalid_vault_key"
         | "tenant_mismatch"
         | "unsupported_encrypted_operation"
+        | "encrypted_field_not_searchable"
+        | "invalid_encryption_policy"
+        | "invalid_encrypted_value"
         | "decryption_failed"
         | "not_a_vault_collection"
         | "invalid_vault_filter"
