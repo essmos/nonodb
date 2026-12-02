@@ -21,6 +21,9 @@ const COMMANDS: &[Command] = &[
     Command { name: "ready", aliases: &[], usage: "ready", summary: "Check read/write readiness.", options: "", example: "nonodb-cli ready" },
     Command { name: "server", aliases: &["bind", "binds"], usage: "server", summary: "Show the actual TCP/UDS listen addresses.", options: "", example: "nonodb-cli server" },
     Command { name: "capabilities", aliases: &[], usage: "capabilities", summary: "Print the versioned machine-readable feature and limit description.", options: "", example: "nonodb-cli capabilities" },
+    Command { name: "docs", aliases: &[], usage: "docs [term]", summary: "Search the Markdown documentation embedded in this binary.", options: "  no term      list embedded documents
+  <term>       search headings and body text
+  multiple words are combined with AND", example: "nonodb-cli docs ttl" },
     Command { name: "exec", aliases: &[], usage: "exec '<json>'", summary: "Send an arbitrary /v1/exec request.", options: "  --db <name>  select a database", example: "nonodb-cli exec '{\"op\":\"count\",\"coll\":\"c\"}'" },
     Command { name: "databases", aliases: &[], usage: "databases [list|create <name>|drop <name>]", summary: "List, create, or drop databases in one daemon.", options: "", example: "nonodb-cli databases create analytics" },
     Command { name: "collections", aliases: &[], usage: "collections", summary: "List collections in the selected database.", options: "  --db <name>  select a database", example: "nonodb-cli collections --db analytics" },
@@ -83,6 +86,13 @@ pub fn print_command(name: &str) -> Result<(), String> {
         println!("\nOptions:\n{}", cmd.options);
     }
     println!("\nExample:\n  {}", cmd.example);
+    let local = crate::docs::search(cmd.name, 3);
+    if !local.is_empty() {
+        println!("\nLocal docs:");
+        for hit in local {
+            println!("  {} → {}", hit.path, hit.heading);
+        }
+    }
     println!("\nDocs: {DOCS_URL}");
     Ok(())
 }
@@ -108,11 +118,15 @@ pub fn print_search(term: &str) -> Result<(), String> {
             matches += 1;
         }
     }
-    if matches == 0 {
-        println!("No command help matches `{term}`.");
-        println!("Docs index: {DOCS_URL}\nRepository: {REPO_URL}");
-    } else {
+    if matches > 0 {
         println!("\nRun `nonodb-cli help <command>` for options and an example.");
+    }
+    let docs = crate::docs::print_search(&term, 8);
+    if matches == 0 && docs == 0 {
+        println!("No command help or embedded documentation matches `{term}`.");
+        println!("Docs index: {DOCS_URL}\nRepository: {REPO_URL}");
+    } else if docs > 0 {
+        println!("\nShow embedded docs: nonodb-cli docs <term>");
     }
     Ok(())
 }

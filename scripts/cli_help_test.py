@@ -38,6 +38,20 @@ def main():
     assert "create-collection" in search.stdout, search.stdout
     assert "get-collection-timeseries" in search.stdout, search.stdout
 
+    docs_index = run("docs")
+    assert docs_index.returncode == 0, docs_index.stderr
+    assert "docs/api.md" in docs_index.stdout, docs_index.stdout
+    assert "CHANGELOG" not in docs_index.stdout, docs_index.stdout
+
+    docs_search = run("docs", "ttl")
+    assert docs_search.returncode == 0, docs_search.stderr
+    assert "docs/api.md" in docs_search.stdout, docs_search.stdout
+    assert "Document TTL" in docs_search.stdout, docs_search.stdout
+
+    help_docs = run("help", "--search", "aggregate")
+    assert help_docs.returncode == 0, help_docs.stderr
+    assert "docs/api.md" in help_docs.stdout, help_docs.stdout
+
     missing = run("help", "not-a-command")
     assert missing.returncode != 0, missing.stdout
     assert "unknown command" in missing.stderr, missing.stderr
