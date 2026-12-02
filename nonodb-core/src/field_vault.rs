@@ -659,6 +659,15 @@ pub fn decrypt_document(
 /// computes blind-index values for equality predicates.
 pub fn rewrite_filter(filter: &Value, policy: &Policy, ctx: &Context) -> Result<Value> {
     policy.validate()?;
+    if filter
+        .as_object()
+        .is_some_and(|object| object.contains_key("$expr"))
+    {
+        return Err(Error::Vault {
+            code: "unsupported_encrypted_operation",
+            message: "`$expr` is not supported on vault collections".into(),
+        });
+    }
     let mut out = match filter {
         Value::Null => Map::new(),
         Value::Object(map) => map.clone(),

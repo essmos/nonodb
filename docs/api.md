@@ -3151,16 +3151,20 @@ full-text, fuzzy, and vector queries on encrypted fields are rejected.
 
 ### rotate_vault_key
 
-Re-encrypts the current tenant's fields and blind indexes using the key in the
-vault headers. The previous key is supplied in the body. Other tenants are
-untouched.
+Re-encrypts the current tenant's fields and blind indexes using the keys in the
+vault headers. Send `old,new` pairs in `X-NonoDB-Key-Id` and `X-NonoDB-Key`;
+the request body carries no key material. Other tenants are untouched.
+
+```http
+X-NonoDB-Tenant: acme
+X-NonoDB-Key-Id: acme:v1,acme:v2
+X-NonoDB-Key: <base64-old-key>,<base64-new-key>
+```
 
 ```json
 {
   "op": "rotate_vault_key",
   "coll": "users",
-  "old_key_id": "acme:v1",
-  "old_key": "<base64-old-key>",
   "dry_run": true
 }
 ```

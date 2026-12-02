@@ -40,7 +40,6 @@ and [HTTP API](api.md).
 │   │   ├── progress.rs        # process-local index-backfill progress
 │   │   ├── regex.rs           # $regex/$options, arrays, invalid patterns
 │   │   ├── arrays.rs          # $all, $size, $elemMatch, validation
-│   │   └── vault.rs           # vault encryption and tenant isolation
 │   └── examples/
 │       ├── backup.rs
 │       └── inspect.rs

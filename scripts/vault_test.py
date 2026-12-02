@@ -63,6 +63,15 @@ def main() -> int:
             "X-NonoDB-Key": key,
         }
 
+    def rotation_headers(
+        old_key: str, old_kid: str, new_key: str, new_kid: str, tenant: str = "acme"
+    ) -> dict[str, str]:
+        return {
+            "X-NonoDB-Tenant": tenant,
+            "X-NonoDB-Key-Id": f"{old_kid},{new_kid}",
+            "X-NonoDB-Key": f"{old_key},{new_key}",
+        }
+
     def call(
         payload: dict,
         hdrs: dict[str, str] | None = None,
@@ -148,6 +157,27 @@ def main() -> int:
         )
         assert cli_result.returncode == 0, cli_result.stdout + cli_result.stderr
         assert "cli_users" in call({"op": "list_collections"})["result"]["collections"]
+        for i, invalid in enumerate(
+            (
+                {k: v for k, v in policy.items() if k != "tenant_field"},
+                {**policy, "tenant_field": "missing"},
+                {**policy, "tenant_field": "email"},
+                {**policy, "tenant_field": ""},
+            )
+        ):
+            response = call(
+                {
+                    "op": "create_collection",
+                    "coll": f"invalid_policy_{i}",
+                    "profile": "vault",
+                    "encryption": invalid,
+                },
+                expect=400,
+            )
+            assert response["error"]["code"] in {
+                "invalid_encryption_policy",
+                "invalid_query",
+            }, response
         call({"op": "create_collection", "coll": "users", "profile": "vault", "encryption": policy})
         described = call({"op": "describe_collection", "coll": "users"})["result"]
         assert described["profile"] == "vault"
@@ -293,6 +323,11 @@ def main() -> int:
             {"op": "search", "coll": "users", "field": "email", "query": "example"},
             {"op": "fuzzy", "coll": "users", "field": "email", "query": "example"},
             {"op": "vector_search", "coll": "users", "field": "email", "vector": [0.1, 0.2]},
+            {"op": "find", "coll": "users", "filter": {"$expr": {"$eq": ["$email", "alice@example.com"]}}},
+            {"op": "aggregate", "coll": "users", "pipeline": [{"$facet": {"x": [{"$match": {"email": {"$gt": "b"}}}]}}]},
+            {"op": "aggregate", "coll": "users", "pipeline": [{"$sortByCount": "$email"}]},
+            {"op": "aggregate", "coll": "users", "pipeline": [{"$bucket": {"groupBy": "$age", "boundaries": [0, 20, 40]}}]},
+            {"op": "aggregate", "coll": "users", "pipeline": [{"$setWindowFields": {"partitionBy": "$email", "output": {"n": {"$sum": 1}}}}]},
         ):
             response = call(payload, expect=400)
             assert response["error"]["code"] in (
@@ -530,11 +565,9 @@ def main() -> int:
             {
                 "op": "rotate_vault_key",
                 "coll": "users",
-                "old_key_id": "acme:v1",
-                "old_key": k1,
                 "dry_run": True,
             },
-            headers(k2, "acme:v2"),
+            rotation_headers(k1, "acme:v1", k2, "acme:v2"),
         )["result"]
         assert dry["dry_run"] is True and dry["rotated"] == 0, dry
         assert dry["documents"] == before_rotation, dry
@@ -547,8 +580,8 @@ def main() -> int:
             expect=400,
         )
         call(
-            {"op": "rotate_vault_key", "coll": "users", "old_key_id": "acme:v1", "old_key": k1},
-            headers(k2, "acme:v2"),
+            {"op": "rotate_vault_key", "coll": "users"},
+            rotation_headers(k1, "acme:v1", k2, "acme:v2"),
         )
         rows = call(
             {"op": "find", "coll": "users", "filter": {"_id": "u3"}}, headers(k2, "acme:v2")
@@ -700,15 +733,24 @@ def main() -> int:
             expect=400,
         )
         k4 = base64.b64encode(bytes([10]) * 32).decode()
-        dry_org = call(
+        legacy = call(
             {
                 "op": "rotate_vault_key",
                 "coll": "orgs",
                 "old_key_id": "acme:v1",
                 "old_key": k1,
-                "dry_run": True,
             },
             headers(k4, "acme:v3", "acme"),
+            expect=400,
+        )
+        assert legacy["error"]["code"] == "vault_key_required", legacy
+        dry_org = call(
+            {
+                "op": "rotate_vault_key",
+                "coll": "orgs",
+                "dry_run": True,
+            },
+            rotation_headers(k1, "acme:v1", k4, "acme:v3"),
         )["result"]
         assert dry_org["dry_run"] is True and dry_org["rotated"] == 0, dry_org
         assert dry_org["documents"] == 1, dry_org
@@ -720,13 +762,8 @@ def main() -> int:
             headers(k3, "beta:v1", "beta"),
         )["result"]
         rotated_org = call(
-            {
-                "op": "rotate_vault_key",
-                "coll": "orgs",
-                "old_key_id": "acme:v1",
-                "old_key": k1,
-            },
-            headers(k4, "acme:v3", "acme"),
+            {"op": "rotate_vault_key", "coll": "orgs"},
+            rotation_headers(k1, "acme:v1", k4, "acme:v3"),
         )["result"]
         assert rotated_org["rotated"] == 1, rotated_org
         assert call(
@@ -814,6 +851,8 @@ def main() -> int:
         )
         for needle in needles:
             assert needle not in raw, needle
+        for key in (k1, k2, k3, k4):
+            assert key.encode() not in raw, "vault key leaked into data.mdb"
         if shutil.which("strings"):
             text = subprocess.run(
                 ["strings", str(tmp / "data" / "default" / "data.mdb")],
@@ -822,6 +861,8 @@ def main() -> int:
             ).stdout
             for needle in needles:
                 assert needle not in text, needle
+            for key in (k1, k2, k3, k4):
+                assert key.encode() not in text, "vault key leaked into strings"
     finally:
         stop()
     print("vault_test: ok")

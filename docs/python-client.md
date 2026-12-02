@@ -171,8 +171,18 @@ Standard collections are created on first write. Vault collections must be
 created explicitly:
 
 ```python
-users = db.collection("users")            # standard
-db.create_collection("vault", "vault")   # encrypted, restricted API
+users = db.collection("users")  # standard
+db.create_collection(
+    "vault",
+    "vault",
+    encryption={
+        "tenant_field": "tenant_id",
+        "fields": {
+            "tenant_id": {"encrypted": False, "type": "string", "index": True},
+            "email": {"encrypted": True, "type": "string", "search": "equality"},
+        },
+    },
+)
 ```
 
 A `Collection` is a lightweight handle around the same `NonoDB` connection.

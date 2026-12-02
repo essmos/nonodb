@@ -1048,8 +1048,6 @@ fn execute(
     match req {
         WriteReq::RotateVaultKey {
             coll,
-            old_key_id,
-            old_key,
             dry_run,
             vault,
         } => {
@@ -1058,9 +1056,15 @@ fn execute(
             if !c.profile().is_field_vault() {
                 return Err(vault::not_a_vault_collection().into());
             }
-            let old_key = nonodb_core::VaultKey::from_base64(old_key)?;
+            let (Some(old_key), Some(old_key_id)) = (&auth.old_key, &auth.old_kid) else {
+                return Err(ApiError {
+                    code: "vault_key_required".into(),
+                    message: "rotate_vault_key requires `old,new` pairs in X-NonoDB-Key-Id and X-NonoDB-Key"
+                        .into(),
+                });
+            };
             let old = nonodb_core::field_vault::Context::new(
-                old_key,
+                old_key.clone(),
                 auth.tenant.clone(),
                 old_key_id.clone(),
             )?;

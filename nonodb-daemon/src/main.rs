@@ -1864,6 +1864,20 @@ fn header_value(headers: &HeaderMap, name: &str) -> Result<Option<String>, ApiEr
 }
 
 /// Parses the optional vault headers. All three must be present together.
+fn split_vault_header(raw: &str) -> Result<(String, Option<String>), ApiError> {
+    let parts: Vec<&str> = raw.split(',').collect();
+    match parts.as_slice() {
+        [one] => Ok((one.trim().to_string(), None)),
+        [old, new] if !old.trim().is_empty() && !new.trim().is_empty() => {
+            Ok((new.trim().to_string(), Some(old.trim().to_string())))
+        }
+        _ => Err(ApiError {
+            code: "invalid_vault_key".into(),
+            message: "vault headers accept one value or an `old,new` pair".into(),
+        }),
+    }
+}
+
 fn vault_auth(headers: &HeaderMap) -> Result<Option<VaultAuth>, ApiError> {
     let tenant = header_value(headers, "x-nonodb-tenant")?;
     let kid = header_value(headers, "x-nonodb-key-id")?;
@@ -1874,10 +1888,34 @@ fn vault_auth(headers: &HeaderMap) -> Result<Option<VaultAuth>, ApiError> {
     let (Some(tenant), Some(kid), Some(key)) = (tenant, kid, key) else {
         return Err(vault::key_required().into());
     };
+    let (kid, old_kid) = split_vault_header(&kid)?;
+    let (key, old_key) = split_vault_header(&key)?;
+    if old_kid.is_some() != old_key.is_some() {
+        return Err(ApiError {
+            code: "invalid_vault_key".into(),
+            message: "`X-NonoDB-Key-Id` and `X-NonoDB-Key` must both contain an `old,new` pair"
+                .into(),
+        });
+    }
     vault::validate_context(&tenant, &kid)?;
     let key = zeroize::Zeroizing::new(key);
     let key = VaultKey::from_base64(key.as_str())?;
-    Ok(Some(VaultAuth { key, kid, tenant }))
+    let old_key = match old_key {
+        Some(raw) => {
+            let old_kid = old_kid.as_deref().expect("paired with old key");
+            vault::validate_context(&tenant, old_kid)?;
+            let raw = zeroize::Zeroizing::new(raw);
+            Some(VaultKey::from_base64(raw.as_str())?)
+        }
+        None => None,
+    };
+    Ok(Some(VaultAuth {
+        key,
+        kid,
+        tenant,
+        old_key,
+        old_kid,
+    }))
 }
 
 fn normalize_filter(filter: Value) -> Value {
@@ -4737,15 +4775,8 @@ async fn exec_inner(
                     multi: true,
                     vault: vault_auth.clone(),
                 },
-                Request::RotateVaultKey {
+                Request::RotateVaultKey { coll, dry_run } => WriteReq::RotateVaultKey {
                     coll,
-                    old_key_id,
-                    old_key,
-                    dry_run,
-                } => WriteReq::RotateVaultKey {
-                    coll,
-                    old_key_id,
-                    old_key,
                     dry_run,
                     vault: vault_auth.clone(),
                 },

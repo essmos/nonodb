@@ -665,6 +665,7 @@ class NonoDB:
         ttl_seconds: int | None = None,
         ttl_purge_history: bool | None = None,
         timeseries: dict[str, Any] | None = None,
+        encryption: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Creates a collection explicitly. Use `profile="vault"` for encrypted storage.
 
@@ -684,6 +685,8 @@ class NonoDB:
             req["ttl_purge_history"] = ttl_purge_history
         if timeseries is not None:
             req["timeseries"] = timeseries
+        if encryption is not None:
+            req["encryption"] = encryption
         return self.exec(req)
 
     def set_collection_ttl(

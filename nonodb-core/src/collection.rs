@@ -7996,6 +7996,21 @@ impl<'e> Collection<'e> {
                     ),
                 });
             }
+            if name == "$facet" {
+                return Err(Error::Vault {
+                    code: "unsupported_encrypted_operation",
+                    message: "aggregation stage `$facet` is not supported on vault collections"
+                        .into(),
+                });
+            }
+            if name != "$match" && self.field_vault_references_encrypted(value, policy) {
+                return Err(Error::Vault {
+                    code: "unsupported_encrypted_operation",
+                    message: format!(
+                        "aggregation stage `{name}` cannot reference encrypted fields"
+                    ),
+                });
+            }
             match name.as_str() {
                 "$match" => {
                     rewritten.push(json!({"$match": self.field_vault_rewrite_filter(value)?}));
@@ -8112,10 +8127,9 @@ impl<'e> Collection<'e> {
         policy: &crate::field_vault::Policy,
     ) -> bool {
         match value {
-            Value::String(text) => {
-                let field = text.strip_prefix('$').unwrap_or(text);
-                policy.encrypted(field)
-            }
+            Value::String(text) => text
+                .strip_prefix('$')
+                .is_some_and(|field| policy.encrypted(field)),
             Value::Array(items) => items
                 .iter()
                 .any(|item| self.field_vault_references_encrypted(item, policy)),

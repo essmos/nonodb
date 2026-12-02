@@ -154,7 +154,8 @@ request tenant before the user pipeline, so `$group` and `$count` cannot see
 another tenant's documents. `$match` stages are rewritten; `$project` may
 include or exclude encrypted fields, but computed expressions over them are
 rejected. `$lookup`, `$graphLookup`, `$unionWith`, `$out`, and `$merge` are
-rejected because they can read or write another collection. Other stages that
+rejected because they can read or write another collection; `$facet` is not
+exposed. `$expr` filters are rejected on vault collections. Other stages that
 reference encrypted fields return `unsupported_encrypted_operation`.
 
 `explain` supports vault collections. It rewrites the filter to `bidx`, reports
@@ -167,15 +168,19 @@ ciphertext and `bidx`.
 ## Rotation
 
 `rotate_vault_key` re-encrypts **only the current tenant's documents** and
-rebuilds their blind indexes in one writer transaction. Send the new key in the
-vault headers and the previous key in the body:
+rebuilds their blind indexes in one writer transaction. Both keys travel in the
+normal vault headers as `old,new` pairs:
+
+```text
+X-NonoDB-Tenant: acme
+X-NonoDB-Key-Id: acme:v1,acme:v2
+X-NonoDB-Key: <base64-old-key>,<base64-new-key>
+```
 
 ```json
 {
   "op": "rotate_vault_key",
   "coll": "users",
-  "old_key_id": "acme:v1",
-  "old_key": "<base64-old-key>",
   "dry_run": true
 }
 ```

@@ -10,7 +10,7 @@ These layers solve different problems:
 | Layer | Protects | Does not protect |
 |---|---|---|
 | LUKS, ZFS encryption, or cloud volume encryption | The whole data directory, LMDB free pages, indexes, sidecars, and locally staged backups while the volume is locked | Data while the daemon is running and the volume is unlocked; keys stored on the same unlocked disk |
-| [Vault collections](vault.md) | Document bodies at rest, including inside backups and snapshots, without the tenant key | Metadata, `_id`, `tenant_id`, indexes, daemon memory, query patterns, or the running daemon's plaintext view |
+| [Vault collections](vault.md) | Selected fields at rest, including inside backups and snapshots, without the tenant key | Metadata, `_id`, the clear tenant field, clear-field indexes, daemon memory, query patterns, or the running daemon's plaintext view |
 | age or restic backup encryption | Copies in the backup destination or object store | The live database volume or an already-compromised host |
 | TLS / mTLS | Data in transit | Data at rest or secrets in process memory |
 

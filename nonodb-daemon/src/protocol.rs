@@ -18,6 +18,9 @@ pub struct VaultAuth {
     pub key: VaultKey,
     pub kid: String,
     pub tenant: String,
+    /// Previous key pair, supplied as `old,new` in the same headers.
+    pub old_key: Option<VaultKey>,
+    pub old_kid: Option<String>,
 }
 
 impl std::fmt::Debug for VaultAuth {
@@ -26,6 +29,8 @@ impl std::fmt::Debug for VaultAuth {
             .field("key", &"<redacted>")
             .field("kid", &self.kid)
             .field("tenant", &self.tenant)
+            .field("old_key", &self.old_key.as_ref().map(|_| "<redacted>"))
+            .field("old_kid", &self.old_kid)
             .finish()
     }
 }
@@ -804,8 +809,6 @@ pub enum Request {
     /// the vault headers.
     RotateVaultKey {
         coll: String,
-        old_key_id: String,
-        old_key: String,
         #[serde(default)]
         dry_run: bool,
     },
@@ -1055,8 +1058,6 @@ pub enum WriteReq {
     },
     RotateVaultKey {
         coll: String,
-        old_key_id: String,
-        old_key: String,
         dry_run: bool,
         vault: Option<VaultAuth>,
     },
