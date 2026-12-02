@@ -3278,9 +3278,7 @@ async fn exec_inner(
             let store = state.store.clone();
             let auth = vault_auth.clone();
             let limit = limit.unwrap_or(100).clamp(1, 1_000);
-            let timeout_ms = timeout_ms
-                .unwrap_or(1_000)
-                .min(watch_max_wait_ms());
+            let timeout_ms = timeout_ms.unwrap_or(1_000).min(watch_max_wait_ms());
             let watch_started = Instant::now();
             let types = types.unwrap_or_default();
             let after = after.unwrap_or_default();
@@ -5768,7 +5766,11 @@ fn watch_id_guard(store: &Store, coll: &str, after: &str) -> Result<Vec<String>,
                 hint: None,
             },
         )?;
-        if let Some(id) = docs.first().and_then(|doc| doc.get("_id")).and_then(Value::as_str) {
+        if let Some(id) = docs
+            .first()
+            .and_then(|doc| doc.get("_id"))
+            .and_then(Value::as_str)
+        {
             if !nonodb_core::events::valid_stream_event_id(id) {
                 legacy = true;
             }
@@ -5884,7 +5886,7 @@ fn cacheable(req: &Request) -> bool {
             | Request::ListCollections
             | Request::GetCollectionTtl { .. }
             | Request::DescribeCollection { .. }
-        | Request::GetCollectionTimeSeries { .. }
+            | Request::GetCollectionTimeSeries { .. }
             | Request::GetCollectionHistory { .. }
             | Request::GetCollectionEvents { .. }
             | Request::GetStream { .. }

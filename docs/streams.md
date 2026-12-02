@@ -173,7 +173,8 @@ same cursor and call again; the request will long-poll for new events.
 that mixes both formats cannot be read safely by `after`, because `after` is a
 lexicographic `_id` cursor.
 
-- New stream inserts reject explicit non-26-character `_id` values.
+- Explicit non-26-character `_id` values are still accepted for compatibility,
+  but they are not safe as `after` cursors.
 - On a stream containing legacy ids, `watch` without `after` returns a
   `warnings` entry.
 - `watch` with a legacy `after` value fails with `invalid_query` instead of

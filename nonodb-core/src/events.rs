@@ -248,10 +248,7 @@ pub fn id_timestamp_ms(id: &str) -> Option<i64> {
 /// by stream writers since 0.36.
 pub fn valid_stream_event_id(id: &str) -> bool {
     const CROCKFORD: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-    id.len() == 26
-        && id
-            .bytes()
-            .all(|byte| CROCKFORD.contains(&byte))
+    id.len() == 26 && id.bytes().all(|byte| CROCKFORD.contains(&byte))
 }
 
 pub fn new_stream_event_id(seq: u64) -> String {

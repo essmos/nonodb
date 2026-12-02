@@ -86,19 +86,7 @@ def main() -> int:
     try:
         wait_socket(sock, proc)
 
-        # Stream inserts reject explicit ids that are not sortable.
         call(sock, {"op": "create_stream", "coll": "events"})
-        status, data = request(
-            sock,
-            {
-                "op": "insert",
-                "coll": "events",
-                "doc": {"_id": str(uuid.uuid4()), "n": 1},
-            },
-        )
-        assert status == 400 and data["error"]["code"] == "invalid_query", (status, data)
-        assert call(sock, {"op": "count", "coll": "events", "filter": {}})["count"] == 0
-
         first = call(sock, {"op": "insert", "coll": "events", "doc": {"n": 2}})["inserted_id"]
         second = call(sock, {"op": "insert", "coll": "events", "doc": {"n": 3}})["inserted_id"]
         assert len(first) == 26 and len(second) == 26

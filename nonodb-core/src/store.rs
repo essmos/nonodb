@@ -1762,11 +1762,7 @@ impl Store {
     }
 
     /// Returns the stream defined for a collection inside a read transaction.
-    pub fn collection_stream_in(
-        &self,
-        rtxn: &RoTxn<'_>,
-        coll: &str,
-    ) -> Result<Option<StreamDef>> {
+    pub fn collection_stream_in(&self, rtxn: &RoTxn<'_>, coll: &str) -> Result<Option<StreamDef>> {
         let Some(meta) = self
             .env
             .open_database::<Bytes, Bytes>(rtxn, Some(META_DB))?
