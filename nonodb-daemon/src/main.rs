@@ -4570,7 +4570,19 @@ async fn exec_inner(
                     ttl_seconds,
                     ttl_purge_history,
                     timeseries,
+                    extra,
                 } => {
+                    if !extra.is_empty() {
+                        let mut fields = extra.keys().cloned().collect::<Vec<_>>();
+                        fields.sort();
+                        return respond(Err(ApiError {
+                            code: "invalid_query".into(),
+                            message: format!(
+                                "unknown create_collection field(s): {}; allowed: coll, profile, ttl_seconds, ttl_purge_history, timeseries",
+                                fields.join(", ")
+                            ),
+                        }));
+                    }
                     let profile = match profile {
                         Some(raw) => match CollectionProfile::parse(&raw) {
                             Ok(p) => p,

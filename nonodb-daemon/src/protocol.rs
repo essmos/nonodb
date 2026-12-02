@@ -126,7 +126,7 @@ pub enum Durability {
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "op", rename_all = "snake_case")]
 #[allow(clippy::large_enum_variant)]
 pub enum Request {
     Insert {
@@ -783,6 +783,10 @@ pub enum Request {
         /// Time-series settings (`timeField`, `metaField`, granularity, ...).
         #[serde(default)]
         timeseries: Option<nonodb_core::timeseries::Settings>,
+        /// Captures unrecognized create options so the handler can reject
+        /// typos instead of silently creating the wrong collection profile.
+        #[serde(flatten)]
+        extra: std::collections::BTreeMap<String, Value>,
     },
     DropCollection {
         coll: String,
@@ -1915,17 +1919,21 @@ mod tests {
             matches!(valid, Request::CreateCollection { profile: Some(profile), .. } if profile == "timeseries")
         );
 
-        let unknown = serde_json::from_value::<Request>(serde_json::json!({
+        let unknown: Request = serde_json::from_value(serde_json::json!({
             "op": "create_collection",
             "coll": "bars",
             "type": "timeseries",
             "timeField": "t",
             "metaField": "sym"
-        }));
-        assert!(
-            unknown.is_err(),
-            "unknown create_collection fields must be rejected"
-        );
+        }))
+        .unwrap();
+        match unknown {
+            Request::CreateCollection { extra, .. } => {
+                assert!(extra.contains_key("type"), "{extra:?}");
+                assert!(extra.contains_key("timeField"), "{extra:?}");
+            }
+            other => panic!("unexpected request: {other:?}"),
+        }
     }
 
     #[test]
