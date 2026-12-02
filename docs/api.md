@@ -977,8 +977,10 @@ insert, `matched` and `modified` are `0` and `upserted_id` is set.
 combinations and malformed array filters return `invalid_query` without
 changing the document.
 
-Vault collections support the same operation with their normal restriction:
-the filter must identify exactly one `_id` and projection is not supported.
+Vault collections use the encryption policy: filters may target clear fields
+or encrypted equality blind indexes, the clear tenant field is injected, and
+projection is applied after decryption. Filters that cannot identify one
+document return `invalid_query`.
 
 ## delete
 

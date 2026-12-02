@@ -629,6 +629,32 @@ def main() -> int:
             assert denied["error"]["code"] == "unsupported_encrypted_operation", denied
             denied = call(payload, {}, expect=400)
             assert denied["error"]["code"] == "unsupported_encrypted_operation", denied
+        # aggregation never sees another tenant, even without a leading $match
+        for pipeline, expected in (
+            ([{"$group": {"_id": "$username", "n": {"$sum": 1}}}], {"Acme"}),
+            ([{"$group": {"_id": "$tenant_id", "n": {"$sum": 1}}}], {"acme"}),
+            ([{"$count": "n"}], None),
+        ):
+            rows = call({"op": "aggregate", "coll": "orgs", "pipeline": pipeline})["result"][
+                "results"
+            ]
+            if expected is not None:
+                assert {row["_id"] for row in rows} == expected, (pipeline, rows)
+            else:
+                assert rows == [{"n": 1}], (pipeline, rows)
+        beta_counts = call(
+            {"op": "aggregate", "coll": "orgs", "pipeline": [{"$count": "n"}]},
+            headers(k3, "beta:v1", "beta"),
+        )["result"]["results"]
+        assert beta_counts == [{"n": 1}], beta_counts
+        for pipeline in (
+            [{"$lookup": {"from": "orgs", "pipeline": [], "as": "other"}}],
+            [{"$unionWith": {"coll": "orgs", "pipeline": []}}],
+            [{"$graphLookup": {"from": "orgs", "startWith": "$_id", "connectFromField": "_id", "connectToField": "_id", "as": "other"}}],
+            [{"$out": "orgs_copy"}],
+        ):
+            denied = call({"op": "aggregate", "coll": "orgs", "pipeline": pipeline}, expect=400)
+            assert denied["error"]["code"] == "unsupported_encrypted_operation", (pipeline, denied)
         own_history = call(
             {"op": "history", "coll": "orgs", "id": "acme-doc", "include_docs": True}
         )["result"]["revisions"]

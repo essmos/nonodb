@@ -7972,7 +7972,12 @@ impl<'e> Collection<'e> {
                 code: "invalid_encryption_policy",
                 message: format!("collection `{}` has no encryption policy", self.name),
             })?;
-        let mut rewritten = Vec::with_capacity(pipeline.len());
+        // Every aggregation reads only the request tenant. Inject the tenant
+        // filter before the user pipeline so `$group`/`$count` cannot see
+        // documents from another tenant even without a leading `$match`.
+        let tenant_filter = self.field_vault_rewrite_filter(&Value::Object(Map::new()))?;
+        let mut rewritten = Vec::with_capacity(pipeline.len() + 1);
+        rewritten.push(json!({"$match": tenant_filter}));
         for stage in pipeline {
             let Some(object) = stage.as_object() else {
                 return Err(Error::Query("aggregation stage must be an object".into()));
@@ -8019,8 +8024,15 @@ impl<'e> Collection<'e> {
                     }
                     rewritten.push(stage.clone());
                 }
-                "$addFields" | "$set" | "$unset" | "$replaceRoot" | "$replaceWith" | "$lookup"
-                | "$unwind" => {
+                "$lookup" | "$graphLookup" | "$unionWith" | "$out" | "$merge" => {
+                    return Err(Error::Vault {
+                        code: "unsupported_encrypted_operation",
+                        message: format!(
+                            "aggregation stage `{name}` cannot read or write another collection from a vault collection"
+                        ),
+                    });
+                }
+                "$addFields" | "$set" | "$unset" | "$replaceRoot" | "$replaceWith" | "$unwind" => {
                     let field_keys = value.as_object().is_some_and(|object| {
                         object.iter().any(|(key, _)| {
                             !key.starts_with('$')

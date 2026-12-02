@@ -129,6 +129,8 @@ and authorization layer must decide which principal may present which
   order-preserving.
 - Encrypted field **names** remain visible inside `_enc.fields`. Use separate
   collections or field naming discipline if the schema itself is sensitive.
+- Full-text, fuzzy, and vector indexes are not exposed on vault collections,
+  even when the target field is clear.
 - Keys are never stored in LMDB, backups, snapshots, or logs. Only `kid` is
   stored.
 
@@ -140,17 +142,20 @@ and authorization layer must decide which principal may present which
 | range (`$gt`, `$gte`, `$lt`, `$lte`) | ✅ | ❌ | ❌ |
 | sort | ✅ | ❌ | ❌ |
 | regex | ✅ | ❌ | ❌ |
-| full-text / fuzzy / vector | ✅ | ❌ | ❌ |
+| full-text / fuzzy / vector | ❌ not exposed on vault collections | ❌ | ❌ |
 | `$exists` | ✅ | ❌ | ❌ |
 | unique index | ✅ | ✅ on `bidx` | ❌ |
 | compound index | ✅ | ✅ mixed with clear fields | ❌ |
 | `$project` inclusion/exclusion | ✅ | ✅ after decrypt | ✅ after decrypt |
 | `$group` / computed `$project` | ✅ | ❌ | ❌ |
 
-Find projections are applied after decryption. Aggregation `$match` stages are
-rewritten; `$project` may include or exclude encrypted fields, but computed
-expressions over them are rejected. Other stages that reference encrypted
-fields return `unsupported_encrypted_operation`.
+Find projections are applied after decryption. Every aggregation injects the
+request tenant before the user pipeline, so `$group` and `$count` cannot see
+another tenant's documents. `$match` stages are rewritten; `$project` may
+include or exclude encrypted fields, but computed expressions over them are
+rejected. `$lookup`, `$graphLookup`, `$unionWith`, `$out`, and `$merge` are
+rejected because they can read or write another collection. Other stages that
+reference encrypted fields return `unsupported_encrypted_operation`.
 
 `explain` supports vault collections. It rewrites the filter to `bidx`, reports
 logical field names, and never returns ciphertext or keys.
