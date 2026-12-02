@@ -4,9 +4,11 @@ Vault collections are an **opt-in** feature for data that must not be stored as
 plaintext in LMDB, backups, or snapshots. They are not the default and they do
 not change the behaviour of standard collections.
 
-The trade-off is deliberate: a vault collection gives up most query features in
-exchange for whole-document encryption and per-tenant keys. Volume encryption
-and backup encryption are separate layers; see
+The trade-off is deliberate: the whole-document profile gives up most query
+features in exchange for encryption and per-tenant keys; the field-level
+profile keeps declared clear fields fully queryable and allows equality lookups
+on encrypted fields. Volume encryption and backup encryption are separate
+layers; see
 [Encryption at rest](encryption-at-rest.md).
 
 There are two vault profiles:
@@ -49,7 +51,7 @@ between vault profiles, in place. Create a new collection and migrate the data
 instead.
 
 Standard collections are unchanged. The vault code path is only used when the
-collection metadata says `profile: "vault"`.
+collection metadata says `profile: "vault"` or `profile: "vault_fields"`.
 
 ## Field-level vault (`vault_fields`)
 
@@ -88,6 +90,8 @@ Rules:
   It controls validation and blind-index canonicalization.
 - `search: "equality"` adds a deterministic `bidx` for equality lookups.
 - `normalize` is `none`, `trim`, `lower`, or `casefold`; it applies to strings.
+  `casefold` currently performs Unicode lowercase matching, not full locale-aware
+  case folding.
 - `tenant_field` is optional. When set, it must name a clear field and NonoDB
   adds it automatically to reads and writes.
 - `key_scope` documents whether keys are per tenant (`tenant`) or per collection
@@ -137,11 +141,22 @@ Rules:
 | `$exists` | ✅ | ❌ | ❌ |
 | unique index | ✅ | ✅ on `bidx` | ❌ |
 | compound index | ✅ | ✅ mixed with clear fields | ❌ |
-| `$group` / `$project` on field | ✅ | ❌ | ❌ |
+| `$project` inclusion/exclusion | ✅ | ✅ after decrypt | ✅ after decrypt |
+| `$group` / computed `$project` on field | ✅ | ❌ | ❌ |
 
 Find projections are applied after decryption. Aggregation `$match` stages are
-rewritten; stages that reference encrypted fields return
-`unsupported_encrypted_operation`.
+rewritten; `$project` may include or exclude encrypted fields, but computed
+expressions over them are rejected. Other stages that reference encrypted
+fields return `unsupported_encrypted_operation`.
+
+`explain` supports `vault_fields`: it rewrites the filter to `bidx`, reports the
+logical field names, and never returns ciphertext or keys. Whole-document
+`vault` collections still do not support `explain`.
+
+Equality leaks patterns: identical normalized values produce the same `bidx`.
+An observer with LMDB access can therefore group equal values and estimate
+frequency. The ciphertext itself remains randomized. Do not use `bidx` for
+low-entropy secrets unless that leakage is acceptable.
 
 ### Rotation and migration
 
@@ -174,8 +189,21 @@ credentials are the vault headers. Use `"dry_run": true` first:
 }
 ```
 
-The target must be empty or absent. The migration is rejected when a requested
-policy differs from the target's stored policy.
+`dry_run: true` validates the source key and policy and reports the document
+count without creating the target or writing any document. A real run creates
+the target when it is absent; existing target documents are never replaced, and
+a duplicate `_id` fails the migration. A requested policy must match the
+target's stored policy.
+
+### Backup, restore, replication, and PITR
+
+Backups, snapshots, replicas, and PITR copy the stored `_enc` envelope
+byte-for-byte. They do not copy keys. Keep the key material in the same escrow
+and retention policy as the backup: a restore without the matching `kid` and
+key cannot decrypt, and a wrong key returns `decryption_failed`. Blind indexes
+are stored in the same envelope, so equality lookups keep working after restore,
+replica promotion, or point-in-time recovery without rebuilding them. Rebuild
+any non-vault search sidecars separately, as for any other collection.
 
 ## Creating a vault collection
 

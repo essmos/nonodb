@@ -734,7 +734,9 @@ Fields:
 
 `explain` executes the query to produce exact `actual_*` counts. Use a small
 `limit` when explaining a broad query. It is read-only and does not create or
-modify indexes. Vault collections do not support `explain`.
+modify indexes. Whole-document `vault` collections do not support `explain`. `vault_fields`
+collections support it; the plan uses `bidx` internally but reports logical
+field names, and the response never contains ciphertext or keys.
 
 ## update
 
@@ -3143,7 +3145,8 @@ full-text, fuzzy, and vector queries on encrypted fields are rejected.
 
 Converts a whole-document `vault` collection to a new `vault_fields` collection.
 Target credentials are the vault headers; source credentials are in the body.
-Use `dry_run` first.
+Use `dry_run` first; it validates the source key and policy and reports the
+document count without creating the target or writing documents.
 
 ```json
 {

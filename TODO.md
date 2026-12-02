@@ -24,6 +24,9 @@ deliberate limitations are documented in [docs/roadmap.md](docs/roadmap.md).
       inclusion/exclusion works today, `"alias": "$encrypted_field"` does not.
 - [ ] Make `migrate_vault_fields` resumable and idempotent when the target
       already contains some of the source `_id` values.
+- [ ] Add first-class CLI commands for `rotate_vault_fields_key` and
+      `migrate_vault_fields`; these are HTTP operations today because the CLI
+      does not send vault headers.
 
 ## P2 — follow-ups after v0.37.1
 

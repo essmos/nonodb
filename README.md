@@ -71,7 +71,7 @@ You get production features in one MIT-licensed binary, with no paid tiers or
 feature gates:
 
 - **[Document versioning](docs/api.md#document-history)** — per-collection revision history with global revision IDs and configurable retention.
-- **[Tenant encryption](docs/vault.md)** — vault collections with whole-document encryption and per-tenant keys through the native client/HTTP path.
+- **[Tenant encryption](docs/vault.md)** — vault collections with whole-document or field-level encryption, equality blind indexes, and per-tenant keys through the native client/HTTP path.
 - **[Extremely low RAM usage](docs/operations.md#capacity-and-memory)** — about 5 MB idle with a 1M-document database and three indexes, plus [small and tiny profiles](docs/operations.md#small-deployment-profiles) for 512 MB–2 GB VMs.
 - **[Automatic indexes](docs/operations.md#automatic-indexes)** — opt-in creation of indexes for frequent query shapes, with cleanup of unused automatic indexes.
 - **[Embedded GUI in the box](docs/gui.md)** — a local browser console for documents, a SQL + JSON playground, indexes, backups, credentials, cluster state, and metrics, with no separate frontend service.
@@ -415,9 +415,10 @@ and limits.
 
 ### Vault collections (optional encryption)
 
-- Opt-in `profile: "vault"` collection; standard collections are unchanged.
-- Whole-document XChaCha20-Poly1305 encryption; only `_id` and `tenant_id` remain
-  plaintext.
+- Opt-in `profile: "vault"` or `profile: "vault_fields"`; standard collections
+  are unchanged.
+- Whole-document XChaCha20-Poly1305 encryption in `vault`; only `_id` and
+  `tenant_id` remain plaintext.
 - Per-request tenant key in headers: `X-NonoDB-Tenant`,
   `X-NonoDB-Key-Id`, `X-NonoDB-Key`.
 - AAD binds ciphertext to collection, tenant, `_id`, and key id.
@@ -426,6 +427,10 @@ and limits.
 - The MongoDB wire listener does not carry vault headers; use the native
   client/HTTP API for vault collections. See
   [tenant encryption](docs/mongodb-compatibility.md#tenant-ids-and-encryption).
+- `profile: "vault_fields"` encrypts only undeclared or explicitly encrypted
+  fields, keeps declared clear fields searchable with normal B-tree indexes, and
+  offers deterministic `bidx` equality for encrypted fields. See
+  [field-level vault](docs/vault.md#field-level-vault-vault_fields).
 - History stores ciphertext and decrypts snapshots only for an authenticated
   key.
 - Cache and automatic indexes are disabled for vault collections.

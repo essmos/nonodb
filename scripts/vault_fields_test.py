@@ -16,6 +16,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BIN = Path(os.environ.get("NONODB_DAEMON", ROOT / "target/debug/nonodb-daemon"))
+CLI = Path(os.environ.get("NONODB_CLI", ROOT / "target/debug/nonodb-cli"))
 
 
 def main() -> int:
@@ -28,12 +29,15 @@ def main() -> int:
     env.update(NONODB_DATA=str(tmp / "data"), NONODB_SOCK=str(sock), NONODB_LOG="warn")
     proc: subprocess.Popen[bytes] | None = None
 
-    def start() -> None:
+    def start(path: Path | None = None, socket_path: Path | None = None) -> None:
         nonlocal proc
-        if sock.exists():
-            sock.unlink()
+        selected_sock = socket_path or sock
+        selected_data = path or (tmp / "data")
+        if selected_sock.exists():
+            selected_sock.unlink()
+        selected = {**env, "NONODB_DATA": str(selected_data), "NONODB_SOCK": str(selected_sock)}
         proc = subprocess.Popen(
-            [str(BIN)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+            [str(BIN)], env=selected, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
         )
 
     def stop() -> None:
@@ -59,7 +63,12 @@ def main() -> int:
             "X-NonoDB-Key": key,
         }
 
-    def call(payload: dict, hdrs: dict[str, str] | None = None, expect: int = 200) -> dict:
+    def call(
+        payload: dict,
+        hdrs: dict[str, str] | None = None,
+        expect: int = 200,
+        path: Path | None = None,
+    ) -> dict:
         body = json.dumps(payload).encode()
         selected = headers() if hdrs is None else hdrs
         request = (
@@ -71,7 +80,7 @@ def main() -> int:
             request += f"{name}: {value}\r\n"
         with socket.socket(socket.AF_UNIX) as conn:
             conn.settimeout(20)
-            conn.connect(str(sock))
+            conn.connect(str(path or sock))
             conn.sendall(request.encode() + b"\r\n" + body)
             raw = b""
             while chunk := conn.recv(65536):
@@ -83,16 +92,17 @@ def main() -> int:
             raise AssertionError((payload, status, parsed))
         return parsed
 
-    def wait_socket() -> None:
+    def wait_socket(path: Path | None = None) -> None:
+        selected_sock = path or sock
         deadline = time.monotonic() + 15
         while time.monotonic() < deadline:
             if proc is not None and proc.poll() is not None:
                 raise RuntimeError(f"daemon exited with {proc.returncode}")
-            if sock.exists():
+            if selected_sock.exists():
                 try:
                     with socket.socket(socket.AF_UNIX) as conn:
                         conn.settimeout(0.5)
-                        conn.connect(str(sock))
+                        conn.connect(str(selected_sock))
                     return
                 except OSError:
                     pass
@@ -120,7 +130,31 @@ def main() -> int:
 
     try:
         wait_socket()
+        policy_file = tmp / "policy.json"
+        policy_file.write_text(json.dumps(policy))
+        cli_result = subprocess.run(
+            [
+                str(CLI),
+                "create-collection",
+                "cli_users",
+                "--profile",
+                "vault_fields",
+                "--encryption-policy",
+                str(policy_file),
+            ],
+            env={**env, "NONODB_SOCK": str(sock)},
+            capture_output=True,
+            text=True,
+        )
+        assert cli_result.returncode == 0, cli_result.stdout + cli_result.stderr
+        assert "cli_users" in call({"op": "list_collections"})["result"]["collections"]
         call({"op": "create_collection", "coll": "users", "profile": "vault_fields", "encryption": policy})
+        described = call({"op": "describe_collection", "coll": "users"})["result"]
+        assert described["profile"] == "vault_fields"
+        assert described["encryption"]["version"] == 1
+        assert described["encryption"]["fields"]["email"]["search"] == "equality"
+        assert "kid" not in json.dumps(described)
+        assert "_enc" not in json.dumps(described)
         for i, (uid, name, email, score, age) in enumerate(
             [
                 ("1", "Alice", "Alice@Example.com", 10, 30),
@@ -497,25 +531,45 @@ def main() -> int:
         rows = call({"op": "find", "coll": "migrated", "filter": {"email": "legacy@example.com"}})["result"]
         assert rows[0]["note"] == "secret", rows
 
-        # backup/restore of the data directory preserves the same invariants
+        # native backup/restore preserves the same invariants
         stop()
-        backup = tmp / "backup"
-        shutil.copytree(tmp / "data", backup)
-        start()
-        wait_socket()
-        assert call({"op": "find", "coll": "migrated", "filter": {"email": "legacy@example.com"}})["result"]
-        stop()
-        shutil.rmtree(tmp / "data")
-        shutil.copytree(backup, tmp / "data")
-        start()
-        wait_socket()
-        rows = call({"op": "find", "coll": "migrated", "filter": {"email": "legacy@example.com"}})["result"]
+        backup = tmp / "native-backup"
+        backup_result = subprocess.run(
+            [str(CLI), "backup", str(tmp / "data"), str(backup)],
+            env={**env, "NONODB_SOCK": str(sock)},
+            capture_output=True,
+            text=True,
+        )
+        assert backup_result.returncode == 0, backup_result.stdout + backup_result.stderr
+        restored_data = tmp / "native-restored"
+        restore_result = subprocess.run(
+            [str(CLI), "restore", str(backup), str(restored_data), "--force", "--verify"],
+            env={**env, "NONODB_SOCK": str(sock)},
+            capture_output=True,
+            text=True,
+        )
+        assert restore_result.returncode == 0, restore_result.stdout + restore_result.stderr
+        restored_sock = tmp / "restored.sock"
+        start(restored_data, restored_sock)
+        wait_socket(restored_sock)
+        rows = call(
+            {"op": "find", "coll": "migrated", "filter": {"email": "legacy@example.com"}},
+            hdrs=headers(k1, "acme:v1"),
+            path=restored_sock,
+        )["result"]
         assert rows[0]["note"] == "secret", rows
-        assert call({"op": "find", "coll": "identities", "filter": {"email": "grace@example.com"}})["result"]
+        assert call(
+            {"op": "find", "coll": "identities", "filter": {"email": "grace@example.com"}},
+            path=restored_sock,
+        )["result"]
+        stop()
+        restored_raw = (restored_data / "default" / "data.mdb").read_bytes()
+        for needle in (b"legacy@example.com", b"grace@example.com", b"identity-secret-0"):
+            assert needle not in restored_raw, needle
 
         # no plaintext for encrypted fields anywhere in the main LMDB file
         raw = (tmp / "data" / "default" / "data.mdb").read_bytes()
-        for needle in (
+        needles = (
             b"Alice@Example.com",
             b"bob@example.com",
             b"new@example.com",
@@ -526,8 +580,17 @@ def main() -> int:
             b"grace@example.com",
             b"ALPHA",
             b"identity-secret-0",
-        ):
+        )
+        for needle in needles:
             assert needle not in raw, needle
+        if shutil.which("strings"):
+            text = subprocess.run(
+                ["strings", str(tmp / "data" / "default" / "data.mdb")],
+                check=True,
+                capture_output=True,
+            ).stdout
+            for needle in needles:
+                assert needle not in text, needle
     finally:
         stop()
     print("vault_fields_test: ok")

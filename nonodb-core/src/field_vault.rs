@@ -938,6 +938,33 @@ mod tests {
     }
 
     #[test]
+    fn ciphertext_cannot_be_moved_between_documents() {
+        let p = policy();
+        let c = ctx();
+        let a = encrypt_document(
+            &serde_json::json!({"_id": "u-1", "tenant_id": "acme", "email": "a@x"}),
+            &p,
+            &c,
+            "users",
+            "u-1",
+        )
+        .unwrap();
+        let mut b = encrypt_document(
+            &serde_json::json!({"_id": "u-2", "tenant_id": "acme", "email": "b@x"}),
+            &p,
+            &c,
+            "users",
+            "u-2",
+        )
+        .unwrap();
+        b["_enc"]["fields"]["email"] = a["_enc"]["fields"]["email"].clone();
+        assert_eq!(
+            vault_code(decrypt_document(&b, &p, &c, "users", "u-2").unwrap_err()),
+            "decryption_failed"
+        );
+    }
+
+    #[test]
     fn enc_and_idx_subkeys_are_domain_separated() {
         let c = ctx();
         assert_eq!(c.enc_key("email"), c.enc_key("email"));
