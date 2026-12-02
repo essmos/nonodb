@@ -5429,6 +5429,7 @@ impl<'e> Collection<'e> {
         // first because a generated `_id` is derived from it, which keeps the
         // B-tree keys monotonic instead of scattering random UUIDs over the tree.
         let mut streamed_seq = None;
+        let mut streamed_name = None;
         if let Some(store) = self.store {
             if let Some(def) = store.collection_stream_in_rw(&*wtxn, &self.name)? {
                 if obj.contains_key(&def.seq_field) {
@@ -5443,11 +5444,22 @@ impl<'e> Collection<'e> {
                 };
                 obj.insert(def.seq_field.clone(), Value::from(seq));
                 streamed_seq = Some(seq);
+                streamed_name = Some(def.name.clone());
             }
         }
 
         let id = match obj.get("_id") {
-            Some(value) => id::key_from_value(value).ok_or(Error::InvalidId)?,
+            Some(value) => {
+                let id = id::key_from_value(value).ok_or(Error::InvalidId)?;
+                if let (Some(name), Some(seq)) = (&streamed_name, streamed_seq) {
+                    if id != crate::events::new_stream_event_id(seq) {
+                        if let Some(store) = self.store {
+                            store.mark_stream_ids_unsafe_in(wtxn, name)?;
+                        }
+                    }
+                }
+                id
+            }
             None => {
                 let id = match streamed_seq {
                     Some(seq) => crate::events::new_stream_event_id(seq),
