@@ -96,6 +96,20 @@ def main() -> int:
         assert [event["_id"] for event in result["events"]] == [second], result
         assert result["warnings"] == [], result
 
+        # A caller-supplied 26-character id is syntactically valid but is not
+        # derived from _seq. It marks the stream unsafe and cannot be a cursor.
+        call(sock, {"op": "create_stream", "coll": "random"})
+        random_id = "Z" * 26
+        call(sock, {"op": "insert", "coll": "random", "doc": {"_id": random_id, "n": 1}})
+        status, data = request(
+            sock, {"op": "watch", "coll": "random", "after": random_id, "wait_ms": 0}
+        )
+        assert status == 400 and data["error"]["code"] == "invalid_query", (status, data)
+        assert "_seq" in data["error"]["message"], data
+        result = call(sock, {"op": "watch", "coll": "random", "wait_ms": 0})
+        assert result["warnings"], result
+        assert "unsafe" in result["warnings"][0].lower(), result
+
         # A collection with pre-0.36 ids becomes a stream, then watch must not
         # silently return the wrong page.
         legacy = str(uuid.uuid4())

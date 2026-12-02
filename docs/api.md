@@ -1671,11 +1671,15 @@ documents the cursor may return, not a batch size. `comment`, `max_time_ms`, and
 }
 ```
 
-Cursor aggregation supports an optional leading `$match`, then only
-document-local stages that preserve one output per input: `$project`,
-`$addFields`/`$set`, and `$unset`. Blocking stages (`$group`, `$unwind`,
-`$sort`, `$count`, `$skip`, `$limit`, `$setWindowFields`, `$densify`, `$fill`,
-`$out`, `$merge`) require a regular `aggregate`.
+Cursor aggregation supports an optional leading `$match`, document-local
+stages (`$project`, `$addFields`/`$set`, `$unset`), and `$group`.
+`$group` is evaluated by streaming source documents in `_id` batches, so it is
+not limited by `NONODB_AGGREGATE_MAX_DOCS`; group state still respects
+`NONODB_QUERY_MAX_BYTES`. A `$sort` before `$group` is accepted and buffered.
+Stages after `$group` (`$sort`, `$limit`, `$skip`, `$count`, projections, and
+other read-only stages) run over the grouped result before paging. Other
+blocking stages before `$group`, write stages, and `$out`/`$merge` remain
+unsupported in a cursor.
 
 `comment` and `max_time_ms` are stored with the cursor and applied to every
 page request. The deadline covers the `$match`/page `find` and is checked after
@@ -2098,9 +2102,11 @@ and indexes without guessing from the create response.
 ```
 
 The result includes `profile` (`standard`, `vault`, or `timeseries`),
-`ttl_seconds`, `ttl_field`, `purge_history`, `timeseries`, `stats`, and an
-`indexes` array. For time-series collections `ttl_seconds` is the effective
-`expireAfterSeconds` retention applied to the time field.
+`ttl_seconds`, `ttl_field`, `purge_history`, `timeseries`, `last_ttl_run`,
+`stats`, and an `indexes` array. For time-series collections `ttl_seconds` is
+the effective `expireAfterSeconds` retention applied to the time field.
+`last_ttl_run` is the RFC 3339 timestamp of the latest retention pass for that
+collection, or `null` before the first pass.
 
 ### create_indexes
 
@@ -3405,7 +3411,7 @@ additive.
 ```json
 {
   "schema_version": 2,
-  "server_version": "0.37.0",
+  "server_version": "0.37.1",
   "api": {"http_json": true, "mongodb_wire": true, "sql": true},
   "features": {
     "search": {"search_all": true, "modes": ["lexical", "fuzzy", "vector", "hybrid"]},
@@ -3449,7 +3455,7 @@ Authenticated admin endpoint. Returns the daemon's real listener state:
 {
   "ok": true,
   "result": {
-    "version": "0.37.0",
+    "version": "0.37.1",
     "tcp": {"configured": "0.0.0.0:7902", "bound": "0.0.0.0:7902", "tls": false},
     "unix": "/run/nonodb.sock",
     "advertise_url": "http://10.0.0.10:7902"

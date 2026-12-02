@@ -1426,6 +1426,37 @@ impl GroupBuilder {
     }
 }
 
+/// Streaming `$group` for cursor aggregation.
+///
+/// Unlike [`GroupBuilder`], this path has no group-count cap: callers feed
+/// source documents in batches and the configured memory budget is the only
+/// bound. It is used by `cursor_aggregate`, where the result is paged after
+/// grouping instead of being counted against the aggregate document cap.
+pub struct StreamingGroup {
+    builder: GroupBuilder,
+}
+
+impl StreamingGroup {
+    pub fn new(spec: &Value) -> Result<Self> {
+        Ok(Self {
+            builder: GroupBuilder::new_with_limits(
+                spec,
+                &BTreeMap::new(),
+                usize::MAX,
+                max_bytes(),
+            )?,
+        })
+    }
+
+    pub fn push(&mut self, doc: Value) -> Result<()> {
+        self.builder.update(doc)
+    }
+
+    pub fn finish(self) -> Result<Vec<Value>> {
+        self.builder.finish()
+    }
+}
+
 const BUCKET_KEY_FIELD: &str = "__nonodb_bucket_key__";
 
 fn bucket_output_spec(output: Option<&Value>) -> Result<Value> {

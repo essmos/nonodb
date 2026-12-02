@@ -2,6 +2,29 @@
 
 Full release notes: https://github.com/essmos/nonodb/releases
 
+## v0.37.1 - 2026-12-02
+
+Follow-up to v0.37.0 for the remaining #40 acceptance items and stream-cursor
+safety.
+
+- **`cursor_aggregate` supports `$group` over the same large datasets.** Source
+  documents are streamed in `_id` batches into memory-bounded group state, so
+  cursor grouping is not limited by `NONODB_AGGREGATE_MAX_DOCS`. A pre-group
+  `$sort`, post-group `$sort`/`$limit`/`$skip`/`$count`, and projections are
+  supported; `NONODB_QUERY_MAX_BYTES` still bounds group memory. A 175k-group
+  pipeline that `aggregate` rejects completes through cursor pages.
+- **`describe_collection` reports `last_ttl_run`.** The RFC 3339 timestamp is
+  recorded by every time-series retention pass (primary and replica), and
+  `get_collection_timeseries` returns it too.
+- **Unsafe stream cursors are detected.** Caller-supplied `_id` values on a
+  stream mark the collection unsafe even when they are syntactically valid
+  26-character Crockford strings. `watch after=` then fails with
+  `invalid_query`, and `watch` without `after` returns a migration warning
+  instead of a silently incomplete page.
+- **Regression coverage.** `scripts/cursor_aggregate_test.py` exercises a
+  streamed `$group` under a low `NONODB_AGGREGATE_MAX_DOCS`; the time-series
+  and watch-id scripts assert `last_ttl_run` and caller-id rejection.
+
 ## v0.37.0 - 2026-12-02
 
 Reliability and ingest release for the issues found while loading 175k-document

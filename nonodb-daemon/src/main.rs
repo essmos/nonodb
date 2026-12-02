@@ -1964,6 +1964,129 @@ fn cursor_filter(base: &Value, last_id: Option<&Value>, ascending: bool) -> Valu
     }
 }
 
+fn cursor_materialized_stage(name: &str) -> bool {
+    matches!(name, "$group" | "$sort" | "$limit" | "$skip" | "$count")
+}
+
+/// Materializes a cursor pipeline containing `$group` by streaming source
+/// documents in `_id` batches. Group state is memory-bounded but not limited by
+/// `NONODB_AGGREGATE_MAX_DOCS`; the grouped result is then paged.
+fn materialize_cursor_group(
+    store: &Store,
+    auth: Option<&VaultAuth>,
+    coll: &str,
+    pipeline: &[Value],
+    max_time_ms: Option<u64>,
+) -> Result<Vec<Value>, ApiError> {
+    let c = read_collection(store, coll, auth)?;
+    reject_vault_read(&c, auth, "cursor aggregation on vault collections")?;
+    let mut filter = json!({});
+    let mut prefix = Vec::new();
+    let mut group_spec = None;
+    let mut post = Vec::new();
+    let mut index = 0;
+    if let Some(match_arg) = pipeline.first().and_then(|stage| {
+        stage
+            .as_object()
+            .filter(|object| object.len() == 1)
+            .and_then(|object| object.get("$match"))
+    }) {
+        filter = normalize_filter(match_arg.clone());
+        index = 1;
+    }
+    while index < pipeline.len() {
+        let stage = &pipeline[index];
+        let object = stage.as_object().ok_or_else(|| ApiError {
+            code: "invalid_query".to_string(),
+            message: "cursor aggregation stage must be an object".to_string(),
+        })?;
+        if object.len() != 1 {
+            return Err(ApiError {
+                code: "invalid_query".to_string(),
+                message: "cursor aggregation stage must contain exactly one operator".to_string(),
+            });
+        }
+        let name = object.keys().next().expect("one entry");
+        if name == "$group" {
+            group_spec = Some(object.get(name).cloned().unwrap_or(Value::Null));
+            post = pipeline[index + 1..].to_vec();
+            break;
+        }
+        if name == "$sort" {
+            prefix.push(stage.clone());
+            index += 1;
+            continue;
+        }
+        if !matches!(name.as_str(), "$project" | "$addFields" | "$set" | "$unset") {
+            return Err(ApiError {
+                code: "invalid_query".to_string(),
+                message: format!(
+                    "cursor aggregation cannot stream stage `{name}` before `$group`; move it after $group or use a regular aggregate"
+                ),
+            });
+        }
+        prefix.push(stage.clone());
+        index += 1;
+    }
+    let group_spec = group_spec.ok_or_else(|| ApiError {
+        code: "invalid_query".to_string(),
+        message: "cursor aggregation stage must include $group".to_string(),
+    })?;
+    let deadline = max_time_ms
+        .filter(|ms| *ms > 0)
+        .and_then(|ms| Instant::now().checked_add(Duration::from_millis(ms)));
+    let mut group = nonodb_core::aggregate::StreamingGroup::new(&group_spec)?;
+    let mut last_id: Option<Value> = None;
+    const SOURCE_BATCH: usize = 4_096;
+    let pre_group_sort = prefix.iter().any(|stage| {
+        stage
+            .as_object()
+            .is_some_and(|object| object.contains_key("$sort"))
+    });
+    let mut buffered = Vec::new();
+    loop {
+        check_cursor_deadline(deadline)?;
+        let page_filter = cursor_filter(&filter, last_id.as_ref(), true);
+        let docs = c.find(&FindQuery {
+            filter: page_filter,
+            projection: None,
+            sort: vec![("_id".to_string(), 1)],
+            skip: 0,
+            limit: Some(SOURCE_BATCH),
+            comment: None,
+            max_time_ms,
+            hint: None,
+        })?;
+        if docs.is_empty() {
+            break;
+        }
+        let fetched = docs.len();
+        last_id = docs.last().and_then(|doc| doc.get("_id").cloned());
+        if pre_group_sort {
+            buffered.extend(docs);
+        } else {
+            let docs = nonodb_core::aggregate::run(docs, &prefix, usize::MAX)?;
+            for doc in docs {
+                group.push(doc)?;
+            }
+        }
+        if fetched < SOURCE_BATCH {
+            break;
+        }
+    }
+    if pre_group_sort {
+        let docs = nonodb_core::aggregate::run(buffered, &prefix, usize::MAX)?;
+        for doc in docs {
+            group.push(doc)?;
+        }
+    }
+    check_cursor_deadline(deadline)?;
+    let grouped = group.finish()?;
+    let out = nonodb_core::aggregate::run(grouped, &post, usize::MAX)?;
+    check_cursor_deadline(deadline)?;
+    Ok(out)
+}
+
 fn cursor_page(
     store: &Store,
     auth: Option<&VaultAuth>,
@@ -3495,6 +3618,64 @@ async fn exec_inner(
             comment,
             max_time_ms,
         } => {
+            let has_group = pipeline.iter().any(|stage| {
+                stage
+                    .as_object()
+                    .is_some_and(|object| object.contains_key("$group"))
+            });
+            let has_blocking = pipeline.iter().any(|stage| {
+                stage.as_object().is_some_and(|object| {
+                    object
+                        .keys()
+                        .next()
+                        .is_some_and(|name| cursor_materialized_stage(name))
+                })
+            });
+            if has_group {
+                let store = state.store.clone();
+                let auth = vault_auth.clone();
+                let coll_for_scan = coll.clone();
+                let pipeline_for_scan = pipeline.clone();
+                let joined = tokio::task::spawn_blocking(move || {
+                    materialize_cursor_group(
+                        &store,
+                        auth.as_ref(),
+                        &coll_for_scan,
+                        &pipeline_for_scan,
+                        max_time_ms,
+                    )
+                })
+                .await;
+                let docs = match joined {
+                    Ok(Ok(docs)) => docs,
+                    Ok(Err(err)) => return respond(Err(err)),
+                    Err(err) => {
+                        return respond(Err(ApiError {
+                            code: "cursor".to_string(),
+                            message: format!("cursor aggregation task failed: {err}"),
+                        }));
+                    }
+                };
+                let kind = cursor::Kind::MaterializedAggregate {
+                    coll,
+                    docs: Arc::new(docs),
+                    offset: 0,
+                };
+                let cursor_state = cursor::State::new(
+                    principal.name().to_string(),
+                    database.clone(),
+                    kind,
+                    limit,
+                    batch_size,
+                );
+                return open_cursor(&state, vault_auth.clone(), cursor_state, None).await;
+            }
+            if has_blocking {
+                return respond(Err(ApiError {
+                    code: "invalid_query".to_string(),
+                    message: "cursor aggregation supports blocking stages only when $group is present; use a regular aggregate".to_string(),
+                }));
+            }
             let (filter, stages) = match cursor_pipeline(&pipeline) {
                 Ok(parts) => parts,
                 Err(err) => return respond(Err(err)),
@@ -4148,6 +4329,14 @@ async fn exec_inner(
                 let ttl_field = store.collection_ttl_after(&coll)?.map(|(field, _)| field);
                 let timeseries = store.timeseries_settings(&coll)?;
                 let stats = store.timeseries_stats(&coll)?;
+                let last_ttl_run = store.timeseries_last_ttl_run(&coll)?.and_then(|ms| {
+                    time::OffsetDateTime::from_unix_timestamp_nanos(i128::from(ms) * 1_000_000)
+                        .ok()
+                        .and_then(|at| {
+                            at.format(&time::format_description::well_known::Rfc3339)
+                                .ok()
+                        })
+                });
                 let rows = match &stats {
                     Some(stats) => stats.rows,
                     None => c.count(&json!({}))? as u64,
@@ -4172,6 +4361,7 @@ async fn exec_inner(
                     "ttl_field": ttl_field,
                     "purge_history": c.ttl_purge_history(),
                     "timeseries": timeseries,
+                    "last_ttl_run": last_ttl_run,
                     "stats": stats.map(|stats| json!({
                         "rows": stats.rows,
                         "series": stats.series,
@@ -4196,11 +4386,20 @@ async fn exec_inner(
                     ))));
                 };
                 let stats = store.timeseries_stats(&coll)?;
+                let last_ttl_run = store.timeseries_last_ttl_run(&coll)?.and_then(|ms| {
+                    time::OffsetDateTime::from_unix_timestamp_nanos(i128::from(ms) * 1_000_000)
+                        .ok()
+                        .and_then(|at| {
+                            at.format(&time::format_description::well_known::Rfc3339)
+                                .ok()
+                        })
+                });
                 Ok::<Value, ApiError>(json!({
                     "coll": coll,
                     "profile": "timeseries",
                     "ttl_seconds": settings.expire_after_seconds,
                     "timeseries": settings,
+                    "last_ttl_run": last_ttl_run,
                     "stats": stats,
                 }))
             });
@@ -5749,6 +5948,7 @@ async fn watch_group_stream_loop(
 /// Rejects unsafe legacy/mixed stream ids and warns when an existing stream
 /// collection still contains 0.35-style ids.
 fn watch_id_guard(store: &Store, coll: &str, after: &str) -> Result<Vec<String>, ApiError> {
+    let unsafe_ids = store.stream_ids_unsafe(coll)?;
     let rtxn = store.read_txn()?;
     let Some(_def) = store.collection_stream_in(&rtxn, coll)? else {
         return Ok(Vec::new());
@@ -5763,7 +5963,14 @@ fn watch_id_guard(store: &Store, coll: &str, after: &str) -> Result<Vec<String>,
     let Some(c) = store.collection_at(&rtxn, coll)? else {
         return Ok(Vec::new());
     };
-    let mut legacy = false;
+    if !after.is_empty() && unsafe_ids {
+        return Err(ApiError {
+            code: "invalid_query".into(),
+            message: "stream contains caller-supplied `_id` values that are not derived from `_seq`; `_id` order is unsafe for `after`. Rebuild or re-id the stream before upgrading consumers."
+                .into(),
+        });
+    }
+    let mut legacy = unsafe_ids;
     for direction in [1i32, -1] {
         let docs = c.find_in(
             &rtxn,
@@ -5791,7 +5998,7 @@ fn watch_id_guard(store: &Store, coll: &str, after: &str) -> Result<Vec<String>,
     rtxn.commit().map_err(nonodb_core::Error::from)?;
     if legacy {
         Ok(vec![
-            "stream contains legacy or non-sortable `_id` values; `_id` order may differ from `_seq` order. Rebuild or re-id the stream before relying on `after`."
+            "stream contains legacy, caller-supplied, or unsafe `_id` values; `_id` order may differ from `_seq` order. Rebuild or re-id the stream before relying on `after`."
                 .into(),
         ])
     } else {

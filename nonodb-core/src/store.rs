@@ -805,6 +805,14 @@ impl Store {
         format!("ttl_field:{name}")
     }
 
+    fn timeseries_last_ttl_key(name: &str) -> String {
+        format!("ts_last_ttl:{name}")
+    }
+
+    fn stream_unsafe_key(name: &str) -> String {
+        format!("stream_unsafe:{name}")
+    }
+
     fn ttl_field_from_ro(
         meta: Database<Bytes, Bytes>,
         rtxn: &RoTxn<'_>,
@@ -967,7 +975,59 @@ impl Store {
         before_ms: i64,
     ) -> Result<crate::timeseries::RetainReport> {
         let collection = self.collection_in(wtxn, name)?;
-        collection.retain_timeseries_txn(wtxn, before_ms)
+        let report = collection.retain_timeseries_txn(wtxn, before_ms)?;
+        let meta = self
+            .env
+            .create_database::<Bytes, Bytes>(&mut *wtxn, Some(META_DB))?;
+        meta.put(
+            &mut *wtxn,
+            Self::timeseries_last_ttl_key(name).as_bytes(),
+            crate::ttl::now_ms().to_string().as_bytes(),
+        )?;
+        Ok(report)
+    }
+
+    /// Timestamp of the last time-series retention pass, in Unix milliseconds.
+    pub fn timeseries_last_ttl_run(&self, name: &str) -> Result<Option<i64>> {
+        let rtxn = self.read_txn()?;
+        let Some(meta) = self
+            .env
+            .open_database::<Bytes, Bytes>(&rtxn, Some(META_DB))?
+        else {
+            return Ok(None);
+        };
+        let out = meta
+            .get(&rtxn, Self::timeseries_last_ttl_key(name).as_bytes())?
+            .and_then(|raw| std::str::from_utf8(raw).ok())
+            .and_then(|raw| raw.parse::<i64>().ok());
+        rtxn.commit()?;
+        Ok(out)
+    }
+
+    /// Marks a stream as containing caller-supplied `_id` values that do not
+    /// follow the `_seq`-derived order. Watchers then refuse to treat `_id` as
+    /// a safe cursor.
+    pub fn mark_stream_ids_unsafe_in(&self, wtxn: &mut RwTxn<'_>, name: &str) -> Result<()> {
+        let meta = self
+            .env
+            .create_database::<Bytes, Bytes>(&mut *wtxn, Some(META_DB))?;
+        meta.put(&mut *wtxn, Self::stream_unsafe_key(name).as_bytes(), b"1")?;
+        Ok(())
+    }
+
+    pub fn stream_ids_unsafe(&self, name: &str) -> Result<bool> {
+        let rtxn = self.read_txn()?;
+        let Some(meta) = self
+            .env
+            .open_database::<Bytes, Bytes>(&rtxn, Some(META_DB))?
+        else {
+            return Ok(false);
+        };
+        let out = meta
+            .get(&rtxn, Self::stream_unsafe_key(name).as_bytes())?
+            .is_some();
+        rtxn.commit()?;
+        Ok(out)
     }
 
     /// Creates a time-series collection backed by columnar buckets.
@@ -3612,6 +3672,8 @@ impl Store {
             format!("events:{name}"),
             format!("ttl:{name}"),
             format!("ttl_purge:{name}"),
+            format!("ts_last_ttl:{name}"),
+            format!("stream_unsafe:{name}"),
             format!("{}{name}", crate::timeseries::SETTINGS_META_PREFIX),
             subscriptions::meta_key(name),
             graph::node_def_key(name),

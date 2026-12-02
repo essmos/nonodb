@@ -193,10 +193,23 @@ def main() -> int:
                 "op": "create_collection",
                 "coll": "bars",
                 "profile": "timeseries",
-                "timeseries": {"timeField": "t", "metaField": "sym"},
+                "timeseries": {
+                    "timeField": "t",
+                    "metaField": "sym",
+                    "expireAfterSeconds": 1,
+                },
             },
         )
         assert recreated["profile"] == "timeseries", recreated
+        request(
+            sock,
+            api,
+            {
+                "op": "insert",
+                "coll": "bars",
+                "doc": {"_id": "old-bar", "t": now - 10_000, "sym": "a", "c": 9},
+            },
+        )
 
         # The CLI and HTTP agree on profile, stats, and expire-after.
         cli_env = env | {"NONODB_SOCK": str(sock)}
@@ -235,11 +248,21 @@ def main() -> int:
 
         # expireAfterSeconds is a real retention policy, not just metadata.
         wait_until(
+            lambda: request(sock, api, {"op": "describe_collection", "coll": "bars"}).get(
+                "last_ttl_run"
+            )
+            is not None,
+            15,
+            "time-series retention did not record a last run",
+        )
+        wait_until(
             lambda: request(sock, api, {"op": "count", "coll": "bars", "filter": {}})["count"]
             == 0,
             15,
             "expired time-series rows were not removed",
         )
+        described = request(sock, api, {"op": "describe_collection", "coll": "bars"})
+        assert described["last_ttl_run"], described
     finally:
         proc.terminate()
         try:
