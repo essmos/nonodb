@@ -780,10 +780,7 @@ impl<'e> Collection<'e> {
         if !self.profile.is_field_vault() {
             return Err(Error::Vault {
                 code: "not_a_vault_collection",
-                message: format!(
-                    "collection `{}` is not a vault collection",
-                    self.name
-                ),
+                message: format!("collection `{}` is not a vault collection", self.name),
             });
         }
         if self.field_vault_policy.is_none() {

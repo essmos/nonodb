@@ -80,6 +80,21 @@ def main() -> int:
                 for coll in ("nodes", "edges"):
                     response = call(admin, {"op": "create_collection", "coll": coll})
                     assert response.status_code == 200, response.text
+                for doc in ({"_id": "a"}, {"_id": "b"}):
+                    assert call(admin, {"op": "insert", "coll": "nodes", "doc": doc}).status_code == 200
+                assert call(
+                    admin,
+                    {"op": "insert", "coll": "edges", "doc": {"_id": "e1", "from": "a", "to": "b"}},
+                ).status_code == 200
+                assert call(
+                    admin,
+                    {
+                        "op": "set_graph",
+                        "coll": "nodes",
+                        "def": {"node_collection": "nodes", "edge_collection": "edges"},
+                    },
+                ).status_code == 200
+
                 def principal(name: str, scopes: list[str], kid: str) -> str:
                     response = client.post(
                         "/v1/auth/principals",
