@@ -3404,7 +3404,7 @@ additive.
 
 ```json
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "server_version": "0.37.0",
   "api": {"http_json": true, "mongodb_wire": true, "sql": true},
   "features": {
@@ -3426,11 +3426,20 @@ additive.
       }
     }
   },
-  "limits": {"document_bytes": 1048576, "aggregate_docs": 100000, "query_max_bytes": 67108864, "search_results": 1000}
+  "limits": {
+    "document_bytes": {"value": 1048576, "unit": "bytes", "scope": "document",
+                       "hint": "a single serialized document is rejected with document_too_large above this size"},
+    "aggregate_docs": {"value": 100000, "unit": "documents", "scope": "query",
+                       "hint": "aggregate scans this many documents at most; narrow with $match/$limit or use cursor_aggregate"},
+    "query_max_bytes": {"value": 67108864, "unit": "bytes", "scope": "query",
+                        "hint": "group and sort state above this returns resource_exhausted (HTTP 422); reduce groups, project fewer fields, or split the query"}
+  }
 }
 ```
 
-The document contains no credentials, keys, tenant data, or document contents.
+`limits` entries are objects with `value`, `unit`, `scope`, and a one-line
+`hint` describing the failure and the supported workaround. The document
+contains no credentials, keys, tenant data, or document contents.
 
 ### GET /v1/server
 

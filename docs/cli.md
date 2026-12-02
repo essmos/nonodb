@@ -14,7 +14,22 @@ not contact the daemon.
 nonodb-cli <command> [arguments]
 ```
 
-Run `nonodb-cli help` for a summary.
+## Help and discoverability
+
+`help` prints the command index. Per-command help lists every option, its
+default where relevant, and one example; it works without a running daemon:
+
+```bash
+nonodb-cli help
+nonodb-cli help create-collection
+nonodb-cli create-collection --help
+nonodb-cli help --search ttl
+```
+
+`help --search <term>` searches command names, aliases, options, examples, and
+summaries. When nothing matches it prints the documentation index and the
+repository URL. The same index is available at
+<https://nonodb.com/docs/>.
 
 Every daemon-facing command accepts `--db <name>` or `NONODB_DB=<name>` to select
 a database. Without it, `default` is used. See

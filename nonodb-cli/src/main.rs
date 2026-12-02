@@ -19,6 +19,7 @@ use serde_json::{json, Value};
 
 mod branch;
 mod gui;
+mod help;
 
 fn main() {
     if let Err(err) = run() {
@@ -32,8 +33,26 @@ fn run() -> Result<(), String> {
     strip_instance_flags(&mut args)?;
     strip_db_flag(&mut args)?;
     let Some(cmd) = args.first().map(String::as_str) else {
-        return usage();
+        help::usage();
+        return Ok(());
     };
+    if cmd == "help" {
+        return match args.get(1).map(String::as_str) {
+            None => {
+                help::usage();
+                Ok(())
+            }
+            Some("--search") => help::print_search(args.get(2).map(String::as_str).unwrap_or("")),
+            Some(topic) => help::print_command(topic),
+        };
+    }
+    if args
+        .iter()
+        .skip(1)
+        .any(|arg| arg == "--help" || arg == "-h")
+    {
+        return help::print_command(cmd);
+    }
     match cmd {
         "gui" => gui::run(&args[1..])?,
         "instances" => instances_cmd(&args[1..])?,
@@ -699,67 +718,11 @@ fn run() -> Result<(), String> {
             inspect(&source, args.get(2).map(String::as_str))?;
         }
         "restore" => restore_cmd(&args[1..])?,
-        "-h" | "--help" | "help" => return usage(),
-        other => return Err(format!("nieznana komenda: {other} (spróbuj `help`)")),
+        "-h" | "--help" => {
+            help::usage();
+        }
+        other => return Err(format!("unknown command: {other}; run `nonodb-cli help`")),
     }
-    Ok(())
-}
-
-fn usage() -> Result<(), String> {
-    eprintln!(
-        "nonodb-cli <komenda>\n\
-         \n\
-         Komendy:\n\
-         gui [--port N] [--no-open]  lokalne GUI w przeglądarce\n\
-         ping                       sprawdź daemona\n\
-         server                     rzeczywiste adresy nasłuchu (TCP/UDS)\n\
-         capabilities               publiczny opis możliwości serwera (JSON)\n\
-         exec '<json>'              dowolne żądanie /v1/exec\n\
-         databases [list|create <nazwa>|drop <nazwa>]  bazy w jednym daemonie\n\
-         replication [status|changes [after] [limit]|source <url> [dbs] [interval]|pause|resume|disconnect|forget <node>|acks|prune <seq> [--require-acks]|promote <epoch> [--force]|demote <epoch> [role] [successor]|add-replica <name> [dbs]|pairings|revoke <code>|join <primary-url> [code]]\n\
-         instances [--json] [prune] lista lokalnych daemonów\n\
-         collections                lista kolekcji\n\
-         create-collection <nazwa> [--profile standard|vault|timeseries] [--time-field pole]\n\
-              [--meta-field pole] [--granularity seconds|minutes|hours]\n\
-              [--compression fast|balanced|max] [--expire-after sekundy] [--ttl sekundy]\n\
-         get-collection-timeseries <coll>    odczyt ustawień time-series\n\
-         set-collection-timeseries <coll> [--time-field pole] [--meta-field pole]\n\
-              [--granularity ...] [--compression ...] [--expire-after N|none]\n\
-         quota [show]               użycie i limity wybranej bazy\n\
-         quota set [--data R] [--index R] [--history R] [--sidecar R]\n\
-              ustaw limity (np. 10GiB, 500MiB, unlimited); --db wybiera bazę\n\
-         quota reset                usuń wszystkie limity wybranej bazy\n\
-         count <coll> [filtr]       liczba dokumentów\n\
-         find <coll> [filtr] [--sort pole:asc|desc] [--limit N] [--skip N]\n\
-         indexes <coll>             indeksy kolekcji\n\
-         auth <komenda>             zarządzanie auth.json (init/principal/token/cert/check)\n\
-         map                        rozmiar mapy LMDB i zajęte bajty\n\
-         sync                       wymuś fsync wybranej bazy\n\
-         resize <rozmiar>           powiększ mapę online, np. 4GiB\n\
-         search-all <coll> [--mode lexical|fuzzy|vector|hybrid] [--query tekst]\n\
-              [--fields a,b] [--vector JSON] [--vector-field pole] [--filter JSON]\n\
-              [--skip N] [--limit N] [--max-distance N] [--rrf-k N]  ujednolicone wyszukiwanie\n\
-         webhooks <list|create|update|delete|deliveries|retry> ...  zarządzaj asynchronicznymi webhookami\n\
-         streams [list|create|groups|reset|dead|retry|drop|prune] ...  offsety, grupy i retencja strumieni\n\
-         branch <target-db> --data <root> [--from-snapshot <plik>] [--force] [--verify] [--no-sidecars] [--json]\n\
-              utwórz niezależny klon bazy (reflink/copy; daemon zatrzymany lub snapshot)\n\
-         backup <data> <out> [--without-search-sidecars]  kopia wybranej bazy (--db) + manifest.json\n\
-         backup-keygen <plik>      generuje parę kluczy age do backupów\n\
-         backup-all <data> <out> [--without-search-sidecars]  kopia wszystkich baz + manifest instancji\n\
-         verify <data> [--json]     głęboka weryfikacja wybranej bazy i indeksów\n\
-         verify-backup <backup> [--json]  sprawdź manifest, sumę SHA-256 i zawartość\n\
-         inspect <data> [coll]      statystyki bazy/kolekcji (--db wybiera bazę)\n\
-         restore <backup> <data> [--force] [--verify] [--to <czas>] [--wal <katalog>]  przywróć bazę (najpierw zatrzymaj daemona)\n\
-         restore-all <backup> <data> [--force] [--verify]  przywróć wszystkie bazy\n\
-         \n\
-         Opcje: --db <nazwa> wybiera bazę (albo NONODB_DB).\n\
-         --socket <ścieżka> wybiera daemona po sockecie (Unix),\n\
-         --instance <pid|node_id> wybiera instancję z rejestru.\n\
-         Zmienne: NONODB_SOCK (Unix, domyślnie /run/nonodb.sock),\n\
-         NONODB_URL (Windows, domyślnie http://127.0.0.1:7878), NONODB_TOKEN,\n\
-         NONODB_DB (domyślnie default),\n\
-         NONODB_AUTH_FILE (domyślnie /etc/nonodb/auth.json)"
-    );
     Ok(())
 }
 

@@ -18,7 +18,7 @@ func main() {
 		log.Fatal("daemon is not healthy")
 	}
 	capabilities, err := db.Capabilities(ctx)
-	if err != nil || fmt.Sprint(capabilities["schema_version"]) != "1" {
+	if err != nil || fmt.Sprint(capabilities["schema_version"]) != "2" {
 		log.Fatalf("capabilities: %v %v", capabilities, err)
 	}
 
