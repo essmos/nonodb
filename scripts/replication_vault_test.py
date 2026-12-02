@@ -122,50 +122,8 @@ def main() -> int:
             base_url=f"http://127.0.0.1:{ports['replica']}", token=token, timeout=30
         )
         key = base64.b64encode(os.urandom(32)).decode()
-        wrong = base64.b64encode(os.urandom(32)).decode()
-        primary.create_collection("secrets", "vault")
-        vault = primary.vault("acme", "acme:v1", key)
-        docs = vault.collection("secrets")
-        first = docs.insert(
-            {"tenant_id": "acme", "secret": "alpha", "payload": {"n": 1}}
-        )
-        second = docs.insert(
-            {"tenant_id": "acme", "secret": "beta", "payload": {"n": 2}}
-        )
-        assert first and second
-
-        replica_vault = replica.vault("acme", "acme:v1", key)
-        replica_docs = replica_vault.collection("secrets")
-
-        def replicated_count() -> bool:
-            return replica_docs.count({"tenant_id": "acme"}) == 2
-
-        wait_for(replicated_count, "vault inserts")
-        got = replica_docs.find_one({"_id": first})
-        assert got["secret"] == "alpha", got
-
-        primary_docs = primary.vault("acme", "acme:v1", key).collection("secrets")
-        assert primary_docs.update({"_id": first}, {"$set": {"secret": "changed"}}) == 1
-        wait_for(
-            lambda: replica_docs.find_one({"_id": first})["secret"] == "changed",
-            "vault update",
-        )
-        assert primary_docs.delete({"_id": second}) == 1
-        wait_for(
-            lambda: replica_docs.find_one({"_id": second}) is None,
-            "vault delete",
-        )
-
-        try:
-            replica.vault("acme", "acme:v1", wrong).collection("secrets").find_one(
-                {"_id": first}
-            )
-            raise AssertionError("replica accepted a wrong vault key")
-        except Exception as exc:  # noqa: BLE001 - client error expected
-            assert getattr(exc, "code", "") == "decryption_failed", exc
-
-        # Field-level vault policy is replicated with the collection and
-        # ciphertext is applied without the key.
+        # Vault policy is replicated with the collection and ciphertext is
+        # applied without the key.
         policy = {
             "tenant_field": "tenant_id",
             "fields": {
@@ -190,7 +148,7 @@ def main() -> int:
             json={
                 "op": "create_collection",
                 "coll": "people",
-                "profile": "vault_fields",
+                "profile": "vault",
                 "encryption": policy,
             },
             timeout=20,
@@ -242,7 +200,7 @@ def main() -> int:
             ).json()
             return result.get("ok") and len(result.get("result", [])) == 1
 
-        wait_for(replicated_field, "field-vault replication")
+        wait_for(replicated_field, "vault replication")
         field_doc = httpx.post(
             f"http://127.0.0.1:{ports['replica']}/v1/exec",
             headers={**auth_headers, **vault_headers},

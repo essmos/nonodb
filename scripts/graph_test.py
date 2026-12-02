@@ -89,15 +89,6 @@ def main() -> int:
         assert nodes.get_graph()["from_field"] == "from"
         assert nodes.get_graph()["directed"] is True
 
-        db.create_collection("vaulted_edges", profile="vault")
-        try:
-            nodes.set_graph("vaulted_edges")
-        except NonoDBError as err:
-            assert "vault" in str(err).lower(), err
-        else:
-            raise AssertionError("vault edge collection must be rejected")
-        assert nodes.get_graph()["edge_collection"] == "edges"
-
         # HTTP set_graph must not let `def.node_collection` diverge from `coll`.
         try:
             db.exec(

@@ -775,7 +775,7 @@ pub enum Request {
         coll: String,
         #[serde(default)]
         profile: Option<String>,
-        /// Field-level vault policy. Required for `vault_fields`.
+        /// Field-level vault policy. Required for `vault`.
         #[serde(default)]
         encryption: Option<nonodb_core::field_vault::Policy>,
         #[serde(default)]
@@ -800,22 +800,9 @@ pub enum Request {
         coll: String,
         before: Value,
     },
-    /// Migrates a whole-document `vault` collection into a field-level
-    /// `vault_fields` target. Source credentials are in the request; target
-    /// credentials come from the vault headers.
-    MigrateVaultFields {
-        source: String,
-        target: String,
-        #[serde(default)]
-        encryption: Option<nonodb_core::field_vault::Policy>,
-        source_key_id: String,
-        source_key: String,
-        #[serde(default)]
-        dry_run: bool,
-    },
-    /// Re-encrypts every document in a `vault_fields` collection with the
-    /// key id/key from the vault headers.
-    RotateVaultFieldsKey {
+    /// Re-encrypts the current tenant's documents with the key id/key from
+    /// the vault headers.
+    RotateVaultKey {
         coll: String,
         old_key_id: String,
         old_key: String,
@@ -1066,16 +1053,7 @@ pub enum WriteReq {
         multi: bool,
         vault: Option<VaultAuth>,
     },
-    MigrateVaultFields {
-        source: String,
-        target: String,
-        encryption: Option<nonodb_core::field_vault::Policy>,
-        source_key_id: String,
-        source_key: String,
-        dry_run: bool,
-        vault: Option<VaultAuth>,
-    },
-    RotateVaultFieldsKey {
+    RotateVaultKey {
         coll: String,
         old_key_id: String,
         old_key: String,
@@ -1403,8 +1381,7 @@ impl Request {
             Self::CursorAggregate { .. } => "cursor_aggregate",
             Self::GetMore { .. } => "get_more",
             Self::CloseCursor { .. } => "close_cursor",
-            Self::MigrateVaultFields { .. } => "migrate_vault_fields",
-            Self::RotateVaultFieldsKey { .. } => "rotate_vault_fields_key",
+            Self::RotateVaultKey { .. } => "rotate_vault_key",
             Self::CreateIndex { .. } => "create_index",
             Self::CreateIndexes { .. } => "create_indexes",
             Self::DropIndex { .. } => "drop_index",
@@ -1687,10 +1664,7 @@ impl Request {
             | Self::ListWebhooks
             | Self::ListWebhookDeliveries { .. }
             | Self::RetryWebhookDelivery { .. } => Vec::new(),
-            Self::MigrateVaultFields { source, target, .. } => {
-                vec![source.clone(), target.clone()]
-            }
-            Self::RotateVaultFieldsKey { coll, .. } => vec![coll.clone()],
+            Self::RotateVaultKey { coll, .. } => vec![coll.clone()],
             Self::Aggregate { coll, pipeline, .. } => {
                 let mut out = vec![coll.clone()];
                 if let Ok(Some(spec)) = nonodb_core::aggregate::write_stage_spec(pipeline) {

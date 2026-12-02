@@ -25,11 +25,7 @@ pub fn authorize_request(
         | Request::DeleteMany { coll, .. } => {
             allow(principal, Action::Write, database, coll, req.op_name())
         }
-        Request::MigrateVaultFields { source, target, .. } => {
-            allow(principal, Action::Read, database, source, req.op_name())?;
-            allow(principal, Action::Write, database, target, req.op_name())
-        }
-        Request::RotateVaultFieldsKey { coll, .. } => {
+        Request::RotateVaultKey { coll, .. } => {
             allow(principal, Action::Write, database, coll, req.op_name())
         }
 

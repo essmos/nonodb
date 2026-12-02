@@ -9,7 +9,10 @@ deliberate limitations are documented in [docs/roadmap.md](docs/roadmap.md).
 - [ ] Add a graph traversal and Neo4j benchmark section to the project website /
       landing page, linking `docs/graph.md` and `docs/graph-benchmark.md`.
 
-## P2 — vault_fields follow-ups
+## P2 — vault follow-ups
+
+- [ ] Delete the now-unreachable whole-document vault implementation and its
+      dead tests after the consolidation is verified.
 
 - [ ] Add field-vault awareness to change-event filters and projections.
       Events currently carry the stored document (ciphertext plus `bidx`).

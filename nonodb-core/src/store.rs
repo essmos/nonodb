@@ -1348,7 +1348,7 @@ impl Store {
         let Some(profile) = self.collection_profile_in_rw(wtxn, name)? else {
             return Err(Error::Query(format!("collection `{name}` does not exist")));
         };
-        if profile.is_vault() {
+        if profile.is_document_vault() {
             return Err(Error::Vault {
                 code: "vault_ttl_field_unsupported",
                 message: "date-field TTL is not supported for vault collections".into(),

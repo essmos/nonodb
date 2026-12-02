@@ -472,7 +472,7 @@ impl AutoIndexer {
             rtxn.commit().ok();
             return Ok(false);
         };
-        if collection.profile().is_vault() {
+        if collection.profile().is_document_vault() {
             rtxn.commit().ok();
             return Ok(false);
         }

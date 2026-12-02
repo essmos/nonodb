@@ -159,35 +159,6 @@ fn expiry_can_purge_history() {
 }
 
 #[test]
-fn vault_ttl_stores_plaintext_metadata() {
-    let (_dir, store) = store();
-    let key = VaultKey::from_bytes([21u8; 32]);
-    let c = store
-        .create_collection_with_ttl("secrets", CollectionProfile::Vault, Some(1))
-        .unwrap();
-    let mut wtxn = store.write_txn().unwrap();
-    c.insert_vault_txn(
-        &mut wtxn,
-        json!({"tenant_id": "acme", "secret": "hunter2"}),
-        &key,
-        "acme",
-        "acme:v1",
-    )
-    .unwrap();
-    wtxn.commit().unwrap();
-
-    let due = store.ttl_due(ttl::now_ms() + 2_000, 10).unwrap();
-    assert_eq!(due.len(), 1);
-    let mut wtxn = store.write_txn().unwrap();
-    let c = store.collection_in(&mut wtxn, "secrets").unwrap();
-    assert!(c
-        .expire_txn(&mut wtxn, &due[0].id, due[0].expire_at)
-        .unwrap());
-    wtxn.commit().unwrap();
-    assert!(store.ttl_due(ttl::now_ms() + 2_000, 10).unwrap().is_empty());
-}
-
-#[test]
 fn expiry_removes_secondary_index_entries() {
     let (_dir, store) = store();
     let c = store

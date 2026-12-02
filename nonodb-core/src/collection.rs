@@ -1175,7 +1175,7 @@ impl<'e> Collection<'e> {
     }
 
     fn ensure_vault(&self) -> Result<()> {
-        if self.profile.is_vault() {
+        if self.profile.is_document_vault() {
             Ok(())
         } else {
             Err(Error::Vault {
@@ -1186,7 +1186,7 @@ impl<'e> Collection<'e> {
     }
 
     fn ensure_standard(&self) -> Result<()> {
-        if self.profile.is_vault() {
+        if self.profile.is_document_vault() {
             Err(vault::standard_write_forbidden())
         } else {
             Ok(())
@@ -6829,7 +6829,7 @@ impl<'e> Collection<'e> {
 
     pub fn set_graph_txn(&self, wtxn: &mut RwTxn<'_>, def: &GraphDef) -> Result<()> {
         def.validate()?;
-        if self.profile.is_vault() {
+        if self.profile.is_document_vault() {
             return Err(Error::Query(
                 "graph operations are not supported on vault collections".into(),
             ));
@@ -6845,7 +6845,7 @@ impl<'e> Collection<'e> {
                     def.edge_collection
                 ))
             })?;
-        if edge.profile.is_vault() {
+        if edge.profile.is_document_vault() {
             return Err(Error::Query(
                 "graph edge collection cannot be a vault collection".into(),
             ));
@@ -6883,7 +6883,7 @@ impl<'e> Collection<'e> {
     }
 
     pub fn get_graph(&self) -> Result<Option<GraphDef>> {
-        if self.profile.is_vault() {
+        if self.profile.is_document_vault() {
             return Err(Error::Query(
                 "graph operations are not supported on vault collections".into(),
             ));
@@ -7014,7 +7014,7 @@ impl<'e> Collection<'e> {
     }
 
     pub fn start_graph_rebuild_txn(&self, wtxn: &mut RwTxn<'_>) -> Result<Value> {
-        if self.profile.is_vault() {
+        if self.profile.is_document_vault() {
             return Err(Error::Query(
                 "graph operations are not supported on vault collections".into(),
             ));
@@ -7233,7 +7233,7 @@ impl<'e> Collection<'e> {
     }
 
     pub fn graph_traverse(&self, mut options: TraverseOptions) -> Result<Value> {
-        if self.profile.is_vault() {
+        if self.profile.is_document_vault() {
             return Err(Error::Query(
                 "graph operations are not supported on vault collections".into(),
             ));
@@ -7281,7 +7281,7 @@ impl<'e> Collection<'e> {
     }
 
     pub fn graph_shortest_path(&self, options: ShortestPathOptions) -> Result<Value> {
-        if self.profile.is_vault() {
+        if self.profile.is_document_vault() {
             return Err(Error::Query(
                 "graph operations are not supported on vault collections".into(),
             ));
@@ -7301,7 +7301,7 @@ impl<'e> Collection<'e> {
     }
 
     pub fn graph_cypher(&self, options: CypherOptions) -> Result<Value> {
-        if self.profile.is_vault() {
+        if self.profile.is_document_vault() {
             return Err(Error::Query(
                 "graph operations are not supported on vault collections".into(),
             ));
@@ -7321,7 +7321,7 @@ impl<'e> Collection<'e> {
     }
 
     pub fn graph_all_shortest_paths(&self, options: AllShortestPathsOptions) -> Result<Value> {
-        if self.profile.is_vault() {
+        if self.profile.is_document_vault() {
             return Err(Error::Query(
                 "graph operations are not supported on vault collections".into(),
             ));
@@ -7341,7 +7341,7 @@ impl<'e> Collection<'e> {
     }
 
     pub fn graph_match(&self, options: GraphMatchOptions) -> Result<Value> {
-        if self.profile.is_vault() {
+        if self.profile.is_document_vault() {
             return Err(Error::Query(
                 "graph operations are not supported on vault collections".into(),
             ));
@@ -7369,7 +7369,7 @@ impl<'e> Collection<'e> {
         options: GraphAlgorithmOptions,
         observer: Option<&dyn GraphAlgorithmObserver>,
     ) -> Result<Value> {
-        if self.profile.is_vault() {
+        if self.profile.is_document_vault() {
             return Err(Error::Query(
                 "graph operations are not supported on vault collections".into(),
             ));
@@ -7389,7 +7389,7 @@ impl<'e> Collection<'e> {
     }
 
     pub fn graph_neighbors(&self, options: NeighborsOptions) -> Result<Value> {
-        if self.profile.is_vault() {
+        if self.profile.is_document_vault() {
             return Err(Error::Query(
                 "graph operations are not supported on vault collections".into(),
             ));
@@ -7409,7 +7409,7 @@ impl<'e> Collection<'e> {
     }
 
     pub fn hybrid_search(&self, options: HybridOptions) -> Result<Value> {
-        if self.profile.is_vault() {
+        if self.profile.is_document_vault() {
             return Err(Error::Query(
                 "graph operations are not supported on vault collections".into(),
             ));
@@ -7458,7 +7458,7 @@ impl<'e> Collection<'e> {
     }
 
     fn validate_graph_edge_txn(&self, txn: &RoTxn<'_>, doc: &Value) -> Result<()> {
-        if self.profile.is_vault() {
+        if self.profile.is_document_vault() {
             return Ok(());
         }
         if let Some(def) = self.edge_graph_def_in(txn)? {
@@ -7474,7 +7474,7 @@ impl<'e> Collection<'e> {
         old: Option<&Value>,
         new: Option<&Value>,
     ) -> Result<()> {
-        if self.profile.is_vault() {
+        if self.profile.is_document_vault() {
             return Ok(());
         }
         let Some(def) = self.edge_graph_def_in(&*wtxn)? else {
@@ -7881,7 +7881,7 @@ impl<'e> Collection<'e> {
         };
         let old: Value = parse_json(raw)?;
         self.db.delete(&mut *wtxn, id.as_bytes())?;
-        if !self.profile.is_vault() {
+        if !self.profile.is_document_vault() {
             self.apply_index_entries(wtxn, Some(&old), None, id)?;
             self.apply_graph_entries(wtxn, Some(&old), None)?;
             self.apply_text_entries(wtxn, Some(&old), None, id)?;
@@ -8007,7 +8007,7 @@ impl<'e> Collection<'e> {
     }
 
     pub(crate) fn events_enabled_in(&self, wtxn: &RwTxn<'_>) -> Result<Option<EventConfig>> {
-        if self.name == EVENTS_COLLECTION || self.profile.is_vault() {
+        if self.name == EVENTS_COLLECTION || self.profile.is_document_vault() {
             return Ok(None);
         }
         let key = format!("events:{}", self.name);
@@ -8067,7 +8067,7 @@ impl<'e> Collection<'e> {
     }
 
     pub fn has_subscriptions_in(&self, wtxn: &RwTxn<'_>) -> Result<bool> {
-        if self.name == EVENTS_COLLECTION || self.profile.is_vault() {
+        if self.name == EVENTS_COLLECTION || self.profile.is_document_vault() {
             return Ok(false);
         }
         Ok(self
@@ -8084,7 +8084,7 @@ impl<'e> Collection<'e> {
         before: Option<&Value>,
         after: Option<&Value>,
     ) -> Result<Vec<Value>> {
-        if self.name == EVENTS_COLLECTION || self.profile.is_vault() {
+        if self.name == EVENTS_COLLECTION || self.profile.is_document_vault() {
             return Ok(Vec::new());
         }
         let key = subscriptions::meta_key(&self.name);
@@ -9660,7 +9660,7 @@ impl<'e> Collection<'e> {
         let normalized = normalized_find_query(query)?;
         let query = normalized.as_ref();
         crate::query::validate::validate_filter(&query.filter)?;
-        if self.profile().is_vault()
+        if self.profile().is_document_vault()
             || self.profile().is_field_vault()
             || self.profile().is_timeseries()
             || query.projection.is_some()

@@ -1,10 +1,8 @@
-//! Optional vault collections: whole-document encryption with a per-request key.
+//! Optional vault collections: field-level encryption with a per-tenant key.
 //!
-//! A vault collection stores only `_id`, `tenant_id`, and an encrypted envelope.
-//! It deliberately supports a much smaller API than a standard collection:
-//! CRUD by `_id`, listing/counting by `tenant_id`, and history. Search, fuzzy
-//! search, aggregation, secondary indexes, arbitrary filters, and sorting are
-//! rejected.
+//! The policy declares which fields stay clear. All other fields are encrypted
+//! in `_enc.fields`. Declared clear fields keep normal indexes; encrypted
+//! fields may expose an equality blind index.
 
 use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD};
 use base64::Engine;
@@ -21,9 +19,8 @@ use crate::error::{Error, Result};
 pub enum CollectionProfile {
     #[default]
     Standard,
-    Vault,
     /// Field-level vault: selected fields are encrypted in `_enc.fields`.
-    VaultFields,
+    Vault,
     /// Bucketed, columnar, compressed time-series storage.
     TimeSeries,
 }
@@ -33,7 +30,6 @@ impl CollectionProfile {
         match raw.trim().to_ascii_lowercase().as_str() {
             "standard" | "" => Ok(Self::Standard),
             "vault" => Ok(Self::Vault),
-            "vault_fields" | "vault-fields" => Ok(Self::VaultFields),
             "timeseries" | "time-series" => Ok(Self::TimeSeries),
             other => Err(Error::Vault {
                 code: "invalid_collection_profile",
@@ -46,17 +42,17 @@ impl CollectionProfile {
         match self {
             Self::Standard => "standard",
             Self::Vault => "vault",
-            Self::VaultFields => "vault_fields",
             Self::TimeSeries => "timeseries",
         }
     }
 
-    pub fn is_vault(self) -> bool {
-        matches!(self, Self::Vault)
+    /// Retained for the removed whole-document profile; always false.
+    pub fn is_document_vault(self) -> bool {
+        false
     }
 
     pub fn is_field_vault(self) -> bool {
-        matches!(self, Self::VaultFields)
+        matches!(self, Self::Vault)
     }
 
     pub fn is_timeseries(self) -> bool {

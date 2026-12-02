@@ -1619,19 +1619,15 @@ fn create_collection_payload(args: &[String]) -> Result<Value, String> {
             other => return Err(format!("nieznana opcja: {other}")),
         }
     }
-    if !matches!(
-        profile.as_str(),
-        "standard" | "vault" | "vault_fields" | "timeseries"
-    ) {
+    if !matches!(profile.as_str(), "standard" | "vault" | "timeseries") {
         return Err(format!("nieznany profil: {profile}"));
     }
     let mut payload = json!({"op": "create_collection", "coll": name, "profile": profile});
-    if profile == "vault_fields" {
-        let policy =
-            encryption.ok_or("profil vault_fields wymaga --encryption-policy <plik.json>")?;
+    if profile == "vault" {
+        let policy = encryption.ok_or("profil vault wymaga --encryption-policy <plik.json>")?;
         payload["encryption"] = policy;
     } else if encryption.is_some() {
-        return Err("--encryption-policy wymaga --profile vault_fields".into());
+        return Err("--encryption-policy wymaga --profile vault".into());
     }
     if let Some(ttl) = ttl {
         payload["ttl_seconds"] = json!(ttl);

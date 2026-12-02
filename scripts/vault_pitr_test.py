@@ -127,7 +127,7 @@ def main() -> int:
             {
                 "op": "create_collection",
                 "coll": "people",
-                "profile": "vault_fields",
+                "profile": "vault",
                 "encryption": policy,
             }
         )
@@ -216,7 +216,7 @@ def main() -> int:
         assert needle not in raw, needle
     assert b"acme:v1" in raw
     assert b"xchacha20poly1305-hkdf-sha256" in raw
-    print("vault_fields_pitr_test: ok")
+    print("vault_pitr_test: ok")
     return 0
 
 

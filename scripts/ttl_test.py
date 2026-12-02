@@ -81,20 +81,7 @@ def main() -> None:
     wait_for(lambda: pc.find_one({"_id": purge_id}) is None)
     wait_for(lambda: pc.history(purge_id) == [])
 
-    # Vault collections use the same TTL metadata without decrypting for expiry.
-    vault_name = "ttl_vault_e2e"
-    vdb = db.vault("acme", "acme:v1", "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=")
-    try:
-        vdb.collection(vault_name).delete({"_id": "secret"}, multi=False)
-    except Exception:
-        pass
-    db.create_collection(vault_name, profile="vault", ttl_seconds=1)
-    vc = vdb.collection(vault_name)
-    vc.insert({"_id": "secret", "tenant_id": "acme", "value": "hidden"})
-    assert vc.find_one({"_id": "secret"})["value"] == "hidden"
-    wait_for(lambda: vc.find_one({"_id": "secret"}) is None)
-
-    print("OK: TTL defaults, overrides, update semantics, sweeper, history, vault")
+    print("OK: TTL defaults, overrides, update semantics, sweeper, history")
     db.close()
 
 

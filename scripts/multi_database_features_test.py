@@ -175,31 +175,6 @@ def main() -> int:
         version = revisions[0]["rev"]
         assert history.get_version("h1", version) is not None
 
-        # Vault encryption, tenant isolation, and wrong-key failure in app1.
-        key = base64.b64encode(os.urandom(32)).decode()
-        other_key = base64.b64encode(os.urandom(32)).decode()
-        db.create_collection("feat_vault", "vault")
-        vault = db.vault("acme", "acme:v1", key).collection("feat_vault")
-        vault_inserted = vault.insert(
-            {"tenant_id": "acme", "secret": "s3cret", "payload": {"ssn": "123-45-6789"}}
-        )
-        assert vault.find_one({"_id": vault_inserted})["secret"] == "s3cret"
-        try:
-            db.vault("acme", "acme:v1", other_key).collection("feat_vault").find_one(
-                {"_id": vault_inserted}
-            )
-        except Exception as exc:
-            assert "decryption_failed" in str(exc), exc
-        else:
-            raise AssertionError("vault accepted the wrong key in app1")
-        assert (
-            db.vault("other", "acme:v1", key)
-            .collection("feat_vault")
-            .find_one({"_id": vault_inserted})
-            is None
-        )
-        assert vault.delete({"_id": vault_inserted}) == 1
-
         # Automatic events and conditional subscriptions in app1.
         db.create_collection("feat_events")
         db.set_collection_events("feat_events", True, [])
