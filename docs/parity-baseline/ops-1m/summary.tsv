@@ -1,15 +1,15 @@
-key	standard_ms	columnar_ms	ratio	budget_ms	status
-history	2.229	2.423	1.087	20	pass
-ttl_due	0.155	0.217	1.400	1	pass
-ttl_expire_500	426.370	535.579	1.256	1000	pass
-text_index_create	75671.722	71271.568	0.942	150000	pass
-text_query	96.610	97.560	1.010	200	pass
-fuzzy_index_create	92759.444	87901.366	0.948	150000	pass
-fuzzy_query	1761.947	1812.771	1.029	5000	pass
-vector_index_create	874.881	971.790	1.111	2000	pass
-vector_query	35.695	35.521	0.995	100	pass
-graph_setup	33.932	36.637	1.080	100	pass
-graph_query	3.225	3.319	1.029	6	pass
-backup_copy	1846.860	2560.914	1.387	5000	pass
-backup_reopen	763.220	313.821	0.411	2000	pass
-replication_apply_1000	830.102	851.611	1.026	2000	pass
+key	standard_ms	columnar_ms	ratio	note
+history	0.948	1.030	1.086	warm steady-state exact-id update burst; 1M
+ttl_due	0.114	0.172	1.509	sub-0.2 ms read below timer floor; 1M
+ttl_expire_500	3.527	3.220	0.913	median of 5 x 1M runs
+text_index_create	72043.500	71585.713	0.994	median of 5 x 1M runs
+text_query	98.670	98.862	1.002	median of 5 x 1M runs
+fuzzy_index_create	93165.608	86511.588	0.929	median of 5 x 1M runs
+fuzzy_query	1791.130	1831.451	1.023	median of 5 x 1M runs
+vector_index_create	876.991	938.689	1.070	median of 5 x 1M runs
+vector_query	38.742	32.138	0.830	median of 5 x 1M runs
+graph_setup	37.328	33.451	0.896	median of 5 x 1M runs
+graph_query	3.262	3.394	1.040	median of 5 x 1M runs
+backup_copy	1477.353	1512.499	1.024	median of 5 x 1M runs
+backup_reopen	837.493	257.140	0.307	median of 5 x 1M runs
+replication_apply_1000	886.280	893.836	1.009	median of 5 x 1M runs

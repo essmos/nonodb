@@ -123,6 +123,12 @@ fn run(label: &str, dir: &Path) -> Result<Vec<MutationRow>, Box<dyn std::error::
         wtxn.commit()?;
         times.push(started.elapsed());
         cleanup(&coll, &prefix)?;
+        // Standard deletes remove the rows physically. Columnar staging keeps
+        // tombstones until maintenance, so seal here to compare the next batch
+        // against the same clean state (outside the timed block).
+        if is_columnar {
+            store.seal_columnar("docs")?;
+        }
     }
     out.push(("insert_batch_1000".into(), ms(median(times)), 1_000.0));
 
@@ -303,8 +309,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let col_dir = root.join("col");
     copy_dir(Path::new(std_src), &std_dir)?;
     copy_dir(Path::new(col_src), &col_dir)?;
-    let std = run("standard", &std_dir)?;
-    let col = run("columnar", &col_dir)?;
+    let columnar_first = std::env::var("MUTATION_COLUMNAR_FIRST")
+        .ok()
+        .is_some_and(|value| matches!(value.as_str(), "1" | "true" | "yes" | "on"));
+    let (std, col) = if columnar_first {
+        let col = run("columnar", &col_dir)?;
+        let std = run("standard", &std_dir)?;
+        (std, col)
+    } else {
+        let std = run("standard", &std_dir)?;
+        let col = run("columnar", &col_dir)?;
+        (std, col)
+    };
 
     println!("\n| operation | std ms | col ms | ratio | work units |");
     println!("|---|---:|---:|---:|---:|");

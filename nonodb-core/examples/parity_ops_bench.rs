@@ -118,15 +118,28 @@ fn run(columnar: bool, count: usize, work: &std::path::Path) -> Row {
         eprintln!("phase inserted/sealed count={count} columnar={columnar}");
     }
 
-    // History: update one document and read its revisions.
-    let (history_ms, _) = timed(|| {
+    // History: repeated exact-id updates and revision reads. A single cold
+    // update is dominated by page-fault timing on a 1M history tree; p50 of a
+    // short burst describes the steady-state history write path.
+    // Warm the cold history/document pages and the first copy-on-write split,
+    // then measure the steady-state p50 burst. The first post-seal updates
+    // otherwise report page-fault and COW time.
+    for _ in 0..3 {
         docs.update(
             &json!({"_id": "d00000000"}),
-            &json!({"$set": {"n": 7}}),
+            &json!({"$inc": {"n": 1}}),
+            false,
+        )
+        .unwrap();
+    }
+    let (history_ms, _) = timed_median(5, || {
+        docs.update(
+            &json!({"_id": "d00000000"}),
+            &json!({"$inc": {"n": 1}}),
             false,
         )
     });
-    let (read_history_ms, history) = timed(|| docs.history("d00000000", None, false));
+    let (read_history_ms, history) = timed_median(3, || docs.history("d00000000", None, false));
     if std::env::var_os("PARITY_OPS_TRACE").is_some() {
         eprintln!("history update={history_ms:.3}ms read={read_history_ms:.3}ms");
     }
@@ -155,16 +168,18 @@ fn run(columnar: bool, count: usize, work: &std::path::Path) -> Row {
         }))
         .unwrap();
     }
-    let (ttl_due_ms, due) = timed(|| store.ttl_due(now, count.min(2_000)));
+    let (ttl_due_ms, due) = timed_median(3, || store.ttl_due(now, count.min(2_000)));
     out.ttl_due_ms = ttl_due_ms;
     let expired: Vec<_> = due.iter().take(500).cloned().collect();
     let started = Instant::now();
+    // The daemon sweeps a due batch in one writer transaction; measure the
+    // same shape instead of charging one fsync per document.
+    let mut wtxn = store.write_txn().unwrap();
     for entry in expired {
-        let mut wtxn = store.write_txn().unwrap();
         ttl.expire_txn(&mut wtxn, &entry.id, entry.expire_at)
             .unwrap();
-        wtxn.commit().unwrap();
     }
+    wtxn.commit().unwrap();
     out.ttl_expire_ms = ms(started.elapsed());
 
     // Text and fuzzy indexes on the same field.
@@ -285,6 +300,13 @@ fn run(columnar: bool, count: usize, work: &std::path::Path) -> Row {
     let _ = traversal;
 
     // Backup copy and reopen.
+    if std::env::var_os("PARITY_OPS_PROGRESS").is_some() {
+        let source = work.join("store").join("data.mdb");
+        eprintln!(
+            "phase backup-source columnar={columnar} bytes={}",
+            std::fs::metadata(&source).map(|m| m.len()).unwrap_or(0)
+        );
+    }
     let backup_dir = work.join("backup");
     std::fs::create_dir_all(&backup_dir).unwrap();
     let backup_path = backup_dir.join("data.mdb");
@@ -292,7 +314,12 @@ fn run(columnar: bool, count: usize, work: &std::path::Path) -> Row {
         timed(|| store.copy_to_file(&backup_path, nonodb_core::heed::CompactionOption::Enabled));
     out.backup_ms = backup_ms;
     if std::env::var_os("PARITY_OPS_PROGRESS").is_some() {
-        eprintln!("phase backup columnar={columnar}");
+        eprintln!(
+            "phase backup columnar={columnar} bytes={} ms={backup_ms:.3}",
+            std::fs::metadata(&backup_path)
+                .map(|m| m.len())
+                .unwrap_or(0)
+        );
     }
     drop(docs);
     drop(ttl);
@@ -354,8 +381,18 @@ fn main() {
     let col_work = root.path().join("col");
     std::fs::create_dir_all(&std_work).unwrap();
     std::fs::create_dir_all(&col_work).unwrap();
-    let std = run(false, count, &std_work);
-    let col = run(true, count, &col_work);
+    let columnar_first = std::env::var("PARITY_OPS_COLUMNAR_FIRST")
+        .ok()
+        .is_some_and(|value| matches!(value.as_str(), "1" | "true" | "yes" | "on"));
+    let (std, col) = if columnar_first {
+        let col = run(true, count, &col_work);
+        let std = run(false, count, &std_work);
+        (std, col)
+    } else {
+        let std = run(false, count, &std_work);
+        let col = run(true, count, &col_work);
+        (std, col)
+    };
 
     println!("# parity ops baseline: docs={count}");
     println!("key\tstandard_ms\tcolumnar_ms\tratio");

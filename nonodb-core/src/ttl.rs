@@ -294,6 +294,19 @@ pub(crate) fn set_entry(
     Ok(())
 }
 
+/// Removes known TTL entries without reading the id index again.
+pub(crate) fn remove_known_entry(
+    db: &Database<Bytes, Bytes>,
+    wtxn: &mut RwTxn<'_>,
+    coll: &str,
+    id: &str,
+    at: u64,
+) -> Result<()> {
+    db.delete(&mut *wtxn, expiry_key(at, coll, id).as_slice())?;
+    db.delete(&mut *wtxn, id_key(coll, id).as_slice())?;
+    Ok(())
+}
+
 /// Removes TTL entries for one document. Missing entries are ignored.
 pub(crate) fn remove_entry(
     db: &Database<Bytes, Bytes>,

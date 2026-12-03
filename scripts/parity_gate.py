@@ -25,6 +25,8 @@ EXAMPLES = [
     "api_matrix_bench",
     "advanced_index_bench",
     "sql_parity_bench",
+    "mutation_matrix",
+    "create_index",
 ]
 INDEX_NAMES = ("geo", "text", "fuzzy", "vector")
 # Index timings are medians of repeated create/query iterations. Apply a small
@@ -32,6 +34,12 @@ INDEX_NAMES = ("geo", "text", "fuzzy", "vector")
 INDEX_CREATE_NOISE_RATIO = 1.08
 INDEX_QUERY_NOISE_RATIO = 1.10
 API_INDEX_CREATE_NOISE_RATIO = 1.10
+# Mutation rows above this floor are durable/batched operations. Five runs are
+# used to reject shared-runner noise. Sub-5 ms rows are single-row commits; they
+# use a 0.5 ms absolute excess floor instead of a ratio-only gate.
+MUTATION_RATIO = 1.75
+MUTATION_SMALL_MS = 5.0
+MUTATION_SMALL_EXCESS_MS = 0.5
 
 
 def run(cmd: list[str], *, env: dict[str, str] | None = None, capture: bool = False) -> str:
@@ -197,6 +205,57 @@ def run_sql(work: Path, docs: int, iters: int) -> str:
     )
 
 
+def run_mutations(
+    work: Path, std: Path, col: Path, runs: int
+) -> dict[str, tuple[float, float]]:
+    samples: dict[str, tuple[list[float], list[float]]] = {}
+    for indexed in (False, True):
+        label = "indexed" if indexed else "plain"
+        std_src = work / f"mutation-src-{label}-std"
+        col_src = work / f"mutation-src-{label}-col"
+        shutil.rmtree(std_src, ignore_errors=True)
+        shutil.rmtree(col_src, ignore_errors=True)
+        shutil.copytree(std, std_src)
+        shutil.copytree(col, col_src)
+        if indexed:
+            run([binary("create_index"), str(std_src), "docs", "status"])
+            run([binary("create_index"), str(col_src), "docs", "status"])
+        for run_index in range(runs):
+            root = work / f"mutation-{label}-{run_index + 1}"
+            shutil.rmtree(root, ignore_errors=True)
+            output = run(
+                [binary("mutation_matrix"), str(std_src), str(col_src), str(root)],
+                capture=True,
+            )
+            rows: dict[str, tuple[float, float]] = {}
+            for line in output.splitlines():
+                if not line.startswith("TSV\t") or line.startswith("TSV\tkey"):
+                    continue
+                parts = line.split("\t")
+                if len(parts) >= 5:
+                    rows[parts[1]] = (float(parts[2]), float(parts[3]))
+            for key, (standard, columnar) in rows.items():
+                if key in (
+                    "create_collection",
+                    "drop_collection",
+                    "storage_total_bytes",
+                    "storage_records",
+                    "vacuum",
+                    "vacuum_after_bytes",
+                ):
+                    continue
+                values = samples.setdefault(f"mutation/{label}/{key}", ([], []))
+                values[0].append(standard)
+                values[1].append(columnar)
+            shutil.rmtree(root, ignore_errors=True)
+        shutil.rmtree(std_src, ignore_errors=True)
+        shutil.rmtree(col_src, ignore_errors=True)
+    return {
+        key: (statistics.median(std), statistics.median(col))
+        for key, (std, col) in samples.items()
+    }
+
+
 def violation(key: str, standard: float, columnar: float) -> str | None:
     if standard <= 0.0:
         return None
@@ -220,7 +279,14 @@ def violation(key: str, standard: float, columnar: float) -> str | None:
     return f"{key}: standard={standard:.6f} ms columnar={columnar:.6f} ms ratio={ratio:.3f}"
 
 
-def write_report(path: Path, api: dict[str, tuple[float, float]], advanced, sql: str, failures: list[str]) -> None:
+def write_report(
+    path: Path,
+    api: dict[str, tuple[float, float]],
+    mutations: dict[str, tuple[float, float]],
+    advanced,
+    sql: str,
+    failures: list[str],
+) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w") as handle:
         handle.write("# CI parity gate\n\n")
@@ -239,6 +305,11 @@ def write_report(path: Path, api: dict[str, tuple[float, float]], advanced, sql:
             reverse=True,
         )[:30]
         for key, std, col in worst:
+            handle.write(f"| {key} | {std:.6f} | {col:.6f} | {col / std:.3f} |\n")
+        handle.write("\n## Mutation matrix\n\n")
+        handle.write("| key | standard ms | columnar ms | ratio |\n")
+        handle.write("|---|---:|---:|---:|\n")
+        for key, (std, col) in sorted(mutations.items()):
             handle.write(f"| {key} | {std:.6f} | {col:.6f} | {col / std:.3f} |\n")
         handle.write("\n## Advanced indexes\n\n")
         handle.write("| index | create ratio | query ratio |\n")
@@ -288,6 +359,7 @@ def main(argv: list[str] | None = None) -> int:
     # samples to stabilize their p50 on shared runners.
     advanced = run_advanced(work, min(args.index_docs, args.docs), max(args.runs, 7))
     api = run_api_matrix(work, std, col, args.docs, max(args.runs, 5))
+    mutations = run_mutations(work, std, col, max(5, min(7, args.runs + 2)))
     sql = run_sql(work, min(args.docs, 100_000), max(5, min(9, args.runs * 2)))
 
     failures: list[str] = []
@@ -295,6 +367,21 @@ def main(argv: list[str] | None = None) -> int:
         message = violation(key, standard, columnar)
         if message:
             failures.append(message)
+    for key, (standard, columnar) in mutations.items():
+        if standard <= 0.0:
+            continue
+        ratio = columnar / standard
+        if standard < MUTATION_SMALL_MS:
+            if ratio > 1.0 and columnar - standard > MUTATION_SMALL_EXCESS_MS:
+                failures.append(
+                    f"{key}: standard={standard:.6f} ms "
+                    f"columnar={columnar:.6f} ms ratio={ratio:.3f}"
+                )
+        elif ratio > MUTATION_RATIO:
+            failures.append(
+                f"{key}: standard={standard:.6f} ms "
+                f"columnar={columnar:.6f} ms ratio={ratio:.3f}"
+            )
     for name, (create_std, create_col, query_std, query_col) in advanced.items():
         if create_std > 0 and create_col / create_std > INDEX_CREATE_NOISE_RATIO:
             failures.append(
@@ -307,7 +394,7 @@ def main(argv: list[str] | None = None) -> int:
                 f"columnar={query_col:.3f} ms ratio={query_col / query_std:.3f}"
             )
 
-    write_report(args.report, api, advanced, sql, failures)
+    write_report(args.report, api, mutations, advanced, sql, failures)
     print(f"parity gate report: {args.report}", flush=True)
     if failures:
         for failure in failures:

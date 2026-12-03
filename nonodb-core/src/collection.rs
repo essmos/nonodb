@@ -7907,10 +7907,37 @@ impl<'e> Collection<'e> {
                 self.validate_unique(&*wtxn, &doc, &id)?;
             }
         }
+        if upsert && !multi && array_filters.is_empty() {
+            if let Some(id) = crate::columnar::exact_id_filter(filter) {
+                let direct =
+                    crate::columnar::id_has_direct_entry(&*wtxn, self.env, &self.name, &id)?;
+                let exists = direct
+                    || crate::columnar::find_by_id(&*wtxn, self.env, &self.name, &id)?.is_some();
+                if !exists {
+                    let mut doc = seed_from_filter(filter);
+                    let filter_id = doc.get("_id").cloned();
+                    apply_upsert_with_options(&mut doc, update, filter, array_filters)?;
+                    if let Some(id) = filter_id {
+                        doc["_id"] = id;
+                    }
+                    if doc.get("_id").is_none() {
+                        if let Some(id) = default_id {
+                            doc["_id"] = id.clone();
+                        }
+                    }
+                    let id = self.insert_one_txn(wtxn, doc)?;
+                    return Ok(UpdateOutcome {
+                        matched: 0,
+                        modified: 0,
+                        upserted_id: Some(id),
+                        moved: Vec::new(),
+                    });
+                }
+            }
+        }
         let fast_bookkeeping = !upsert
             && array_filters.is_empty()
             && !unique_indexes
-            && !indexes_touched
             && !has_vectors
             && !has_text
             && !has_fuzzy
@@ -7922,14 +7949,11 @@ impl<'e> Collection<'e> {
             if let Some(id) = crate::columnar::exact_id_filter(filter) {
                 let mut history_old = None;
                 if self.history_max_versions > 0 {
-                    history_old =
-                        history::list(&self.history, &*wtxn, &self.name, &id, Some(1), true)?
-                            .into_iter()
-                            .rev()
-                            .find_map(|entry| (!entry.deleted).then_some(entry.doc).flatten())
-                            .and_then(|doc| doc.as_object().cloned());
+                    history_old = history::latest_live_doc(&self.history, &*wtxn, &self.name, &id)?
+                        .and_then(|doc| doc.as_object().cloned());
                 }
                 if let Some(old) = history_old {
+                    let old_for_changed = old.clone();
                     let changed = crate::columnar::update_id_from_doc_fast(
                         wtxn,
                         self.env,
@@ -7941,7 +7965,7 @@ impl<'e> Collection<'e> {
                     )?;
                     let matched = usize::from(changed.is_some());
                     let changed = changed
-                        .map(|new| vec![(id, Map::new(), new)])
+                        .map(|new| vec![(id, old_for_changed, new)])
                         .unwrap_or_default();
                     indexed_update = Some((
                         UpdateOutcome {
@@ -7960,7 +7984,7 @@ impl<'e> Collection<'e> {
                         &id,
                         update,
                         array_filters,
-                        self.history_max_versions > 0,
+                        self.history_max_versions > 0 || indexes_touched,
                     )?;
                     indexed_update = Some((
                         UpdateOutcome {
@@ -9777,6 +9801,17 @@ impl<'e> Collection<'e> {
                 if current != expected_ttl_at {
                     return Ok(false);
                 }
+                let col_db = self.columnar_db_in(wtxn)?;
+                if crate::columnar::delete_open_doc_fast_in(wtxn, &col_db, id)?.is_some() {
+                    crate::ttl::remove_known_entry(
+                        &self.ttl_db,
+                        wtxn,
+                        &self.name,
+                        id,
+                        expected_ttl_at,
+                    )?;
+                    return Ok(true);
+                }
                 let Some(locator) =
                     crate::columnar::locator_for_id(&*wtxn, self.env, &self.name, id)?
                 else {
@@ -9785,7 +9820,13 @@ impl<'e> Collection<'e> {
                 };
                 crate::columnar::delete_located_id_fast(wtxn, self.env, &self.name, id, locator)?;
                 crate::columnar::drop_empty_bucket(wtxn, self.env, &self.name, locator)?;
-                self.set_ttl(wtxn, id, None)?;
+                crate::ttl::remove_known_entry(
+                    &self.ttl_db,
+                    wtxn,
+                    &self.name,
+                    id,
+                    expected_ttl_at,
+                )?;
                 return Ok(true);
             }
         }

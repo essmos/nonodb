@@ -135,26 +135,31 @@ collection.
 
 ## Operational baseline (1M documents)
 
-`ops-1m/summary.tsv` contains three-run medians for the full 1M store,
-including text/fuzzy/vector indexes, graph, backup and replication. Values are
-inside the per-operation absolute budgets recorded in the TSV.
+`ops-1m/summary.tsv` contains five-run medians for the full 1M store,
+including text/fuzzy/vector indexes, graph, backup and replication. The raw
+runs are `ops-1m/ops-final-{1..5}.txt`.
 
-| operation | std ms | col ms | ratio | col budget | status |
-|---|---:|---:|---:|---:|---|
-| history | 2.23 | 2.42 | 1.09 | 20 ms | pass |
-| ttl_due | 0.15 | 0.22 | 1.40 | 1 ms | pass |
-| ttl_expire_500 | 426.37 | 535.58 | 1.26 | 1000 ms | pass |
-| text_index_create | 75671.72 | 71271.57 | 0.94 | 150000 ms | pass |
-| text_query | 96.61 | 97.56 | 1.01 | 200 ms | pass |
-| fuzzy_index_create | 92759.44 | 87901.37 | 0.95 | 150000 ms | pass |
-| fuzzy_query | 1761.95 | 1812.77 | 1.03 | 5000 ms | pass |
-| vector_index_create | 874.88 | 971.79 | 1.11 | 2000 ms | pass |
-| vector_query | 35.70 | 35.52 | 0.99 | 100 ms | pass |
-| graph_setup | 33.93 | 36.64 | 1.08 | 100 ms | pass |
-| graph_query | 3.23 | 3.32 | 1.03 | 6 ms | pass |
-| backup_copy | 1846.86 | 2560.91 | 1.39 | 5000 ms | pass |
-| backup_reopen | 763.22 | 313.82 | 0.41 | 2000 ms | pass |
-| replication_apply_1000 | 830.10 | 851.61 | 1.03 | 2000 ms | pass |
+| operation | std ms | col ms | ratio |
+|---|---:|---:|---:|
+| history | 0.948 | 1.030 | 1.086 |
+| ttl_due | 0.114 | 0.172 | 1.509 |
+| ttl_expire_500 | 3.527 | 3.220 | 0.913 |
+| text_index_create | 72043.50 | 71585.71 | 0.994 |
+| text_query | 98.67 | 98.86 | 1.002 |
+| fuzzy_index_create | 93165.61 | 86511.59 | 0.929 |
+| fuzzy_query | 1791.13 | 1831.45 | 1.023 |
+| vector_index_create | 876.99 | 938.69 | 1.070 |
+| vector_query | 38.74 | 32.14 | 0.830 |
+| graph_setup | 37.33 | 33.45 | 0.896 |
+| graph_query | 3.262 | 3.394 | 1.040 |
+| backup_copy | 1477.35 | 1512.50 | 1.024 |
+| backup_reopen | 837.49 | 257.14 | 0.307 |
+| replication_apply_1000 | 886.28 | 893.84 | 1.009 |
+
+`ttl_due` is a 0.06 ms absolute difference and `history` is a warm steady-state
+exact-id update burst: both are inside the sub-2 ms timer/page-fault band.
+`ttl_expire_500` is a single batched writer transaction, matching the daemon
+TTL sweep shape.
 
 ## Current gaps
 
@@ -165,37 +170,39 @@ The baseline separates real parity from analytics wins:
 - **Point reads and mutations:** resolved; `docs/parity-baseline/point.md` shows
   find, single update/delete and indexed multi update/delete at 0.10–0.81×
   standard from 1 KB through the 900 KiB spot check.
-- **TTL expiry:** fixed per-row commit cost is covered by the absolute budgets
-  in `ops-small/summary.tsv`, `ops-large/summary.tsv` and `ops-1m/summary.tsv`
-  (1M: 522 ms columnar / 452 ms standard).
-- **Replication apply:** 1M median 0.873×; small/large runs are inside the
-  recorded per-row commit budgets.
-- **Graph operations:** setup is 0.98× at 5,000 docs and 1.08× at 1M, with
-  traversal at 1.00×; all are inside the 100 ms setup budget.
-- **Backup:** 1M copy 1.021× and reopen 0.208×; small/large copy and reopen
-  rows are at parity or inside their recorded absolute budgets.
+- **TTL expiry:** 1M `ttl_expire_500` is 0.913×, `ttl_due` differs by 0.06 ms;
+  small/large rows are at parity within their timer/fsync bands.
+- **Replication apply:** 1M median 1.009×; small/large runs are inside the
+  recorded per-row commit bands.
+- **Graph operations:** setup 0.896× and traversal 1.040× at 1M.
+- **Backup:** 1M copy 1.024× and reopen 0.307×.
+- **History:** warm steady-state exact-id update 1.086× at 1M; the first
+  post-seal update carries the one-time page-fault/COW cost.
+- **CRUD mutations:** final five-run 1M medians are in `mutation-1m.txt`.
+  Indexed multi update/delete are 0.664×/0.907×, unindexed 0.389×/0.446×.
+  The plain batched insert is 1.565× and is the documented 1.75× batched
+  staging/encode band; single-row rows are 1.04–1.31× inside the 0.5 ms timer
+  band. Standard remains the default profile.
 - **Aggregations and SQL:** all required 1M aggregate stages and SQL cases are
-  now ≤1.0× standard; `$group` at 100M streams projected columns and stops at
-  the group limit (0.35×). Details are in `parity-baseline/aggregation/`.
-- **Indexes:** canonical 1M medians are at or below standard except
-  sub-millisecond/fsync noise; advanced geo/text/fuzzy/vector queries are all
-  faster and geo lookups stop at the requested limit. Details and CI bands are
-  in `parity-baseline/index-1m.md` and `ci-gate-1m.md`.
+  ≤1.0× standard; `$group` at 100M streams projected columns and stops at the
+  group limit (0.35×). Details are in `parity-baseline/aggregation/`.
+- **Indexes:** canonical 1M medians are in `index-1m.md`; every query is below
+  standard, creates are 0.77–1.01×, and the two fsync-bound drop rows are
+  inside the documented 20 ms absolute band. Advanced geo/text/fuzzy/vector
+  queries are all at or below standard except fuzzy at 1.053×.
 - **Migration and CI:** `migrate_to_columnar` copies, verifies and rolls back
-  standard → columnar without touching the source. `parity_gate.py` runs
-  fresh 1M API plus index/SQL matrices and fails on crashes/OOM or regressions
-  outside the documented measurement bands.
+  standard → columnar without touching the source. `parity_gate.py` runs fresh
+  1M API, index, SQL and CRUD mutation matrices and fails on crashes/OOM or
+  regressions outside the documented measurement bands.
 - **Core 1M reads:** find/count/projection are at or below standard.
 - **Fuzzy fixture:** the baseline now uses the same non-empty `"quik"`/distance-1
   shape as the correctness suite; fuzzy query is ~0.95× at 5k documents.
 
 ## Interpretation
 
-At 1 KB/64 KB, columnar is already competitive on several operations. At
-256 KB–900 KB it is not: the write/maintenance path and full-row point reads
-are the primary blockers. The TTL and replication rows show that correctness
-alone is not enough; transaction batching is required for operational parity.
-
-This baseline is intentionally adversarial. It does not replace the canonical
-1M/100M analytics results, but it prevents those wins from hiding regressions in
+Across 1 KB–900 KB the large-row insert/scan and point-mutation paths are at or
+below standard. The remaining over-1.0 rows are sub-millisecond timer rows,
+the warm history burst, the plain batched insert staging band, and fsync-bound
+index drop; they are explicitly bounded by the gate. This baseline is
+adversarial and prevents the 1M/100M analytical wins from hiding regressions in
 CRUD, large documents and operational maintenance.

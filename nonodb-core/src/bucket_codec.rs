@@ -1034,6 +1034,119 @@ pub(crate) fn decode_column(data: &[u8], pos: &mut usize) -> Result<Column> {
 ///
 /// Point reads use this to avoid materializing every value in the block for
 /// every column while preserving the exact same on-disk format.
+/// Evaluates string equality for one encoded column without materializing
+/// every value. `pos` points at the column kind byte (the field name has
+/// already been read) and is advanced past the whole column. Returns `None`
+/// when the column is not a supported string codec; callers then fall back to
+/// the generic decode path.
+pub(crate) fn decode_string_equality(
+    data: &[u8],
+    pos: &mut usize,
+    expected: &[u8],
+) -> Result<Option<Vec<bool>>> {
+    let kind = *data
+        .get(*pos)
+        .ok_or_else(|| corrupt("missing column kind"))?;
+    let codec = *data
+        .get(*pos + 1)
+        .ok_or_else(|| corrupt("missing column codec"))?;
+    let flags = *data
+        .get(*pos + 2)
+        .ok_or_else(|| corrupt("missing column flags"))?;
+    *pos += 3;
+    let n = get_uvarint(data, pos)? as usize;
+    if n > HARD_MAX_COLUMN_ROWS {
+        return Err(corrupt("column row count out of range"));
+    }
+    let mut present = vec![true; n];
+    if flags & 1 != 0 {
+        let mut reader = BitReader::new(
+            data.get(*pos..)
+                .ok_or_else(|| corrupt("missing null bitmap"))?,
+        );
+        for slot in present.iter_mut() {
+            *slot = reader.read(1)? == 1;
+        }
+        *pos += n.div_ceil(8);
+    }
+    let raw = get_bytes(data, pos)?;
+    if kind != KIND_STR {
+        return Ok(None);
+    }
+    let deflated = codec & CODEC_DEFLATE != 0;
+    let base = codec & !CODEC_DEFLATE;
+    let owned;
+    let payload: &[u8] = if deflated {
+        owned = inflate(raw)?;
+        &owned
+    } else {
+        raw
+    };
+    let count = present.iter().filter(|value| **value).count();
+    let mut out = Vec::with_capacity(n);
+    match base {
+        CODEC_RAW => {
+            let mut reader = 0;
+            for is_present in present {
+                if !is_present {
+                    out.push(false);
+                    continue;
+                }
+                let bytes = get_bytes(payload, &mut reader)?;
+                out.push(bytes == expected);
+            }
+        }
+        CODEC_PREFIX => {
+            let mut reader = 0;
+            let mut previous: Vec<u8> = Vec::new();
+            for is_present in present {
+                if !is_present {
+                    out.push(false);
+                    continue;
+                }
+                let common = get_uvarint(payload, &mut reader)? as usize;
+                let suffix = get_bytes(payload, &mut reader)?;
+                if common > previous.len() {
+                    return Err(corrupt("prefix length exceeds previous value"));
+                }
+                let mut value = Vec::with_capacity(common + suffix.len());
+                value.extend_from_slice(&previous[..common]);
+                value.extend_from_slice(suffix);
+                previous = value;
+                out.push(previous.as_slice() == expected);
+            }
+        }
+        CODEC_DICT => {
+            let dict = decode_dict(payload, count)?;
+            // `decode_dict` already consumed the payload; re-read the bit width
+            // and slot bits from the dictionary payload.
+            let mut dict_pos = 0;
+            let entries = get_uvarint(payload, &mut dict_pos)? as usize;
+            for _ in 0..entries {
+                get_bytes(payload, &mut dict_pos)?;
+            }
+            let bits = *payload
+                .get(dict_pos)
+                .ok_or_else(|| corrupt("missing dictionary width"))?;
+            dict_pos += 1;
+            let mut reader = BitReader::new(&payload[dict_pos..]);
+            for is_present in present {
+                if !is_present {
+                    out.push(false);
+                    continue;
+                }
+                let slot = reader.read(bits)? as usize;
+                let value = dict
+                    .get(slot)
+                    .ok_or_else(|| corrupt("dictionary index out of range"))?;
+                out.push(value.as_bytes() == expected);
+            }
+        }
+        _ => return Ok(None),
+    }
+    Ok(Some(out))
+}
+
 pub(crate) fn decode_column_at(
     data: &[u8],
     pos: &mut usize,

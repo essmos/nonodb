@@ -161,6 +161,29 @@ pub(crate) fn list(
     Ok(out)
 }
 
+/// Returns the newest live document revision without decoding older ones.
+pub(crate) fn latest_live_doc(
+    history: &Database<Bytes, Bytes>,
+    rtxn: &RoTxn<'_>,
+    coll: &str,
+    id: &str,
+) -> Result<Option<Value>> {
+    let mut newest: Option<Vec<u8>> = None;
+    for item in history.prefix_iter(rtxn, &prefix(coll, id))? {
+        let (_key, raw) = item?;
+        newest = Some(raw.to_vec());
+    }
+    let Some(raw) = newest else {
+        return Ok(None);
+    };
+    let entry: HistoryEntry = serde_json::from_slice(&raw)?;
+    if entry.deleted {
+        Ok(None)
+    } else {
+        Ok(entry.doc)
+    }
+}
+
 /// Lists every document id that has at least one stored revision.
 pub(crate) fn ids(
     history: &Database<Bytes, Bytes>,
