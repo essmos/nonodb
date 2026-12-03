@@ -3,7 +3,7 @@
 NonoDB stores standard collections as plaintext JSON in LMDB. It has no native
 volume or filesystem encryption. Protect the data directory with operating
 system or cloud volume encryption, and use [vault collections](vault.md) when
-individual document bodies also need application-level encryption.
+individual fields also need application-level encryption.
 
 These layers solve different problems:
 
