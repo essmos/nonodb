@@ -221,8 +221,30 @@ nonodb-cli create-collection readings --profile timeseries \
   --compression balanced --expire-after 86400
 ```
 
-`--profile` accepts `standard` (default), `vault`, and `timeseries`. A
-time-series profile requires `--time-field`; `--meta-field`, `--granularity`
+`--profile` accepts `standard` (default), `vault`, and `timeseries`. For
+`vault`, pass the policy file with
+`--encryption-policy <file.json>` or inline JSON with `--encryption '<json>'`:
+
+```bash
+cat > /tmp/users-policy.json <<'JSON'
+{
+  "tenant_field": "tenant_id",
+  "fields": {
+    "tenant_id": {"encrypted": false, "type": "string", "index": true},
+    "email": {"encrypted": true, "type": "string", "search": "equality"}
+  }
+}
+JSON
+nonodb-cli create-collection users --profile vault \
+  --encryption-policy /tmp/users-policy.json
+```
+
+`create-collection` does not need key material. Reads and writes to a `vault`
+collection require the three vault headers over the native HTTP API; key
+rotation is also an HTTP operation. The CLI can still create the collection and
+inspect its policy through the API-backed commands.
+
+A time-series profile requires `--time-field`; `--meta-field`, `--granularity`
 (`seconds`/`minutes`/`hours`), `--compression` (`fast`/`balanced`/`max`), and
 `--expire-after` are optional.
 

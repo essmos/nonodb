@@ -2011,6 +2011,7 @@ async fn create_collection_command(
     let (_, response) = super::submit_write(
         &runtime,
         WriteReq::CreateCollection {
+            encryption: None,
             coll: collection,
             profile,
             ttl_seconds: None,

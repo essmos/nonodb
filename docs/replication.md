@@ -105,7 +105,8 @@ transaction as the data. `changes` carries document payloads; `ops` carries the
 exact order of document, metadata, TTL, index, subscription, and outbox
 operations.
 Older logs without `ops` still apply document changes sequentially. Vault
-writes remain outside replication. Set `NONODB_REPLICATION_ENABLED=1` and
+field envelopes are replicated without the tenant key. Set
+`NONODB_REPLICATION_ENABLED=1` and
 `NONODB_REPLICATION_ORIGIN` to enable logging.
 
 Read-only inspection endpoints:
@@ -502,7 +503,7 @@ client-supplied and remain outside the control plane.
 - [x] Read-only replication status and changes endpoints.
 - [x] Writer replication integration test.
 - [x] SQL write capture.
-- [x] Vault encrypted-envelope write capture.
+- [x] Vault field-envelope write capture.
 - [x] Role, capture, origin, and head metrics.
 - [x] Applied sequence and lag metrics.
 - [x] Transport and apply-error counters.

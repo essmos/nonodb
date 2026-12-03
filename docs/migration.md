@@ -399,5 +399,6 @@ change-capture mechanism outside nonodb, then replay the delta before cutover.
 The generic importer does not send vault headers and does not write encrypted
 collections. For vault collections, use `VaultDB` from the Python client and
 `insert_many` with the tenant, key ID, and key headers. See
-[Vault collections](vault.md). Vault `_id` and `tenant_id` rules still apply,
-and `batch`/`write_batch` are intentionally unsupported for vault collections.
+[Vault collections](vault.md). The configured clear `tenant_field` must match
+`X-NonoDB-Tenant`, and `batch`/`write_batch` are intentionally unsupported for
+vault collections.

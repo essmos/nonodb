@@ -5729,6 +5729,7 @@ function Shell({
   const [ttl, setTtl] = useState('');
   const [history, setHistory] = useState('0');
   const [profile, setProfile] = useState<'standard' | 'vault' | 'timeseries'>('standard');
+  const [vaultPolicy, setVaultPolicy] = useState('{\n  "tenant_field": "tenant_id",\n  "fields": {\n    "tenant_id": {"encrypted": false, "type": "string", "index": true},\n    "email": {"encrypted": true, "type": "string", "search": "equality"}\n  }\n}');
   const [timeField, setTimeField] = useState('ts');
   const [metaField, setMetaField] = useState('');
   const [granularity, setGranularity] = useState('seconds');
@@ -5809,6 +5810,9 @@ function Shell({
         profile,
         ttl_seconds: profile === 'timeseries' || ttl.trim() === '' ? null : Number(ttl),
       };
+      if (profile === 'vault') {
+        request.encryption = JSON.parse(vaultPolicy);
+      }
       if (profile === 'timeseries') {
         request.timeseries = {
           timeField: timeField.trim(),
@@ -6097,13 +6101,14 @@ function Shell({
                 onChange={(e) => setProfile(e.target.value as 'standard' | 'vault' | 'timeseries')}
               >
                 <option value="standard">standard</option>
-                <option value="vault">vault (encrypted)</option>
+                <option value="vault">vault (per-field encryption)</option>
                 <option value="timeseries">timeseries (columnar buckets)</option>
               </select>
               {profile === 'vault' && (
                 <span className="field-hint">
                   Vault collections require tenant, key id, and vault key on the Connect
-                  screen. Data is encrypted per tenant.
+                  screen. Clear fields are queryable; encrypted fields with search
+                  equality use a blind index. Unknown fields are encrypted by default.
                 </span>
               )}
               {profile === 'timeseries' && (
@@ -6113,6 +6118,20 @@ function Shell({
                 </span>
               )}
             </label>
+            {profile === 'vault' && (
+              <label>
+                Encryption policy (JSON)
+                <textarea
+                  rows={10}
+                  value={vaultPolicy}
+                  onChange={(e) => setVaultPolicy(e.target.value)}
+                  spellCheck={false}
+                />
+                <span className="field-hint">
+                  Keys stay on the Connect screen. This policy is stored with the collection.
+                </span>
+              </label>
+            )}
             {profile === 'timeseries' && (
               <>
                 <label>

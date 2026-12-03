@@ -122,11 +122,8 @@ python3 scripts/history_test.py
 echo "== Automatic collection events"
 python3 scripts/events_auto_test.py
 
-echo "== Vault regression"
-python3 scripts/vault_regression_test.py
-
-echo "== Vault benchmark smoke"
-python3 scripts/vault_bench.py --docs 1000 --iters 100 --payload 64
+echo "== Vault"
+python3 scripts/vault_test.py
 
 echo "== Authentication and authorization"
 NONODB_DAEMON="$BIN" python3 scripts/auth_test.py

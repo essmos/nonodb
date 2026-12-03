@@ -7291,6 +7291,7 @@ mod tests {
             ttl_field: None,
             ttl_purge_history: None,
             timeseries: Some(serde_json::to_string(&settings).unwrap()),
+            field_vault_policy: None,
         }];
         for (id, doc) in &inserted {
             let change = changes.len();
@@ -7300,7 +7301,6 @@ mod tests {
                 id: id.clone(),
                 before: None,
                 after: Some(doc.clone()),
-                vault: false,
                 ttl_at: None,
             });
             ops.push(ReplicationOp::Document { change });
@@ -7367,7 +7367,6 @@ mod tests {
                 id: doomed_id.clone(),
                 before: Some(doomed),
                 after: None,
-                vault: false,
                 ttl_at: None,
             }],
             vec![ReplicationOp::Document { change: 0 }],
@@ -9605,6 +9604,7 @@ mod tests {
                 ttl_field: None,
                 ttl_purge_history: None,
                 timeseries: Some(serde_json::to_string(&initial).unwrap()),
+                field_vault_policy: None,
             }],
         );
         assert!(replica.apply_replication_txn(&txn).unwrap());
@@ -9660,6 +9660,7 @@ mod tests {
             ttl_field: None,
             ttl_purge_history: None,
             timeseries: Some(serde_json::to_string(&settings).unwrap()),
+            field_vault_policy: None,
         }];
         for id in &ids {
             let doc = source.find_by_key(id).unwrap().unwrap();
@@ -9669,7 +9670,6 @@ mod tests {
                 id: id.clone(),
                 before: None,
                 after: Some(doc),
-                vault: false,
                 ttl_at: None,
             });
             ops.push(ReplicationOp::Document {
@@ -9702,7 +9702,6 @@ mod tests {
                 id: target.clone(),
                 before: Some(before),
                 after: Some(after),
-                vault: false,
                 ttl_at: None,
             }],
             vec![ReplicationOp::Document { change: 0 }],
@@ -9738,7 +9737,6 @@ mod tests {
                     id: target.clone(),
                     before: None,
                     after: None,
-                    vault: false,
                     ttl_at: None,
                 },
                 ReplicationChange {
@@ -9747,7 +9745,6 @@ mod tests {
                     id: new_id.clone(),
                     before: None,
                     after: Some(after),
-                    vault: false,
                     ttl_at: None,
                 },
             ],

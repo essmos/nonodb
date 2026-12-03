@@ -112,9 +112,12 @@ exposes `set_collection_ttl_after`, `backfill_collection_ttl`, and
 ## Vault collections
 
 Use `db.vault(tenant, key_id, key)` for a handle that sends the three vault
-headers on every request. Vault collections support CRUD by `_id`, list/count
-by `tenant_id`, and history; search, indexes, aggregation, `batch`, and
-`write_batch` are rejected. See [Vault collections](../docs/vault.md).
+headers on every request. Vault collections follow their encryption policy:
+clear fields keep normal filters, ranges, sorting, aggregation, and indexes;
+encrypted fields support equality through a blind index. Every request is
+limited to the tenant in `X-NonoDB-Tenant`. Search, fuzzy, vector, graph,
+`lookup`, `batch`, and `write_batch` are rejected. See
+[Vault collections](../docs/vault.md).
 
 ## SQL
 

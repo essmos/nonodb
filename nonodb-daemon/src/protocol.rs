@@ -18,6 +18,9 @@ pub struct VaultAuth {
     pub key: VaultKey,
     pub kid: String,
     pub tenant: String,
+    /// Previous key pair, supplied as `old,new` in the same headers.
+    pub old_key: Option<VaultKey>,
+    pub old_kid: Option<String>,
 }
 
 impl std::fmt::Debug for VaultAuth {
@@ -26,6 +29,8 @@ impl std::fmt::Debug for VaultAuth {
             .field("key", &"<redacted>")
             .field("kid", &self.kid)
             .field("tenant", &self.tenant)
+            .field("old_key", &self.old_key.as_ref().map(|_| "<redacted>"))
+            .field("old_kid", &self.old_kid)
             .finish()
     }
 }
@@ -775,6 +780,9 @@ pub enum Request {
         coll: String,
         #[serde(default)]
         profile: Option<String>,
+        /// Field-level vault policy. Required for `vault`.
+        #[serde(default)]
+        encryption: Option<nonodb_core::field_vault::Policy>,
         #[serde(default)]
         ttl_seconds: Option<u64>,
         /// Purge stored history on TTL expiry instead of adding a tombstone.
@@ -796,6 +804,13 @@ pub enum Request {
     RetainTimeSeries {
         coll: String,
         before: Value,
+    },
+    /// Re-encrypts the current tenant's documents with the key id/key from
+    /// the vault headers.
+    RotateVaultKey {
+        coll: String,
+        #[serde(default)]
+        dry_run: bool,
     },
     /// Returns the stored profile, TTL, time-series settings, stats, and indexes.
     DescribeCollection {
@@ -1041,9 +1056,15 @@ pub enum WriteReq {
         multi: bool,
         vault: Option<VaultAuth>,
     },
+    RotateVaultKey {
+        coll: String,
+        dry_run: bool,
+        vault: Option<VaultAuth>,
+    },
     CreateCollection {
         coll: String,
         profile: CollectionProfile,
+        encryption: Option<nonodb_core::field_vault::Policy>,
         ttl_seconds: Option<u64>,
         ttl_purge_history: Option<bool>,
         timeseries: Option<nonodb_core::timeseries::Settings>,
@@ -1361,6 +1382,7 @@ impl Request {
             Self::CursorAggregate { .. } => "cursor_aggregate",
             Self::GetMore { .. } => "get_more",
             Self::CloseCursor { .. } => "close_cursor",
+            Self::RotateVaultKey { .. } => "rotate_vault_key",
             Self::CreateIndex { .. } => "create_index",
             Self::CreateIndexes { .. } => "create_indexes",
             Self::DropIndex { .. } => "drop_index",
@@ -1643,6 +1665,7 @@ impl Request {
             | Self::ListWebhooks
             | Self::ListWebhookDeliveries { .. }
             | Self::RetryWebhookDelivery { .. } => Vec::new(),
+            Self::RotateVaultKey { coll, .. } => vec![coll.clone()],
             Self::Aggregate { coll, pipeline, .. } => {
                 let mut out = vec![coll.clone()];
                 if let Ok(Some(spec)) = nonodb_core::aggregate::write_stage_spec(pipeline) {

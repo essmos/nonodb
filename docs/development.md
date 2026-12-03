@@ -33,14 +33,13 @@ and [HTTP API](api.md).
 │   ├── tests/
 │   │   ├── properties.rs      # proptest
 │   │   ├── reopen.rs          # persistence/reopen
-│   │   ├── ttl.rs             # TTL defaults, overrides, sweeper, vault
+│   │   ├── ttl.rs             # TTL defaults, overrides, sweeper, history
 │   │   ├── dates.rs           # date parsing, filtering, indexes, sorting
 │   │   ├── numerics.rs        # exact numbers, Decimal128, arithmetic, indexes
 │   │   ├── bson_types.rs      # numberInt/Long, $type, binary/UUID, ObjectId
 │   │   ├── progress.rs        # process-local index-backfill progress
 │   │   ├── regex.rs           # $regex/$options, arrays, invalid patterns
 │   │   ├── arrays.rs          # $all, $size, $elemMatch, validation
-│   │   └── vault.rs           # vault encryption and tenant isolation
 │   └── examples/
 │       ├── backup.rs
 │       └── inspect.rs
@@ -220,7 +219,7 @@ python3 scripts/replication_sidecar_test.py  # snapshot bootstrap with segment t
 python3 scripts/replication_metadata_test.py # metadata, indexes, history, events, watch on replicas
 python3 scripts/replication_load_test.py --keep  # 1M docs, 7 hosts, two failovers, load/speed report
 python3 scripts/tls_reload_test.py           # TLS server certificate hot reload
-python3 scripts/ttl_test.py                  # TTL sweeps, overrides, history, vault
+python3 scripts/ttl_test.py                  # TTL sweeps, overrides, history
 python3 scripts/ttl_strict_test.py           # strict reads before sweep: find/count/aggregate/SQL/search/cursor/wire
 python3 scripts/ttl_strict_disabled_test.py  # NONODB_TTL_STRICT_READS=0 legacy behavior
 python3 scripts/ttl_replica_strict_test.py   # replicated TTL metadata hides documents on a replica
@@ -236,9 +235,8 @@ python3 scripts/gui_cluster_test.py                  # embedded GUI assets and l
 python3 scripts/multi_database_test.py       # routing, isolation, cursors, restart, drop
 python3 scripts/multi_database_features_test.py  # full feature matrix inside app1
 python3 scripts/durability_test.py             # full/relaxed/unsafe, sync, crash/restart
-python3 scripts/vault_test.py                # optional vault encryption end-to-end
-python3 scripts/vault_regression_test.py     # vault API regressions
-python3 scripts/vault_bench.py --docs 5000   # standard vs vault performance
+python3 scripts/vault_test.py                # vault policy, isolation, indexes and rotation
+python3 scripts/vault_pitr_test.py           # vault restore and PITR
 bash scripts/mtls_test.sh                    # mTLS, cert registry, live revocation
 python3 scripts/revocation_test.py           # CRL file/refresh, OCSP responder, fail-open/closed
 python3 scripts/search_test.py               # BM25 + fuzzy end-to-end
@@ -337,12 +335,12 @@ scripts are:
 | `scripts/tls_reload_test.py` | server certificate rotation picked up without restarting the daemon |
 | `scripts/security_check.py` | isolated auth gates, database-qualified scopes, CORS, malformed input, security headers, lockout |
 | `scripts/writer_window_bench.py` | adaptive/fixed group-commit window latency and throughput comparison |
-| `scripts/ttl_test.py` | TTL defaults, overrides, update semantics, sweeper, vault |
+| `scripts/ttl_test.py` | TTL defaults, overrides, update semantics, sweeper, history |
 | `scripts/ttl_strict_test.py` | Strict read-time visibility before sweep across find/count/aggregate/SQL/search/cursor/wire |
 | `scripts/ttl_strict_disabled_test.py` | Emergency `NONODB_TTL_STRICT_READS=0` compatibility path |
 | `scripts/ttl_replica_strict_test.py` | Replicated per-document TTL metadata, date-field backfill, and strict replica reads |
-| `scripts/vault_test.py` | Vault encryption, tenant isolation, and restricted API |
-| `scripts/vault_regression_test.py` | Vault profiles, headers, filters, CRUD, errors, history |
+| `scripts/vault_test.py` | Vault policy, per-tenant keys, isolation, indexes, rotation, backup |
+| `scripts/vault_pitr_test.py` | Vault point-in-time recovery and multi-tenant restore |
 | `scripts/history_test.py` | Per-collection history retention, isolation, restart durability, CLI |
 | `scripts/events_auto_test.py` | Automatic collection events, source-side filters/projections, find_and_modify/TTL/SQL writes, watch filters, thresholds, metrics, CLI tail |
 | `scripts/events_ttl_test.py` | TTL retention of consumed outbox events, checkpoint survival, delivery after an expired event, and truncated watch cursors |
@@ -350,7 +348,6 @@ scripts are:
 | `scripts/webhook_test.py` | Asynchronous webhook rules, filters, count/sum/avg thresholds, once/cooldown, HMAC, idempotency, timeout, retry/dead-letter, CLI CRUD, and restart |
 | `scripts/search_all_test.py` | Unified search modes, filters, pagination, RRF metadata, `$search`/`$searchMeta`/`$vectorSearch`, CLI, and MongoDB wire aggregation |
 | `scripts/search_bench.py` | Latency smoke for lexical, vector, and hybrid search over 1,000 documents |
-| `scripts/vault_bench.py` | Standard vs vault insert/read/update/count performance |
 | `scripts/cpu_bench.py` | Samples daemon CPU from `/proc` |
 | `scripts/large_test.py` | 1M+ document load, indexes, query latency, RAM |
 | `scripts/large_crash_test.sh` | Crash during writes on a large database |

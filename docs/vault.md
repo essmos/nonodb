@@ -1,72 +1,72 @@
-# Vault collections: optional encrypted storage
+# Vault collections: per-tenant field encryption
 
-Vault collections are an **opt-in** feature for data that must not be stored as
-plaintext in LMDB, backups, or snapshots. They are not the default and they do
-not change the behaviour of standard collections.
+`vault` is an **opt-in** collection profile for data that must not be stored as
+plaintext in LMDB, backups, snapshots, replication logs, or change events.
+Standard and time-series collections are unchanged.
 
-The trade-off is deliberate: a vault collection gives up most query features in
-exchange for whole-document encryption and per-tenant keys. Volume encryption
-and backup encryption are separate layers; see
-[Encryption at rest](encryption-at-rest.md).
+There is one encrypted profile. It encrypts individual fields, keeps a declared
+tenant field clear for routing and isolation, and can expose deterministic
+equality indexes for selected encrypted fields.
 
-Use vault collections when:
+Use `vault` when:
 
-- you store tenant secrets, credentials, personal notes, payment metadata, or
-  other sensitive payloads;
-- you need encryption at rest and can accept lookup by `_id` or `tenant_id` only;
-- you want a small number of encrypted resources without running a separate
-  secret store;
-- you accept that full-text search, fuzzy search, aggregation, secondary
-  indexes, arbitrary filters, and sorting are unavailable.
+- several organizations share one collection but must not read each other's
+  documents;
+- every organization can supply its own 32-byte key;
+- some fields, such as the tenant identifier, must stay queryable;
+- equality lookup on selected encrypted fields is acceptable;
+- keys can live outside the database.
 
-Do **not** use vault collections when:
+Do **not** use `vault` when:
 
-- you need full-text, fuzzy, or vector search over the encrypted data;
-- you need range queries, sorting, or aggregation on encrypted fields;
-- you need per-field encryption while keeping some fields queryable (this MVP
-  encrypts the whole document body);
-- you need true end-to-end encryption where the daemon never sees plaintext.
+- you need range queries or sorting on encrypted values;
+- you need full-text, fuzzy, or vector search on encrypted values;
+- you need true end-to-end encryption where the daemon never sees plaintext;
+- `bidx` equality leakage is unacceptable for low-entropy secrets.
 
-## Profiles
+## Collection policy
 
-Every collection has one immutable profile:
-
-| Profile | Behaviour |
-|---|---|
-| `standard` | Default. Plaintext documents, full query/index/search features. |
-| `vault` | Encrypted documents, restricted API, per-request key. |
-
-A collection cannot be converted from `standard` to `vault` or back in place.
-Create a new collection and migrate the data instead.
-
-Standard collections are unchanged. The vault code path is only used when the
-collection metadata says `profile: "vault"`.
-
-## Creating a vault collection
+Create the collection with `profile: "vault"` and an `encryption` policy:
 
 ```json
 {
   "op": "create_collection",
-  "coll": "vault",
-  "profile": "vault"
+  "coll": "users",
+  "profile": "vault",
+  "encryption": {
+    "version": 1,
+    "tenant_field": "tenant_id",
+    "fields": {
+      "tenant_id": {"encrypted": false, "type": "string", "index": true},
+      "user_id":   {"encrypted": false, "type": "string", "index": true, "unique": true},
+      "username":  {"encrypted": false, "type": "string", "index": true},
+      "email":     {"encrypted": true, "type": "string", "search": "equality",
+                    "index": true, "normalize": "lower"},
+      "profile":   {"encrypted": true, "type": "json"}
+    }
+  }
 }
 ```
 
-Response:
+Rules:
 
-```json
-{"ok": true, "result": {"created": "vault", "profile": "vault"}}
-```
+- `encryption` is required. There is no plaintext fallback.
+- `tenant_field` is required, must name a declared field, must be a `string`,
+  and must use `encrypted: false`.
+- The tenant field name is application-defined (`tenant_id`, `org_id`, ...).
+  NonoDB does not hardcode it.
+- `encrypted: false` is explicit. Clear fields keep normal B-tree indexes.
+- Any field not listed in `fields` is encrypted by default. There is no
+  plaintext fallback.
+- `type` is `string`, `int`, `float`, `bool`, `date`, `bytes`, or `json`.
+- `search: "equality"` adds a deterministic `bidx` for equality lookups.
+- `normalize` is `none`, `trim`, `lower`, or `casefold`; it applies to strings.
+  `casefold` currently performs Unicode lowercase matching, not full
+  locale-aware case folding.
 
-An existing collection with a different profile is rejected with
-`vault_profile_immutable`.
+## Tenant keys and isolation
 
-Standard collections can still be created implicitly on first write, or
-explicitly with `profile: "standard"`.
-
-## Credentials: headers, not JSON bodies
-
-Every request against a vault collection must include all three headers:
+Every request against a vault collection carries the tenant and key:
 
 ```http
 X-NonoDB-Tenant: acme
@@ -74,386 +74,181 @@ X-NonoDB-Key-Id: acme:v1
 X-NonoDB-Key: <base64-encoded-32-byte-key>
 ```
 
-| Header | Meaning |
-|---|---|
-| `X-NonoDB-Tenant` | Tenant id; must match the document's plaintext `tenant_id`. |
-| `X-NonoDB-Key-Id` | Key version identifier stored in the envelope; used for rotation and diagnostics. |
-| `X-NonoDB-Key` | 32-byte tenant key, standard or URL-safe base64. |
+The key is customer-managed. NonoDB stores only `kid` in the envelope. A typical
+deployment gives each organization a different base key and a unique key id,
+then encrypts every field with an HKDF-derived subkey:
 
-Rules:
+- `enc_key = HKDF-SHA256(base_key, "enc", field)`;
+- `idx_key = HKDF-SHA256(base_key, "idx", field)`;
+- different fields and different purposes never share a key.
 
-- The key is **never** placed in the request body.
-- The daemon never logs these headers.
-- Missing headers return `vault_key_required`.
-- Sending vault headers to a standard collection returns `vault_key_unexpected`.
-- A malformed or wrong-length key returns `invalid_vault_key`.
-- A wrong key, wrong tenant on a decrypting operation, or corrupted envelope returns `decryption_failed`.
-- A lookup by `_id` under a different tenant simply returns no document.
+Isolation is enforced in three places:
 
-The key id is not a secret. The key itself is.
+1. On write, the clear tenant field must equal `X-NonoDB-Tenant`; a missing field
+   is filled from the header. A different value returns `tenant_mismatch`.
+2. On read, `tenant_field` is injected into every filter. A caller cannot ask
+   for another tenant's documents by `_id` or by any other predicate.
+3. AAD binds collection, tenant, `_id`, field name, `kid`, and policy version.
+   Moving ciphertext to another document, field, or tenant fails decryption.
+   Decryption also verifies the clear tenant field.
 
-Generate a key:
+With different keys per organization, organization B cannot decrypt
+organization A's fields even if it obtains the stored documents. The `bidx`
+values are keyed per tenant, so equality lookup does not cross tenant
+boundaries.
 
-```bash
-python3 -c 'import base64, os; print(base64.b64encode(os.urandom(32)).decode())'
-```
-
-Store it in your secret manager or environment. Do not commit it to the
-repository.
-
-The MongoDB wire listener does not carry these per-request headers, so do not
-point a MongoDB driver at a vault collection. Use the native NonoDB client or
-the HTTP/JSON API for vault access; standard collections remain available to
-MongoDB drivers.
+The server does not maintain an organization→key registry. Your authentication
+and authorization layer must decide which principal may present which
+`X-NonoDB-Tenant` and key.
 
 ## Stored format
 
-A vault document is stored as:
-
 ```json
 {
-  "_id": "8f2c...",
+  "_id": "u-1",
   "tenant_id": "acme",
+  "user_id": "u-1",
+  "username": "alice",
   "_enc": {
-    "v": 1,
-    "alg": "xchacha20poly1305",
-    "kid": "acme:v1",
-    "n": "base64-nonce",
-    "ct": "base64-ciphertext"
+    "v": 2,
+    "alg": "xchacha20poly1305-hkdf-sha256",
+    "kid": "acme:v3",
+    "policy": 1,
+    "fields": {
+      "email": {"n": "base64-nonce", "ct": "base64-ciphertext", "bidx": "base64-hmac"},
+      "profile": {"n": "base64-nonce", "ct": "base64-ciphertext"}
+    }
   }
 }
 ```
 
-Details:
+- Every encrypted field gets a random 24-byte nonce and its own
+  XChaCha20-Poly1305 ciphertext.
+- `bidx = HMAC-SHA256(idx_key, canonical(value))`.
+- `bidx` is deterministic. It leaks equality patterns and frequency; it is not
+  order-preserving.
+- Encrypted field **names** remain visible inside `_enc.fields`. Use separate
+  collections or field naming discipline if the schema itself is sensitive.
+- Full-text, fuzzy, and vector indexes are not exposed on vault collections,
+  even when the target field is clear.
+- Keys are never stored in LMDB, backups, snapshots, or logs. Only `kid` is
+  stored.
 
-- `_id` and `tenant_id` remain plaintext so the primary key and tenant isolation
-  work without decrypting every document.
-- The complete original document, including its own `_id` and `tenant_id`, is
-  encrypted into `_enc.ct`.
-- `alg` is XChaCha20-Poly1305.
-- `n` is a random 24-byte nonce.
-- `kid` is the key id from the request.
-- Associated data (AAD) binds the ciphertext to the collection, tenant, `_id`,
-  and key id. Moving an envelope to another document or tenant fails
-  decryption.
-- The envelope version is `v: 1` for future migration.
+## Query support
 
-## Supported operations
+| Operation on a field | Clear field | Encrypted + `search: equality` | Encrypted without blind index |
+|---|---|---|---|
+| `=`, `$eq`, `$in` | ✅ | ✅ via `bidx` | ❌ `encrypted_field_not_searchable` |
+| range (`$gt`, `$gte`, `$lt`, `$lte`) | ✅ | ❌ | ❌ |
+| sort | ✅ | ❌ | ❌ |
+| regex | ✅ | ❌ | ❌ |
+| full-text / fuzzy / vector | ❌ not exposed on vault collections | ❌ | ❌ |
+| `$exists` | ✅ | ❌ | ❌ |
+| unique index | ✅ | ✅ on `bidx` | ❌ |
+| compound index | ✅ | ✅ mixed with clear fields | ❌ |
+| `$project` inclusion/exclusion | ✅ | ✅ after decrypt | ✅ after decrypt |
+| `$group` / computed `$project` | ✅ | ❌ | ❌ |
 
-| Operation | Vault support |
-|---|---|
-| `create_collection` | ✅ with `profile: "vault"` |
-| `insert` | ✅ with headers |
-| `insert_many` | ✅ with headers, same tenant |
-| `find` | ✅ only `_id` / `tenant_id` filters |
-| `find_one` | ✅ only `_id` / `tenant_id` filters |
-| `count` | ✅ only `_id` / `tenant_id` filters |
-| `update` | ✅ exactly one document, by `_id` |
-| `delete` | ✅ exactly one document, by `_id` |
-| `history` | ✅ with headers; snapshots are decrypted |
-| `get_version` | ✅ with headers; snapshot is decrypted |
-| `set_collection_ttl` / `get_collection_ttl` | ✅ insertion-based expiry metadata is plaintext |
-| `set_collection_ttl_after` / `backfill_collection_ttl` | ❌ date-field TTL is not supported for vault collections |
-| `search` | ❌ `unsupported_encrypted_operation` |
-| `fuzzy` | ❌ `unsupported_encrypted_operation` |
-| `aggregate` | ❌ `unsupported_encrypted_operation` |
-| `create_index` | ❌ `unsupported_encrypted_operation` |
-| `create_text_index` | ❌ `unsupported_encrypted_operation` |
-| `create_fuzzy_index` | ❌ `unsupported_encrypted_operation` |
-| `list_indexes` / text / fuzzy / vector | ❌ `unsupported_encrypted_operation` |
-| `batch` | ❌ vault collections cannot be read through `batch` |
-| `write_batch` | ❌ vault collections cannot be written through `write_batch` |
-| `list_collections` | ✅ shows collection names |
+Find projections are applied after decryption. Every aggregation injects the
+request tenant before the user pipeline, so `$group` and `$count` cannot see
+another tenant's documents. `$match` stages are rewritten; `$project` may
+include or exclude encrypted fields, but computed expressions over them are
+rejected. `$lookup`, `$graphLookup`, `$unionWith`, `$out`, and `$merge` are
+rejected because they can read or write another collection; `$facet` is not
+exposed. `$expr` filters are rejected on vault collections. Other stages that
+reference encrypted fields return `unsupported_encrypted_operation`.
 
-`multi` update/delete is not supported for vault collections. Update and delete
-require an exact `_id`; list the documents first if you need to operate on more
-than one.
+`explain` supports vault collections. It rewrites the filter to `bidx`, reports
+logical field names, and never returns ciphertext or keys.
 
-## Insert
+Automatic change events and replication capture the stored document, never the
+decrypted image. An event for a vault update therefore contains `_enc` with
+ciphertext and `bidx`.
 
-```bash
-curl -s --unix-socket /tmp/nonodb.sock \
-  -H 'content-type: application/json' \
-  -H 'X-NonoDB-Tenant: acme' \
-  -H 'X-NonoDB-Key-Id: acme:v1' \
-  -H "X-NonoDB-Key: $ACME_KEY" \
-  -X POST http://localhost/v1/exec \
-  -d '{
-    "op": "insert",
-    "coll": "vault",
-    "doc": {
-      "tenant_id": "acme",
-      "type": "invoice",
-      "amount": 12000,
-      "notes": "VIP customer",
-      "payload": {"iban": "PL...", "ssn": "123-45-6789"}
-    }
-  }'
-```
+## Rotation
 
-If `tenant_id` is omitted, the daemon injects the tenant from the header. If it is
-present, it must match the header exactly. A mismatch returns `tenant_mismatch`.
-
-## Find and count
-
-By `_id`:
-
-```json
-{
-  "op": "find_one",
-  "coll": "vault",
-  "filter": {"_id": "8f2c..."}
-}
-```
-
-By tenant:
-
-```json
-{
-  "op": "find",
-  "coll": "vault",
-  "filter": {"tenant_id": "acme"},
-  "limit": 50
-}
-```
-
-Only equality on `_id` and `tenant_id` is allowed. The daemon always injects the
-authenticated tenant, so a filter cannot read another tenant's data. A filter
-on any other field is rejected with `invalid_vault_filter`.
-
-Sorting is limited to `_id` (ascending or descending) or no sort. Projection is
-not supported. Listing a tenant performs a scan over the plaintext `tenant_id`
-field, so use `limit` when the tenant can have many documents.
-
-Count works without decrypting documents:
-
-```json
-{"op": "count", "coll": "vault", "filter": {"tenant_id": "acme"}}
-```
-
-## Update
-
-```json
-{
-  "op": "update",
-  "coll": "vault",
-  "filter": {"_id": "8f2c..."},
-  "update": {"$set": {"notes": "VIP, do not call after 18:00"}}
-}
-```
-
-The daemon:
-
-1. looks up the stored document by `_id`;
-2. checks the plaintext `tenant_id` and decrypts the envelope;
-3. applies the update to the plaintext document;
-4. rejects any change to `_id` or `tenant_id`;
-5. encrypts the complete updated document with a fresh nonce;
-6. writes the document and its history entry in one LMDB transaction.
-
-Upsert with an exact `_id` filter is supported:
-
-```json
-{
-  "op": "update",
-  "coll": "vault",
-  "filter": {"_id": "8f2c..."},
-  "update": {"$set": {"notes": "new"}, "$setOnInsert": {"type": "note"}},
-  "upsert": true
-}
-```
-
-## Delete
-
-```json
-{
-  "op": "delete",
-  "coll": "vault",
-  "filter": {"_id": "8f2c..."}
-}
-```
-
-The daemon decrypts the document before deleting it. This verifies the key and
-tenant, and catches corrupted envelopes instead of deleting data that cannot be
-read. The history entry is a tombstone and contains no document snapshot.
-
-## TTL
-
-Vault collections support insertion-based collection default TTL and the
-reserved `_ttl` field. Date-field TTL is not supported for vault collections.
-The document body is encrypted as usual, while the expiry timestamp and
-collection/`_id` remain in the plaintext TTL sub-database. The maintenance
-sweeper deletes an expired vault document without decrypting its envelope. See
-[Document TTL](ttl.md).
-
-## History
-
-When document history is enabled for a vault collection, vault history stores
-**ciphertext snapshots** in LMDB. The `history` and `get_version` responses
-decrypt snapshots for the authenticated tenant:
-
-```json
-{
-  "op": "history",
-  "coll": "vault",
-  "id": "8f2c...",
-  "include_docs": true
-}
-```
-
-The `doc` field in each revision is the decrypted document. Without the correct
-key, history requests fail with `decryption_failed`.
-
-History retention is global, as for standard collections. Key rotation must
-account for old revisions that are still encrypted with an old key id.
-
-## Multi-tenant layout
-
-Prefer one shared vault collection with a plaintext `tenant_id`:
+`rotate_vault_key` re-encrypts **only the current tenant's documents** and
+rebuilds their blind indexes in one writer transaction. Both keys travel in the
+normal vault headers as `old,new` pairs:
 
 ```text
-vault
-  _id: ...
-  tenant_id: acme
-  _enc: ...
+X-NonoDB-Tenant: acme
+X-NonoDB-Key-Id: acme:v1,acme:v2
+X-NonoDB-Key: <base64-old-key>,<base64-new-key>
 ```
 
-Why:
+```json
+{
+  "op": "rotate_vault_key",
+  "coll": "users",
+  "dry_run": true
+}
+```
 
-- one collection serves many tenants (organizations, users, workspaces);
-- `MAX_DBS` is 1024, so collection-per-tenant would exhaust the limit quickly;
-- `_id` is globally unique, so random UUIDs avoid collisions;
-- the tenant header and AAD prevent cross-tenant reads and ciphertext moves.
+`dry_run: true` decrypts and re-encrypts in memory to validate every selected
+document and reports `documents` without writing. `rotated` is `0` and
+`dry_run` is `true`. Omit `dry_run` or set it to `false` to perform the rotation.
 
-Do not allow a client to choose `tenant_id` independently from the key. The header
-is authoritative and the daemon validates the document against it.
+Documents belonging to other tenants are skipped and keep their existing `kid`
+and `bidx`. Rotate each organization separately with that organization's
+headers.
 
-## Security model and limitations
+## Backup, restore, replication, and PITR
 
-This is **daemon-side encryption**, not end-to-end encryption:
+Backups, snapshots, replicas, and PITR copy the stored `_enc` envelope
+byte-for-byte. They do not copy keys. Keep key material in the same escrow and
+retention policy as the backup.
 
-- the daemon receives the plaintext document and the raw key in memory;
-- the daemon decrypts before returning documents to clients;
-- a compromised daemon, root user, or process memory dump can read plaintext
-  and keys;
-- network protection still relies on Unix socket permissions or TLS;
-- the key is not stored in LMDB, so a stolen data file without the key does not
-  expose document bodies;
-- `_id` and `tenant_id` remain visible in the data file.
+Blind indexes are stored in the same envelope, so equality lookups keep working
+after restore, replica promotion, or point-in-time recovery without rebuilding
+them. A restore without the matching `kid` and key cannot decrypt; a wrong key
+returns `decryption_failed`.
 
-Vault collections intentionally do not provide:
+## CLI and GUI
 
-- searchable encryption;
-- blind indexes;
-- range queries over encrypted values;
-- per-field encryption with mixed plaintext/encrypted fields;
-- encrypted `_id` or tenant metadata;
-- protection against an attacker who can read process memory.
+Create the collection with a policy file:
 
-If you need the daemon to see only ciphertext, you need client-side encryption
-and a different, more limited search design.
+```bash
+cat > /tmp/users-policy.json <<'JSON'
+{
+  "tenant_field": "tenant_id",
+  "fields": {
+    "tenant_id": {"encrypted": false, "type": "string", "index": true},
+    "email": {"encrypted": true, "type": "string", "search": "equality"}
+  }
+}
+JSON
+nonodb-cli create-collection users --profile vault \
+  --encryption-policy /tmp/users-policy.json
+```
 
-## Key rotation
-
-The envelope carries `kid`, but this MVP does not store old keys inside the
-daemon. Practical rotation options:
-
-1. **Offline re-encryption:** read with the old key, write with the new key id
-   and key, then retire the old key.
-2. **Keyring at the application layer:** keep old keys available while old
-   revisions exist, and use the matching `kid` for each document.
-3. **Disable history for vault:** this shortens the retention window for old
-   ciphertext but does not remove current documents.
-
-A wrong key id is rejected before decryption. A correct key id with the wrong
-key bytes returns `decryption_failed`.
-
-## Cache, snapshots, and backups
-
-- Vault reads are **not** stored in the daemon read cache.
-- Automatic index creation is skipped for vault collections.
-- Snapshots and backups contain ciphertext plus `_id`, `tenant_id`, and `kid`.
-- A backup without the tenant key is not readable.
-- Back up keys separately from the database, using a secret manager and a
-  documented recovery procedure. See [Backup and restore](backup.md#vault-collections).
-- Losing the key means losing the document bodies. `_id` and `tenant_id` remain,
-  but the encrypted payload cannot be recovered.
+Reads, writes, rotation, and inspection require the three vault headers over the
+native HTTP API. The GUI exposes the same `vault` profile and policy editor.
 
 ## Error codes
 
 | Code | Meaning |
 |---|---|
 | `vault_key_required` | One or more vault headers are missing. |
-| `vault_key_unexpected` | Vault headers were sent to a standard collection. |
-| `invalid_vault_key` | Key is not valid base64, not 32 bytes, or context is invalid. |
-| `tenant_mismatch` | Header tenant, filter tenant, or document `tenant_id` disagree. |
-| `decryption_failed` | Wrong key, wrong tenant, corrupted envelope, or key id mismatch. |
-| `unsupported_encrypted_operation` | Operation is not available for vault collections. |
-| `invalid_vault_filter` | Filter is not exact `_id` / `tenant_id`, or multi-update/delete was requested. |
-| `invalid_vault_document` | `tenant_id` is not a string or the document shape is invalid. |
-| `vault_profile_immutable` | Attempted to change an existing collection's profile. |
-| `invalid_collection_profile` | Unknown `profile` value. |
-| `not_a_vault_collection` | Collection does not exist or is not a vault collection. |
+| `vault_key_unexpected` | Vault headers sent to a non-vault collection. |
+| `invalid_vault_key` | Invalid or wrong-length key. |
+| `tenant_mismatch` | Header, document, filter, or stored tenant disagree. |
+| `decryption_failed` | Wrong key, wrong `kid`, corrupted envelope, or missing tenant field. |
+| `unsupported_encrypted_operation` | Operation is not available for an encrypted field. |
+| `encrypted_field_not_searchable` | Encrypted field has no equality blind index. |
+| `invalid_encryption_policy` | Invalid policy, including a missing or invalid `tenant_field`. |
+| `invalid_encrypted_value` | Value does not match the declared encrypted field type. |
+| `invalid_vault_filter` | Malformed filter or unsupported multi-document vault write. |
+| `vault_profile_immutable` | Collection profile cannot be changed in place. |
 
-## Python client
+## Security limitations
 
-```python
-import os
-from nonodb import NonoDB
-
-key = os.environ["ACME_VAULT_KEY"]
-db = NonoDB("/run/nonodb.sock")
-db.create_collection("vault", profile="vault")
-
-vault = db.vault("acme", "acme:v1", key)
-docs = vault.collection("vault")
-
-doc_id = docs.insert({
-    "tenant_id": "acme",
-    "type": "invoice",
-    "amount": 12000,
-    "notes": "VIP customer",
-})
-
-print(docs.find_one({"_id": doc_id}))
-print(docs.find({"_id": doc_id}))
-docs.update({"_id": doc_id}, {"$set": {"notes": "updated"}})
-docs.delete({"_id": doc_id})
-```
-
-The `VaultDB` wrapper sends the three headers on every request and bypasses the
-client-side read cache. `batch` and `write_batch` raise
-`unsupported_encrypted_operation` for vault handles.
-
-## Testing and benchmarks
-
-End-to-end tests (daemon must be running):
-
-```bash
-NONODB_SOCK=/tmp/nonodb.sock python3 scripts/vault_test.py
-NONODB_SOCK=/tmp/nonodb.sock python3 scripts/vault_regression_test.py
-```
-
-The regression suite covers profile immutability, header validation, tenant
-isolation, key/key-id failures, allowed filters, CRUD, upsert, history, and
-rejections for search/index/aggregate/batch operations.
-
-Performance comparison (disable the daemon cache first for fair standard
-measurements):
-
-```bash
-NONODB_CACHE_TTL=0 NONODB_SOCK=/tmp/nonodb.sock \
-  python3 scripts/vault_bench.py --docs 5000 --iters 1000 --payload 256
-```
-
-Run the command above for representative results on the current host.
-
-## Best-fit summary
-
-Use a **vault collection** for a small, sensitive payload where you need
-encryption at rest and can live with lookup by id or tenant.
-
-Use a **standard collection** when you need search, indexes, aggregation,
-sorting, or flexible filters. For mixed data, keep sensitive payloads in a
-vault collection and store only non-sensitive queryable metadata in a standard
-collection keyed by the same `_id`.
+- The daemon decrypts on read and sees plaintext and the raw key in memory.
+  This is encryption at rest with explicit query support, not end-to-end
+  encryption.
+- `bidx` reveals equality patterns and frequency for indexed encrypted fields.
+- Encrypted field names remain visible inside `_enc.fields`.
+- Document IDs, tenant values, clear field values, and collection names remain
+  visible.
+- Losing the tenant key means losing that tenant's encrypted fields. Keep key
+  escrow and rotation procedures alongside database backups.

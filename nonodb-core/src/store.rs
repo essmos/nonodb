@@ -739,6 +739,83 @@ impl Store {
         format!("profile:{name}")
     }
 
+    fn field_vault_key(name: &str) -> String {
+        format!("field_vault:{name}")
+    }
+
+    fn field_vault_policy_from_ro(
+        meta: Database<Bytes, Bytes>,
+        rtxn: &RoTxn<'_>,
+        name: &str,
+    ) -> Result<Option<crate::field_vault::Policy>> {
+        meta.get(rtxn, Self::field_vault_key(name).as_bytes())?
+            .map(|raw| serde_json::from_slice(raw).map_err(Error::from))
+            .transpose()
+    }
+
+    fn field_vault_policy_from_rw(
+        meta: Database<Bytes, Bytes>,
+        wtxn: &RwTxn<'_>,
+        name: &str,
+    ) -> Result<Option<crate::field_vault::Policy>> {
+        meta.get(wtxn, Self::field_vault_key(name).as_bytes())?
+            .map(|raw| serde_json::from_slice(raw).map_err(Error::from))
+            .transpose()
+    }
+
+    /// Stores the field-level vault policy for a collection.
+    pub fn set_field_vault_policy_in(
+        &self,
+        wtxn: &mut RwTxn<'_>,
+        name: &str,
+        policy: &crate::field_vault::Policy,
+    ) -> Result<()> {
+        policy.validate()?;
+        let profile = self
+            .collection_profile_in_rw(wtxn, name)?
+            .ok_or_else(|| Error::Query(format!("collection `{name}` does not exist")))?;
+        if !profile.is_field_vault() {
+            return Err(Error::Vault {
+                code: "invalid_encryption_policy",
+                message: format!("collection `{name}` is not a vault collection"),
+            });
+        }
+        let meta = self
+            .env
+            .create_database::<Bytes, Bytes>(&mut *wtxn, Some(META_DB))?;
+        meta.put(
+            &mut *wtxn,
+            Self::field_vault_key(name).as_bytes(),
+            serde_json::to_vec(policy)?.as_slice(),
+        )?;
+        Ok(())
+    }
+
+    /// Returns the stored field-level vault policy inside a write transaction.
+    pub fn field_vault_policy_in_rw(
+        &self,
+        wtxn: &RwTxn<'_>,
+        name: &str,
+    ) -> Result<Option<crate::field_vault::Policy>> {
+        let meta = self
+            .env
+            .open_database::<Bytes, Bytes>(wtxn, Some(META_DB))?
+            .ok_or_else(|| Error::Query("meta database missing".into()))?;
+        Self::field_vault_policy_from_rw(meta, wtxn, name)
+    }
+
+    /// Returns the stored field-level vault policy, if any.
+    pub fn field_vault_policy(&self, name: &str) -> Result<Option<crate::field_vault::Policy>> {
+        let rtxn = self.read_txn()?;
+        let meta = self
+            .env
+            .open_database::<Bytes, Bytes>(&rtxn, Some(META_DB))?
+            .ok_or_else(|| Error::Query("meta database missing".into()))?;
+        let out = Self::field_vault_policy_from_ro(meta, &rtxn, name)?;
+        rtxn.commit()?;
+        Ok(out)
+    }
+
     fn history_key(name: &str) -> String {
         format!("history:{name}")
     }
@@ -1154,11 +1231,13 @@ impl Store {
         let ttl_field = Self::ttl_field_from_rw(meta, wtxn, name)?;
         let purge = Self::ttl_purge_from_rw(meta, wtxn, name)?;
         let history = Self::history_from_rw(meta, wtxn, name)?;
+        let field_policy = Self::field_vault_policy_from_rw(meta, wtxn, name)?;
         Ok(self.wrap(
             name,
             db,
             meta,
             profile,
+            field_policy,
             ttl_default,
             ttl_field,
             purge,
@@ -1266,14 +1345,8 @@ impl Store {
         if field.trim().is_empty() {
             return Err(Error::InvalidTtl("TTL field must not be empty".into()));
         }
-        let Some(profile) = self.collection_profile_in_rw(wtxn, name)? else {
+        if self.collection_profile_in_rw(wtxn, name)?.is_none() {
             return Err(Error::Query(format!("collection `{name}` does not exist")));
-        };
-        if profile.is_vault() {
-            return Err(Error::Vault {
-                code: "vault_ttl_field_unsupported",
-                message: "date-field TTL is not supported for vault collections".into(),
-            });
         }
         Self::validate_ttl(ttl_seconds)?;
         let meta = self
@@ -3443,12 +3516,14 @@ impl Store {
                 let ttl_field = Self::ttl_field_from_ro(meta, &rtxn, name)?;
                 let purge = Self::ttl_purge_from_ro(meta, &rtxn, name)?;
                 let history = Self::history_from_ro(meta, &rtxn, name)?;
+                let field_policy = Self::field_vault_policy_from_ro(meta, &rtxn, name)?;
                 rtxn.commit()?;
                 return Ok(self.wrap(
                     name,
                     db,
                     meta,
                     profile,
+                    field_policy,
                     ttl_default,
                     ttl_field,
                     purge,
@@ -3485,11 +3560,13 @@ impl Store {
         let ttl_field = Self::ttl_field_from_rw(meta, wtxn, name)?;
         let purge = Self::ttl_purge_from_rw(meta, wtxn, name)?;
         let history = Self::history_from_rw(meta, wtxn, name)?;
+        let field_policy = Self::field_vault_policy_from_rw(meta, wtxn, name)?;
         Ok(self.wrap(
             name,
             db,
             meta,
             profile,
+            field_policy,
             ttl_default,
             ttl_field,
             purge,
@@ -3517,11 +3594,13 @@ impl Store {
         let ttl_field = Self::ttl_field_from_ro(meta, rtxn, name)?;
         let purge = Self::ttl_purge_from_ro(meta, rtxn, name)?;
         let history = Self::history_from_ro(meta, rtxn, name)?;
+        let field_policy = Self::field_vault_policy_from_ro(meta, rtxn, name)?;
         Ok(Some(self.wrap(
             name,
             db,
             meta,
             profile,
+            field_policy,
             ttl_default,
             ttl_field,
             purge,
@@ -3536,6 +3615,7 @@ impl Store {
         db: Database<Bytes, Bytes>,
         meta: Database<Bytes, Bytes>,
         profile: CollectionProfile,
+        field_policy: Option<crate::field_vault::Policy>,
         ttl_default: Option<u64>,
         ttl_field: Option<String>,
         purge_history: bool,
@@ -3551,6 +3631,7 @@ impl Store {
             history_max_versions,
             name.to_string(),
             profile,
+            field_policy,
             ttl_default,
             ttl_field,
             purge_history,
@@ -3668,6 +3749,7 @@ impl Store {
         let exact = [
             format!("collection:{name}"),
             format!("profile:{name}"),
+            format!("field_vault:{name}"),
             format!("history:{name}"),
             format!("events:{name}"),
             format!("ttl:{name}"),
@@ -4209,23 +4291,13 @@ impl Store {
                     Error::Query("replication document index out of range".into())
                 })?;
                 let collection = self.collection_in(wtxn, &change.collection)?;
-                if change.vault {
-                    collection.apply_vault_replication_txn(
-                        wtxn,
-                        &change.op,
-                        &change.id,
-                        change.after.as_ref(),
-                        change.ttl_at,
-                    )
-                } else {
-                    collection.apply_replication_change_txn(
-                        wtxn,
-                        &change.op,
-                        &change.id,
-                        change.after.as_ref(),
-                        change.ttl_at,
-                    )
-                }
+                collection.apply_replication_change_txn(
+                    wtxn,
+                    &change.op,
+                    &change.id,
+                    change.after.as_ref(),
+                    change.ttl_at,
+                )
             }
             ReplicationOp::CollectionCreate {
                 name,
@@ -4234,6 +4306,7 @@ impl Store {
                 ttl_field,
                 ttl_purge_history,
                 timeseries,
+                field_vault_policy,
             } => {
                 let profile = CollectionProfile::parse(profile)?;
                 let collection = self.create_collection_with_ttl_and_purge_in(
@@ -4246,6 +4319,9 @@ impl Store {
                 if let Some(raw) = timeseries {
                     let settings: crate::timeseries::Settings = serde_json::from_str(raw)?;
                     collection.set_timeseries_settings_in(wtxn, &settings)?;
+                }
+                if let Some(policy) = field_vault_policy {
+                    self.set_field_vault_policy_in(wtxn, name, policy)?;
                 }
                 if let (Some(field), Some(seconds)) = (ttl_field.as_deref(), ttl_seconds) {
                     self.set_collection_ttl_after_in(

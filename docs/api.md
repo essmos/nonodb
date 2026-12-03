@@ -734,7 +734,9 @@ Fields:
 
 `explain` executes the query to produce exact `actual_*` counts. Use a small
 `limit` when explaining a broad query. It is read-only and does not create or
-modify indexes. Vault collections do not support `explain`.
+modify indexes. Vault collections support `explain`; the plan uses `bidx`
+internally but reports logical field names, and the response never contains
+ciphertext or keys.
 
 ## update
 
@@ -975,8 +977,9 @@ insert, `matched` and `modified` are `0` and `upserted_id` is set.
 combinations and malformed array filters return `invalid_query` without
 changing the document.
 
-Vault collections support the same operation with their normal restriction:
-the filter must identify exactly one `_id` and projection is not supported.
+Vault collections use the encryption policy: filters may target clear fields
+or encrypted equality blind indexes, the clear tenant field is injected, and
+projection is applied after decryption.
 
 ## delete
 
@@ -2102,8 +2105,9 @@ and indexes without guessing from the create response.
 ```
 
 The result includes `profile` (`standard`, `vault`, or `timeseries`),
-`ttl_seconds`, `ttl_field`, `purge_history`, `timeseries`, `last_ttl_run`,
-`stats`, and an `indexes` array. For time-series collections `ttl_seconds` is
+`encryption` for `vault`, `ttl_seconds`, `ttl_field`,
+`purge_history`, `timeseries`, `last_ttl_run`, `stats`, and an `indexes` array.
+The encryption policy never includes a key or key material. For time-series collections `ttl_seconds` is
 the effective `expireAfterSeconds` retention applied to the time field.
 `last_ttl_run` is the RFC 3339 timestamp of the latest retention pass for that
 collection, or `null` before the first pass.
@@ -3097,7 +3101,14 @@ Rules:
 {
   "op": "create_collection",
   "coll": "vault",
-  "profile": "vault"
+  "profile": "vault",
+  "encryption": {
+    "tenant_field": "tenant_id",
+    "fields": {
+      "tenant_id": {"encrypted": false, "type": "string", "index": true},
+      "email": {"encrypted": true, "type": "string", "search": "equality"}
+    }
+  }
 }
 ```
 
@@ -3110,6 +3121,57 @@ Response:
 `profile` is `standard` (default), `vault`, or `timeseries`. An existing
 collection cannot be converted between profiles; the request fails with
 `vault_profile_immutable`.
+
+`vault` requires an `encryption` policy with a clear, declared `tenant_field`.
+Unlisted fields are encrypted by default and encrypted fields are stored in
+`_enc.fields`. See [Vault collections](vault.md).
+
+```json
+{
+  "op": "create_collection",
+  "coll": "users",
+  "profile": "vault",
+  "encryption": {
+    "version": 1,
+    "key_scope": "tenant",
+    "tenant_field": "tenant_id",
+    "fields": {
+      "tenant_id": {"encrypted": false, "type": "string", "index": true},
+      "user_id": {"encrypted": false, "type": "string", "index": true, "unique": true},
+      "username": {"encrypted": false, "type": "string", "index": true},
+      "email": {"encrypted": true, "type": "string", "search": "equality", "index": true, "normalize": "lower"}
+    }
+  }
+}
+```
+
+With `search: "equality"`, `=`, `$eq`, and `$in` are rewritten to the hidden
+`bidx` field and support unique and compound indexes. Range, sort, regex,
+full-text, fuzzy, and vector queries on encrypted fields are rejected.
+
+### rotate_vault_key
+
+Re-encrypts the current tenant's fields and blind indexes using the keys in the
+vault headers. Send `old,new` pairs in `X-NonoDB-Key-Id` and `X-NonoDB-Key`;
+the request body carries no key material. Other tenants are untouched.
+
+```http
+X-NonoDB-Tenant: acme
+X-NonoDB-Key-Id: acme:v1,acme:v2
+X-NonoDB-Key: <base64-old-key>,<base64-new-key>
+```
+
+```json
+{
+  "op": "rotate_vault_key",
+  "coll": "users",
+  "dry_run": true
+}
+```
+
+`dry_run: true` validates the old key against every document of the current
+tenant and returns that count without writing. A real rotation returns
+`rotated` equal to the number of rotated tenant documents and `dry_run: false`.
 
 A `timeseries` profile requires a `timeseries` settings object with `timeField`;
 see [Time-series collections](timeseries.md) for the bucketed columnar format,
@@ -3349,11 +3411,17 @@ file. The response also contains a `quota` object with the same fields as
 
 ### Vault operation summary
 
-For a vault collection, `insert`, `insert_many`, `find`, `find_one`, `count`,
-`update`, `delete`, `history`, and `get_version` require the vault headers.
-Only exact `_id` / `tenant_id` filters are accepted, update/delete require one
-exact `_id`, and sort is limited to `_id`. Search, fuzzy search, aggregation,
-indexes, `batch`, and `write_batch` are rejected with
+A vault collection requires the encryption headers for every document read or
+write. The policy's `tenant_field` is injected into writes and filters and must
+equal `X-NonoDB-Tenant`; a mismatch returns `tenant_mismatch`.
+
+Clear fields keep normal filters, ranges, sorting, aggregation, and indexes.
+Encrypted fields support only equality through a declared blind index
+(`bidx`), including `$eq` and `$in`; ranges, sorting, regex, full-text, fuzzy,
+and vector operations return `unsupported_encrypted_operation` or
+`encrypted_field_not_searchable`. `history` and `get_version` decrypt snapshots
+after checking the tenant. `lookup`, `explain_lookup`, SQL, search/fuzzy/vector,
+graph, watch, `batch`, and `write_batch` are rejected with
 `unsupported_encrypted_operation`.
 
 See [Vault collections](vault.md).
@@ -3930,7 +3998,10 @@ collection, op, id, and before/after documents. Replicas reject stale epochs. Re
 | `invalid_vault_key` | 400 | Invalid or wrong-length vault key |
 | `tenant_mismatch` | 400 | Tenant/document/filter mismatch |
 | `decryption_failed` | 400 | Wrong key, tenant, key id, or corrupted envelope |
-| `unsupported_encrypted_operation` | 400 | Operation not available for vault collections |
+| `unsupported_encrypted_operation` | 400 | Operation not available for vault collections or encrypted fields |
+| `encrypted_field_not_searchable` | 400 | Encrypted field has no equality blind index |
+| `invalid_encryption_policy` | 400 | Invalid field-level vault policy |
+| `invalid_encrypted_value` | 400 | Value does not match the declared encrypted field type |
 | `invalid_vault_filter` | 400 | Vault filter or multi update/delete is not allowed |
 | `invalid_vault_document` | 400 | Invalid vault document shape |
 | `vault_profile_immutable` | 400 | Collection profile cannot be changed |

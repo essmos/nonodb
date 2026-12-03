@@ -9,6 +9,35 @@ deliberate limitations are documented in [docs/roadmap.md](docs/roadmap.md).
 - [ ] Add a graph traversal and Neo4j benchmark section to the project website /
       landing page, linking `docs/graph.md` and `docs/graph-benchmark.md`.
 
+## P2 — vault follow-ups
+
+- [ ] Consider optional encrypted field names for deployments that need to hide
+      document schema as well as field values.
+
+- [ ] Re-encrypt historical revisions during key rotation. Rotation currently
+      updates current documents only; old history entries keep the old `kid`.
+
+- [ ] Let authz restrict which `X-NonoDB-Tenant`/`X-NonoDB-Key-Id` pair a principal
+      may present; today the key authenticates data but the tenant header is
+      not bound to a principal.
+
+- [ ] Add vault awareness to change-event filters and projections. Events
+      currently carry the stored document (ciphertext plus `bidx`).
+- [ ] Add a KMS/key-provider integration. Keys are supplied per request today.
+- [ ] Add a non-secret key fingerprint to rotation diagnostics so operators can
+      confirm which `kid` a request used without logging key material.
+- [ ] Expose `encrypted`/`search` per index in `list_indexes`, and warn when a
+      policy-declared indexed field has no matching index definition.
+- [ ] Replace the current `casefold` normalization with full Unicode case
+      folding and add locale-sensitive tests.
+- [ ] Support computed `$project` expressions over decrypted vault fields;
+      inclusion/exclusion works today, `"alias": "$encrypted_field"` does not.
+- [ ] Add a first-class CLI command for `rotate_vault_key`; it is an HTTP
+      operation today because the CLI does not send vault headers.
+- [ ] Audit write-request deserialization with `deny_unknown_fields` (or an
+      explicit warning) so a typo such as `dryrun` is rejected instead of
+      silently ignored.
+
 ## P2 — follow-ups after v0.37.1
 
 - [ ] Add an optional `upsert_many` for callers that want server-side

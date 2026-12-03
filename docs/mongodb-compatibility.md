@@ -142,20 +142,19 @@ db.orders.create_index([("tenant_id", 1), ("created_at", -1)])
 db.orders.find({"tenant_id": "acme"})
 ```
 
-NonoDB vault collections (`profile: "vault"`) are different. They encrypt the
-whole document and require three per-request headers:
+NonoDB vault collections (`profile: "vault"`) are different. They encrypt
+declared fields and require three per-request headers:
 `X-NonoDB-Tenant`, `X-NonoDB-Key-Id`, and `X-NonoDB-Key`. The MongoDB wire
 protocol and SCRAM handshake have no place to carry a per-request tenant key.
 MongoDB URI options, `authSource`, and SCRAM credentials are not vault keys.
 Use the Mongo wire listener only with standard collections. Do not use it
 against vault collections: writes are rejected, reads do not decrypt vault
-envelopes, and vault collections do not expose secondary, text, or aggregation
-operations.
+envelopes, and encrypted fields are not available through the wire listener.
 
 | Goal | Supported path |
 |---|---|
 | Plain `tenant_id` partitioning through a MongoDB driver | ✅ Standard collection; create a compound index beginning with `tenant_id` |
-| NonoDB-managed whole-document encryption | ✅ Native NonoDB client or HTTP/JSON API with the three vault headers; see [Vault collections](vault.md) |
+| NonoDB-managed field-level encryption | ✅ Native NonoDB client or HTTP/JSON API with the three vault headers; see [Vault collections](vault.md) |
 | One MongoDB driver and encrypted sensitive fields | ✅ Encrypt payloads in the application before `insert`, update, or replace |
 | MongoDB driver talking directly to a `profile: "vault"` collection | ❌ The wire listener does not carry vault headers |
 

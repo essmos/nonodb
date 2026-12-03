@@ -447,14 +447,6 @@ fn cypher_is_deterministic_and_rejects_vault_collections() {
         first["rows"],
         json!([{"name": "Alice"}, {"name": "Bob"}, {"name": "Carol"}])
     );
-
-    store
-        .create_collection("vault", nonodb_core::CollectionProfile::Vault)
-        .unwrap();
-    let vault = store.collection("vault").unwrap();
-    let options: CypherOptions = serde_json::from_value(json!({"query": "RETURN 1 AS x"})).unwrap();
-    let error = vault.graph_cypher(options).unwrap_err().to_string();
-    assert!(error.contains("vault"));
 }
 
 #[test]

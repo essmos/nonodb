@@ -105,7 +105,7 @@ Implemented:
   gzip compression, age/restic encryption, local/S3/R2 destinations, and
   `backup-info.txt`;
 - admin-only staged import from local folders or S3/R2 into a new database;
-- optional vault collections with per-tenant whole-document encryption;
+- optional vault collections with per-tenant field-level encryption and tenant isolation;
 - asynchronous primary/replica replication over HTTP/TLS with durable ordered
   operations, snapshot bootstrap, metadata/index/history/events/subscriptions,
   replica acks, retention, quorum promotion, leases, automatic election,
@@ -293,8 +293,8 @@ comparison and practical migration caveats.
   behind one NAT address.
 - Vault encryption is daemon-side, not end-to-end. The daemon sees plaintext
   and the raw key in memory.
-- Vault collections have no searchable encryption, blind indexes, range
-  queries, or sorting beyond `_id`.
+- Vault collections support equality blind indexes but no range queries or
+  sorting on encrypted values. Clear fields keep normal indexes.
 - Vault key rotation is an operational re-encryption procedure; the daemon does
   not keep a keyring of old keys.
 - Mutual TLS revocation combines the auth registry with configured CRL/OCSP

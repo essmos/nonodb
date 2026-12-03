@@ -168,22 +168,24 @@ entries are also written in that transaction. See [Document TTL](ttl.md) and
 
 ### Vault collection layout
 
-A collection profile is stored in `meta` as `profile:<name>`. Missing
-means `standard`; the second supported value is `vault`.
+A collection profile is stored in `meta` as `profile:<name>`. Missing means
+`standard`; the other supported values are `vault` and `timeseries`.
 
-A vault document stores only its primary key, tenant, and encrypted envelope:
+A vault document keeps `_id`, the declared clear fields, and an encrypted field
+map:
 
 ```json
-{"_id":"...", "tenant_id":"acme", "_enc":{"v":1,"alg":"xchacha20poly1305","kid":"acme:v1","n":"...","ct":"..."}}
+{"_id":"...", "tenant_id":"acme", "email":"a@example.com", "_enc":{"v":2,"alg":"xchacha20poly1305-hkdf-sha256","kid":"acme:v1","policy":1,"fields":{"notes":{"n":"...","ct":"..."}}}}
 ```
 
-The complete original document is encrypted into `_enc.ct` with
-XChaCha20-Poly1305. AAD binds the ciphertext to collection name, tenant, `_id`,
-and key id. `_id` and `tenant_id` stay plaintext so primary-key lookup and tenant
-isolation do not require decrypting the whole collection.
+Each encrypted field gets its own nonce and XChaCha20-Poly1305 ciphertext.
+AAD binds the ciphertext to collection name, tenant, `_id`, field name, key id,
+and policy version. `_id`, the tenant field, and explicitly clear fields stay
+plaintext so primary-key lookup, tenant isolation, and clear-field indexes work.
 
-Vault collections have no secondary, text, fuzzy, or vector indexes. Standard write
-methods reject vault collections, and vault requests require the three
+Clear fields use normal secondary indexes. Encrypted fields may expose a
+deterministic equality `bidx`; range, sort, text, fuzzy, and vector operations
+stay unavailable for encrypted values. Vault requests require the three
 encryption headers. See [Vault collections](vault.md) for the API contract and
 threat model.
 

@@ -171,8 +171,18 @@ Standard collections are created on first write. Vault collections must be
 created explicitly:
 
 ```python
-users = db.collection("users")            # standard
-db.create_collection("vault", "vault")   # encrypted, restricted API
+users = db.collection("users")  # standard
+db.create_collection(
+    "vault",
+    "vault",
+    encryption={
+        "tenant_field": "tenant_id",
+        "fields": {
+            "tenant_id": {"encrypted": False, "type": "string", "index": True},
+            "email": {"encrypted": True, "type": "string", "search": "equality"},
+        },
+    },
+)
 ```
 
 A `Collection` is a lightweight handle around the same `NonoDB` connection.
@@ -224,8 +234,10 @@ docs.update({"_id": doc_id}, {"$set": {"notes": "changed"}})
 docs.delete({"_id": doc_id})
 ```
 
-Vault collections support only CRUD by `_id`, list/count by `tenant_id`, and
-history. Search, fuzzy, aggregation, indexes, `batch`, and `write_batch` are not
+Vault collections follow their encryption policy. Clear fields keep normal
+filters, ranges, sorting, aggregation, and indexes. Encrypted fields support
+equality through a blind index. Every request carries the tenant and key, and
+`lookup`, search, fuzzy, vector, graph, `batch`, and `write_batch` are not
 available. See [Vault collections](vault.md).
 
 ## Inserting

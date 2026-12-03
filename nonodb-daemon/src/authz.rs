@@ -25,6 +25,9 @@ pub fn authorize_request(
         | Request::DeleteMany { coll, .. } => {
             allow(principal, Action::Write, database, coll, req.op_name())
         }
+        Request::RotateVaultKey { coll, .. } => {
+            allow(principal, Action::Write, database, coll, req.op_name())
+        }
 
         Request::Aggregate { coll, pipeline, .. } => {
             allow(principal, Action::Read, database, coll, req.op_name())?;
