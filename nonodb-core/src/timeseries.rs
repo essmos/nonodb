@@ -1940,178 +1940,6 @@ fn decode_bucket_inner(
     decode_bucket_inner_take(data, settings, low, high, None)
 }
 
-fn decode_bucket_top(
-    data: &[u8],
-    settings: &Settings,
-    low: Option<i64>,
-    high: Option<i64>,
-    direction: i32,
-    limit: usize,
-    tombs: &BTreeSet<u32>,
-) -> Result<(Bucket, Vec<usize>)> {
-    if !valid_magic(data) {
-        return Err(corrupt("bad magic"));
-    }
-    if data[4] < FORMAT_VERSION_PREV {
-        return decode_bucket_inner_take(data, settings, low, high, Some((direction, limit)));
-    }
-    let sealed = data[5] & FLAG_SEALED != 0;
-    let mut pos = 6;
-    let n = get_uvarint(data, &mut pos)? as usize;
-    if n > HARD_BUCKET_MAX_DOCS {
-        return Err(corrupt("row count out of range"));
-    }
-    let window_start = get_ivarint(data, &mut pos)?;
-    let end = get_ivarint(data, &mut pos)?;
-    let meta_raw = get_bytes(data, &mut pos)?;
-    let meta: Option<Value> = if meta_raw.is_empty() {
-        None
-    } else {
-        Some(serde_json::from_slice(meta_raw)?)
-    };
-    skip_zone_map(data, &mut pos, data[4])?;
-    let block_rows = get_uvarint(data, &mut pos)? as usize;
-    if block_rows == 0 || block_rows > HARD_BUCKET_MAX_DOCS {
-        return Err(corrupt("column block size out of range"));
-    }
-    let column_count = get_uvarint(data, &mut pos)? as usize;
-    if column_count > 4096 {
-        return Err(corrupt("column count out of range"));
-    }
-    let mut columns: Vec<(String, Vec<&[u8]>)> = Vec::with_capacity(column_count);
-    for _ in 0..column_count {
-        let field = std::str::from_utf8(get_bytes(data, &mut pos)?)
-            .map_err(|_| corrupt("field name is not UTF-8"))?
-            .to_string();
-        let blocks = get_uvarint(data, &mut pos)? as usize;
-        if blocks > HARD_BUCKET_MAX_DOCS {
-            return Err(corrupt("column block count out of range"));
-        }
-        let mut blobs = Vec::with_capacity(blocks);
-        for _ in 0..blocks {
-            blobs.push(get_bytes(data, &mut pos)?);
-        }
-        columns.push((field, blobs));
-    }
-    let mut deleted = BTreeSet::new();
-    let bitmap_len = get_uvarint(data, &mut pos)? as usize;
-    if bitmap_len != n.div_ceil(8) || pos + bitmap_len > data.len() {
-        return Err(corrupt("malformed deletion bitmap"));
-    }
-    for idx in 0..n {
-        if data[pos + idx / 8] & (1 << (idx % 8)) != 0 {
-            deleted.insert(idx as u32);
-        }
-    }
-    let mut time_values = vec![None; n];
-    if let Some((_, blobs)) = columns
-        .iter()
-        .find(|(field, _)| field == &settings.time_field)
-    {
-        let mut base = 0;
-        for blob in blobs {
-            let mut block_pos = 0;
-            let block = decode_column(blob, &mut block_pos)?;
-            for (offset, value) in block.values.into_iter().enumerate() {
-                if base + offset < n {
-                    time_values[base + offset] = value;
-                }
-            }
-            base += block_rows;
-        }
-    }
-    let mut selected: Vec<usize> = (0..n)
-        .filter(|idx| !deleted.contains(&(*idx as u32)) && !tombs.contains(&(*idx as u32)))
-        .filter(|idx| {
-            time_values[*idx]
-                .as_ref()
-                .and_then(time_value_ms)
-                .is_some_and(|ts| {
-                    low.is_none_or(|low| ts >= low) && high.is_none_or(|high| ts <= high)
-                })
-        })
-        .collect();
-    selected.sort_by(|a, b| {
-        let (a, b) = (
-            time_values[*a].as_ref().and_then(time_value_ms),
-            time_values[*b].as_ref().and_then(time_value_ms),
-        );
-        if direction < 0 {
-            b.cmp(&a)
-        } else {
-            a.cmp(&b)
-        }
-    });
-    selected.truncate(limit);
-    selected.sort_unstable();
-    let mut positions = vec![None; n];
-    for (room, idx) in selected.iter().enumerate() {
-        positions[*idx] = Some(room);
-    }
-    let mut rows: Vec<Map<String, Value>> = vec![Map::new(); selected.len()];
-    for (field, blobs) in &columns {
-        let is_time = field == &settings.time_field;
-        let mut values: Vec<Option<Value>> = if is_time {
-            time_values.clone()
-        } else {
-            vec![None; n]
-        };
-        if !is_time {
-            let mut base = 0;
-            for blob in blobs {
-                let block_end = (base + block_rows).min(n);
-                let needed = selected.iter().any(|idx| (base..block_end).contains(idx));
-                if needed {
-                    let mut block_pos = 0;
-                    let block = decode_column(blob, &mut block_pos)?;
-                    if block.field != *field {
-                        return Err(corrupt("column block field mismatch"));
-                    }
-                    for (offset, value) in block.values.into_iter().enumerate() {
-                        if base + offset < block_end {
-                            values[base + offset] = value;
-                        }
-                    }
-                }
-                base = block_end;
-            }
-        }
-        let paths: Vec<&str> = field.split('.').collect();
-        let simple = paths.len() == 1;
-        for idx in &selected {
-            let Some(room) = positions[*idx] else {
-                continue;
-            };
-            let Some(value) = values[*idx].take() else {
-                continue;
-            };
-            if simple {
-                rows[room].insert(paths[0].to_string(), value);
-            } else {
-                set_path_parts(&mut rows[room], &paths, value);
-            }
-        }
-    }
-    if let Some(meta) = &meta {
-        if let Some(field) = &settings.meta_field {
-            for row in rows.iter_mut() {
-                set_path(row, field, meta.clone());
-            }
-        }
-    }
-    Ok((
-        Bucket {
-            sealed,
-            window_start,
-            end,
-            meta,
-            rows,
-            deleted,
-        },
-        selected,
-    ))
-}
-
 fn decode_bucket_inner_take(
     data: &[u8],
     settings: &Settings,
@@ -3874,11 +3702,7 @@ fn docs_for_key_range_take(
                 return Ok(out);
             };
             let tombs = tombstones(rtxn, db, hash, salt, window, serial)?;
-            let (bucket, selected) = if let Some((direction, limit)) = take {
-                decode_bucket_top(payload, settings, low, high, direction, limit, &tombs)?
-            } else {
-                decode_bucket_inner(payload, settings, low, high)?
-            };
+            let (bucket, selected) = decode_bucket_inner_take(payload, settings, low, high, take)?;
             for (row, idx) in bucket.rows.iter().zip(selected.iter()) {
                 if deleted_at(&bucket, &tombs, *idx as u32) {
                     continue;
@@ -7214,6 +7038,62 @@ mod tests {
         assert_eq!(decoded.rows.len(), 10);
         assert_eq!(decoded.rows[3]["device"], json!({"id": "sensor-1"}));
         assert_eq!(decoded.rows[3]["temp"], json!(23.0));
+    }
+
+    #[test]
+    fn iso_time_filter_and_sort_read_sealed_buckets() {
+        let (_dir, store) = ts_store();
+        let settings = Settings {
+            time_field: "t".into(),
+            meta_field: Some("sym".into()),
+            granularity: Granularity::Minutes,
+            ..Settings::default()
+        };
+        let collection = store
+            .create_timeseries_collection("bars", &settings)
+            .unwrap();
+        for idx in 0..120i64 {
+            collection
+                .insert_one(json!({
+                    "_id": format!("d{idx}"),
+                    "sym": if idx % 2 == 0 { "S0" } else { "S1" },
+                    "t": format!("2026-06-01T{:02}:{:02}:00Z", idx / 60, idx % 60),
+                    "value": idx,
+                }))
+                .unwrap();
+        }
+        assert!(store.seal_timeseries("bars").unwrap() >= 2);
+
+        let filter = json!({
+            "sym": "S0",
+            "t": {"$gte": "2026-06-01T00:00:00Z", "$lt": "2026-07-01T00:00:00Z"}
+        });
+        let query = |direction: i32, limit: Option<usize>| crate::collection::FindQuery {
+            filter: filter.clone(),
+            projection: None,
+            sort: vec![("t".into(), direction)],
+            skip: 0,
+            limit,
+            comment: None,
+            max_time_ms: None,
+            hint: None,
+        };
+        let ascending = collection.find(&query(1, None)).unwrap();
+        assert_eq!(ascending.len(), 60);
+        assert!(ascending
+            .windows(2)
+            .all(|pair| pair[0]["t"].as_str() < pair[1]["t"].as_str()));
+        let descending = collection.find(&query(-1, Some(5))).unwrap();
+        assert_eq!(descending.len(), 5);
+        assert!(descending
+            .windows(2)
+            .all(|pair| pair[0]["t"].as_str() > pair[1]["t"].as_str()));
+        let ids: std::collections::HashSet<_> = descending
+            .iter()
+            .filter_map(|doc| doc["_id"].as_str())
+            .collect();
+        assert_eq!(ids.len(), descending.len(), "duplicate rows returned");
+        assert_eq!(collection.count(&filter).unwrap(), 60);
     }
 
     #[test]

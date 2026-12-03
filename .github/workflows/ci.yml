@@ -171,6 +171,7 @@ jobs:
           python3 scripts/events_ttl_test.py
           python3 scripts/cli_help_test.py
           python3 scripts/cursor_aggregate_test.py
+          python3 scripts/timeseries_find_test.py
 
       - name: Run security regression checks
         env:
