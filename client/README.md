@@ -111,7 +111,8 @@ exposes `set_collection_ttl_after`, `backfill_collection_ttl`, and
 
 ## Vault collections
 
-Use `db.vault(tenant, key_id, key)` for a handle that sends the three vault
+Create the collection with `profile="vault"` and an encryption policy first.
+Then use `db.vault(tenant, key_id, key)` for a handle that sends the three vault
 headers on every request. Vault collections follow their encryption policy:
 clear fields keep normal filters, ranges, sorting, aggregation, and indexes;
 encrypted fields support equality through a blind index. Every request is

@@ -158,6 +158,9 @@ for common semantics and the other clients.
 
 ## Vault collections
 
+Create the collection with a vault encryption policy first, then bind the
+handle:
+
 ```go
 vault := db.Vault("acme", "acme:v1", os.Getenv("ACME_VAULT_KEY"))
 docs := vault.Collection("vault")

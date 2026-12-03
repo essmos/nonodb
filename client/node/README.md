@@ -156,6 +156,9 @@ for common semantics and the other clients.
 
 ## Vault collections
 
+Create the collection with a vault encryption policy first, then bind the
+handle:
+
 ```js
 const vault = db.vault('acme', 'acme:v1', process.env.ACME_VAULT_KEY);
 const docs = vault.collection('vault');

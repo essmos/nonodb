@@ -811,8 +811,9 @@ See [HTTP API: vector indexes](api.md#vector-indexes) and
 
 ## Vault collections
 
-Vault collections require the three encryption headers on every request. Each
-client has a credential-bound handle that adds them automatically.
+Vault collections require the three encryption headers on every request. Create
+the collection first with `profile: "vault"` and an `encryption` policy, then
+use a client handle that adds the headers automatically.
 
 Python:
 

@@ -157,6 +157,9 @@ for common semantics and the other clients.
 
 ## Vault collections
 
+Create the collection with a vault encryption policy first, then bind the
+handle:
+
 ```rust
 let vault = db.vault("acme", "acme:v1", std::env::var("ACME_VAULT_KEY")?);
 let docs = vault.collection("vault");
