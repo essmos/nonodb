@@ -2,6 +2,55 @@
 
 Full release notes: https://github.com/essmos/nonodb/releases
 
+## v0.38.0 - 2026-12-03
+
+Encryption is consolidated into a single field-level `vault` profile, and
+`find` on sealed time-series buckets is fixed for ISO-8601 time fields.
+
+### Vault consolidation and tenant isolation
+
+- **`vault` is field-level encryption only.** The profile requires an
+  `encryption` policy, encrypts only the fields listed in that policy, and no
+  longer stores the whole document as a single ciphertext.
+- **`tenant_field` is mandatory.** It must name a declared clear string field,
+  and every request must supply a matching `X-NonoDB-Tenant` header. Reads,
+  writes, filters, history, get-version, aggregates, and rotations enforce the
+  request tenant.
+- **Per-tenant key rotation.** `rotate_vault_key` rotates one tenant at a time,
+  supports `dry_run`, and leaves other tenants untouched. Rotation keys travel
+  only in the `X-NonoDB-Key-Id` and `X-NonoDB-Key` headers as `old,new` pairs.
+- **Legacy paths removed.** `vault_fields`, `migrate_vault_fields`, the
+  whole-document vault implementation, and its public methods are gone. There
+  is no compatibility migration from the old profile.
+- **Clear and blind indexes.** Clear fields keep B-tree indexes; encrypted
+  fields support equality blind indexes (`bidx`), including unique and compound
+  indexes. Aggregation injects the tenant filter and rejects cross-collection
+  stages, `$facet`, and `$expr`.
+- **Unsupported vault paths fail explicitly.** `lookup`, `explain_lookup`,
+  batch reads, watch, SQL, graph, and search/fuzzy/vector paths return a clear
+  error instead of bypassing field-level encryption.
+- **Clients and docs follow the new model.** The Python client accepts an
+  `encryption` policy in `create_collection`; the API reference, CLI help, GUI,
+  and operational docs describe only the consolidated profile.
+
+### Time-series find
+
+- **`find` now reads sealed ISO-8601 time buckets.** Sorted time-series reads
+  use the generic bucket decoder instead of the open-bucket fast path, so a
+  `metaField` filter no longer returns only the currently open bucket. The
+  regression suite covers `find`, `count`, ascending and descending sort, and
+  non-time-field filters over 4000 documents (#48).
+
+### Breaking changes and upgrade notes
+
+- The old whole-document `vault` profile and `migrate_vault_fields` are removed
+  without a compatibility layer. Recreate vault collections with an
+  `encryption` policy and a `tenant_field`.
+- Vault policies without `tenant_field` must be updated before writes or reads
+  succeed.
+- Rotation requests no longer accept `old_key` or `old_key_id` in the body; use
+  the `old,new` header pairs instead.
+
 ## v0.37.1 - 2026-12-02
 
 Follow-up to v0.37.0 for the remaining #40 acceptance items and stream-cursor

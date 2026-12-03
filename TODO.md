@@ -38,7 +38,7 @@ deliberate limitations are documented in [docs/roadmap.md](docs/roadmap.md).
       explicit warning) so a typo such as `dryrun` is rejected instead of
       silently ignored.
 
-## P2 — follow-ups after v0.37.1
+## P2 — follow-ups after v0.38.0
 
 - [ ] Add an optional `upsert_many` for callers that want server-side
       match-or-insert without first creating a compound unique index.
