@@ -100,6 +100,32 @@ stats shards=10 rows=100000000 buckets=218150 data_bytes=29571374344 \
 | point p50 / p95 | 0.458 ms / 0.496 ms (n=100) |
 | find_filter_sort | 100 rows in 184,751.213 ms |
 
+## Porównanie 10M vs 100M
+
+Wcześniejsze pomiary 10M pochodzą z tego samego datasource i hosta; 100M to
+10 shardów po 10M. Czasy importu są sumą ścienną wszystkich procesów, więc
+nie są bezpośrednio równoległe.
+
+| Parametr | 10M standard | 10M columnar | 100M sharded |
+|---|---:|---:|---:|
+| Import wall | 534.4 s | 1497.3 s | 18,400.8 s (10×10M, serial) |
+| Import docs/s | 18,717 | 6,716 | ~5,434 (średnio) |
+| Dane po imporcie | 20.55 GB | 4.62 GB | 41.5 GB (10×4.15 GB) |
+| Dane po compact | — | — | 29.57 GB |
+| `count` | ms | ms | 5.965 ms |
+| Point p50 | — | — | 0.439 ms |
+| `find_filter` + sort | 76.1 s | 7.1 s (TopK fast path) | 174.2 s (100 rows, scatter) |
+
+Wnioski:
+
+- 100M mieści się w dysku i budżecie RAM (szczyt importu ~2 GB/proces,
+  compact ~5.6 GB/proces, tylko jeden compact naraz).
+- Sharding skaluje pojemność, ale nie przyspiesza automatycznie zapytań
+  scatter: `find_filter_sort` na 100M jest ~24× wolniejszy niż 10M columnar.
+- Punktowe odczyty pozostają szybkie (~0.44 ms), bo trafiają do jednego sharda.
+- Import 100M w Phase 0 był wykonany jako 10 niezależnych importów + attach;
+  docelowy `shard_import` z manifestem/resume jest w Fazie 3.
+
 ## Interpretation / risks
 
 - **100M logical collection works.** `count` is exact (100,000,000) and cheap (ms). Point lookups via `find_by_key` are excellent (~0.44 ms p50, ~0.48 ms p95) because suffix sharding routes directly to the owning shard.
