@@ -64,6 +64,22 @@ const POINTER_LEN: usize = 16;
 const RAW_ROW_THRESHOLD: usize = 32 * 1024;
 const RAW_BUCKET_BIT: u64 = 1 << 63;
 
+/// Trusted bulk import is opt-in and must only be used for an empty staging
+/// collection whose input IDs are known to be unique. It skips the per-ID
+/// existence probes; guard/locator writes still happen, so point reads work
+/// after the import.
+fn trusted_inserts() -> bool {
+    std::env::var("NONODB_COLUMNAR_TRUSTED")
+        .ok()
+        .is_some_and(|value| matches!(value.as_str(), "1" | "true" | "yes" | "on"))
+}
+
+fn trusted_batch_checks(ids: &[String]) -> Vec<BatchIdCheck> {
+    ids.iter()
+        .map(|id| (fnv1a64(id.as_bytes()), Vec::new(), false))
+        .collect()
+}
+
 /// Columnar collection settings.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
@@ -2597,7 +2613,11 @@ pub(crate) fn insert_batch_borrowed(
         };
         ids.push(id);
     }
-    let checks = existing_batch_entries_txn(env, name, cache_scope(name), &*wtxn, &db, &ids)?;
+    let checks = if trusted_inserts() {
+        trusted_batch_checks(&ids)
+    } else {
+        existing_batch_entries_txn(env, name, cache_scope(name), &*wtxn, &db, &ids)?
+    };
     let mut seen = std::collections::HashSet::with_capacity(ids.len());
     for (id, (_, _, duplicate)) in ids.iter().zip(checks) {
         if !seen.insert(id.as_str()) || duplicate {
@@ -2723,8 +2743,11 @@ pub fn insert_batch(
                 };
                 ids.push(id);
             }
-            let checks =
-                existing_batch_entries_txn(env, name, cache_scope(name), &*wtxn, &db, &ids)?;
+            let checks = if trusted_inserts() {
+                trusted_batch_checks(&ids)
+            } else {
+                existing_batch_entries_txn(env, name, cache_scope(name), &*wtxn, &db, &ids)?
+            };
             let mut seen = std::collections::HashSet::with_capacity(ids.len());
             for (id, (_, _, duplicate)) in ids.iter().zip(checks) {
                 if !seen.insert(id.as_str()) || duplicate {
@@ -2844,7 +2867,11 @@ pub fn insert_batch(
     // Hash locators are randomly distributed, so a 1000-doc batch would issue
     // 1000 cold random LMDB reads sequentially. Do those existence probes on
     // parallel read transactions; the write transaction is still untouched.
-    let checks = existing_batch_entries(env, name, &ids)?;
+    let checks = if trusted_inserts() {
+        trusted_batch_checks(&ids)
+    } else {
+        existing_batch_entries(env, name, &ids)?
+    };
     let mut seen_ids: std::collections::HashSet<&str> = std::collections::HashSet::new();
     for (id, (hash, entries, duplicate)) in ids.iter().zip(checks) {
         if !seen_ids.insert(id.as_str()) || duplicate {

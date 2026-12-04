@@ -62,10 +62,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .filter(|value| *value > 0)
         .unwrap_or(1);
     let id_suffix = std::env::var("IMPORT_ID_SUFFIX").unwrap_or_default();
+    let limit: usize = std::env::var("IMPORT_LIMIT")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .filter(|value| *value > 0)
+        .unwrap_or(usize::MAX);
     let mut rows: Vec<Value> = Vec::with_capacity(batch);
     let mut written = 0usize;
     let mut skipped = 0usize;
-    for copy in 0..copies {
+    'copies: for copy in 0..copies {
         let mut reader = opener(source)?;
         let mut line = String::with_capacity(8 * 1024);
         loop {
@@ -103,6 +108,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 wtxn.commit_unsynced()?;
                 written += rows.len();
                 rows.clear();
+                if written >= limit {
+                    break 'copies;
+                }
                 if written % 1_000_000 < batch {
                     store.force_sync()?;
                     let elapsed = started.elapsed().as_secs_f64();

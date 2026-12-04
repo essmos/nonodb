@@ -69,6 +69,7 @@ def main() -> int:
     parser.add_argument("--batch", type=int, default=10_000)
     parser.add_argument("--map-size", default="34359738368")
     parser.add_argument("--compact", action="store_true")
+    parser.add_argument("--trusted", action="store_true")
     parser.add_argument("--force", action="store_true")
     args = parser.parse_args()
 
@@ -93,6 +94,8 @@ def main() -> int:
             "NONODB_MEMORY_WATCHDOG_MS": "250",
         }
     )
+    if args.trusted:
+        base_env["NONODB_COLUMNAR_TRUSTED"] = "1"
 
     results: list[dict] = []
     started = time.time()

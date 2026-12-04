@@ -182,6 +182,25 @@ impl ShardedCollection {
         self.collection(self.shard_for(id))?.find_by_key(id)
     }
 
+    /// Seals open buckets on every shard.
+    pub fn seal(&self) -> Result<usize> {
+        let mut total = 0usize;
+        for store in &self.stores {
+            total = total.saturating_add(store.seal_columnar(&self.catalog.collection)?);
+        }
+        Ok(total)
+    }
+
+    /// Compacts every shard serially. The global memory budget in each
+    /// compact prevents a multi-shard OOM.
+    pub fn compact(&self) -> Result<usize> {
+        let mut total = 0usize;
+        for store in &self.stores {
+            total = total.saturating_add(store.compact_columnar(&self.catalog.collection)?);
+        }
+        Ok(total)
+    }
+
     pub fn count(&self, filter: &Value) -> Result<usize> {
         let mut total = 0usize;
         for shard in 0..self.stores.len() {
