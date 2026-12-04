@@ -337,11 +337,18 @@ impl ShardedCollection {
             return self.collection(self.shard_for(&id))?.find(query);
         }
         let mut rows = Vec::new();
+        // `skip` is global. Each shard must return a prefix of its own local
+        // ordering, never apply the global skip itself. Otherwise the offset
+        // would be applied twice: once by every shard and once after the merge.
+        let per_shard_limit = query.limit.map(|limit| query.skip.saturating_add(limit));
         for shard in 0..self.stores.len() {
-            rows.extend(self.collection(shard)?.find(query)?);
+            let mut local = query.clone();
+            local.skip = 0;
+            local.limit = per_shard_limit;
+            rows.extend(self.collection(shard)?.find(&local)?);
             if query.sort.is_empty() {
-                if let Some(limit) = query.limit {
-                    if rows.len() >= query.skip.saturating_add(limit) {
+                if let Some(limit) = per_shard_limit {
+                    if rows.len() >= limit {
                         break;
                     }
                 }

@@ -1708,6 +1708,8 @@ impl From<nonodb_core::Error> for ApiError {
             E::InvalidId => "invalid_id",
             E::Query(_) => "invalid_query",
             E::Timeout(_) => "timeout",
+            E::CrossShard(_) => "cross_shard",
+            E::ResourceExhausted { .. } => "resource_exhausted",
             E::Sql(_) => "invalid_sql",
             E::InvalidCollectionName(_) => "invalid_collection",
             E::DocumentTooLarge(_, _) => "document_too_large",
