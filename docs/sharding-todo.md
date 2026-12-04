@@ -12,10 +12,11 @@
 
 ### P0 — teraz / blokuje 100M i dalszą integrację
 
-- [ ] Dokończyć Phase 0: import sharda 09, `reencode` 08–09.
-- [ ] Attach 10 shardów jako `docs`, potwierdzić `count = 100000000`.
-- [ ] `shard_bench` na 100M i zapisać raport `docs/sharding-phase0-report.md`.
-- [ ] Ocenić bramkę Phase 0: dysk, RSS, brak OOM, degradacja throughputu.
+- [x] Dokończyć Phase 0: import sharda 09, `reencode` 08–09.
+- [x] Attach 10 shardów jako `docs`, potwierdzić `count = 100000000`.
+- [x] `shard_bench` na 100M i zapisać raport `docs/sharding-phase0-report.md`.
+- [x] Ocenić bramkę Phase 0: dysk, RSS, brak OOM, degradacja throughputu.
+      **PASS z ryzykami: find_filter_sort 174–185 s, find_limit ~13.5 s, compact RSS do 5.6 GB.**
 - [ ] Uruchomić zbiorczo testy skip/limit i mapowania błędów.
 - [ ] P0 backend: `ApiError.details`, `LogicalCollection`, metadata w
       `list_collections`, point routing, jasne `unsupported_operation`.
@@ -67,8 +68,8 @@
 
 ## Stan bieżący
 
-- Phase 0: **9/10 importów**, **8/10 compactów** (`reencode`).
-- Trwa import sharda 09 i compact sharda 08.
+- Phase 0: **10/10 importów**, **10/10 compactów**, attach i benchmark 100M **PASS**.
+- Raport: `docs/sharding-phase0-report.md`, dane: `data/shard-phase0/phase0-summary.json`.
 - Root danych: `data/shard-phase0`.
 - Delegate nadzorujący: `20261204204751-nbqa`.
 - Log importu: `data/shard-phase0.log`.
@@ -95,7 +96,8 @@
       duplikatów w batchu; nadal zapisuje guard/locatory.
 - [x] `shard_import` z manifestem i resume (smoke 100k na 3 shardach).
 - [x] `shard_attach`, `shard_bench`, `scripts/shard_phase0.py`.
-- [x] Phase 0: 9/10 importów po 10M, 8/10 `reencode`.
+- [x] Phase 0: 10/10 importów po 10M, 10/10 `reencode`, attach `docs`,
+      `count = 100 000 000`, `shard_bench`, raport.
 - [x] Dokumentacja: plan shardingu, kontrakt backendu, plan GUI,
       harness testowy, ten TODO.
 - [x] Harness `scripts/shard_parity_gate.py` (dry-run i `py_compile` OK;
@@ -103,11 +105,12 @@
 
 ## W toku
 
-- [ ] Dokończyć import sharda 09.
-- [ ] Dokończyć `reencode` shardów 08–09.
-- [ ] Attach wszystkich shardów jako `docs`, weryfikacja 100M i `shard_bench`.
-- [ ] Delegates P0: core, daemon, GUI, testy, ops, query, Mongo — czekają
-      na integrację i build.
+- [x] Import sharda 09.
+- [x] `reencode` shardów 08–09.
+- [x] Attach wszystkich shardów jako `docs`, weryfikacja 100M i `shard_bench`.
+- [ ] Delegates P0: daemon, GUI, ops, query, Mongo — czekają na integrację.
+- [x] P0 core: katalog v2 + META_DB registry zmergowane; testy shard 10/10.
+- [x] P0-0: mapowanie błędów + testy protokołu przechodzą.
 
 ## Nie zrobione / później
 
@@ -121,12 +124,12 @@
 
 ## Phase 0 — dokończyć measurement spike
 
-- [ ] Poczekać na import shardów 06–09.
-- [ ] Poczekać na `reencode` wszystkich 10 shardów.
-- [ ] Sprawdzić, że każdy `phase0-import-shard-XX.json` i
+- [x] Poczekać na import shardów 06–09.
+- [x] Poczekać na `reencode` wszystkich 10 shardów.
+- [x] Sprawdzić, że każdy `phase0-import-shard-XX.json` i
       `phase0-reencode-shard-XX.json` ma `exit_code: 0`.
-- [ ] Sprawdzić wolne miejsce na dysku przed attach/benchmarkiem.
-- [ ] Zrobić logical attach:
+- [x] Sprawdzić wolne miejsce na dysku przed attach/benchmarkiem.
+- [x] Zrobić logical attach:
 
       SHARD_KEY=suffix \
       SHARD_MAP_SIZE=34359738368 \
@@ -136,17 +139,17 @@
         ... \
         $(pwd)/data/shard-phase0/shard-09
 
-- [ ] Potwierdzić `count = 100000000`.
-- [ ] Uruchomić `shard_bench` na logicznej kolekcji 100M.
-- [ ] Zapisać raport:
+- [x] Potwierdzić `count = 100000000`.
+- [x] Uruchomić `shard_bench` na logicznej kolekcji 100M.
+- [x] Zapisać raport:
       - `docs/sharding-phase0-report.md`
       - `data/shard-phase0/phase0-summary.json`
-- [ ] Porównać z zatrzymanym single-collection 30M:
+- [x] Porównać z zatrzymanym single-collection 30M:
       - import docs/s,
       - peak RSS,
       - rozmiar na dysku,
       - degradacja throughputu wraz z rozmiarem.
-- [ ] Ocenić bramkę Phase 0:
+- [x] Ocenić bramkę Phase 0:
       - czy 100M mieści się w dysku,
       - czy peak RSS mieści się w budżecie,
       - czy nie ma OOM.
