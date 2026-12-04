@@ -52,7 +52,11 @@ fn doc(prefix: &str, i: usize) -> Value {
         "qty": i % 97,
         "flag": true,
         "tags": [i % 5],
-        "nested": {"a": i, "b": "mut"},
+        "nested": {
+            "a": i,
+            "b": "mut",
+            "device": {"os": "Android", "browser": "Chrome"},
+        },
     })
 }
 
@@ -145,6 +149,83 @@ fn run(label: &str, dir: &Path) -> Result<Vec<MutationRow>, Box<dyn std::error::
         cleanup(&coll, &prefix)?;
     }
     out.push(("update_single".into(), ms(median(times)), 1.0));
+
+    // nested $set on a dotted path (single document)
+    let mut times = Vec::new();
+    for run in 0..5 {
+        let prefix = format!("mut-nested-set-{run}");
+        let id = format!("{prefix}-00000000");
+        coll.insert_one(doc(&prefix, 0))?;
+        let started = Instant::now();
+        let changed = coll.update(
+            &json!({"_id": id}),
+            &json!({"$set": {"nested.a": run + 1}}),
+            false,
+        )?;
+        times.push(started.elapsed());
+        assert_eq!(changed, 1);
+        cleanup(&coll, &prefix)?;
+    }
+    out.push(("update_nested_set".into(), ms(median(times)), 1.0));
+
+    // nested $unset on a dotted path (single document)
+    let mut times = Vec::new();
+    for run in 0..5 {
+        let prefix = format!("mut-nested-unset-{run}");
+        let id = format!("{prefix}-00000000");
+        coll.insert_one(doc(&prefix, 0))?;
+        let started = Instant::now();
+        let changed = coll.update(
+            &json!({"_id": id}),
+            &json!({"$unset": {"nested.b": ""}}),
+            false,
+        )?;
+        times.push(started.elapsed());
+        assert_eq!(changed, 1);
+        cleanup(&coll, &prefix)?;
+    }
+    out.push(("update_nested_unset".into(), ms(median(times)), 1.0));
+
+    // deep nested $set below an object below the root
+    let mut times = Vec::new();
+    for run in 0..5 {
+        let prefix = format!("mut-deep-set-{run}");
+        let id = format!("{prefix}-00000000");
+        coll.insert_one(doc(&prefix, 0))?;
+        let started = Instant::now();
+        let changed = coll.update(
+            &json!({"_id": id}),
+            &json!({"$set": {"nested.device.os": "iOS"}}),
+            false,
+        )?;
+        times.push(started.elapsed());
+        assert_eq!(changed, 1);
+        cleanup(&coll, &prefix)?;
+    }
+    out.push(("update_deep_nested_set".into(), ms(median(times)), 1.0));
+
+    // nested $set across 1000 matching documents
+    let mut times = Vec::new();
+    for run in 0..5 {
+        let prefix = format!("mut-nested-many-{run}");
+        let docs: Vec<Value> = (0..1_000).map(|i| doc(&prefix, i)).collect();
+        {
+            let mut wtxn = store.write_txn()?;
+            coll.insert_many_txn(&mut wtxn, &docs)?;
+            wtxn.commit()?;
+        }
+        let filter = json!({"status": format!("mut-{prefix}")});
+        let started = Instant::now();
+        let changed = coll.update(&filter, &json!({"$set": {"nested.a": 999}}), true)?;
+        times.push(started.elapsed());
+        assert_eq!(changed, 1_000);
+        cleanup(&coll, &prefix)?;
+    }
+    out.push((
+        "update_nested_multi_1000".into(),
+        ms(median(times)),
+        1_000.0,
+    ));
 
     // update multi: 1000 matching docs
     let mut times = Vec::new();

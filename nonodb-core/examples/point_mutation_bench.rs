@@ -66,6 +66,8 @@ fn p50(mut values: Vec<Duration>) -> f64 {
 struct Row {
     find: f64,
     update_single: f64,
+    update_nested_set: f64,
+    update_nested_unset: f64,
     delete_single: f64,
     update_multi: f64,
     delete_multi: f64,
@@ -126,6 +128,40 @@ fn run(
     }
     let update_single = p50(times);
 
+    // Dotted-path mutations on nested fields, disjoint from the top-level
+    // update and delete rows above.
+    let nested = (docs_count / 4).clamp(1, 25);
+    let nested_start = single.min(docs_count.saturating_sub(2 * nested));
+    let mut times = Vec::with_capacity(nested);
+    for offset in 0..nested {
+        let id = format!("base-{:08}", nested_start + offset);
+        let filter = json!({"_id": id});
+        let started = Instant::now();
+        assert_eq!(
+            coll.update(
+                &filter,
+                &json!({"$set": {"meta.attrs.tier": offset % 3}}),
+                false,
+            )?,
+            1
+        );
+        times.push(started.elapsed());
+    }
+    let update_nested_set = p50(times);
+
+    let mut times = Vec::with_capacity(nested);
+    for offset in 0..nested {
+        let id = format!("base-{:08}", nested_start + nested + offset);
+        let filter = json!({"_id": id});
+        let started = Instant::now();
+        assert_eq!(
+            coll.update(&filter, &json!({"$unset": {"meta.geo.city": ""}}), false)?,
+            1
+        );
+        times.push(started.elapsed());
+    }
+    let update_nested_unset = p50(times);
+
     let mut times = Vec::with_capacity(single);
     for index in (docs_count.saturating_sub(single))..docs_count {
         let filter = json!({"_id": format!("base-{index:08}")});
@@ -170,6 +206,8 @@ fn run(
     Ok(Row {
         find,
         update_single,
+        update_nested_set,
+        update_nested_unset,
         delete_single,
         update_multi: p50(update_times),
         delete_multi: p50(delete_times),
@@ -217,6 +255,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     row!("find_by_key p50", find);
     row!("update single p50", update_single);
+    row!("update nested $set p50", update_nested_set);
+    row!("update nested $unset p50", update_nested_unset);
     row!("delete single p50", delete_single);
     row!("update multi p50", update_multi);
     row!("delete multi p50", delete_multi);
