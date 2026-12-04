@@ -1831,6 +1831,20 @@ mod tests {
     }
 
     #[test]
+    fn sharding_errors_have_typed_codes() {
+        let cross = ApiError::from(nonodb_core::Error::CrossShard("multi-shard".into()));
+        assert_eq!(cross.code, "cross_shard");
+
+        let exhausted = ApiError::from(nonodb_core::Error::ResourceExhausted {
+            operation: "find".into(),
+            requested_bytes: 32,
+            used_bytes: 64,
+            limit_bytes: 128,
+        });
+        assert_eq!(exhausted.code, "resource_exhausted");
+    }
+
+    #[test]
     fn raw_result_is_serialized_under_result() {
         let raw = RawValue::from_string(r#"[{"_id":"a","n":1}]"#.to_string()).unwrap();
         let response = ApiResponse::ok_raw(raw);

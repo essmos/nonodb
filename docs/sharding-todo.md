@@ -1,18 +1,66 @@
 # Sharding — co jeszcze zostało
 
-> Plik tymczasowy. Stan na moment zapisu: Phase 0 w trakcie.
+> Plik roboczy. Stan na moment zapisu: Phase 0 prawie gotowe.
 > Nie uruchamiać duplikatów importów/compactów — działają procesy w tle
 > i delegate `20261204204751-nbqa`.
+>
+> Legenda: `[x]` = zrobione lub przygotowane; `[ ]` = do zrobienia;
+> `[x]` nie oznacza, że test został już uruchomiony — jeśli test nie był
+> wykonany, jest to dopisane w treści.
 
 ## Stan bieżący
 
-- Phase 0: **6/10 importów**, **6/10 compactów** (`reencode`).
-- Trwa import sharda 06 i compact kolejnych shardów.
+- Phase 0: **9/10 importów**, **8/10 compactów** (`reencode`).
+- Trwa import sharda 09 i compact sharda 08.
 - Root danych: `data/shard-phase0`.
 - Delegate nadzorujący: `20261204204751-nbqa`.
 - Log importu: `data/shard-phase0.log`.
 - Log compactu: `data/shard-phase0/reencode-XX.log`.
 - Nie usuwać `data/shard-phase0` przed attach i benchmarkiem.
+
+## Zrobione
+
+- [x] Fundament `ShardedCollection`: `create`, `open`, `attach_existing`,
+      `catalog.json`, atomowy zapis katalogu (`.tmp` + `rename`).
+- [x] Routing `hash(_id) % N` oraz testowy `Suffix`.
+- [x] `insert`, `insert_many` (równolegle per shard), `find_by_key`,
+      `update`/`delete` po dokładnym `_id`.
+- [x] Odrzucanie cross-shard writes (`Error::CrossShard`).
+- [x] `count` jako suma.
+- [x] Scatter-gather `find` z podstawowym globalnym sortem i limitem.
+- [x] `find_stream` dla niesortowanych zapytań.
+- [x] Poprawiony bug `skip + limit`: shard lokalnie nie aplikuje globalnego
+      `skip`; test dopisany, **jeszcze nieuruchomiony**.
+- [x] Mapowanie `CrossShard` → `cross_shard` i
+      `ResourceExhausted` → `resource_exhausted`; test dopisany,
+      **jeszcze nieuruchomiony**.
+- [x] Trusted bulk path (`NONODB_COLUMNAR_TRUSTED`) — pomija sprawdzanie
+      duplikatów w batchu; nadal zapisuje guard/locatory.
+- [x] `shard_import` z manifestem i resume (smoke 100k na 3 shardach).
+- [x] `shard_attach`, `shard_bench`, `scripts/shard_phase0.py`.
+- [x] Phase 0: 9/10 importów po 10M, 8/10 `reencode`.
+- [x] Dokumentacja: plan shardingu, kontrakt backendu, plan GUI,
+      harness testowy, ten TODO.
+- [x] Harness `scripts/shard_parity_gate.py` (dry-run i `py_compile` OK;
+      pełny benchmark jeszcze nieuruchomiony).
+
+## W toku
+
+- [ ] Dokończyć import sharda 09.
+- [ ] Dokończyć `reencode` shardów 08–09.
+- [ ] Attach wszystkich shardów jako `docs`, weryfikacja 100M i `shard_bench`.
+- [ ] Delegates P0: core, daemon, GUI, testy, ops, query, Mongo — czekają
+      na integrację i build.
+
+## Nie zrobione / później
+
+- [ ] Katalog v2 z wersjonowaniem i recovery.
+- [ ] Integracja `LogicalCollection` z daemonem i writerami per shard.
+- [ ] Cursor pagination i k-way merge.
+- [ ] Indeksy per shard i merge search/vector/fuzzy.
+- [ ] Agregacje cross-shard.
+- [ ] Backup/restore, import, replikacja per shard.
+- [ ] Sharding timeseries.
 
 ## Phase 0 — dokończyć measurement spike
 
@@ -48,6 +96,11 @@
 
 ## Phase 1 — catalog + logical collection
 
+- [x] Podstawowy katalog `catalog.json` + `create`/`open`/`attach_existing`.
+- [x] Deterministyczny `hash(_id) % N`, routing point ops, cross-shard reject.
+- [x] Testy point ops, duplicate, cross-shard, reopen (`tests/shard.rs`).
+- [x] Udokumentowany kontrakt `ShardedCollection` w
+      `docs/sharding-backend-contract.md` (do integracji z daemonem).
 - [ ] Dokończyć wersjonowanie katalogu:
       - wiele wersji katalogu,
       - atomowa publikacja nowej wersji,
@@ -71,9 +124,15 @@
 
 ## Phase 2 — query semantics
 
-- [ ] Naprawić bug `skip + limit`:
-      - per-shard limit musi uwzględniać globalny `skip`,
-      - dotyczy zapytań sortowanych i niesortowanych.
+- [x] `count` jako suma po shardach.
+- [x] Scatter-gather `find` z podstawowym sortem i limitem.
+- [x] `find_stream` dla niesortowanych zapytań.
+- [x] Naprawić bug `skip + limit` (kod):
+      - per-shard limit uwzględnia globalny `skip`,
+      - shard nie aplikuje globalnego `skip` lokalnie.
+      - **Test dopisany, nieuruchomiony.**
+- [ ] Dodać test skip+limit i puhe shardy do Phase 2 (test już częściowo
+      dopisany w `tests/shard.rs`).
 - [ ] Dodać równoległy scatter-gather zamiast sekwencyjnego.
 - [ ] Dodać k-way merge dla globalnego sortu.
 - [ ] Dodać cursor pagination:
@@ -94,6 +153,9 @@
 
 ## Phase 3 — trusted bulk import
 
+- [x] Trusted path pomija sprawdzanie duplikatów w batchu.
+- [x] `shard_import` z manifestem i resume — smoke test 100k/3 shardy.
+- [x] `shard_attach` dla istniejących shardów.
 - [ ] Zrobić single-pass streaming partitioner:
       - czytać źródło raz,
       - routować po `hash(_id) % N`,
