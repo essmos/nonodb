@@ -52,6 +52,7 @@ quick-start instructions, and a feature overview.
 | [Asynchronous webhooks](webhooks.md) | Application developers, operators | Webhook rules, async filters and count/sum/avg thresholds, retries, HMAC, dead-letter, GUI |
 | [CLI](cli.md) | Operators | Administration, map resize, backup verification, restore drills, inspect, raw requests |
 | [Operations](operations.md) | Operators, SRE | Configuration, deployment, security, snapshots, monitoring, capacity, troubleshooting |
+| [Sharding operations plan](sharding-ops-plan.md) | Maintainers, operators, SRE | Phase 4 plan: sharded backup/restore, import, per-shard replication, maintenance, metrics, emergency procedures, and acceptance tests |
 | [Docker Compose quick start](docker-compose.md) | Operators, developers | Self-contained Compose stack, auth initialization, GUI, updates, backups, troubleshooting |
 | [Raspberry Pi with Docker](raspberry-pi.md) | Operators, edge deployments | 64-bit Raspberry Pi 4/5 setup, SSD data directory, SSH tunnels, updates, troubleshooting |
 | [Volume compression](volume-compression.md) | Operators, SRE | ZFS/Btrfs compression, Docker bind mounts and named volumes, verification, benchmarking, migration |
