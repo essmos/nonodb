@@ -39,6 +39,21 @@ fn sharded_point_ops_and_scatter_find() {
     assert_eq!(found[0]["v"], 29);
     assert_eq!(found[4]["v"], 25);
 
+    let mut streamed = Vec::new();
+    docs.find_stream(
+        &FindQuery {
+            filter: json!({}),
+            limit: Some(5),
+            ..Default::default()
+        },
+        |doc| {
+            streamed.push(doc);
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(streamed.len(), 5);
+
     assert_eq!(
         docs.update(&json!({"_id": "d007"}), &json!({"$set": {"v": 700}}), false)
             .unwrap(),

@@ -358,6 +358,59 @@ impl ShardedCollection {
         Ok(rows)
     }
 
+    /// Streams a scatter-gather result. Sorted/hinted queries fall back to the
+    /// bounded `find` path because global ordering requires buffering.
+    pub fn find_stream<F>(&self, query: &FindQuery, mut emit: F) -> Result<()>
+    where
+        F: FnMut(Value) -> Result<()>,
+    {
+        if let Some(id) = direct_id(&query.filter) {
+            return self
+                .collection(self.shard_for(&id))?
+                .find_stream(query, emit);
+        }
+        if !query.sort.is_empty() || query.hint.is_some() {
+            for doc in self.find(query)? {
+                emit(doc)?;
+            }
+            return Ok(());
+        }
+        let global_limit = query.limit.unwrap_or(usize::MAX);
+        let per_shard_limit = query
+            .skip
+            .saturating_add(global_limit)
+            .min(crate::collection::max_find_docs());
+        let mut skipped = 0usize;
+        let mut emitted = 0usize;
+        for shard in 0..self.stores.len() {
+            crate::memory::check("sharded_find")?;
+            if emitted >= global_limit {
+                break;
+            }
+            let mut local = query.clone();
+            local.skip = 0;
+            local.limit = Some(per_shard_limit);
+            let mut stop = false;
+            self.collection(shard)?.find_stream(&local, |doc| {
+                if stop {
+                    return Ok(());
+                }
+                if skipped < query.skip {
+                    skipped += 1;
+                    return Ok(());
+                }
+                if emitted >= global_limit {
+                    stop = true;
+                    return Ok(());
+                }
+                emit(doc)?;
+                emitted += 1;
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
+
     pub fn update(&self, filter: &Value, update: &Value, multi: bool) -> Result<usize> {
         let Some(id) = direct_id(filter) else {
             return Err(Error::CrossShard(format!(
