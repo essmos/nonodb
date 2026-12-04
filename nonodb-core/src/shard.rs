@@ -390,8 +390,13 @@ impl ShardCatalog {
             .map(|shard| shard.id.to_string())
             .collect();
         if !missing.is_empty() {
+            let noun = if missing.len() == 1 {
+                "shard"
+            } else {
+                "shards"
+            };
             return Err(Error::Query(format!(
-                "sharded collection `{}` is missing shard(s) {} (catalog version {})",
+                "sharded collection `{}` is missing {noun} {} (catalog version {})",
                 self.name,
                 missing.join(", "),
                 self.version
@@ -404,8 +409,9 @@ impl ShardCatalog {
             .map(|shard| shard.id.to_string())
             .collect();
         if !failed.is_empty() {
+            let noun = if failed.len() == 1 { "shard" } else { "shards" };
             return Err(Error::Query(format!(
-                "sharded collection `{}` has failed shard(s) {} (catalog version {})",
+                "sharded collection `{}` has failed {noun} {} (catalog version {})",
                 self.name,
                 failed.join(", "),
                 self.version
@@ -427,7 +433,7 @@ impl ShardCatalog {
             shard_key: self.key,
             shard_count: self.shard_count(),
             map_size: self.map_size,
-            settings: self.settings,
+            settings: self.settings.clone(),
             relative_paths: self.relative_paths(),
             repair_required: self.repair_required,
             shards: self.shards.clone(),
@@ -452,6 +458,17 @@ pub struct ShardedCollection {
     root: PathBuf,
     catalog: ShardCatalog,
     stores: Vec<Store>,
+}
+
+impl std::fmt::Debug for ShardedCollection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ShardedCollection")
+            .field("root", &self.root)
+            .field("name", &self.catalog.name)
+            .field("version", &self.catalog.version)
+            .field("shards", &self.stores.len())
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -592,15 +609,7 @@ impl ShardedCollection {
         let database_root = root.as_ref().to_path_buf();
         let root = database_root.join(name);
         let catalog = read_catalog(&root)?;
-        let health = catalog.health(&database_root);
-        if health.shards_missing > 0 || health.shards_failed > 0 {
-            return Err(Error::Query(format!(
-                "sharded collection `{name}` cannot be opened: {} shard(s) missing, {} failed (catalog version {})",
-                health.shards_missing,
-                health.shards_failed,
-                catalog.version
-            )));
-        }
+        catalog.validate(&database_root)?;
         let mut stores = Vec::with_capacity(catalog.shards.len());
         for shard in &catalog.shards {
             let path = catalog.shard_path(&database_root, shard);
