@@ -8,6 +8,63 @@
 > `[x]` nie oznacza, że test został już uruchomiony — jeśli test nie był
 > wykonany, jest to dopisane w treści.
 
+## Priorytety — od najważniejszego
+
+### P0 — teraz / blokuje 100M i dalszą integrację
+
+- [ ] Dokończyć Phase 0: import sharda 09, `reencode` 08–09.
+- [ ] Attach 10 shardów jako `docs`, potwierdzić `count = 100000000`.
+- [ ] `shard_bench` na 100M i zapisać raport `docs/sharding-phase0-report.md`.
+- [ ] Ocenić bramkę Phase 0: dysk, RSS, brak OOM, degradacja throughputu.
+- [ ] Uruchomić zbiorczo testy skip/limit i mapowania błędów.
+- [ ] P0 backend: `ApiError.details`, `LogicalCollection`, metadata w
+      `list_collections`, point routing, jasne `unsupported_operation`.
+- [ ] P0 GUI: badge sharded, panel shardów, kreator, ukrycie nieobsługiwanych
+      sekcji.
+- [ ] Minimalny writer per shard dla point writes; partial commit jawny.
+
+### P1 — MVP poprawnego shardingu
+
+- [ ] Katalog v2: wersjonowanie, recovery, blokada, walidacja spójności.
+- [ ] Integracja katalogu z `Store`/META_DB i startup recovery.
+- [ ] `create_collection`/`drop_collection` sharded: staging + atomowa publikacja.
+- [ ] Poprawne `find`/`count`/`find_stream` z globalnym `skip` (test + gate).
+- [ ] Trusted bulk import 100M: single-pass, manifest, resume, seal+compact.
+- [ ] Deferred locator build dla columnar (Phase 3).
+- [ ] Fan-out ograniczony `MemoryBudget`; brak OOM.
+- [ ] Storage/stats: logical + per shard.
+
+### P2 — parity zapytań i indeksów
+
+- [ ] Cursor pagination zamiast offsetu.
+- [ ] Równoległy scatter-gather i k-way merge.
+- [ ] Stabilny sort z tie-breakerem `_id` i obsługą typów.
+- [ ] Merge agregacji dla planów mergeowalnych.
+- [ ] Per-shard secondary/text/fuzzy/vector indexes + merge TopK.
+- [ ] `reindex` i indeksy jako job w tle z progressem.
+- [ ] Ustawienia/history/TTL propagowane na shardy.
+- [ ] GUI: cursor, bulk po `_id`, async joby, targeted/scatter.
+- [ ] SQL i Mongo wire dla logical collection.
+
+### P3 — operations
+
+- [ ] Backup/restore katalogu + wszystkich shardów.
+- [ ] Import/restore sharded i weryfikacja checksum/count.
+- [ ] Replikacja per shard, lag, failover, split-brain.
+- [ ] TTL/history/index maintenance per shard.
+- [ ] Metryki i alerty: rows/bytes, lag, fan-out, merge, catalog version, RSS.
+- [ ] Procedury recovery po awarii pojedynczego sharda.
+
+### P4 — później
+
+- [ ] Sharding timeseries (`hash(metaField)`, osobny projekt).
+- [ ] Split/drain/rebalancing.
+- [ ] Multi-node placement.
+- [ ] Distributed query planning.
+
+> Szczegóły wykonania są w sekcjach Phase 0–5 poniżej. Macierz funkcji F/P
+> jest gate’em dla każdego punktu, a nie osobnym etapem.
+
 ## Stan bieżący
 
 - Phase 0: **9/10 importów**, **8/10 compactów** (`reencode`).
@@ -702,11 +759,8 @@ katalogu, liczbie shardów i stanie compactu.
 
 ## Kolejność najbliższych prac
 
-1. Dokończyć Phase 0 i zapisać raport 100M.
-2. Naprawić `skip + limit` w scatter-gather.
-3. Dodać staging + atomową publikację katalogu.
-4. Ograniczyć trusted mode do pustego stagingu.
-5. Zrobić single-pass `shard_import`.
-6. Zrobić deferred locator build.
-7. Dodać cursor pagination.
-8. Dodać testy crash/recovery.
+Aktualna kolejność znajduje się w sekcji **Priorytety — od najważniejszego**
+na początku pliku. Nie duplikować jej tutaj, żeby uniknąć rozjazdu.
+
+Najkrócej: **P0 Phase 0 → P0 daemon/API → P1 katalog/recovery → P1 trusted 100M
+→ P2 query/index parity → P3 operations → P4 timeseries/rebalancing.**
