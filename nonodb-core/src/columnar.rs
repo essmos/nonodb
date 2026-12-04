@@ -8373,6 +8373,7 @@ impl CompactSink<'_> {
 }
 
 pub fn compact(wtxn: &mut RwTxn<'_>, env: &Env, name: &str, settings: &Settings) -> Result<usize> {
+    crate::memory::check("columnar_compact")?;
     clear_decoded_bucket_cache();
     let Some(db) = env.open_database::<Bytes, Bytes>(wtxn, Some(&db_name(name)))? else {
         return Ok(0);
@@ -8434,7 +8435,10 @@ pub fn compact(wtxn: &mut RwTxn<'_>, env: &Env, name: &str, settings: &Settings)
         has_raw: false,
     };
 
-    for key in bucket_keys {
+    for (bucket_index, key) in bucket_keys.into_iter().enumerate() {
+        if bucket_index.is_multiple_of(256) {
+            crate::memory::check("columnar_compact")?;
+        }
         let Some(raw) = db.get(&*wtxn, &key)? else {
             continue;
         };
@@ -8443,7 +8447,7 @@ pub fn compact(wtxn: &mut RwTxn<'_>, env: &Env, name: &str, settings: &Settings)
                 .try_into()
                 .map_err(|_| corrupt("malformed bucket key"))?,
         );
-        for (row, doc) in decode_bucket(&raw)?.into_iter().enumerate() {
+        for (row, doc) in decode_bucket(raw)?.into_iter().enumerate() {
             let locator = (source_bucket, row as u32);
             if deleted.contains(&locator) {
                 continue;
@@ -8452,7 +8456,10 @@ pub fn compact(wtxn: &mut RwTxn<'_>, env: &Env, name: &str, settings: &Settings)
             sink.add(&mut *wtxn, doc)?;
         }
     }
-    for key in open_keys {
+    for (open_index, key) in open_keys.into_iter().enumerate() {
+        if open_index.is_multiple_of(256) {
+            crate::memory::check("columnar_compact")?;
+        }
         let Some(raw) = db.get(&*wtxn, &key)? else {
             continue;
         };
@@ -8461,11 +8468,11 @@ pub fn compact(wtxn: &mut RwTxn<'_>, env: &Env, name: &str, settings: &Settings)
                 let Some(locator) = key_locator(&key) else {
                     continue;
                 };
-                let doc = serde_json::from_slice::<Map<String, Value>>(&raw)?;
+                let doc = serde_json::from_slice::<Map<String, Value>>(raw)?;
                 (locator, doc)
             }
             Some(&KEY_OPEN_DOC) => {
-                let (locator, encoded) = decode_open_doc(&raw)?;
+                let (locator, encoded) = decode_open_doc(raw)?;
                 (
                     locator,
                     serde_json::from_slice::<Map<String, Value>>(encoded)?,
@@ -8479,7 +8486,7 @@ pub fn compact(wtxn: &mut RwTxn<'_>, env: &Env, name: &str, settings: &Settings)
                 );
                 (
                     (raw_bucket, 0),
-                    serde_json::from_slice::<Map<String, Value>>(&raw)?,
+                    serde_json::from_slice::<Map<String, Value>>(raw)?,
                 )
             }
             _ => continue,
@@ -8503,6 +8510,7 @@ pub fn compact(wtxn: &mut RwTxn<'_>, env: &Env, name: &str, settings: &Settings)
     let mut group: Option<(u64, Vec<Locator>)> = None;
     let mut ids_after: Option<Vec<u8>> = None;
     loop {
+        crate::memory::check("columnar_compact")?;
         let pairs = next_range_pairs(&ids_db, &*wtxn, ids_after.as_deref(), 8_192)?;
         if pairs.is_empty() {
             break;

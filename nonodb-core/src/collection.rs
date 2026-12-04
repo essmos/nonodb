@@ -1813,10 +1813,15 @@ impl<'e> Collection<'e> {
     where
         F: FnMut(&str, &Value) -> Result<()>,
     {
+        let mut seen = 0usize;
         if self.profile.is_timeseries() {
             let settings = self.timeseries_settings_in(txn)?.unwrap_or_default();
             for (id, doc) in crate::timeseries::all_docs(txn, self.env, &self.name, &settings)? {
                 emit(&id, &doc)?;
+                seen += 1;
+                if seen.is_multiple_of(4096) {
+                    crate::memory::check("backfill")?;
+                }
             }
             return Ok(());
         }
@@ -1831,6 +1836,13 @@ impl<'e> Collection<'e> {
                     error = Some(err);
                     return Err(Error::Query("backfill stopped".into()));
                 }
+                seen += 1;
+                if seen.is_multiple_of(4096) {
+                    if let Err(err) = crate::memory::check("backfill") {
+                        error = Some(err);
+                        return Err(Error::Query("backfill stopped".into()));
+                    }
+                }
                 Ok(())
             });
             if let Some(err) = error {
@@ -1843,6 +1855,10 @@ impl<'e> Collection<'e> {
             let id = std::str::from_utf8(id)
                 .map_err(|e| Error::Query(format!("invalid document id: {e}")))?;
             emit(id, &parse_json(bytes)?)?;
+            seen += 1;
+            if seen.is_multiple_of(4096) {
+                crate::memory::check("backfill")?;
+            }
         }
         Ok(())
     }
@@ -10443,9 +10459,14 @@ impl<'e> Collection<'e> {
         let strict_ttl = self.ttl_filter_active(txn)?;
         let now = ttl::now_ms();
         let mut f = f;
+        let mut emitted = 0usize;
         let mut emit = |doc: Value| -> Result<()> {
             if strict_ttl && !self.ttl_doc_visible(txn, &doc, now)? {
                 return Ok(());
+            }
+            emitted += 1;
+            if emitted.is_multiple_of(4096) {
+                crate::memory::check("find_stream")?;
             }
             f(doc)
         };
@@ -11993,22 +12014,35 @@ impl<'e> Collection<'e> {
         Ok(docs)
     }
 
-    fn ensure_find_budget(&self, query: &FindQuery) -> Result<()> {
-        if query.limit.is_some() {
-            return Ok(());
+    fn ensure_find_budget(&self, query: &FindQuery) -> Result<Option<crate::memory::Reservation>> {
+        let mut total = 0usize;
+        if query.limit.is_none() {
+            total = self.count(&Value::Object(Map::new()))?;
+            let budget = max_find_docs();
+            if total > budget {
+                return Err(Error::Query(format!(
+                    "unbounded find would materialize {total} documents (budget {budget}); set limit or use find_stream/for_each_find"
+                )));
+            }
         }
-        let total = self.count(&Value::Object(Map::new()))?;
-        let budget = max_find_docs();
-        if total > budget {
-            return Err(Error::Query(format!(
-                "unbounded find would materialize {total} documents (budget {budget}); set limit or use find_stream/for_each_find"
-            )));
-        }
-        Ok(())
+        let rtxn = self.read_txn()?;
+        let stats = self.storage_stats(&rtxn)?;
+        rtxn.commit()?;
+        let requested_docs = query
+            .limit
+            .map(|limit| limit as u64)
+            .unwrap_or(total as u64)
+            .min(stats.records.max(1));
+        let average = stats.logical_bytes / stats.records.max(1);
+        let estimated = requested_docs
+            .saturating_mul(average.max(64))
+            .saturating_add(64 * 1024);
+        crate::memory::check_estimate("find", estimated)?;
+        Ok(Some(crate::memory::global().reserve("find", estimated)?))
     }
 
     pub fn find(&self, query: &FindQuery) -> Result<Vec<Value>> {
-        self.ensure_find_budget(query)?;
+        let _budget = self.ensure_find_budget(query)?;
         if self.profile.is_timeseries() {
             let rtxn = self.read_txn()?;
             let out = self.find_timeseries_in(&rtxn, query)?;
@@ -12095,7 +12129,7 @@ impl<'e> Collection<'e> {
             || query.hint.is_some()
             || geo::extract_near(&query.filter).is_some();
         if needs_buffering {
-            self.ensure_find_budget(query)?;
+            let _budget = self.ensure_find_budget(query)?;
             let rtxn = self.read_txn()?;
             let docs = self.find_in(&rtxn, query)?;
             rtxn.commit()?;

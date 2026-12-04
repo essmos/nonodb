@@ -28,6 +28,7 @@ pub mod history;
 pub mod id;
 pub mod index;
 pub mod instance;
+pub mod memory;
 pub mod migration;
 pub mod numeric;
 pub mod observer;

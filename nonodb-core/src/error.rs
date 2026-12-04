@@ -40,6 +40,16 @@ pub enum Error {
     #[error("result too large: {0} bytes (limit {1})")]
     ResultTooLarge(usize, usize),
 
+    #[error(
+        "resource exhausted in {operation}: requested {requested_bytes} bytes, used {used_bytes}, limit {limit_bytes}"
+    )]
+    ResourceExhausted {
+        operation: String,
+        requested_bytes: u64,
+        used_bytes: u64,
+        limit_bytes: u64,
+    },
+
     #[error("invalid TTL: {0}")]
     InvalidTtl(String),
 

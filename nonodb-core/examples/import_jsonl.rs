@@ -56,45 +56,55 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     let started = Instant::now();
-    let mut reader = opener(source)?;
-    let mut line = String::with_capacity(8 * 1024);
+    let copies: usize = std::env::var("IMPORT_COPIES")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .filter(|value| *value > 0)
+        .unwrap_or(1);
     let mut rows: Vec<Value> = Vec::with_capacity(batch);
     let mut written = 0usize;
     let mut skipped = 0usize;
-    loop {
-        line.clear();
-        if reader.read_line(&mut line)? == 0 {
-            break;
-        }
-        if line.trim().is_empty() {
-            continue;
-        }
-        let doc: Value = match serde_json::from_str(&line) {
-            Ok(value) => value,
-            Err(_) => {
-                skipped += 1;
+    for copy in 0..copies {
+        let mut reader = opener(source)?;
+        let mut line = String::with_capacity(8 * 1024);
+        loop {
+            line.clear();
+            if reader.read_line(&mut line)? == 0 {
+                break;
+            }
+            if line.trim().is_empty() {
                 continue;
             }
-        };
-        if doc.get("_id").and_then(Value::as_str).is_none() {
-            skipped += 1;
-            continue;
-        }
-        rows.push(doc);
-        if rows.len() >= batch {
-            let mut wtxn = store.write_txn_unsynced()?;
-            let tx_coll = store.collection_in(&mut wtxn, name)?;
-            tx_coll.insert_many_txn(&mut wtxn, &rows)?;
-            wtxn.commit_unsynced()?;
-            written += rows.len();
-            rows.clear();
-            if written % 1_000_000 < batch {
-                store.force_sync()?;
-                let elapsed = started.elapsed().as_secs_f64();
-                eprintln!(
-                    "imported {written} docs in {elapsed:.1}s ({:.0} docs/s)",
-                    written as f64 / elapsed
-                );
+            let mut doc: Value = match serde_json::from_str(&line) {
+                Ok(value) => value,
+                Err(_) => {
+                    skipped += 1;
+                    continue;
+                }
+            };
+            let Some(base_id) = doc.get("_id").and_then(Value::as_str) else {
+                skipped += 1;
+                continue;
+            };
+            if copy > 0 {
+                doc["_id"] = Value::String(format!("{base_id}-c{copy:02}"));
+            }
+            rows.push(doc);
+            if rows.len() >= batch {
+                let mut wtxn = store.write_txn_unsynced()?;
+                let tx_coll = store.collection_in(&mut wtxn, name)?;
+                tx_coll.insert_many_txn(&mut wtxn, &rows)?;
+                wtxn.commit_unsynced()?;
+                written += rows.len();
+                rows.clear();
+                if written % 1_000_000 < batch {
+                    store.force_sync()?;
+                    let elapsed = started.elapsed().as_secs_f64();
+                    eprintln!(
+                        "imported {written} docs in {elapsed:.1}s ({:.0} docs/s)",
+                        written as f64 / elapsed
+                    );
+                }
             }
         }
     }
