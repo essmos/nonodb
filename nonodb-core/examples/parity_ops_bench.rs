@@ -99,9 +99,12 @@ struct Row {
 }
 
 fn run(columnar: bool, count: usize, work: &std::path::Path) -> Row {
-    let store = Store::open_with_map_size(work.join("store"), 4usize * 1024 * 1024 * 1024).unwrap();
+    let map_size = std::env::var("NONODB_MAP_SIZE")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(4usize * 1024 * 1024 * 1024);
+    let store = Store::open_with_map_size(work.join("store"), map_size).unwrap();
     profile_collection(&store, "docs", columnar);
-    store.set_collection_history("docs", 5).unwrap();
     let docs = store.collection("docs").unwrap();
     let mut out = Row::default();
 
@@ -114,6 +117,10 @@ fn run(columnar: bool, count: usize, work: &std::path::Path) -> Row {
     if columnar {
         store.seal_columnar("docs").unwrap();
     }
+    // Enable history after the bulk load: the benchmark measures history
+    // updates/revision reads, not the cost of recording an initial version for
+    // every imported document.
+    store.set_collection_history("docs", 5).unwrap();
     if std::env::var_os("PARITY_OPS_PROGRESS").is_some() {
         eprintln!("phase inserted/sealed count={count} columnar={columnar}");
     }

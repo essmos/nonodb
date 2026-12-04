@@ -602,6 +602,24 @@ fn posting_ids(
     Ok(ids)
 }
 
+/// Default maximum number of documents that an unbounded `find` may
+/// materialize. Override with `NONODB_FIND_MAX_DOCS`.
+///
+/// `find` returns `Vec<Value>`; an unbounded query on a large collection would
+/// otherwise allocate the whole result set in the process heap. Callers that
+/// need more results must set an explicit `limit`, use [`Collection::find_stream`],
+/// or use the existing `for_each_find_in` / `scan_count_in` streaming helpers.
+pub const MAX_FIND_DOCS: usize = 100_000;
+
+/// Effective budget for an unbounded `find`.
+pub fn max_find_docs() -> usize {
+    std::env::var("NONODB_FIND_MAX_DOCS")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .filter(|value| *value > 0)
+        .unwrap_or(MAX_FIND_DOCS)
+}
+
 /// `find` query parameters.
 #[derive(Debug, Clone, Default)]
 pub struct FindQuery {
@@ -5235,13 +5253,40 @@ impl<'e> Collection<'e> {
                 "segment fuzzy indexes support exactly one field".into(),
             ));
         }
+        let chunk_docs = std::env::var("NONODB_SEARCH_SEGMENT_DOCS")
+            .ok()
+            .and_then(|value| value.parse::<usize>().ok())
+            .filter(|value| *value > 0)
+            .unwrap_or(100_000);
         let root = self.segment_root()?;
         let dir = fuzzy_segment_index_dir(&self.name, &def.name);
-        let rel = format!("{dir}/seg-000000.seg");
-        let values_rel = format!("{dir}/seg-000000.values");
-        let path = root.join(&rel);
-        let values_path = root.join(&values_rel);
-        let mut builder = FuzzySegmentBuilder::new(&path)?;
+        let mut segments = Vec::new();
+        let mut values = Vec::new();
+        let mut rel = format!("{dir}/seg-000000.seg");
+        let mut values_rel = format!("{dir}/seg-000000.values");
+        let mut builder = Some(FuzzySegmentBuilder::new(root.join(&rel))?);
+        let mut current_docs = 0usize;
+        macro_rules! add_document {
+            ($id:expr, $text:expr) => {{
+                builder
+                    .as_mut()
+                    .expect("fuzzy segment builder")
+                    .add_document($id, $text)?;
+                current_docs += 1;
+                if current_docs >= chunk_docs {
+                    builder
+                        .take()
+                        .expect("fuzzy segment builder")
+                        .finish(root.join(&values_rel))?;
+                    segments.push(rel.clone());
+                    values.push(values_rel.clone());
+                    rel = format!("{dir}/seg-{:06}.seg", segments.len());
+                    values_rel = format!("{dir}/seg-{:06}.values", segments.len());
+                    builder = Some(FuzzySegmentBuilder::new(root.join(&rel))?);
+                    current_docs = 0;
+                }
+            }};
+        }
         let field = &def.fields[0].path;
         if self.profile.is_columnar() && !field.contains('.') {
             let fields = vec![field.clone()];
@@ -5254,7 +5299,7 @@ impl<'e> Collection<'e> {
                 |_, batch| {
                     for (id, values) in batch {
                         if let Some(text) = values[0].as_ref().and_then(search::field_text) {
-                            builder.add_document(&id, &text)?;
+                            add_document!(&id, &text);
                         }
                     }
                     Ok(())
@@ -5263,15 +5308,22 @@ impl<'e> Collection<'e> {
         } else {
             self.for_each_backfill_doc(&*wtxn, |id, doc| {
                 if let Some(text) = index::field_value(doc, field).and_then(search::field_text) {
-                    builder.add_document(id, &text)?;
+                    add_document!(id, &text);
                 }
                 Ok(())
             })?;
         }
-        builder.finish(&values_path)?;
+        if current_docs > 0 || segments.is_empty() {
+            builder
+                .take()
+                .expect("fuzzy segment builder")
+                .finish(root.join(&values_rel))?;
+            segments.push(rel);
+            values.push(values_rel);
+        }
         let manifest = FuzzySegmentManifest {
-            segments: vec![rel],
-            values: vec![values_rel],
+            segments,
+            values,
             tombstones: HashMap::new(),
         };
         self.put_fuzzy_segment_manifest(wtxn, &def.name, &manifest)?;
@@ -5480,10 +5532,9 @@ impl<'e> Collection<'e> {
                 },
             )?;
         } else {
-            for (_, doc) in self.documents_for_backfill(&*wtxn)? {
-                let Some(text) = index::field_value(&doc, field).and_then(search::field_text)
-                else {
-                    continue;
+            self.for_each_backfill_doc(&*wtxn, |_, doc| {
+                let Some(text) = index::field_value(doc, field).and_then(search::field_text) else {
+                    return Ok(());
                 };
                 let tokens = search::tokenize(&text);
                 documents += 1;
@@ -5495,7 +5546,8 @@ impl<'e> Collection<'e> {
                 for term in terms.keys() {
                     *df.entry((*term).to_string()).or_insert(0) += 1;
                 }
-            }
+                Ok(())
+            })?;
         }
         self.put_segment_stats(wtxn, &def.name, documents, total_doc_len)?;
         for (term, count) in df {
@@ -5614,21 +5666,41 @@ impl<'e> Collection<'e> {
                 "segment text indexes support exactly one field".into(),
             ));
         }
+        let chunk_docs = std::env::var("NONODB_SEARCH_SEGMENT_DOCS")
+            .ok()
+            .and_then(|value| value.parse::<usize>().ok())
+            .filter(|value| *value > 0)
+            .unwrap_or(100_000);
         let root = self.segment_root()?;
         let dir = segment_index_dir(&self.name, &def.name);
-        let rel = format!("{dir}/seg-000000.seg");
-        let path = root.join(&rel);
-        let mut builder = SegmentBuilder::new(&path)?;
         let field = &def.fields[0].path;
+        let mut segments = Vec::new();
+        let mut rel = format!("{dir}/seg-000000.seg");
+        let mut builder = Some(SegmentBuilder::new(root.join(&rel))?);
+        let mut current_docs = 0usize;
         self.for_each_backfill_doc(&*wtxn, |id, doc| {
             if let Some(text) = index::field_value(doc, field).and_then(search::field_text) {
-                builder.add_document(id, &text)?;
+                builder
+                    .as_mut()
+                    .expect("segment builder")
+                    .add_document(id, &text)?;
+                current_docs += 1;
+                if current_docs >= chunk_docs {
+                    builder.take().expect("segment builder").finish()?;
+                    segments.push(rel.clone());
+                    rel = format!("{dir}/seg-{:06}.seg", segments.len());
+                    builder = Some(SegmentBuilder::new(root.join(&rel))?);
+                    current_docs = 0;
+                }
             }
             Ok(())
         })?;
-        builder.finish()?;
+        if current_docs > 0 || segments.is_empty() {
+            builder.take().expect("segment builder").finish()?;
+            segments.push(rel);
+        }
         let manifest = SegmentManifest {
-            segments: vec![rel],
+            segments,
             tombstones: HashMap::new(),
         };
         self.put_segment_manifest(wtxn, &def.name, &manifest)?;
@@ -11921,7 +11993,22 @@ impl<'e> Collection<'e> {
         Ok(docs)
     }
 
+    fn ensure_find_budget(&self, query: &FindQuery) -> Result<()> {
+        if query.limit.is_some() {
+            return Ok(());
+        }
+        let total = self.count(&Value::Object(Map::new()))?;
+        let budget = max_find_docs();
+        if total > budget {
+            return Err(Error::Query(format!(
+                "unbounded find would materialize {total} documents (budget {budget}); set limit or use find_stream/for_each_find"
+            )));
+        }
+        Ok(())
+    }
+
     pub fn find(&self, query: &FindQuery) -> Result<Vec<Value>> {
+        self.ensure_find_budget(query)?;
         if self.profile.is_timeseries() {
             let rtxn = self.read_txn()?;
             let out = self.find_timeseries_in(&rtxn, query)?;
@@ -11984,6 +12071,66 @@ impl<'e> Collection<'e> {
         };
         rtxn.commit()?;
         Ok(out)
+    }
+
+    /// Streams a `find` result through a callback without materializing the
+    /// complete result set.
+    ///
+    /// For unsorted queries this uses the same filter/index/scan planning as
+    /// [`Self::find`]. Sorted, hinted, and `$near` queries fall back to the
+    /// bounded `find` path and therefore must either set `limit` or stay under
+    /// [`max_find_docs`].
+    pub fn find_stream<F>(&self, query: &FindQuery, mut emit: F) -> Result<()>
+    where
+        F: FnMut(Value) -> Result<()>,
+    {
+        let normalized = normalized_find_query(query)?;
+        let query = normalized.as_ref();
+        crate::query::validate::validate_filter(&query.filter)?;
+        let limit = query.limit.unwrap_or(usize::MAX);
+        if limit == 0 {
+            return Ok(());
+        }
+        let needs_buffering = !query.sort.is_empty()
+            || query.hint.is_some()
+            || geo::extract_near(&query.filter).is_some();
+        if needs_buffering {
+            self.ensure_find_budget(query)?;
+            let rtxn = self.read_txn()?;
+            let docs = self.find_in(&rtxn, query)?;
+            rtxn.commit()?;
+            for doc in docs.into_iter().skip(query.skip).take(limit) {
+                let doc = match &query.projection {
+                    Some(projection) => project(&doc, projection, Some(&query.filter)),
+                    None => doc,
+                };
+                emit(doc)?;
+            }
+            return Ok(());
+        }
+
+        let rtxn = self.read_txn()?;
+        let deadline = find_deadline(query);
+        let mut skipped = 0usize;
+        let mut emitted = 0usize;
+        let result = self.for_each_matching(&rtxn, &query.filter, deadline, |doc| {
+            if skipped < query.skip {
+                skipped += 1;
+                return Ok(());
+            }
+            if emitted >= limit {
+                return Ok(());
+            }
+            let doc = match &query.projection {
+                Some(projection) => project(&doc, projection, Some(&query.filter)),
+                None => doc,
+            };
+            emit(doc)?;
+            emitted += 1;
+            Ok(())
+        });
+        rtxn.commit()?;
+        result
     }
 
     /// Returns stored document bytes for a `find` that needs no projection,
@@ -13085,53 +13232,58 @@ impl<'e> Collection<'e> {
                 }
             }
             if let Some(plan) = plan {
-                let ids = self.index_plan_candidates(rtxn, &plan, None)?;
-                let strict_ttl = self.ttl_filter_active(rtxn)?;
-                let now = ttl::now_ms();
-                let mut docs = Vec::with_capacity(ids.len());
-                let generation = self
-                    .store
-                    .map(|store| store.write_generation())
-                    .unwrap_or(0);
-                let mut cache = self
-                    .columnar_point_cache
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner());
-                if self
-                    .columnar_point_generation
-                    .load(std::sync::atomic::Ordering::Acquire)
-                    != generation
-                {
-                    cache.clear();
-                    self.columnar_point_generation
-                        .store(generation, std::sync::atomic::Ordering::Release);
-                }
-                for id in ids {
-                    check_find_deadline(deadline)?;
-                    let Some(doc) = crate::columnar::find_by_id_cached(
-                        rtxn, self.env, &self.name, &id, &mut cache,
-                    )?
-                    else {
-                        continue;
-                    };
-                    if !crate::query::matcher::matches(&doc, &query.filter) {
-                        continue;
+                // A sorted query with a finite limit must not collect every
+                // index candidate before applying TopK. Fall through to the
+                // columnar planner, which decodes/sorts in bounded chunks.
+                if query.sort.is_empty() || query.limit.is_none() {
+                    let ids = self.index_plan_candidates(rtxn, &plan, None)?;
+                    let strict_ttl = self.ttl_filter_active(rtxn)?;
+                    let now = ttl::now_ms();
+                    let mut docs = Vec::with_capacity(ids.len());
+                    let generation = self
+                        .store
+                        .map(|store| store.write_generation())
+                        .unwrap_or(0);
+                    let mut cache = self
+                        .columnar_point_cache
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner());
+                    if self
+                        .columnar_point_generation
+                        .load(std::sync::atomic::Ordering::Acquire)
+                        != generation
+                    {
+                        cache.clear();
+                        self.columnar_point_generation
+                            .store(generation, std::sync::atomic::Ordering::Release);
                     }
-                    if strict_ttl && !self.ttl_doc_visible(rtxn, &doc, now)? {
-                        continue;
+                    for id in ids {
+                        check_find_deadline(deadline)?;
+                        let Some(doc) = crate::columnar::find_by_id_cached(
+                            rtxn, self.env, &self.name, &id, &mut cache,
+                        )?
+                        else {
+                            continue;
+                        };
+                        if !crate::query::matcher::matches(&doc, &query.filter) {
+                            continue;
+                        }
+                        if strict_ttl && !self.ttl_doc_visible(rtxn, &doc, now)? {
+                            continue;
+                        }
+                        docs.push(doc);
                     }
-                    docs.push(doc);
+                    let limit = query.limit.unwrap_or(usize::MAX);
+                    if !query.sort.is_empty() {
+                        docs = top_k_docs(docs, &query.sort, query.skip.saturating_add(limit));
+                    }
+                    return Ok(docs
+                        .into_iter()
+                        .skip(query.skip)
+                        .take(limit)
+                        .map(|doc| project_document(&doc, query.projection.as_ref()))
+                        .collect());
                 }
-                let limit = query.limit.unwrap_or(usize::MAX);
-                if !query.sort.is_empty() {
-                    docs = top_k_docs(docs, &query.sort, query.skip.saturating_add(limit));
-                }
-                return Ok(docs
-                    .into_iter()
-                    .skip(query.skip)
-                    .take(limit)
-                    .map(|doc| project_document(&doc, query.projection.as_ref()))
-                    .collect());
             }
             if query.sort.is_empty() && query.limit.is_some() && !self.ttl_filter_active(rtxn)? {
                 if let Some(store) = self.store {

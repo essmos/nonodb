@@ -330,3 +330,45 @@ fn columnar_sealed_topk_and_filtered_group_match_standard() {
     );
     assert_eq!(sc.find(&topk).unwrap(), cc.find(&topk).unwrap());
 }
+
+#[test]
+fn columnar_filtered_topk_columns_match_standard() {
+    let sd = tempfile::tempdir().unwrap();
+    let cd = tempfile::tempdir().unwrap();
+    let ss = Store::open(sd.path()).unwrap();
+    let cs = Store::open(cd.path()).unwrap();
+    let sc = standard(&ss);
+    let cc = columnar(&cs);
+    let docs: Vec<Value> = (0..2_000)
+        .map(|i| {
+            json!({
+                "_id": format!("f{i:05}"),
+                "g": format!("g{:02}", i % 17),
+                "v": (i * 37) % 1_000,
+                "ts": 1_700_000_000_000i64 + i as i64,
+            })
+        })
+        .collect();
+    let mut sw = ss.write_txn().unwrap();
+    sc.insert_many_txn(&mut sw, &docs).unwrap();
+    sw.commit().unwrap();
+    let mut cw = cs.write_txn().unwrap();
+    cc.insert_many_txn(&mut cw, &docs).unwrap();
+    cw.commit().unwrap();
+    cs.seal_columnar("docs").unwrap();
+
+    let filtered_topk = query(
+        json!({"g": "g03"}),
+        vec![("ts", -1)],
+        0,
+        Some(5),
+        Some(json!({"_id": 0, "ts": 1})),
+    );
+    let expected = sc.find(&filtered_topk).unwrap();
+    let actual = cc.find(&filtered_topk).unwrap();
+    assert_eq!(actual, expected);
+    assert_eq!(actual.len(), 5);
+    assert!(actual
+        .windows(2)
+        .all(|pair| { pair[0]["ts"].as_i64().unwrap() >= pair[1]["ts"].as_i64().unwrap() }));
+}
