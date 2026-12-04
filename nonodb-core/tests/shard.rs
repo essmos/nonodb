@@ -122,3 +122,300 @@ fn unsharded_standard_collection_stays_default() {
     assert_eq!(collection.count(&json!({})).unwrap(), 1);
     assert_eq!(collection.profile(), CollectionProfile::Standard);
 }
+
+fn ids_of(rows: &[Value]) -> Vec<String> {
+    rows.iter()
+        .map(|row| {
+            row.get("_id")
+                .and_then(Value::as_str)
+                .expect("document _id")
+                .to_string()
+        })
+        .collect()
+}
+
+#[test]
+fn sharded_skip_and_limit_are_applied_globally() {
+    let root = tempfile::tempdir().unwrap();
+    let docs = ShardedCollection::create(root.path(), "docs", options(3)).unwrap();
+    for index in 0..40 {
+        docs.insert_one(doc(&format!("p{index:03}"), index))
+            .unwrap();
+    }
+
+    let ascending = docs
+        .find(&FindQuery {
+            filter: json!({}),
+            sort: vec![("v".into(), 1)],
+            skip: 7,
+            limit: Some(8),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(ascending.len(), 8);
+    assert_eq!(ascending[0]["v"], 7);
+    assert_eq!(ascending[7]["v"], 14);
+
+    let descending = docs
+        .find(&FindQuery {
+            filter: json!({}),
+            sort: vec![("v".into(), -1)],
+            skip: 6,
+            limit: Some(5),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(descending.len(), 5);
+    assert_eq!(descending[0]["v"], 33);
+    assert_eq!(descending[4]["v"], 29);
+
+    // Without a global sort the result order is unspecified, but `skip` is
+    // still global: two disjoint pages must cover the whole collection once.
+    let first_page = docs
+        .find(&FindQuery {
+            filter: json!({}),
+            skip: 0,
+            limit: Some(25),
+            ..Default::default()
+        })
+        .unwrap();
+    let second_page = docs
+        .find(&FindQuery {
+            filter: json!({}),
+            skip: 25,
+            limit: Some(15),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(first_page.len(), 25);
+    assert_eq!(second_page.len(), 15);
+
+    let mut seen = ids_of(&first_page);
+    seen.extend(ids_of(&second_page));
+    let unique: std::collections::BTreeSet<_> = seen.iter().cloned().collect();
+    assert_eq!(unique.len(), 40, "pages overlapped: {seen:?}");
+}
+
+#[test]
+fn sharded_limit_is_capped_after_the_merge() {
+    let root = tempfile::tempdir().unwrap();
+    let docs = ShardedCollection::create(root.path(), "docs", options(4)).unwrap();
+    for index in 0..50 {
+        docs.insert_one(doc(&format!("l{index:03}"), index))
+            .unwrap();
+    }
+
+    // No shard may contribute more than `skip + limit`, and the merged result
+    // must still honour the global `limit`.
+    let rows = docs
+        .find(&FindQuery {
+            filter: json!({}),
+            skip: 41,
+            limit: Some(4),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(rows.len(), 4);
+    let ids = ids_of(&rows);
+    let unique: std::collections::BTreeSet<_> = ids.iter().cloned().collect();
+    assert_eq!(
+        unique.len(),
+        ids.len(),
+        "duplicate rows after merge: {ids:?}"
+    );
+
+    // A small limit must not silently scan/return one row per shard.
+    let small = docs
+        .find(&FindQuery {
+            filter: json!({}),
+            limit: Some(2),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(small.len(), 2);
+
+    let exhausted = docs
+        .find(&FindQuery {
+            filter: json!({}),
+            skip: 50,
+            limit: Some(10),
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(exhausted.is_empty());
+}
+
+#[test]
+fn sharded_find_stream_honours_skip_and_limit() {
+    let root = tempfile::tempdir().unwrap();
+    let docs = ShardedCollection::create(root.path(), "docs", options(3)).unwrap();
+    for index in 0..30 {
+        docs.insert_one(doc(&format!("s{index:03}"), index))
+            .unwrap();
+    }
+
+    let mut streamed = Vec::new();
+    docs.find_stream(
+        &FindQuery {
+            filter: json!({}),
+            skip: 11,
+            limit: Some(6),
+            ..Default::default()
+        },
+        |document| {
+            streamed.push(document);
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(streamed.len(), 6);
+    let ids = ids_of(&streamed);
+    let unique: std::collections::BTreeSet<_> = ids.iter().cloned().collect();
+    assert_eq!(unique.len(), ids.len(), "stream repeated a row: {ids:?}");
+
+    // Sorted streams take the bounded find fallback; `skip` must still be
+    // applied exactly once, after the global merge.
+    let mut sorted = Vec::new();
+    docs.find_stream(
+        &FindQuery {
+            filter: json!({}),
+            sort: vec![("v".into(), 1)],
+            skip: 10,
+            limit: Some(4),
+            ..Default::default()
+        },
+        |document| {
+            sorted.push(document);
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(sorted.len(), 4);
+    assert_eq!(sorted[0]["v"], 10);
+    assert_eq!(sorted[3]["v"], 13);
+
+    let mut none = Vec::new();
+    docs.find_stream(
+        &FindQuery {
+            filter: json!({}),
+            skip: 30,
+            limit: Some(5),
+            ..Default::default()
+        },
+        |document| {
+            none.push(document);
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert!(none.is_empty());
+}
+
+#[test]
+fn sharded_empty_shards_do_not_break_scans_or_reopen() {
+    let root = tempfile::tempdir().unwrap();
+    let docs = ShardedCollection::create(root.path(), "docs", options(4)).unwrap();
+    docs.insert_one(doc("only", 1)).unwrap();
+
+    let stats = docs.stats().unwrap();
+    assert_eq!(stats.shards, 4);
+    assert_eq!(stats.rows, 1);
+    assert_eq!(docs.count(&json!({})).unwrap(), 1);
+    assert_eq!(docs.find(&FindQuery::default()).unwrap().len(), 1);
+
+    let mut missing = Vec::new();
+    docs.find_stream(
+        &FindQuery {
+            filter: json!({"missing": true}),
+            ..Default::default()
+        },
+        |document| {
+            missing.push(document);
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert!(missing.is_empty());
+
+    drop(docs);
+    let docs = ShardedCollection::open(root.path(), "docs").unwrap();
+    assert_eq!(docs.shard_count(), 4);
+    assert_eq!(docs.count(&json!({})).unwrap(), 1);
+    assert!(docs.find_by_key("absent").unwrap().is_none());
+
+    assert_eq!(docs.delete(&json!({"_id": "only"}), false).unwrap(), 1);
+    assert_eq!(docs.count(&json!({})).unwrap(), 0);
+    assert!(docs.find(&FindQuery::default()).unwrap().is_empty());
+    assert_eq!(docs.stats().unwrap().rows, 0);
+
+    drop(docs);
+    let docs = ShardedCollection::open(root.path(), "docs").unwrap();
+    assert_eq!(docs.count(&json!({})).unwrap(), 0);
+}
+
+#[test]
+fn sharded_catalog_reopens_from_a_nested_root_after_seal() {
+    let root = tempfile::tempdir().unwrap();
+    let database_root = root.path().join("nested").join("database");
+
+    let docs = ShardedCollection::create(&database_root, "docs", options(2)).unwrap();
+    for index in 0..24 {
+        docs.insert_one(doc(&format!("n{index:03}"), index))
+            .unwrap();
+    }
+    docs.seal().unwrap();
+    drop(docs);
+
+    for _ in 0..2 {
+        let docs = ShardedCollection::open(&database_root, "docs").unwrap();
+        assert_eq!(docs.name(), "docs");
+        assert_eq!(docs.shard_count(), 2);
+        assert_eq!(docs.catalog_version(), 1);
+        assert_eq!(docs.count(&json!({})).unwrap(), 24);
+        assert_eq!(docs.find_by_key("n017").unwrap().unwrap()["v"], 17);
+    }
+}
+
+#[test]
+fn sharded_open_reports_missing_corrupt_and_incomplete_catalogs() {
+    let root = tempfile::tempdir().unwrap();
+
+    let error = ShardedCollection::open(root.path(), "absent").unwrap_err();
+    assert!(
+        matches!(&error, Error::Query(message) if message.contains("catalog")),
+        "{error}"
+    );
+
+    let error = ShardedCollection::create(root.path(), "zero", options(0)).unwrap_err();
+    assert!(
+        matches!(&error, Error::Query(message) if message.contains("at least one shard")),
+        "{error}"
+    );
+
+    let docs = ShardedCollection::create(root.path(), "corrupt", options(2)).unwrap();
+    docs.insert_one(doc("c1", 1)).unwrap();
+    drop(docs);
+    std::fs::write(
+        root.path().join("corrupt").join("catalog.json"),
+        b"{not json",
+    )
+    .unwrap();
+    let error = ShardedCollection::open(root.path(), "corrupt").unwrap_err();
+    assert!(matches!(error, Error::Json(_)), "{error}");
+
+    let docs = ShardedCollection::create(root.path(), "incomplete", options(3)).unwrap();
+    docs.insert_one(doc("i1", 1)).unwrap();
+    drop(docs);
+    std::fs::remove_dir_all(root.path().join("incomplete").join("shard-0001")).unwrap();
+    let error = ShardedCollection::open(root.path(), "incomplete").unwrap_err();
+    assert!(
+        matches!(&error, Error::Query(message) if message.contains("shard 1")),
+        "{error}"
+    );
+
+    let error = ShardedCollection::create(root.path(), "incomplete", options(3)).unwrap_err();
+    assert!(
+        matches!(&error, Error::Query(message) if message.contains("already exists")),
+        "{error}"
+    );
+}

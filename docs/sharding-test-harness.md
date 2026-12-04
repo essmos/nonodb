@@ -207,7 +207,8 @@ line are reported for trend tracking but are not gated.
 
 ## What it does **not** cover
 
-These require the Rust integration suite or a daemon-level end-to-end test:
+These require the Rust integration suite or a daemon-level end-to-end test; the
+P0 subset is implemented in [P0 contract tests](#p0-contract-tests-rust-and-daemon):
 
 - duplicate `_id` rejection and exact same-shard routing;
 - cross-shard update/delete rejection (`CrossShardTransactionUnsupported`);
@@ -226,6 +227,65 @@ These require the Rust integration suite or a daemon-level end-to-end test:
 Correctness of shard routing is only indirectly exercised through point reads
 and count consistency. A point read that silently routes to the wrong shard but
 happens to find the document is not detected by this harness.
+
+## P0 contract tests (Rust and daemon)
+
+The Python gate above is deliberately non-invasive. The P0 correctness cases
+live in the normal Rust test suites and are run separately after a build. The
+harness never invokes these commands.
+
+| Area | Test | File |
+|---|---|---|
+| global `skip` + `limit` (sorted and unsorted) | `sharded_skip_and_limit_are_applied_globally` | `nonodb-core/tests/shard.rs` |
+| per-shard candidate limit, merge cap, exhausted offset | `sharded_limit_is_capped_after_the_merge` | `nonodb-core/tests/shard.rs` |
+| `find_stream` `skip` + `limit`, sorted fallback | `sharded_find_stream_honours_skip_and_limit` | `nonodb-core/tests/shard.rs` |
+| empty shards, delete-to-empty, reopen | `sharded_empty_shards_do_not_break_scans_or_reopen` | `nonodb-core/tests/shard.rs` |
+| catalog reopen from a nested root after seal | `sharded_catalog_reopens_from_a_nested_root_after_seal` | `nonodb-core/tests/shard.rs` |
+| missing/corrupt catalog, missing shard directory, duplicate create | `sharded_open_reports_missing_corrupt_and_incomplete_catalogs` | `nonodb-core/tests/shard.rs` |
+| `Error::CrossShard` / `Error::ResourceExhausted` API mapping | `core_sharding_errors_map_to_stable_api_codes` | `nonodb-daemon/src/protocol.rs` |
+| `unsupported_operation` envelope | `unsupported_operation_keeps_a_typed_code_and_message` | `nonodb-daemon/src/protocol.rs` |
+| `unsupported_operation.details` shape | `unsupported_operation_details_wire_contract` (ignored until P0-0 adds `ApiError.details`) | `nonodb-daemon/src/protocol.rs` |
+| additive `list_collections` metadata fixture | `list_collections_metadata_contract_is_additive` | `nonodb-daemon/src/protocol.rs` |
+| daemon E2E: create sharded, list metadata, `cross_shard`, `unsupported_operation` | `scripts/sharding_daemon_test.py` | `scripts/` |
+
+The Rust cases encode the P0 contract. On a tree that has not merged the P0
+sharding fixes, the `skip`/`limit` cases fail the old per-shard `skip`
+behaviour, and the API mapping test fails while `CrossShard` and
+`ResourceExhausted` have no `From<Error>` arms. The `details` test is ignored
+until `ApiError` grows that optional field. The Python daemon test fails until
+`create_collection.sharded`, the list metadata, and typed sharded errors land;
+it never imports benchmark data.
+
+### Commands after a build
+
+```bash
+# All core sharding tests (including the new P0 cases).
+cargo test -p nonodb-core --test shard -- --nocapture
+
+# Only the skip / per-shard-limit / stream cases.
+cargo test -p nonodb-core --test shard sharded_skip_and_limit -- --nocapture
+cargo test -p nonodb-core --test shard sharded_limit_is_capped -- --nocapture
+cargo test -p nonodb-core --test shard sharded_find_stream -- --nocapture
+cargo test -p nonodb-core --test shard sharded_empty_shards -- --nocapture
+cargo test -p nonodb-core --test shard sharded_catalog_reopens -- --nocapture
+cargo test -p nonodb-core --test shard sharded_open_reports -- --nocapture
+
+# Protocol unit tests (error mapping, unsupported_operation, list metadata).
+cargo test -p nonodb-daemon --lib protocol::tests -- --nocapture
+cargo test -p nonodb-daemon --lib protocol::tests::core_sharding_errors_map_to_stable_api_codes
+cargo test -p nonodb-daemon --lib protocol::tests::list_collections_metadata_contract_is_additive
+
+# Optional P0-0 details test once ApiError.details exists.
+cargo test -p nonodb-daemon --lib protocol::tests::unsupported_operation_details_wire_contract -- --ignored --nocapture
+
+# Daemon E2E contract (starts a temporary daemon; no import/benchmark data).
+cargo build -p nonodb-daemon
+python3 scripts/sharding_daemon_test.py
+```
+
+Use `NONODB_DAEMON=/path/to/nonodb-daemon` for the Python test when testing a
+release or prebuilt binary. Add `--no-default-features` or other workspace
+build flags consistently with the rest of the test suite.
 
 ## Adding another operation
 

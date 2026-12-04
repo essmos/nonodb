@@ -1,0 +1,183 @@
+#!/usr/bin/env python3
+"""P0 daemon-level sharding contract.
+
+Covers the additive `list_collections` metadata, `create_collection` with a
+`sharded` options object, and typed errors for operations that have no sharded
+semantics yet (global aggregation, cross-shard update).
+
+This is a contract test for P0, so it is expected to fail on a build that has
+not implemented the daemon sharding surface yet. It does not start any data
+import or benchmark.
+
+    cargo build -p nonodb-daemon
+    python3 scripts/sharding_daemon_test.py
+
+Set `NONODB_DAEMON` to use a daemon binary outside `target/debug/`.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "client"))
+
+from nonodb import NonoDB, NonoDBError  # noqa: E402
+
+DAEMON = Path(os.environ.get("NONODB_DAEMON", ROOT / "target/debug/nonodb-daemon"))
+
+
+def wait_for_socket(path: Path, proc: subprocess.Popen[bytes], timeout: float = 10.0) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if path.exists():
+            return
+        if proc.poll() is not None:
+            raise RuntimeError(f"daemon exited before creating its socket: {proc.returncode}")
+        time.sleep(0.05)
+    raise RuntimeError(f"timed out waiting for daemon socket: {path}")
+
+
+def stop(proc: subprocess.Popen[bytes]) -> None:
+    proc.terminate()
+    try:
+        proc.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait(timeout=10)
+
+
+def collection_info(result: dict, name: str) -> dict:
+    for entry in result["collection_info"]:
+        if entry.get("name") == name:
+            return entry
+    raise AssertionError(f"collection_info has no entry for {name!r}: {result['collection_info']}")
+
+
+def expect_error(db: NonoDB, payload: dict, code: str) -> None:
+    try:
+        db.exec(payload)
+    except NonoDBError as exc:
+        assert exc.code == code, f"expected {code}, got {exc.code}: {exc.message}"
+    else:
+        raise AssertionError(f"expected {code} for {payload!r}")
+
+
+def main() -> int:
+    if not DAEMON.is_file():
+        print(f"missing daemon binary: {DAEMON}", file=sys.stderr)
+        return 2
+
+    tmp = Path(tempfile.mkdtemp(prefix="nonodb-sharding-api-"))
+    sock = tmp / "nonodb.sock"
+    log = tmp / "daemon.log"
+    env = os.environ.copy()
+    env.update(
+        {
+            "NONODB_DATA": str(tmp / "data"),
+            "NONODB_SOCK": str(sock),
+            "NONODB_LOG": "warn",
+            "NONODB_CACHE_TTL": "0",
+        }
+    )
+    with log.open("wb") as fh:
+        proc = subprocess.Popen([str(DAEMON)], env=env, stdout=fh, stderr=subprocess.STDOUT)
+    try:
+        wait_for_socket(sock, proc)
+        db = NonoDB(str(sock), cache_ttl=0.0)
+        try:
+            db.create_collection("plain")
+
+            created = db.exec(
+                {
+                    "op": "create_collection",
+                    "coll": "docs",
+                    "profile": "columnar",
+                    "columnar": {
+                        "bucketMaxDocs": 64,
+                        "bucketMaxBytes": 65536,
+                        "compression": "max",
+                    },
+                    "sharded": {"shards": 3, "shard_key": "hash"},
+                }
+            )
+            assert created["created"] == "docs", created
+            assert created.get("profile") == "columnar", created
+
+            listed = db.exec({"op": "list_collections"})
+            assert set(listed["collections"]) == {"docs", "plain"}, listed["collections"]
+
+            plain = collection_info(listed, "plain")
+            assert plain["profile"] == "standard", plain
+            assert plain["sharded"] is False, plain
+
+            docs = collection_info(listed, "docs")
+            assert docs["profile"] == "columnar", docs
+            assert docs["sharded"] is True, docs
+            assert docs["shard_count"] == 3, docs
+            assert docs["shard_key"] == "hash", docs
+            assert isinstance(docs["catalog_version"], int), docs
+            health = docs["health"]
+            assert health["state"] == "ok", health
+            assert health["shards_total"] == 3, health
+            assert health["shards_open"] == 3, health
+            assert health["shards_missing"] == 0, health
+            assert health["repair_required"] is False, health
+
+            # Creating the same logical name must not silently replace it.
+            expect_error(
+                db,
+                {
+                    "op": "create_collection",
+                    "coll": "docs",
+                    "profile": "columnar",
+                    "sharded": {"shards": 3},
+                },
+                "collection_exists",
+            )
+
+            # P0 has point routing only. A filter without an exact `_id` must be
+            # rejected instead of fanning out a write.
+            expect_error(
+                db,
+                {
+                    "op": "update",
+                    "coll": "docs",
+                    "filter": {"g": "x"},
+                    "update": {"$set": {"v": 1}},
+                    "multi": True,
+                },
+                "cross_shard",
+            )
+
+            # A global aggregation has no sharded merge semantics yet.
+            expect_error(
+                db,
+                {
+                    "op": "aggregate",
+                    "coll": "docs",
+                    "pipeline": [
+                        {"$match": {}},
+                        {"$group": {"_id": "$g", "n": {"$sum": 1}}},
+                    ],
+                },
+                "unsupported_operation",
+            )
+
+            print("sharding daemon P0 contract: ok")
+            return 0
+        finally:
+            db.close()
+    finally:
+        stop(proc)
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

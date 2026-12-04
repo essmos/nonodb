@@ -1853,4 +1853,119 @@ mod tests {
             r#"{"ok":true,"result":[{"_id":"a","n":1}]}"#
         );
     }
+
+    #[test]
+    fn core_sharding_errors_map_to_stable_api_codes() {
+        let cross = ApiError::from(nonodb_core::Error::CrossShard(
+            "update without exact `_id`".into(),
+        ));
+        assert_eq!(cross.code, "cross_shard");
+        assert!(cross.message.contains("cross-shard"), "{}", cross.message);
+
+        let exhausted = ApiError::from(nonodb_core::Error::ResourceExhausted {
+            operation: "sharded_find".into(),
+            requested_bytes: 4096,
+            used_bytes: 8192,
+            limit_bytes: 1024,
+        });
+        assert_eq!(exhausted.code, "resource_exhausted");
+        assert!(
+            exhausted.message.contains("sharded_find"),
+            "{}",
+            exhausted.message
+        );
+
+        let wire = serde_json::to_value(ApiResponse::err(exhausted)).unwrap();
+        assert_eq!(wire["ok"], false);
+        assert_eq!(wire["error"]["code"], "resource_exhausted");
+        assert!(wire["error"].get("result").is_none());
+    }
+
+    #[test]
+    fn unsupported_operation_keeps_a_typed_code_and_message() {
+        // P0-0 adds an optional `details` object. Build through `internal` and
+        // mutate the public fields so this test keeps compiling when the field
+        // is added.
+        let mut error =
+            ApiError::internal("find with a global sort is not supported for sharded collections");
+        error.code = "unsupported_operation".into();
+
+        let wire = serde_json::to_value(ApiResponse::err(error)).unwrap();
+        assert_eq!(wire["ok"], false);
+        assert_eq!(wire["error"]["code"], "unsupported_operation");
+        assert_eq!(
+            wire["error"]["message"],
+            "find with a global sort is not supported for sharded collections"
+        );
+        // When present, `details` is an object (contract: operation/group/reason/
+        // alternatives). The field is absent today and must stay optional.
+        assert!(wire["error"]
+            .get("details")
+            .map_or(true, serde_json::Value::is_object));
+    }
+
+    #[test]
+    #[ignore = "P0-0 pending: ApiError.details is not implemented yet"]
+    fn unsupported_operation_details_wire_contract() {
+        // Expected wire shape after P0-0:
+        // {"code":"unsupported_operation","message":"...","details":{
+        //   "operation":"find","group":"query","reason":"global_sort",
+        //   "alternatives":[]}}
+        todo!("enable when ApiError.details lands (P0-0)")
+    }
+
+    #[test]
+    fn list_collections_metadata_contract_is_additive() {
+        // Contract fixture shared with the daemon handler and GUI (no server
+        // needed): existing keys stay, sharding fields are additive.
+        let standard = serde_json::json!({
+            "name": "users",
+            "profile": "standard",
+            "sharded": false
+        });
+        let sharded = serde_json::json!({
+            "name": "docs",
+            "profile": "columnar",
+            "columnar": {
+                "bucketMaxDocs": 512,
+                "bucketMaxBytes": 524288,
+                "compression": "balanced"
+            },
+            "sharded": true,
+            "shard_count": 10,
+            "shard_key": "hash",
+            "catalog_version": 7,
+            "health": {
+                "state": "ok",
+                "shards_total": 10,
+                "shards_open": 10,
+                "shards_missing": 0,
+                "shards_failed": 0,
+                "active_catalog_version": 7,
+                "repair_required": false
+            }
+        });
+        let response = ApiResponse::ok(serde_json::json!({
+            "collections": ["users", "docs"],
+            "collection_info": [standard, sharded]
+        }));
+        let wire = serde_json::to_value(response).unwrap();
+        let info = wire["result"]["collection_info"].as_array().unwrap();
+        assert_eq!(info.len(), 2);
+
+        assert_eq!(info[0]["name"], "users");
+        assert_eq!(info[0]["profile"], "standard");
+        assert_eq!(info[0]["sharded"], false);
+        assert!(info[0].get("shard_count").is_none());
+
+        assert_eq!(info[1]["name"], "docs");
+        assert_eq!(info[1]["profile"], "columnar");
+        assert_eq!(info[1]["sharded"], true);
+        assert_eq!(info[1]["shard_count"], 10);
+        assert_eq!(info[1]["shard_key"], "hash");
+        assert_eq!(info[1]["catalog_version"], 7);
+        assert_eq!(info[1]["health"]["state"], "ok");
+        assert_eq!(info[1]["health"]["active_catalog_version"], 7);
+        assert_eq!(info[1]["health"]["repair_required"], false);
+    }
 }
