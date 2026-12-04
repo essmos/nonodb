@@ -168,12 +168,30 @@ impl ShardedCollection {
                 .push(doc.clone());
         }
         let mut out = Vec::with_capacity(docs.len());
-        for (shard, rows) in by_shard {
-            let store = &self.stores[shard];
-            let mut wtxn = store.write_txn()?;
-            let collection = store.collection_in(&mut wtxn, &self.catalog.collection)?;
-            out.extend(collection.insert_many_txn(&mut wtxn, &rows)?);
-            wtxn.commit()?;
+        let mut errors = Vec::new();
+        std::thread::scope(|scope| {
+            let mut handles = Vec::with_capacity(by_shard.len());
+            for (shard, rows) in by_shard {
+                let store = &self.stores[shard];
+                let collection_name = &self.catalog.collection;
+                handles.push(scope.spawn(move || -> Result<Vec<String>> {
+                    let mut wtxn = store.write_txn()?;
+                    let collection = store.collection_in(&mut wtxn, collection_name)?;
+                    let ids = collection.insert_many_txn(&mut wtxn, &rows)?;
+                    wtxn.commit()?;
+                    Ok(ids)
+                }));
+            }
+            for handle in handles {
+                match handle.join() {
+                    Ok(Ok(ids)) => out.extend(ids),
+                    Ok(Err(error)) => errors.push(error),
+                    Err(_) => errors.push(Error::Query("shard writer panicked".into())),
+                }
+            }
+        });
+        if let Some(error) = errors.into_iter().next() {
+            return Err(error);
         }
         Ok(out)
     }
