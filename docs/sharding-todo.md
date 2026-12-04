@@ -34,7 +34,7 @@
 - [x] Integracja katalogu z `Store`/META_DB i `list_collections`.
 - [ ] Recovery/rollback, blokada przed dwoma writerami, startup reconcile.
 - [x] `create_collection` sharded: shardy + rejestr META_DB + walidacja.
-- [ ] `drop_collection` sharded: atomowe usunięcie katalogu i katalogów shardów.
+- [x] `drop_collection` sharded: usunięcie wpisu META_DB i katalogów shardów.
 - [ ] Poprawne `find`/`count`/`find_stream` z globalnym `skip` (test + gate).
 - [ ] Trusted bulk import 100M: single-pass, manifest, resume, seal+compact.
 - [ ] Deferred locator build dla columnar (Phase 3).
@@ -126,7 +126,7 @@
 - [x] Integracja point routingu z API (find/count/insert/update/delete).
 - [ ] Writery per shard z partial commit i eventami.
 - [ ] Cursor pagination i k-way merge.
-- [ ] `drop_collection` sharded.
+- [x] `drop_collection` sharded.
 - [ ] Indeksy per shard i merge search/vector/fuzzy.
 - [ ] Agregacje cross-shard.
 - [ ] Backup/restore, import, replikacja per shard.

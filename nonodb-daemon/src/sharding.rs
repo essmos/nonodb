@@ -302,7 +302,7 @@ pub fn unsupported_for_op(op: &str) -> Option<UnsupportedSpec> {
             group: "batch",
             reason: "single_read_txn_cannot_span_shards",
         },
-        "create_collection" | "drop_collection" => UnsupportedSpec {
+        "create_collection" => UnsupportedSpec {
             group: "admin",
             reason: "sharded_catalog_publish_not_wired",
         },
@@ -437,6 +437,17 @@ pub fn try_execute(store: &Store, req: &Request) -> Result<Option<Value>, ApiErr
     let Some(_catalog) = store.sharded_catalog(coll)? else {
         return Ok(None);
     };
+    if matches!(req, Request::DropCollection { .. }) {
+        let removed = store.drop_sharded(coll)?;
+        if removed {
+            let path = store.env().path().join(coll);
+            if path.exists() {
+                std::fs::remove_dir_all(&path).map_err(nonodb_core::Error::from)?;
+            }
+        }
+        return Ok(Some(json!({ "dropped": removed })));
+    }
+
     let collection = ShardedCollection::open(store.env().path(), coll)?;
 
     let value = match req {
@@ -551,6 +562,16 @@ mod tests {
 
         let duplicate = create_sharded(&store, "docs", &plan).unwrap_err();
         assert_eq!(duplicate.code, "collection_exists");
+
+        let drop: Request = serde_json::from_value(json!({
+            "op": "drop_collection",
+            "coll": "docs"
+        }))
+        .unwrap();
+        let out = try_execute(&store, &drop).unwrap().unwrap();
+        assert_eq!(out["dropped"], true);
+        assert!(store.sharded_catalog("docs").unwrap().is_none());
+        assert!(!dir.path().join("docs").exists());
     }
 
     #[test]
@@ -645,7 +666,7 @@ mod tests {
             ("create_stream", "streams"),
             ("traverse", "graph"),
             ("batch", "batch"),
-            ("drop_collection", "admin"),
+            ("create_collection", "admin"),
         ];
         for (op, group) in cases {
             let found = spec(op);
