@@ -42,6 +42,7 @@ mod retention;
 mod revocation;
 mod s3_import;
 mod server_info;
+mod sharding;
 mod stream_retention;
 mod wal;
 mod webhooks;
@@ -1888,6 +1889,7 @@ fn header_value(headers: &HeaderMap, name: &str) -> Result<Option<String>, ApiEr
             .map_err(|_| ApiError {
                 code: "invalid_vault_key".into(),
                 message: format!("header `{name}` is not valid UTF-8"),
+                details: None,
             }),
     }
 }
@@ -1928,6 +1930,7 @@ fn cursor_sort_direction(sort: &[(String, i32)]) -> Result<bool, ApiError> {
         _ => Err(ApiError {
             code: "invalid_query".to_string(),
             message: "cursor find requires an empty sort or a single _id/$natural sort".to_string(),
+            details: None,
         }),
     }
 }
@@ -1946,11 +1949,13 @@ fn cursor_pipeline(pipeline: &[Value]) -> Result<(Value, Vec<Value>), ApiError> 
         let obj = stage.as_object().ok_or_else(|| ApiError {
             code: "invalid_query".to_string(),
             message: "cursor aggregation stage must be an object".to_string(),
+            details: None,
         })?;
         if obj.len() != 1 {
             return Err(ApiError {
                 code: "invalid_query".to_string(),
                 message: "cursor aggregation stage must contain exactly one operator".to_string(),
+                details: None,
             });
         }
         let name = obj.keys().next().expect("one entry");
@@ -1960,7 +1965,8 @@ fn cursor_pipeline(pipeline: &[Value]) -> Result<(Value, Vec<Value>), ApiError> 
                 message: format!(
                     "cursor aggregation does not support stage `{name}`; use cursor_find or a regular aggregate"
                 ),
-            });
+                details: None,
+                });
         }
     }
     Ok((filter, stages.to_vec()))
@@ -1977,6 +1983,7 @@ fn cursor_api_error(message: String) -> ApiError {
     ApiError {
         code: code.to_string(),
         message,
+        details: None,
     }
 }
 
@@ -2034,6 +2041,7 @@ fn cursor_page(
         return Err(ApiError {
             code: "unsupported_encrypted_operation".to_string(),
             message: "cursors are not supported for vault collections".to_string(),
+            details: None,
         });
     }
     let ascending = state.ascending();
@@ -2605,6 +2613,9 @@ async fn watch_stream_inner(
         Ok(state) => state,
         Err(err) => return respond(Err(err)).into_response(),
     };
+    if let Err(err) = sharding::preflight_request(&state.store, &req) {
+        return respond(Err(err)).into_response();
+    }
     let audit_needed = state.audit.as_ref().is_some_and(|audit| audit.log_reads());
     let audit_op = req.op_name();
     let audit_collections: Vec<String> = req.collections();
@@ -2649,6 +2660,7 @@ async fn watch_stream_inner(
         let err = ApiError {
             code: "invalid_request".to_string(),
             message: "/v1/watch accepts only the `watch` operation".to_string(),
+            details: None,
         };
         audit_error(
             &state,
@@ -2668,6 +2680,7 @@ async fn watch_stream_inner(
             let err = ApiError {
                 code: "invalid_request".into(),
                 message: "live mode does not support after/types/threshold".into(),
+                details: None,
             };
             audit_error(
                 &state,
@@ -2687,6 +2700,7 @@ async fn watch_stream_inner(
                 let err = ApiError {
                     code: "invalid_request".into(),
                     message: format!("collection `{coll}` does not exist"),
+                    details: None,
                 };
                 return respond(Err(err)).into_response();
             }
@@ -2696,6 +2710,7 @@ async fn watch_stream_inner(
             let err = ApiError {
                 code: "invalid_request".into(),
                 message: "live subscriptions are not supported for vault collections".into(),
+                details: None,
             };
             return respond(Err(err)).into_response();
         }
@@ -2848,6 +2863,7 @@ async fn watch_stream_inner(
                 let err = ApiError {
                     code: "invalid_request".into(),
                     message: "group mode requires `group`".into(),
+                    details: None,
                 };
                 audit_error(
                     &state,
@@ -3048,6 +3064,20 @@ async fn exec_inner(
         Ok(state) => state,
         Err(err) => return respond(Err(err)),
     };
+    // P0-9: never let a sharded request fall through to the single-environment
+    // reader/writer. Standard collections are a no-op here.
+    if let Err(err) = sharding::preflight_request(&state.store, &req) {
+        audit_denied(
+            &state,
+            &connection,
+            principal.name(),
+            &req,
+            &err,
+            started,
+            None,
+        );
+        return respond(Err(err));
+    }
     if let Err(err) = authorize_graph_edges(&state.store, &principal, &req, &database) {
         audit_denied(
             &state,
@@ -3084,7 +3114,20 @@ async fn exec_inner(
     };
     let auth_generation = state.auth.as_ref().map_or(0, |auth| auth.generation());
     let cache_key = if vault_auth.is_none() && cacheable(&req) {
-        state.cache.key(&(principal.name(), auth_generation, &req))
+        let key = state.cache.key(&(principal.name(), auth_generation, &req));
+        // `list_collections` carries live catalogue health/version. Salt its
+        // key with the store generation so a shard catalogue publish/drop can
+        // never be hidden by the generic read cache.
+        if matches!(req, Request::ListCollections) {
+            key.map(|key| {
+                format!(
+                    "{key}#catalog_generation={}",
+                    state.store.catalog_generation()
+                )
+            })
+        } else {
+            key
+        }
     } else {
         None
     };
@@ -3183,12 +3226,14 @@ async fn exec_inner(
                 return respond(Err(ApiError {
                     code: "invalid_request".into(),
                     message: "live mode requires POST /v1/watch".into(),
+                    details: None,
                 }));
             }
             if threshold.is_some() {
                 return respond(Err(ApiError {
                     code: "invalid_query".into(),
                     message: "threshold is only supported by /v1/watch streaming".into(),
+                    details: None,
                 }));
             }
             if mode.as_deref() == Some("group") || group.is_some() {
@@ -3198,6 +3243,7 @@ async fn exec_inner(
                         return respond(Err(ApiError {
                             code: "invalid_request".into(),
                             message: "group mode requires `group`".into(),
+                            details: None,
                         }))
                     }
                 };
@@ -4230,6 +4276,7 @@ async fn exec_inner(
                 let def = store.stream(&coll)?.ok_or_else(|| ApiError {
                     code: "not_found".into(),
                     message: format!("stream `{coll}` does not exist"),
+                    details: None,
                 })?;
                 let head = store.stream_head(&coll)?;
                 Ok::<Value, ApiError>(json!({ "stream": def, "head_seq": head }))
@@ -4353,6 +4400,8 @@ async fn exec_inner(
         }
 
         Request::ListCollections => {
+            // The writer invalidates this cache after every commit; the salted
+            // key above additionally covers out-of-band catalogue publishes.
             let store = state.store.clone();
             let principal = principal.clone();
             let joined = tokio::task::spawn_blocking(move || {
@@ -4392,6 +4441,7 @@ async fn exec_inner(
                 return respond(Err(ApiError {
                     code: "invalid_query".into(),
                     message: "cannot create the currently selected database".into(),
+                    details: None,
                 }));
             }
             match state.databases.create(&name).await {
@@ -4408,6 +4458,7 @@ async fn exec_inner(
                 return respond(Err(ApiError {
                     code: "invalid_query".into(),
                     message: "cannot drop the currently selected database".into(),
+                    details: None,
                 }));
             }
             match state.databases.drop_database(&name).await {
@@ -4449,6 +4500,7 @@ async fn exec_inner(
                 let size = usize::try_from(size).map_err(|_| ApiError {
                     code: "invalid_query".into(),
                     message: "map size does not fit in usize".into(),
+                    details: None,
                 })?;
                 let old_size = store.resize_map_size(size)?;
                 Ok::<Value, ApiError>(json!({
@@ -4544,14 +4596,47 @@ async fn exec_inner(
                     ttl_purge_history,
                     timeseries,
                     columnar,
+                    sharded,
                 } => {
                     let profile = match profile {
                         Some(raw) => match CollectionProfile::parse(&raw) {
                             Ok(p) => p,
                             Err(e) => return respond(Err(e.into())),
                         },
+                        None if sharded.is_some() => CollectionProfile::Columnar,
                         None => CollectionProfile::Standard,
                     };
+                    // P0-2/P0-5 preparation: validate the optional sharded
+                    // request before it reaches the single-environment writer.
+                    // TODO(P0-5): replace this rejection with the staging +
+                    // atomic catalogue publish in `nonodb-daemon/src/writer.rs`
+                    // (`WriteReq::CreateCollection` sharded arm) once the core
+                    // staging API from `docs/sharding-backend-contract.md` §4.2
+                    // is available. Do not enqueue a sharded request before
+                    // every shard has been materialised and fsynced.
+                    if let Some(options) = sharded.as_ref() {
+                        let plan = match options.validate(Some(profile)) {
+                            Ok(plan) => plan,
+                            Err(err) => return respond(Err(err)),
+                        };
+                        return respond(Err(ApiError::new(
+                            "unsupported_operation",
+                            format!(
+                                "sharded create_collection for `{coll}` is not wired yet \
+                                 ({} shards, {:?}, map_size {})",
+                                plan.shards, plan.shard_key, plan.map_size
+                            ),
+                        )
+                        .with_details(json!({
+                            "operation": "create_collection",
+                            "group": "admin",
+                            "reason": "sharded_catalog_publish_not_wired",
+                            "shards": plan.shards,
+                            "shard_key": plan.shard_key,
+                            "map_size": plan.map_size,
+                            "profile": plan.profile.as_str(),
+                        }))));
+                    }
                     let timeseries = match timeseries {
                         Some(settings) => {
                             if !profile.is_timeseries() {
@@ -4813,6 +4898,7 @@ async fn exec_inner(
                             return respond(Err(ApiError {
                                 code: "invalid_query".into(),
                                 message: "create_index requires `field` or `fields`".into(),
+                                details: None,
                             }));
                         }
                     };
@@ -4838,6 +4924,7 @@ async fn exec_inner(
                                     message:
                                         "each create_indexes entry requires `field` or `fields`"
                                             .into(),
+                                    details: None,
                                 }));
                             }
                         };
@@ -5024,6 +5111,7 @@ fn validate_lookup_input(by: &[String], values: &[Value]) -> Result<(), ApiError
         return Err(ApiError {
             code: "invalid_query".to_string(),
             message: "lookup field must not be empty".to_string(),
+            details: None,
         });
     }
     if values.len() > nonodb_core::MAX_LOOKUP_VALUES {
@@ -5033,6 +5121,7 @@ fn validate_lookup_input(by: &[String], values: &[Value]) -> Result<(), ApiError
                 "lookup accepts at most {} values",
                 nonodb_core::MAX_LOOKUP_VALUES
             ),
+            details: None,
         });
     }
     Ok(())
@@ -5111,6 +5200,7 @@ fn lookup_projection(
         return Err(ApiError {
             code: "invalid_query".to_string(),
             message: "lookup accepts either `fields` or `projection`, not both".to_string(),
+            details: None,
         });
     }
     if let Some(projection) = projection {
@@ -5878,6 +5968,7 @@ async fn submit_write(
         return respond(Err(ApiError {
             code: "unsafe_durability_disabled".into(),
             message: "unsafe durability requires NONODB_ALLOW_UNSAFE_WRITES=1".into(),
+            details: None,
         }));
     }
     let index_build = req.is_index_build();
@@ -5936,6 +6027,7 @@ fn execute_read(
         Request::Watch { .. } => Err(ApiError {
             code: "invalid_query".to_string(),
             message: "watch is not supported inside a read batch".to_string(),
+            details: None,
         }),
         Request::Find {
             coll,
@@ -6137,6 +6229,7 @@ fn execute_read(
                 return Err(ApiError {
                     code: "invalid_query".into(),
                     message: "$out/$merge are not allowed in a read batch".into(),
+                    details: None,
                 });
             }
             let Some(c) = store.collection_at(rtxn, &coll)? else {
@@ -6153,6 +6246,7 @@ fn execute_read(
                 return Err(ApiError {
                     code: "invalid_sql".into(),
                     message: "SQL writes are not allowed in a read batch".into(),
+                    details: None,
                 });
             }
             let coll = prepared.collection().to_string();
@@ -6197,6 +6291,7 @@ fn execute_read(
             let def = store.stream(&coll)?.ok_or_else(|| ApiError {
                 code: "not_found".into(),
                 message: format!("stream `{coll}` does not exist"),
+                details: None,
             })?;
             Ok(json!({ "stream": def, "head_seq": store.stream_head(&coll)? }))
         }
@@ -6209,10 +6304,12 @@ fn execute_read(
         Request::DatabaseStats => Err(ApiError {
             code: "invalid_query".into(),
             message: "database_stats is not supported inside a read batch".into(),
+            details: None,
         }),
         Request::GetQuota | Request::SetQuota { .. } => Err(ApiError {
             code: "invalid_query".into(),
             message: "quota operations are not supported inside a read batch".into(),
+            details: None,
         }),
         Request::ListSubscriptions { coll } => {
             let list = store.list_subscriptions(&coll)?;
@@ -6418,6 +6515,7 @@ fn execute_read(
         _ => Err(ApiError {
             code: "invalid_query".to_string(),
             message: "only read ops are allowed in batch".to_string(),
+            details: None,
         }),
     }
 }
@@ -6491,6 +6589,7 @@ mod stream_error_status_tests {
         error_status(&ApiError {
             code: code.into(),
             message: "x".into(),
+            details: None,
         })
     }
 
@@ -6500,6 +6599,16 @@ mod stream_error_status_tests {
         assert_eq!(status("commit_out_of_order"), StatusCode::CONFLICT);
         assert_eq!(status("stream_truncated"), StatusCode::GONE);
         assert_eq!(status("invalid_query"), StatusCode::BAD_REQUEST);
+        assert_eq!(status("cross_shard"), StatusCode::BAD_REQUEST);
+        assert_eq!(status("unsupported_operation"), StatusCode::BAD_REQUEST);
+        assert_eq!(status("partial_commit"), StatusCode::OK);
+        assert_eq!(
+            status("resource_exhausted"),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+        assert_eq!(status("unavailable_shard"), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(status("shard_limit"), StatusCode::INSUFFICIENT_STORAGE);
+        assert_eq!(status("catalog_busy"), StatusCode::CONFLICT);
         // Unknown codes stay server faults.
         assert_eq!(status("weird"), StatusCode::INTERNAL_SERVER_ERROR);
     }
@@ -6510,6 +6619,8 @@ pub(crate) fn error_status(err: &ApiError) -> StatusCode {
         "duplicate_key"
         | "invalid_id"
         | "invalid_query"
+        | "cross_shard"
+        | "unsupported_operation"
         | "invalid_sql"
         | "invalid_json"
         | "invalid_collection"
@@ -6528,6 +6639,10 @@ pub(crate) fn error_status(err: &ApiError) -> StatusCode {
         // Expected consumer-protocol outcomes, not server faults.
         "stale_lease" | "commit_out_of_order" => StatusCode::CONFLICT,
         "stream_truncated" => StatusCode::GONE,
+        "catalog_busy" | "catalog_stale" | "collection_exists" => StatusCode::CONFLICT,
+        "partial_commit" => StatusCode::OK,
+        "resource_exhausted" | "unavailable_shard" => StatusCode::SERVICE_UNAVAILABLE,
+        "shard_limit" => StatusCode::INSUFFICIENT_STORAGE,
         "database_limit" => StatusCode::SERVICE_UNAVAILABLE,
         "database_busy" => StatusCode::CONFLICT,
         "wal_full" | "quota_exceeded" => StatusCode::INSUFFICIENT_STORAGE,

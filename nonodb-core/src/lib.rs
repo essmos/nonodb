@@ -28,6 +28,7 @@ pub mod history;
 pub mod id;
 pub mod index;
 pub mod instance;
+pub mod logical;
 pub mod memory;
 pub mod migration;
 pub mod numeric;
@@ -62,15 +63,15 @@ pub use collection::{
 pub use error::{Error, Result};
 pub use history::{HistoryEntry, DEFAULT_HISTORY_MAX_VERSIONS};
 pub use index::{IndexDef, RangeBytes};
+pub use logical::{
+    resolve_collection, resolve_existing_collection, LogicalCollection, RejectReason, Route,
+    ShardedCollectionRef,
+};
 pub use replication::{ReplicationChange, ReplicationTxn, REPLICATION_DB};
 pub use search::{
     SearchField, SearchIndexDef, SearchKind, TextQuery, TextQueryMode, DEFAULT_FUZZY_DISTANCE,
 };
 pub use search_all::{SearchAllRequest, SearchAllResponse, SearchMode};
-pub use shard::{
-    CatalogInfo, CatalogState, ShardCatalog, ShardEntry, ShardHealth, ShardHealthState, ShardKey,
-    ShardOptions, ShardState,
-};
 pub use store::{
     parse_size, ReadTxn, Store, WriteTxn, CONTROL_DB, MAP_SIZE, MAX_DBS, MAX_DOCUMENT_BYTES,
     META_DB, PAGE_SIZE,

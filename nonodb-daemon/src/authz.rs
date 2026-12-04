@@ -35,6 +35,8 @@ pub fn authorize_request(
                         return Err(ApiError {
                             code: "invalid_query".into(),
                             message: "cross-database $out/$merge is not supported".into(),
+
+                            details: None,
                         });
                     }
                 }
@@ -137,6 +139,8 @@ pub fn authorize_request(
                 nonodb_core::sql::statement_access(query).map_err(|e| ApiError {
                     code: "invalid_sql".into(),
                     message: e.to_string(),
+
+                    details: None,
                 })?;
             let action = if read_only {
                 Action::Read
@@ -149,6 +153,8 @@ pub fn authorize_request(
             let coll = nonodb_core::sql::collection_name(query).map_err(|e| ApiError {
                 code: "invalid_sql".into(),
                 message: e.to_string(),
+
+                details: None,
             })?;
             allow(principal, Action::Read, database, &coll, req.op_name())
         }

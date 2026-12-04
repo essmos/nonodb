@@ -319,6 +319,8 @@ impl Quota {
                 return Err(ApiError {
                     code: "quota_exceeded".to_string(),
                     message,
+
+                    details: None,
                 });
             }
         }

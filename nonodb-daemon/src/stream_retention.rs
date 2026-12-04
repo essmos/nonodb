@@ -169,10 +169,12 @@ async fn recover(
         .map_err(|_| crate::protocol::ApiError {
             code: "writer_closed".into(),
             message: "writer stopped".into(),
+            details: None,
         })?;
     let out = rx.await.map_err(|_| crate::protocol::ApiError {
         code: "writer_closed".into(),
         message: "writer stopped".into(),
+        details: None,
     })??;
     Ok((
         out.get("recovered")
@@ -203,10 +205,12 @@ async fn prune(
         .map_err(|_| crate::protocol::ApiError {
             code: "writer_closed".into(),
             message: "writer stopped".into(),
+            details: None,
         })?;
     let out = rx.await.map_err(|_| crate::protocol::ApiError {
         code: "writer_closed".into(),
         message: "writer stopped".into(),
+        details: None,
     })??;
     Ok(out
         .get("deleted")

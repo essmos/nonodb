@@ -2,6 +2,24 @@ use thiserror::Error;
 
 pub type Result<T> = std::result::Result<T, Error>;
 
+/// One shard that failed during a partially committed multi-shard operation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShardFailure {
+    pub shard: u32,
+    pub code: String,
+    pub message: String,
+}
+
+impl ShardFailure {
+    pub fn new(shard: u32, code: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            shard,
+            code: code.into(),
+            message: message.into(),
+        }
+    }
+}
+
 #[derive(Debug, Error)]
 pub enum Error {
     #[error("lmdb: {0}")]
@@ -24,6 +42,34 @@ pub enum Error {
 
     #[error("cross-shard operation unsupported: {0}")]
     CrossShard(String),
+
+    #[error("unsupported operation {operation} ({group}): {reason}")]
+    UnsupportedOperation {
+        operation: String,
+        group: String,
+        reason: String,
+        alternatives: Vec<String>,
+    },
+
+    #[error("unavailable shard {shard} of {shard_count} (catalog version {catalog_version}, health {health})")]
+    UnavailableShard {
+        shard: u32,
+        shard_count: usize,
+        catalog_version: u64,
+        health: String,
+    },
+
+    #[error(
+        "partial commit in {operation}: {committed_shards:?} committed, {failed_shards:?} failed"
+    )]
+    PartialCommit {
+        operation: String,
+        catalog_version: u64,
+        committed_shards: Vec<u32>,
+        failed_shards: Vec<ShardFailure>,
+        retry_safe: bool,
+        retry_hint: String,
+    },
 
     #[error("invalid SQL: {0}")]
     Sql(String),
@@ -89,4 +135,33 @@ pub enum Error {
     /// A commit moved a group offset backwards or past the stream head.
     #[error("commit out of order: {0}")]
     CommitOutOfOrder(String),
+}
+
+impl Error {
+    pub fn unsupported(
+        operation: impl Into<String>,
+        group: impl Into<String>,
+        reason: impl Into<String>,
+    ) -> Self {
+        Self::UnsupportedOperation {
+            operation: operation.into(),
+            group: group.into(),
+            reason: reason.into(),
+            alternatives: Vec::new(),
+        }
+    }
+
+    pub fn unavailable_shard(
+        shard: u32,
+        shard_count: usize,
+        catalog_version: u64,
+        health: impl Into<String>,
+    ) -> Self {
+        Self::UnavailableShard {
+            shard,
+            shard_count,
+            catalog_version,
+            health: health.into(),
+        }
+    }
 }

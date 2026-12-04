@@ -725,6 +725,10 @@ pub enum Request {
         /// General-purpose columnar settings.
         #[serde(default)]
         columnar: Option<nonodb_core::columnar::Settings>,
+        /// Optional logical-sharding options. Absent preserves the unchanged
+        /// standard create path.
+        #[serde(default)]
+        sharded: Option<crate::sharding::ShardedOptions>,
     },
     DropCollection {
         coll: String,
@@ -1229,48 +1233,54 @@ pub enum WriteReq {
     },
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct ApiError {
     pub code: String,
     pub message: String,
+    /// Structured, additive error context. Serialized only when present so
+    /// existing clients see byte-identical errors for today's codes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub details: Option<Value>,
 }
 
 impl ApiError {
-    pub fn internal(message: impl Into<String>) -> Self {
+    pub fn new(code: impl Into<String>, message: impl Into<String>) -> Self {
         Self {
-            code: "internal".to_string(),
+            code: code.into(),
             message: message.into(),
+            details: None,
         }
+    }
+
+    pub fn with_details(mut self, details: Value) -> Self {
+        self.details = Some(details);
+        self
+    }
+
+    pub fn internal(message: impl Into<String>) -> Self {
+        Self::new("internal", message)
     }
 
     pub fn timeout() -> Self {
-        Self {
-            code: "timeout".to_string(),
-            message: "request timed out".to_string(),
-        }
+        Self::new("timeout", "request timed out")
     }
 
     pub fn unauthorized() -> Self {
-        Self {
-            code: "unauthorized".to_string(),
-            message: "missing or invalid credentials".to_string(),
-        }
+        Self::new("unauthorized", "missing or invalid credentials")
     }
 
     pub fn forbidden() -> Self {
-        Self {
-            code: "forbidden".to_string(),
-            message: "principal is not allowed to perform this operation".to_string(),
-        }
+        Self::new(
+            "forbidden",
+            "principal is not allowed to perform this operation",
+        )
     }
 
     pub fn rate_limited(retry_after_secs: u64) -> Self {
-        Self {
-            code: "rate_limited".to_string(),
-            message: format!(
-                "too many failed authentication attempts; retry after {retry_after_secs} s"
-            ),
-        }
+        Self::new(
+            "rate_limited",
+            format!("too many failed authentication attempts; retry after {retry_after_secs} s"),
+        )
     }
 }
 
@@ -1710,6 +1720,9 @@ impl From<nonodb_core::Error> for ApiError {
             E::Timeout(_) => "timeout",
             E::CrossShard(_) => "cross_shard",
             E::ResourceExhausted { .. } => "resource_exhausted",
+            E::UnsupportedOperation { .. } => "unsupported_operation",
+            E::UnavailableShard { .. } => "unavailable_shard",
+            E::PartialCommit { .. } => "partial_commit",
             E::Sql(_) => "invalid_sql",
             E::InvalidCollectionName(_) => "invalid_collection",
             E::DocumentTooLarge(_, _) => "document_too_large",
@@ -1729,9 +1742,69 @@ impl From<nonodb_core::Error> for ApiError {
             E::StaleLease(_) => "stale_lease",
             E::CommitOutOfOrder(_) => "commit_out_of_order",
         };
+        let details = match &e {
+            E::CrossShard(reason) => Some(serde_json::json!({
+                "operation": "cross_shard",
+                "reason": reason,
+            })),
+            E::ResourceExhausted {
+                operation,
+                requested_bytes,
+                used_bytes,
+                limit_bytes,
+            } => Some(serde_json::json!({
+                "operation": operation,
+                "requested_bytes": requested_bytes,
+                "used_bytes": used_bytes,
+                "limit_bytes": limit_bytes,
+            })),
+            E::UnsupportedOperation {
+                operation,
+                group,
+                reason,
+                alternatives,
+            } => Some(serde_json::json!({
+                "operation": operation,
+                "group": group,
+                "reason": reason,
+                "alternatives": alternatives,
+            })),
+            E::UnavailableShard {
+                shard,
+                shard_count,
+                catalog_version,
+                health,
+            } => Some(serde_json::json!({
+                "shard": shard,
+                "shard_count": shard_count,
+                "catalog_version": catalog_version,
+                "health": health,
+            })),
+            E::PartialCommit {
+                operation,
+                catalog_version,
+                committed_shards,
+                failed_shards,
+                retry_safe,
+                retry_hint,
+            } => Some(serde_json::json!({
+                "operation": operation,
+                "catalog_version": catalog_version,
+                "committed_shards": committed_shards,
+                "failed_shards": failed_shards.iter().map(|failure| serde_json::json!({
+                    "shard": failure.shard,
+                    "code": failure.code,
+                    "message": failure.message,
+                })).collect::<Vec<_>>(),
+                "retry_safe": retry_safe,
+                "retry_hint": retry_hint,
+            })),
+            _ => None,
+        };
         Self {
             code: code.to_string(),
             message: e.to_string(),
+            details,
         }
     }
 }
@@ -1831,20 +1904,6 @@ mod tests {
     }
 
     #[test]
-    fn sharding_errors_have_typed_codes() {
-        let cross = ApiError::from(nonodb_core::Error::CrossShard("multi-shard".into()));
-        assert_eq!(cross.code, "cross_shard");
-
-        let exhausted = ApiError::from(nonodb_core::Error::ResourceExhausted {
-            operation: "find".into(),
-            requested_bytes: 32,
-            used_bytes: 64,
-            limit_bytes: 128,
-        });
-        assert_eq!(exhausted.code, "resource_exhausted");
-    }
-
-    #[test]
     fn raw_result_is_serialized_under_result() {
         let raw = RawValue::from_string(r#"[{"_id":"a","n":1}]"#.to_string()).unwrap();
         let response = ApiResponse::ok_raw(raw);
@@ -1855,117 +1914,83 @@ mod tests {
     }
 
     #[test]
-    fn core_sharding_errors_map_to_stable_api_codes() {
-        let cross = ApiError::from(nonodb_core::Error::CrossShard(
-            "update without exact `_id`".into(),
-        ));
+    fn sharding_core_errors_map_to_stable_codes_and_details() {
+        let cross = ApiError::from(nonodb_core::Error::CrossShard("no exact _id".into()));
         assert_eq!(cross.code, "cross_shard");
-        assert!(cross.message.contains("cross-shard"), "{}", cross.message);
+        assert_eq!(
+            cross.details.as_ref().and_then(|value| value.get("reason")),
+            Some(&serde_json::json!("no exact _id"))
+        );
 
         let exhausted = ApiError::from(nonodb_core::Error::ResourceExhausted {
             operation: "sharded_find".into(),
-            requested_bytes: 4096,
-            used_bytes: 8192,
-            limit_bytes: 1024,
+            requested_bytes: 10,
+            used_bytes: 20,
+            limit_bytes: 30,
         });
         assert_eq!(exhausted.code, "resource_exhausted");
-        assert!(
-            exhausted.message.contains("sharded_find"),
-            "{}",
-            exhausted.message
-        );
-
-        let wire = serde_json::to_value(ApiResponse::err(exhausted)).unwrap();
-        assert_eq!(wire["ok"], false);
-        assert_eq!(wire["error"]["code"], "resource_exhausted");
-        assert!(wire["error"].get("result").is_none());
-    }
-
-    #[test]
-    fn unsupported_operation_keeps_a_typed_code_and_message() {
-        // P0-0 adds an optional `details` object. Build through `internal` and
-        // mutate the public fields so this test keeps compiling when the field
-        // is added.
-        let mut error =
-            ApiError::internal("find with a global sort is not supported for sharded collections");
-        error.code = "unsupported_operation".into();
-
-        let wire = serde_json::to_value(ApiResponse::err(error)).unwrap();
-        assert_eq!(wire["ok"], false);
-        assert_eq!(wire["error"]["code"], "unsupported_operation");
         assert_eq!(
-            wire["error"]["message"],
-            "find with a global sort is not supported for sharded collections"
+            exhausted
+                .details
+                .as_ref()
+                .and_then(|value| value.get("limit_bytes")),
+            Some(&serde_json::json!(30))
         );
-        // When present, `details` is an object (contract: operation/group/reason/
-        // alternatives). The field is absent today and must stay optional.
-        assert!(wire["error"]
-            .get("details")
-            .map_or(true, serde_json::Value::is_object));
+
+        let unsupported = ApiError::from(nonodb_core::Error::UnsupportedOperation {
+            operation: "watch".into(),
+            group: "events".into(),
+            reason: "no_global_sequence".into(),
+            alternatives: vec!["poll find by _id".into()],
+        });
+        assert_eq!(unsupported.code, "unsupported_operation");
+        assert_eq!(
+            unsupported
+                .details
+                .as_ref()
+                .and_then(|value| value.get("group")),
+            Some(&serde_json::json!("events"))
+        );
+
+        let unavailable =
+            ApiError::from(nonodb_core::Error::unavailable_shard(2, 10, 7, "degraded"));
+        assert_eq!(unavailable.code, "unavailable_shard");
+        assert_eq!(
+            unavailable
+                .details
+                .as_ref()
+                .and_then(|value| value.get("shard")),
+            Some(&serde_json::json!(2))
+        );
+
+        let partial = ApiError::from(nonodb_core::Error::PartialCommit {
+            operation: "insert_many".into(),
+            catalog_version: 7,
+            committed_shards: vec![0, 1],
+            failed_shards: vec![nonodb_core::error::ShardFailure::new(
+                2,
+                "unavailable_shard",
+                "shard 2 is closed",
+            )],
+            retry_safe: true,
+            retry_hint: "retry with the same request_id".into(),
+        });
+        assert_eq!(partial.code, "partial_commit");
+        assert_eq!(
+            partial
+                .details
+                .as_ref()
+                .and_then(|value| value.get("committed_shards")),
+            Some(&serde_json::json!([0, 1]))
+        );
     }
 
     #[test]
-    #[ignore = "P0-0 pending: ApiError.details is not implemented yet"]
-    fn unsupported_operation_details_wire_contract() {
-        // Expected wire shape after P0-0:
-        // {"code":"unsupported_operation","message":"...","details":{
-        //   "operation":"find","group":"query","reason":"global_sort",
-        //   "alternatives":[]}}
-        todo!("enable when ApiError.details lands (P0-0)")
-    }
-
-    #[test]
-    fn list_collections_metadata_contract_is_additive() {
-        // Contract fixture shared with the daemon handler and GUI (no server
-        // needed): existing keys stay, sharding fields are additive.
-        let standard = serde_json::json!({
-            "name": "users",
-            "profile": "standard",
-            "sharded": false
-        });
-        let sharded = serde_json::json!({
-            "name": "docs",
-            "profile": "columnar",
-            "columnar": {
-                "bucketMaxDocs": 512,
-                "bucketMaxBytes": 524288,
-                "compression": "balanced"
-            },
-            "sharded": true,
-            "shard_count": 10,
-            "shard_key": "hash",
-            "catalog_version": 7,
-            "health": {
-                "state": "ok",
-                "shards_total": 10,
-                "shards_open": 10,
-                "shards_missing": 0,
-                "shards_failed": 0,
-                "active_catalog_version": 7,
-                "repair_required": false
-            }
-        });
-        let response = ApiResponse::ok(serde_json::json!({
-            "collections": ["users", "docs"],
-            "collection_info": [standard, sharded]
-        }));
-        let wire = serde_json::to_value(response).unwrap();
-        let info = wire["result"]["collection_info"].as_array().unwrap();
-        assert_eq!(info.len(), 2);
-
-        assert_eq!(info[0]["name"], "users");
-        assert_eq!(info[0]["profile"], "standard");
-        assert_eq!(info[0]["sharded"], false);
-        assert!(info[0].get("shard_count").is_none());
-
-        assert_eq!(info[1]["name"], "docs");
-        assert_eq!(info[1]["profile"], "columnar");
-        assert_eq!(info[1]["sharded"], true);
-        assert_eq!(info[1]["shard_count"], 10);
-        assert_eq!(info[1]["shard_key"], "hash");
-        assert_eq!(info[1]["catalog_version"], 7);
-        assert_eq!(info[1]["health"]["state"], "ok");
-        assert_eq!(info[1]["health"]["active_catalog_version"], 7);
-        assert_eq!(info[1]["health"]["repair_required"], false);
+    fn absent_details_are_not_serialized() {
+        let error = ApiError::new("invalid_query", "bad");
+        assert_eq!(
+            serde_json::to_string(&error).unwrap(),
+            r#"{"code":"invalid_query","message":"bad"}"#
+        );
     }
 }

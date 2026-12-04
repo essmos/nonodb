@@ -280,7 +280,8 @@ fn run_batch(store: &Store, cache: &QueryCache, quota: &Quota, jobs: Vec<WriteJo
         let err = ApiError {
             code: "wal_full".to_string(),
             message: "PITR WAL has reached its hard limit; wait for snapshot retention to prune covered segments".to_string(),
-        };
+            details: None,
+            };
         for job in jobs {
             let _ = job.resp.send(Err(err.clone()));
         }
@@ -290,6 +291,8 @@ fn run_batch(store: &Store, cache: &QueryCache, quota: &Quota, jobs: Vec<WriteJo
         let err = ApiError {
             code: "read_only".to_string(),
             message: "replica is read-only; promote this node before accepting writes".to_string(),
+
+            details: None,
         };
         for job in jobs {
             let _ = job.resp.send(Err(err.clone()));
@@ -402,7 +405,8 @@ fn run_single(store: &Store, cache: &QueryCache, quota: &Quota, job: WriteJob) {
         let _ = job.resp.send(Err(ApiError {
             code: "wal_full".to_string(),
             message: "PITR WAL has reached its hard limit; wait for snapshot retention to prune covered segments".to_string(),
-        }));
+            details: None,
+            }));
         return;
     }
     if let Err(err) = quota.check_write(store, &[&job.req]) {
@@ -637,6 +641,8 @@ fn aggregate_target<'a>(
         return Err(ApiError {
             code: "invalid_query".into(),
             message: "$out/$merge cannot write to the internal `_events` collection".into(),
+
+            details: None,
         });
     }
     standard_collection(store, wtxn, target)
@@ -663,6 +669,8 @@ fn merge_needs_unique_index(
                 "$merge requires a unique index on the `on` fields: {}",
                 on.join(", ")
             ),
+
+            details: None,
         })
     }
 }
@@ -709,6 +717,8 @@ fn aggregate_out(
             let id = id::key_from_document(doc).ok_or_else(|| ApiError {
                 code: "invalid_id".into(),
                 message: "document has no valid _id".into(),
+
+                details: None,
             })?;
             emit_event(
                 store,
@@ -766,6 +776,8 @@ fn merge_when_matched_pipeline(
         return Err(ApiError {
             code: "invalid_query".into(),
             message: "$merge whenMatched pipeline must produce exactly one document".into(),
+
+            details: None,
         });
     }
     let replacement = out.pop().expect("checked length");
@@ -773,6 +785,8 @@ fn merge_when_matched_pipeline(
         return Err(ApiError {
             code: "invalid_query".into(),
             message: "$merge whenMatched pipeline must produce an object".into(),
+
+            details: None,
         });
     }
     Ok(replacement)
@@ -798,6 +812,8 @@ fn aggregate_merge(
             return Err(ApiError {
                 code: "invalid_query".into(),
                 message: "$merge inputs must be objects".into(),
+
+                details: None,
             });
         };
         let filter = merge_filter(&doc, &spec.on)?;
@@ -807,16 +823,22 @@ fn aggregate_merge(
             let id = id::key_from_document(&existing).ok_or_else(|| ApiError {
                 code: "invalid_id".into(),
                 message: "document has no valid _id".into(),
+
+                details: None,
             })?;
             let existing_id = existing.get("_id").cloned().ok_or_else(|| ApiError {
                 code: "invalid_id".into(),
                 message: "document has no valid _id".into(),
+
+                details: None,
             })?;
             if let Some(result_id) = obj.get("_id") {
                 if id::key_from_value(result_id).as_deref() != Some(id.as_str()) {
                     return Err(ApiError {
                         code: "invalid_query".into(),
                         message: "$merge cannot change an existing document `_id`".into(),
+
+                        details: None,
                     });
                 }
             }
@@ -829,6 +851,8 @@ fn aggregate_merge(
                         code: "invalid_query".into(),
                         message: "$merge matched an existing document and whenMatched is `fail`"
                             .into(),
+
+                        details: None,
                     });
                 }
                 nonodb_core::aggregate::MergeWhenMatched::Replace => {
@@ -870,6 +894,8 @@ fn aggregate_merge(
                             return Err(ApiError {
                                 code: "invalid_query".into(),
                                 message: "$merge cannot change an existing document `_id`".into(),
+
+                                details: None,
                             });
                         }
                     } else {
@@ -945,6 +971,8 @@ fn aggregate_merge(
                         code: "invalid_query".into(),
                         message: "$merge found no matching document and whenNotMatched is `fail`"
                             .into(),
+
+                        details: None,
                     });
                 }
                 nonodb_core::aggregate::MergeWhenNotMatched::Insert => {
@@ -989,12 +1017,16 @@ fn aggregate_write(
     let spec = nonodb_core::aggregate::write_stage_spec(pipeline)?.ok_or_else(|| ApiError {
         code: "invalid_query".into(),
         message: "aggregation has no write stage".into(),
+
+        details: None,
     })?;
     if let Some(target_database) = &spec.database {
         if target_database != database {
             return Err(ApiError {
                 code: "invalid_query".into(),
                 message: "cross-database $out/$merge is not supported".into(),
+
+                details: None,
             });
         }
     }
@@ -1516,6 +1548,8 @@ fn execute(
             rule.validate().map_err(|message| ApiError {
                 code: "invalid_query".into(),
                 message,
+
+                details: None,
             })?;
             let _ = store.collection_in(wtxn, &rule.coll)?;
             crate::webhooks::ensure_events(store, wtxn, &rule.coll).map_err(ApiError::internal)?;
@@ -1712,6 +1746,8 @@ fn execute(
                                 return Err(ApiError {
                                     code: "invalid_query".into(),
                                     message: "analytic result node id is not a string".into(),
+
+                                    details: None,
                                 });
                             };
                             let doc = json!({
@@ -1761,6 +1797,8 @@ fn execute(
                             return Err(ApiError {
                                 code: "invalid_query".into(),
                                 message: "analytic result item id is not a string".into(),
+
+                                details: None,
                             });
                         };
                         let mut doc = item.as_object().cloned().unwrap_or_default();
@@ -1867,6 +1905,8 @@ fn execute(
                             let id = id::key_from_document(before).ok_or_else(|| ApiError {
                                 code: "invalid_id".into(),
                                 message: "document has no valid _id".into(),
+
+                                details: None,
                             })?;
                             if out.moved.iter().any(|(old, _)| old == &id) {
                                 continue;
@@ -2023,6 +2063,8 @@ fn execute(
                                 .ok_or_else(|| ApiError {
                                     code: "invalid_id".into(),
                                     message: "document has no string _id".into(),
+
+                                    details: None,
                                 })?;
                         if *remove {
                             emit_event(
@@ -2160,6 +2202,8 @@ fn execute(
                         let id = id::key_from_document(before).ok_or_else(|| ApiError {
                             code: "invalid_id".into(),
                             message: "document has no valid _id".into(),
+
+                            details: None,
                         })?;
                         emit_event(
                             store,
@@ -2370,6 +2414,8 @@ fn execute(
                 return Err(ApiError {
                     code: "invalid_query".into(),
                     message: "graph `node_collection` must equal `coll`".into(),
+
+                    details: None,
                 });
             }
             let c = standard_collection(store, wtxn, coll)?;
@@ -2407,6 +2453,8 @@ fn execute(
             let c = store.collection_at(wtxn, edge)?.ok_or_else(|| ApiError {
                 code: "not_found".into(),
                 message: format!("collection `{edge}` does not exist"),
+
+                details: None,
             })?;
             let state = c.graph_rebuild_state_in(wtxn)?;
             let out = c.step_graph_rebuild_txn(wtxn, *limit)?;
@@ -2430,6 +2478,8 @@ fn execute(
                 return Err(ApiError {
                     code: "invalid_sql".into(),
                     message: "SQL writes require INSERT or UPDATE".into(),
+
+                    details: None,
                 });
             }
             let c = standard_collection(store, wtxn, prepared.collection())?;
@@ -2459,6 +2509,8 @@ fn execute(
                         return Err(ApiError {
                             code: e.code,
                             message: format!("write_batch operation {idx} failed: {}", e.message),
+
+                            details: None,
                         });
                     }
                 }

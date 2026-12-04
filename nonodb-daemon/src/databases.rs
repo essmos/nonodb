@@ -29,6 +29,7 @@ fn invalid(message: impl Into<String>) -> ApiError {
     ApiError {
         code: "invalid_query".into(),
         message: message.into(),
+        details: None,
     }
 }
 
@@ -148,6 +149,7 @@ impl Databases {
             return Err(ApiError {
                 code: "not_found".into(),
                 message: format!("database `{name}` does not exist"),
+                details: None,
             });
         }
 
@@ -178,7 +180,8 @@ impl Databases {
                         "too many open databases (limit {}); set NONODB_MAX_OPEN_DATABASES or close idle clients",
                         self.max_open
                     ),
-                });
+                    details: None,
+                    });
             }
             evicted
         };
@@ -391,6 +394,7 @@ impl Databases {
             return Err(ApiError {
                 code: "not_found".into(),
                 message: format!("database `{name}` does not exist"),
+                details: None,
             });
         }
 
@@ -408,6 +412,7 @@ impl Databases {
                         message: format!(
                             "database `{name}` still has active requests; close clients and retry"
                         ),
+                        details: None,
                     });
                 }
                 tokio::time::sleep(Duration::from_millis(50)).await;

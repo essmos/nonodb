@@ -175,6 +175,7 @@ pub async fn apply_firewall(
             let api = ApiError {
                 code: "firewall_apply_failed".into(),
                 message,
+                details: None,
             };
             failure(error_status(&api), &api.code, api.message)
         }
@@ -223,6 +224,7 @@ pub async fn disable_firewall(
             let api = ApiError {
                 code: "firewall_disable_failed".into(),
                 message,
+                details: None,
             };
             failure(error_status(&api), &api.code, api.message)
         }

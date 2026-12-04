@@ -530,6 +530,12 @@ impl Store {
         self.write_generation.load(Ordering::Acquire)
     }
 
+    /// Monotonic counter bumped by every write transaction and catalogue
+    /// publish. Daemon caches use it as a cheap invalidation salt.
+    pub fn catalog_generation(&self) -> u64 {
+        self.write_generation()
+    }
+
     pub(crate) fn bump_write_generation(&self) {
         self.write_generation.fetch_add(1, Ordering::AcqRel);
     }
@@ -5096,6 +5102,7 @@ mod tests {
                     state: crate::shard::ShardState::Active,
                 })
                 .collect(),
+            health: crate::shard::ShardHealth::default(),
         }
     }
 

@@ -405,7 +405,7 @@ fn submit(
     metrics::inc(&metrics::WRITE_OPS);
     match rx.blocking_recv() {
         Ok(Ok(value)) => Ok(value),
-        Ok(Err(ApiError { code, message })) => Err(format!("{code}: {message}")),
+        Ok(Err(ApiError { code, message, .. })) => Err(format!("{code}: {message}")),
         Err(_) => Err("writer dropped maintenance request".into()),
     }
 }

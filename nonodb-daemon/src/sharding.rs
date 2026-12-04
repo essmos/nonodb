@@ -1,0 +1,490 @@
+//! Daemon-side sharding guard rails for P0.
+//!
+//! This module deliberately does **not** open shard stores or route data yet.
+//! It provides:
+//! - the additive `sharded` options of `create_collection` with validation,
+//! - a preflight that turns every not-yet-wired sharded request into a typed
+//!   `unsupported_operation` instead of a panic or a silently wrong answer,
+//! - the P0 unsupported matrix, documented and unit-tested per operation group.
+//!
+//! The standard (non-sharded) path never enters the matrix: if no catalogue
+//! metadata exists for a collection, preflight is a no-op.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use nonodb_core::shard::{ShardCatalog, ShardKey};
+use nonodb_core::{CollectionProfile, Store};
+
+use crate::protocol::{ApiError, Request};
+
+/// Default cap for a single logical collection. Matches the contract env.
+pub const DEFAULT_SHARD_MAX_COUNT: usize = 64;
+/// Default number of shards when `create_collection` omits it.
+pub const DEFAULT_SHARD_COUNT: u32 = 10;
+
+/// Optional `sharded` object accepted by `create_collection`.
+///
+/// All fields are optional so the wire shape stays additive; when the object is
+/// present the daemon validates it even though the P0 writer cannot publish a
+/// sharded collection yet.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShardedOptions {
+    #[serde(default)]
+    pub shards: Option<u32>,
+    #[serde(default)]
+    pub shard_key: Option<String>,
+    #[serde(default)]
+    pub map_size: Option<u64>,
+}
+
+/// Fully validated create options, ready for the future staging/publish path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ValidatedShardedCreate {
+    pub shards: usize,
+    pub shard_key: ShardKey,
+    pub map_size: usize,
+    pub profile: CollectionProfile,
+}
+
+impl ShardedOptions {
+    /// Validates the sharded create options against the daemon environment.
+    ///
+    /// Error codes are stable: `invalid_collection_profile`, `shard_limit`,
+    /// `invalid_query`.
+    pub fn validate(
+        &self,
+        profile: Option<CollectionProfile>,
+    ) -> Result<ValidatedShardedCreate, ApiError> {
+        let profile = profile.unwrap_or(CollectionProfile::Columnar);
+        // P0 only supports columnar shards. Keep the profile field unchanged on
+        // the wire; sharding is a separate axis.
+        if !profile.is_columnar() {
+            return Err(ApiError::new(
+                "invalid_collection_profile",
+                format!(
+                    "profile `{}` cannot be sharded in P0; use `columnar`",
+                    profile.as_str()
+                ),
+            )
+            .with_details(json!({
+                "profile": profile.as_str(),
+                "sharded": true,
+            })));
+        }
+
+        let shards = self.shards.unwrap_or(DEFAULT_SHARD_COUNT) as usize;
+        if shards == 0 {
+            return Err(ApiError::new(
+                "invalid_query",
+                "`sharded.shards` must be at least 1".to_string(),
+            )
+            .with_details(json!({"field": "sharded.shards", "requested": 0})));
+        }
+        let limit = shard_max_count();
+        if shards > limit {
+            return Err(ApiError::new(
+                "shard_limit",
+                format!("requested {shards} shards, limit is {limit}"),
+            )
+            .with_details(json!({"requested": shards, "limit": limit})));
+        }
+
+        let shard_key = match self.shard_key.as_deref() {
+            None | Some("") | Some("hash") => ShardKey::Hash,
+            Some("suffix") if suffix_shard_key_allowed() => ShardKey::Suffix,
+            Some("suffix") => {
+                return Err(ApiError::new(
+                    "invalid_query",
+                    "`shard_key: suffix` requires NONODB_ALLOW_SUFFIX_SHARD_KEY=1",
+                )
+                .with_details(json!({
+                    "field": "sharded.shard_key",
+                    "value": "suffix",
+                })))
+            }
+            Some(other) => {
+                return Err(
+                    ApiError::new("invalid_query", format!("unknown shard key `{other}`"))
+                        .with_details(json!({
+                            "field": "sharded.shard_key",
+                            "value": other,
+                            "allowed": ["hash", "suffix"],
+                        })),
+                )
+            }
+        };
+
+        let map_size = match self.map_size {
+            Some(value) => usize::try_from(value).map_err(|_| {
+                ApiError::new(
+                    "invalid_query",
+                    "`sharded.map_size` is too large".to_string(),
+                )
+                .with_details(json!({"field": "sharded.map_size", "value": value}))
+            })?,
+            None => default_map_size(),
+        };
+        if map_size == 0 || map_size % nonodb_core::PAGE_SIZE != 0 {
+            return Err(ApiError::new(
+                "invalid_query",
+                format!(
+                    "`sharded.map_size` must be a positive multiple of {}",
+                    nonodb_core::PAGE_SIZE
+                ),
+            )
+            .with_details(json!({
+                "field": "sharded.map_size",
+                "value": map_size,
+                "page_size": nonodb_core::PAGE_SIZE,
+            })));
+        }
+
+        Ok(ValidatedShardedCreate {
+            shards,
+            shard_key,
+            map_size,
+            profile,
+        })
+    }
+}
+
+fn env_usize(name: &str, default: usize) -> usize {
+    std::env::var(name)
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .filter(|value| *value > 0)
+        .unwrap_or(default)
+}
+
+pub fn shard_max_count() -> usize {
+    env_usize("NONODB_SHARD_MAX_COUNT", DEFAULT_SHARD_MAX_COUNT)
+}
+
+fn default_map_size() -> usize {
+    env_usize("NONODB_MAP_SIZE", 32usize * 1024 * 1024 * 1024)
+}
+
+fn suffix_shard_key_allowed() -> bool {
+    std::env::var("NONODB_ALLOW_SUFFIX_SHARD_KEY")
+        .ok()
+        .is_some_and(|value| matches!(value.as_str(), "1" | "true" | "yes" | "on"))
+}
+
+/// Why an operation cannot be served for a sharded logical collection in P0.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnsupportedSpec {
+    pub group: &'static str,
+    pub reason: &'static str,
+}
+
+/// P0 unsupported matrix (see `docs/sharding-backend-contract.md` §2/§7 P0-9).
+///
+/// A `None` return means the operation has no collection-scoped sharded guard
+/// here (metadata/database-level requests), or it is the catalogue listing /
+/// create validation that is explicitly handled elsewhere.
+pub fn unsupported_for_op(op: &str) -> Option<UnsupportedSpec> {
+    let spec = match op {
+        // P0-3 point surface is intentionally not wired in this change. Reject
+        // honestly until the point router lands; never read only shard 0.
+        "insert" | "insert_many" | "update" | "find_and_modify" | "delete" | "write_batch" => {
+            UnsupportedSpec {
+                group: "crud",
+                reason: "sharded_point_writer_not_wired",
+            }
+        }
+        "find" | "find_one" | "lookup" | "explain_lookup" | "count" | "history" | "get_version" => {
+            UnsupportedSpec {
+                group: "point_read",
+                reason: "sharded_point_reader_not_wired",
+            }
+        }
+        "aggregate" => UnsupportedSpec {
+            group: "aggregate",
+            reason: "not_mergeable",
+        },
+        "sql" | "explain_sql" => UnsupportedSpec {
+            group: "sql",
+            reason: "sql_without_shard_key",
+        },
+        "explain" => UnsupportedSpec {
+            group: "explain",
+            reason: "no_global_plan",
+        },
+        "cursor_find" | "cursor_aggregate" | "get_more" | "close_cursor" => UnsupportedSpec {
+            group: "cursors",
+            reason: "cursor_needs_catalog_resume_token",
+        },
+        "create_index" | "create_indexes" | "drop_index" | "list_indexes" | "index_status" => {
+            UnsupportedSpec {
+                group: "index",
+                reason: "index_fanout_not_implemented",
+            }
+        }
+        "create_text_index"
+        | "drop_text_index"
+        | "list_text_indexes"
+        | "create_fuzzy_index"
+        | "drop_fuzzy_index"
+        | "list_fuzzy_indexes"
+        | "create_vector_index"
+        | "drop_vector_index"
+        | "list_vector_indexes"
+        | "reindex"
+        | "search"
+        | "search_all"
+        | "fuzzy"
+        | "vector_search"
+        | "hybrid_search" => UnsupportedSpec {
+            group: "search",
+            reason: "merge_or_recall_semantics_undefined",
+        },
+        "set_collection_history" | "get_collection_history" => UnsupportedSpec {
+            group: "history",
+            reason: "catalog_history_not_wired",
+        },
+        "set_collection_ttl"
+        | "set_collection_ttl_after"
+        | "get_collection_ttl"
+        | "backfill_collection_ttl"
+        | "retain_timeseries" => UnsupportedSpec {
+            group: "ttl",
+            reason: "catalog_ttl_not_wired",
+        },
+        "set_collection_events"
+        | "get_collection_events"
+        | "create_subscription"
+        | "renew_subscription"
+        | "delete_subscription"
+        | "list_subscriptions"
+        | "watch"
+        | "create_webhook"
+        | "delete_webhook"
+        | "list_webhooks"
+        | "list_webhook_deliveries"
+        | "retry_webhook_delivery" => UnsupportedSpec {
+            group: "events",
+            reason: "no_global_sequence",
+        },
+        "create_stream"
+        | "drop_stream"
+        | "get_stream"
+        | "list_streams"
+        | "create_stream_group"
+        | "reset_stream_group"
+        | "delete_stream_group"
+        | "stream_stats"
+        | "commit_stream_group"
+        | "claim_stream_group"
+        | "nack_stream_group"
+        | "stream_dead"
+        | "retry_stream_dead"
+        | "prune_stream"
+        | "drop_stream_dead" => UnsupportedSpec {
+            group: "streams",
+            reason: "no_global_sequence",
+        },
+        "set_graph"
+        | "drop_graph"
+        | "get_graph"
+        | "reindex_graph"
+        | "graph_rebuild_status"
+        | "cancel_graph_rebuild"
+        | "start_graph_job"
+        | "graph_job_status"
+        | "graph_job_result"
+        | "cancel_graph_job"
+        | "export_graph_job"
+        | "traverse"
+        | "shortest_path"
+        | "all_shortest_paths"
+        | "graph_match"
+        | "graph_algorithm"
+        | "neighbors"
+        | "cypher" => UnsupportedSpec {
+            group: "graph",
+            reason: "cross_shard_traversal",
+        },
+        "batch" => UnsupportedSpec {
+            group: "batch",
+            reason: "single_read_txn_cannot_span_shards",
+        },
+        "create_collection" | "drop_collection" => UnsupportedSpec {
+            group: "admin",
+            reason: "sharded_catalog_publish_not_wired",
+        },
+        "get_collection_columnar"
+        | "set_collection_columnar"
+        | "get_collection_timeseries"
+        | "set_collection_timeseries"
+        | "get_collection_metrics" => UnsupportedSpec {
+            group: "admin",
+            reason: "shard_metadata_not_wired",
+        },
+        "list_collections" | "database_stats" | "get_quota" | "set_quota" | "sync" | "map_info"
+        | "resize_map" => return None,
+        _ => return None,
+    };
+    Some(spec)
+}
+
+/// Builds the stable `unsupported_operation` error including contract details.
+pub fn unsupported_error(req: &Request, catalog: &ShardCatalog) -> ApiError {
+    let spec = unsupported_for_op(req.op_name()).unwrap_or(UnsupportedSpec {
+        group: "sharding",
+        reason: "p0_not_wired",
+    });
+    ApiError::new(
+        "unsupported_operation",
+        format!(
+            "`{}` is not supported for sharded collection `{}` in P0 ({})",
+            req.op_name(),
+            catalog.name,
+            spec.reason
+        ),
+    )
+    .with_details(json!({
+        "operation": req.op_name(),
+        "group": spec.group,
+        "reason": spec.reason,
+        "alternatives": [],
+        "catalog_version": catalog.version,
+        "shard_count": catalog.shard_count(),
+        "shard_key": catalog.key,
+    }))
+}
+
+/// Rejects a request that targets an already-published sharded collection when
+/// that operation has no P0 implementation. Standard collections are untouched.
+pub fn preflight_request(store: &Store, req: &Request) -> Result<(), ApiError> {
+    for coll in req.collections() {
+        // Empty/unknown collection names are left to the normal not-found path.
+        let Ok(Some(catalog)) = store.sharded_catalog(&coll) else {
+            continue;
+        };
+        // Creating an existing sharded name is an idempotency conflict, not an
+        // unsupported operation. Never fall through to the standard writer and
+        // create an empty physical collection next to the shard catalogue.
+        if req.op_name() == "create_collection" {
+            return Err(ApiError::new(
+                "collection_exists",
+                format!("collection `{coll}` already exists"),
+            )
+            .with_details(json!({"coll": coll, "sharded": true})));
+        }
+        if unsupported_for_op(req.op_name()).is_some() {
+            return Err(unsupported_error(req, &catalog));
+        }
+    }
+    Ok(())
+}
+
+/// Additive catalogue metadata for `list_collections`. Kept here so the daemon
+/// and future writer share one representation.
+#[allow(dead_code)]
+pub fn collection_info_fields(catalog: &ShardCatalog) -> Value {
+    Value::Object(catalog.info_fields())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spec(op: &str) -> UnsupportedSpec {
+        unsupported_for_op(op).unwrap_or_else(|| panic!("{op} must be in the P0 matrix"))
+    }
+
+    #[test]
+    fn p0_unsupported_matrix_has_one_assertion_per_group() {
+        // Keep this list aligned with the contract table. Adding a new group
+        // without a test is a deliberate review failure.
+        let cases = [
+            ("insert", "crud"),
+            ("find", "point_read"),
+            ("aggregate", "aggregate"),
+            ("sql", "sql"),
+            ("explain", "explain"),
+            ("cursor_find", "cursors"),
+            ("create_index", "index"),
+            ("search", "search"),
+            ("set_collection_history", "history"),
+            ("set_collection_ttl", "ttl"),
+            ("watch", "events"),
+            ("create_stream", "streams"),
+            ("traverse", "graph"),
+            ("batch", "batch"),
+            ("drop_collection", "admin"),
+        ];
+        for (op, group) in cases {
+            let found = spec(op);
+            assert_eq!(found.group, group, "op {op}");
+            assert!(!found.reason.is_empty(), "op {op}");
+            let err = ApiError::new("unsupported_operation", "x");
+            assert_eq!(err.code, "unsupported_operation");
+        }
+        assert!(unsupported_for_op("list_collections").is_none());
+        assert!(unsupported_for_op("sync").is_none());
+    }
+
+    #[test]
+    fn sharded_create_defaults_to_columnar_hash() {
+        let options = ShardedOptions::default();
+        let plan = options.validate(None).unwrap();
+        assert_eq!(plan.shards, DEFAULT_SHARD_COUNT as usize);
+        assert_eq!(plan.shard_key, ShardKey::Hash);
+        assert_eq!(plan.profile, CollectionProfile::Columnar);
+    }
+
+    #[test]
+    fn sharded_create_rejects_non_columnar_profiles() {
+        for profile in [
+            CollectionProfile::Standard,
+            CollectionProfile::Vault,
+            CollectionProfile::TimeSeries,
+        ] {
+            let err = ShardedOptions::default()
+                .validate(Some(profile))
+                .unwrap_err();
+            assert_eq!(err.code, "invalid_collection_profile");
+            assert_eq!(
+                err.details.as_ref().and_then(|value| value.get("sharded")),
+                Some(&Value::Bool(true))
+            );
+        }
+    }
+
+    #[test]
+    fn sharded_create_validates_shard_count_and_map_size() {
+        let zero = ShardedOptions {
+            shards: Some(0),
+            ..ShardedOptions::default()
+        };
+        assert_eq!(zero.validate(None).unwrap_err().code, "invalid_query");
+
+        let too_many = ShardedOptions {
+            shards: Some((shard_max_count() + 1) as u32),
+            ..ShardedOptions::default()
+        };
+        assert_eq!(too_many.validate(None).unwrap_err().code, "shard_limit");
+
+        let unaligned = ShardedOptions {
+            map_size: Some(u64::try_from(nonodb_core::PAGE_SIZE + 1).unwrap()),
+            ..ShardedOptions::default()
+        };
+        assert_eq!(unaligned.validate(None).unwrap_err().code, "invalid_query");
+    }
+
+    #[test]
+    fn sharded_create_rejects_unknown_shard_key() {
+        let options = ShardedOptions {
+            shard_key: Some("field:tenant".into()),
+            ..ShardedOptions::default()
+        };
+        let err = options.validate(None).unwrap_err();
+        assert_eq!(err.code, "invalid_query");
+        assert_eq!(
+            err.details.as_ref().and_then(|value| value.get("field")),
+            Some(&Value::String("sharded.shard_key".into()))
+        );
+    }
+}

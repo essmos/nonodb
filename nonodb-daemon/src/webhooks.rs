@@ -453,7 +453,7 @@ fn submit(write_tx: &mpsc::Sender<WriteJob>, req: WriteReq) -> Result<Value, Str
     }
     match rx.blocking_recv() {
         Ok(Ok(value)) => Ok(value),
-        Ok(Err(ApiError { code, message })) => Err(format!("{code}: {message}")),
+        Ok(Err(ApiError { code, message, .. })) => Err(format!("{code}: {message}")),
         Err(_) => Err("writer dropped webhook request".into()),
     }
 }

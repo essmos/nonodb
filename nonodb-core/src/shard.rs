@@ -170,6 +170,18 @@ impl ShardHealth {
     pub fn is_ok(&self) -> bool {
         self.state == ShardHealthState::Ok
     }
+
+    pub fn to_value(&self) -> Value {
+        json!({
+            "state": self.state.as_str(),
+            "shards_total": self.shards_total,
+            "shards_open": self.shards_open,
+            "shards_missing": self.shards_missing,
+            "shards_failed": self.shards_failed,
+            "active_catalog_version": self.active_catalog_version,
+            "repair_required": self.repair_required,
+        })
+    }
 }
 
 /// Options for creating a logical sharded collection.
@@ -256,6 +268,11 @@ pub struct ShardCatalog {
     pub repair_required: bool,
     #[serde(default)]
     pub shards: Vec<ShardEntry>,
+    /// Last reconciled health snapshot written by the daemon. Offline tools
+    /// may leave it at the default; [`ShardCatalog::health`] recomputes it
+    /// from the filesystem when a root is available.
+    #[serde(default)]
+    pub health: ShardHealth,
 }
 
 fn default_shard_collection() -> String {
@@ -308,6 +325,34 @@ impl ShardCatalog {
     /// Number of recorded shards (not the number of open environments).
     pub fn shard_count(&self) -> usize {
         self.shards.len()
+    }
+
+    /// Reconciles derived health fields when a catalogue was registered by an
+    /// offline tool that only wrote the shard list.
+    pub fn normalized_health(&self) -> ShardHealth {
+        let mut health = self.health.clone();
+        if health.shards_total == 0 {
+            health.shards_total = self.shards.len();
+        }
+        if health.active_catalog_version == 0 {
+            health.active_catalog_version = self.version;
+        }
+        if health.shards_open == 0 && health.shards_missing == 0 && health.shards_failed == 0 {
+            health.shards_open = self.shards.len();
+        }
+        health
+    }
+
+    /// Additive `list_collections.collection_info[]` fields.
+    pub fn info_fields(&self) -> serde_json::Map<String, Value> {
+        let mut info = serde_json::Map::new();
+        info.insert("sharded".into(), Value::Bool(true));
+        info.insert("shard_count".into(), json!(self.shard_count()));
+        info.insert("shard_key".into(), json!(self.key));
+        info.insert("catalog_version".into(), json!(self.version));
+        info.insert("state".into(), json!(self.state.as_str()));
+        info.insert("health".into(), self.normalized_health().to_value());
+        info
     }
 
     pub fn is_active(&self) -> bool {
@@ -529,6 +574,7 @@ impl ShardedCollection {
             history_max_versions: None,
             repair_required: false,
             shards,
+            health: ShardHealth::default(),
         };
         write_catalog(&root, &catalog)?;
         Ok(Self {
@@ -594,6 +640,7 @@ impl ShardedCollection {
             history_max_versions: None,
             repair_required: false,
             shards,
+            health: ShardHealth::default(),
         };
         write_catalog(&root, &catalog)?;
         Ok(Self {

@@ -737,6 +737,7 @@ async fn dispatch_command(
         return mongo_error(&ApiError {
             code: "unauthorized".to_string(),
             message: "Authentication required".to_string(),
+            details: None,
         });
     }
     if let Some(principal) = &session.principal {
@@ -1005,6 +1006,7 @@ fn authentication_failed() -> ApiError {
     ApiError {
         code: "authentication_failed".to_string(),
         message: "Authentication failed".to_string(),
+        details: None,
     }
 }
 
@@ -1070,6 +1072,7 @@ async fn insert_command(state: &super::AppState, body: &Document) -> Result<Docu
         return Err(ApiError {
             code: "invalid_query".into(),
             message: format!("insert batch exceeds {MAX_WRITE_BATCH_SIZE} documents"),
+            details: None,
         });
     }
     let ordered = body.get_bool("ordered").unwrap_or(true);
@@ -1842,6 +1845,7 @@ async fn aggregate_cursor_page(
             .map_err(|message| ApiError {
                 code: "cursor".into(),
                 message,
+                details: None,
             })?;
         return Ok(cursor_reply(id as i64, namespace, Vec::new(), true));
     }
@@ -1860,6 +1864,7 @@ async fn aggregate_cursor_page(
             .map_err(|message| ApiError {
                 code: "cursor".into(),
                 message,
+                details: None,
             })? as i64
     } else {
         0
@@ -2664,6 +2669,7 @@ async fn list_indexes_command(
         let mut error = mongo_error(&ApiError {
             code: "not_found".into(),
             message: format!("ns not found: {namespace}"),
+            details: None,
         });
         error.insert("code", 26i32);
         error.insert("codeName", "NamespaceNotFound");
@@ -2769,6 +2775,7 @@ async fn drop_indexes_command(
         return Err(ApiError {
             code: "not_found".into(),
             message: format!("ns not found: {database}.{collection}"),
+            details: None,
         });
     };
     let text_defs: Vec<_> = search_defs
@@ -2806,6 +2813,7 @@ async fn drop_indexes_command(
                 return Err(ApiError {
                     code: "index_not_found".into(),
                     message: format!("index not found with name [{name}]"),
+                    details: None,
                 });
             }
         }
@@ -2837,6 +2845,7 @@ async fn drop_indexes_command(
                     .ok_or_else(|| ApiError {
                         code: "index_not_found".into(),
                         message: "index not found".into(),
+                        details: None,
                     })?;
                 vec![DropTarget::Text(found.name.clone())]
             } else {
@@ -2846,6 +2855,7 @@ async fn drop_indexes_command(
                     .ok_or_else(|| ApiError {
                         code: "index_not_found".into(),
                         message: "index not found".into(),
+                        details: None,
                     })?;
                 vec![DropTarget::Secondary(found.name())]
             }
@@ -3183,6 +3193,7 @@ async fn find_command(
                 .map_err(|message| ApiError {
                     code: "cursor".into(),
                     message,
+                    details: None,
                 })?;
             return Ok(cursor_reply(id as i64, &namespace, Vec::new(), true));
         }
@@ -3200,6 +3211,7 @@ async fn find_command(
                 .map_err(|message| ApiError {
                     code: "cursor".into(),
                     message,
+                    details: None,
                 })? as i64
         } else {
             0
@@ -3236,6 +3248,7 @@ async fn find_command(
             .map_err(|message| ApiError {
                 code: "cursor".into(),
                 message,
+                details: None,
             })?;
         return Ok(cursor_reply(id as i64, &namespace, Vec::new(), true));
     }
@@ -3253,6 +3266,7 @@ async fn find_command(
             .map_err(|message| ApiError {
                 code: "cursor".into(),
                 message,
+                details: None,
             })? as i64
     } else {
         0
@@ -3735,6 +3749,7 @@ fn authorize_mongo_command(
                     return Err(ApiError {
                         code: "invalid_query".into(),
                         message: "cross-database $out/$merge is not supported".into(),
+                        details: None,
                     });
                 }
             }
@@ -3774,6 +3789,7 @@ fn bad_value(message: impl Into<String>) -> ApiError {
     ApiError {
         code: "invalid_query".into(),
         message: message.into(),
+        details: None,
     }
 }
 
@@ -3781,6 +3797,7 @@ fn cursor_not_found() -> ApiError {
     ApiError {
         code: "cursor_not_found".into(),
         message: "CursorNotFound: cursor id not found".into(),
+        details: None,
     }
 }
 
