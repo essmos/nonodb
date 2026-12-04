@@ -86,6 +86,14 @@ Catalog updates are versioned. Publishing a newly imported shard set writes a
 new catalog version; readers continue on the old version until the new version
 is complete. A failed import leaves the old version active.
 
+**Implementation status (P0-1 / P0-4):** the versioned catalog and its
+metadata-only reader are implemented in `nonodb-core` as schema 2 — see
+[`docs/sharding-catalog-v2.md`](sharding-catalog-v2.md) for the field list, the
+`META_DB` keys (`collection:<name>:sharded`, `collection:<name>:state`), the
+health states and the recovery matrix. `catalog.json` remains the offline
+format; the LMDB metadata is the source of truth. Staging/publish, the daemon
+facade and the writer pool are still open.
+
 ### Shard routing
 
 Default shard key is the canonical `_id`:
@@ -238,6 +246,14 @@ splitting is a later phase; the catalog format must support it from day one.
 - `count` and basic `find` scatter/merge.
 - Acceptance tests: routing, duplicate rejection, restart recovery, catalog
   rollback after partial publish.
+
+Status: catalog schema v2 (`ShardCatalog`, health, relative paths, legacy
+schema-1 defaults) and the `META_DB` registry (`register_sharded`,
+`sharded_catalog(_info)`, `sharded_names`, `set_sharded_state`,
+`drop_sharded`) are done in core; `list_collections` metadata for sharded
+entries is produced by `Store::collections_info()`. Staging/publish and the
+daemon-side facade are not implemented yet (see
+`docs/sharding-backend-contract.md` P0-2/P0-5).
 
 ### Phase 2: query semantics
 

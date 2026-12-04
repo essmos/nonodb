@@ -6,6 +6,7 @@
 //! query becomes scatter-gather.
 
 use std::collections::BTreeMap;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -17,6 +18,15 @@ use crate::{FindQuery, Store};
 
 const CATALOG_FILE: &str = "catalog.json";
 const SHARD_COLLECTION: &str = "docs";
+/// Catalog schema written by this build. Schema 1 is the legacy format
+/// (absolute shard paths, no lifecycle state, no routing epoch).
+pub const CATALOG_SCHEMA: u32 = 2;
+/// Catalog schema of `catalog.json` files written before catalog v2.
+pub const LEGACY_CATALOG_SCHEMA: u32 = 1;
+/// Logical profile of a sharded collection. Sharding is a separate axis from
+/// the storage profile (see `docs/sharding-backend-contract.md` §9 D1).
+pub const SHARDED_PROFILE: &str = "columnar";
+const SHARD_DIR_PREFIX: &str = "shard-";
 
 /// How a document `_id` maps to a physical shard.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -26,6 +36,140 @@ pub enum ShardKey {
     Hash,
     /// Test/import helper: IDs carry a trailing `-sNN` shard suffix.
     Suffix,
+}
+
+impl ShardKey {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Hash => "hash",
+            Self::Suffix => "suffix",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "hash" => Some(Self::Hash),
+            "suffix" => Some(Self::Suffix),
+            _ => None,
+        }
+    }
+}
+
+/// Lifecycle state of the whole logical collection (catalog level).
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CatalogState {
+    /// A new catalog version is being materialized in a staging directory.
+    Building,
+    #[default]
+    Active,
+    /// Marked for deletion; data is draining and reads are no longer routed.
+    Dropping,
+    /// Catalog unreadable or the shard layout cannot be repaired.
+    Failed,
+}
+
+impl CatalogState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Building => "building",
+            Self::Active => "active",
+            Self::Dropping => "dropping",
+            Self::Failed => "failed",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "building" => Some(Self::Building),
+            "active" => Some(Self::Active),
+            "dropping" => Some(Self::Dropping),
+            "failed" => Some(Self::Failed),
+            _ => None,
+        }
+    }
+}
+
+/// Per-shard lifecycle state.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ShardState {
+    Building,
+    #[default]
+    Active,
+    Draining,
+    Failed,
+}
+
+impl ShardState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Building => "building",
+            Self::Active => "active",
+            Self::Draining => "draining",
+            Self::Failed => "failed",
+        }
+    }
+}
+
+/// Public health state reported by `list_collections`.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ShardHealthState {
+    #[default]
+    Ok,
+    Degraded,
+    Building,
+    Dropping,
+    Failed,
+}
+
+impl ShardHealthState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::Degraded => "degraded",
+            Self::Building => "building",
+            Self::Dropping => "dropping",
+            Self::Failed => "failed",
+        }
+    }
+}
+
+/// A physical shard recorded in the catalog.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ShardEntry {
+    pub id: usize,
+    /// Catalog schema 2: path relative to the database root. Schema 1
+    /// catalogs may still contain absolute paths, which are honoured as-is.
+    #[serde(default)]
+    pub path: String,
+    #[serde(default)]
+    pub rows: u64,
+    #[serde(default)]
+    pub state: ShardState,
+}
+
+/// Metadata-only health snapshot. Computed without opening a single shard
+/// environment: only the catalog and the shard directories are inspected.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ShardHealth {
+    pub state: ShardHealthState,
+    pub shards_total: usize,
+    /// Number of shards reported as open. The core catalog layer never opens
+    /// shards, so it reports the number of shard environments present on disk.
+    /// The daemon's shard pool overrides this with the real open count.
+    pub shards_open: usize,
+    pub shards_missing: usize,
+    pub shards_failed: usize,
+    pub active_catalog_version: u64,
+    pub repair_required: bool,
+}
+
+impl ShardHealth {
+    pub fn is_ok(&self) -> bool {
+        self.state == ShardHealthState::Ok
+    }
 }
 
 /// Options for creating a logical sharded collection.
@@ -51,28 +195,262 @@ impl Default for ShardOptions {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct CatalogShard {
-    id: usize,
-    path: String,
+fn default_catalog_schema() -> u32 {
+    // Missing `schema` means the file predates catalog v2.
+    LEGACY_CATALOG_SCHEMA
 }
 
+fn default_catalog_version() -> u64 {
+    1
+}
+
+fn default_routing_epoch() -> u64 {
+    1
+}
+
+fn default_map_size() -> usize {
+    ShardOptions::default().map_size
+}
+
+/// Versioned on-disk catalog of a logical sharded collection.
+///
+/// Schema 2 adds lifecycle state, a routing epoch, relative shard paths and
+/// per-shard row counts. Every new field is `serde(default)`, so legacy
+/// schema-1 `catalog.json` files keep loading unchanged.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct Catalog {
-    version: u64,
-    name: String,
-    collection: String,
-    settings: ColumnarSettings,
-    map_size: usize,
+pub struct ShardCatalog {
+    /// Catalog schema version; `1` for legacy files without the field.
+    #[serde(default = "default_catalog_schema")]
+    pub schema: u32,
+    /// Monotonic catalog version, bumped on every published metadata change.
+    #[serde(default = "default_catalog_version")]
+    pub version: u64,
+    pub name: String,
+    #[serde(default = "default_shard_collection")]
+    pub collection: String,
+    /// Logical profile. Sharded collections keep `columnar` (contract §9 D1).
+    #[serde(default = "default_profile")]
+    pub profile: String,
     #[serde(default)]
-    key: ShardKey,
-    shards: Vec<CatalogShard>,
+    pub settings: ColumnarSettings,
+    #[serde(default = "default_map_size")]
+    pub map_size: usize,
+    #[serde(default)]
+    pub key: ShardKey,
+    /// Immutable routing epoch. The shard count may only change together with
+    /// a new epoch, so old routing decisions remain interpretable.
+    #[serde(default = "default_routing_epoch")]
+    pub routing_epoch: u64,
+    #[serde(default)]
+    pub state: CatalogState,
+    /// Logical TTL retention; shards must converge to it (contract §2.2 TTL).
+    #[serde(default)]
+    pub ttl_seconds: Option<u64>,
+    #[serde(default)]
+    pub ttl_purge_history: bool,
+    #[serde(default)]
+    pub history_max_versions: Option<usize>,
+    /// Set by startup reconciliation when the catalog and the on-disk shard
+    /// directories disagree and an operator must intervene.
+    #[serde(default)]
+    pub repair_required: bool,
+    #[serde(default)]
+    pub shards: Vec<ShardEntry>,
+}
+
+fn default_shard_collection() -> String {
+    SHARD_COLLECTION.to_string()
+}
+
+fn default_profile() -> String {
+    SHARDED_PROFILE.to_string()
+}
+
+/// Everything `list_collections` needs about a sharded collection, derived
+/// from the catalog and the filesystem only. No shard environment is opened.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct CatalogInfo {
+    pub name: String,
+    pub profile: String,
+    pub sharded: bool,
+    pub catalog_version: u64,
+    pub schema: u32,
+    pub routing_epoch: u64,
+    pub state: CatalogState,
+    pub shard_key: ShardKey,
+    pub shard_count: usize,
+    pub map_size: usize,
+    pub settings: ColumnarSettings,
+    /// `true` when every recorded shard path is relative to the database root.
+    pub relative_paths: bool,
+    pub repair_required: bool,
+    pub shards: Vec<ShardEntry>,
+    pub health: ShardHealth,
+}
+
+impl CatalogInfo {
+    /// Builds the `collection_info` entry of `list_collections`.
+    pub fn collection_info(&self) -> Value {
+        json!({
+            "name": self.name,
+            "profile": self.profile,
+            "columnar": self.settings,
+            "sharded": true,
+            "shard_count": self.shard_count,
+            "shard_key": self.shard_key.as_str(),
+            "catalog_version": self.catalog_version,
+            "health": self.health,
+        })
+    }
+}
+
+impl ShardCatalog {
+    /// Number of recorded shards (not the number of open environments).
+    pub fn shard_count(&self) -> usize {
+        self.shards.len()
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.state == CatalogState::Active
+    }
+
+    /// Bumps and returns the new catalog version.
+    pub fn next_version(&mut self) -> u64 {
+        self.version = self.version.saturating_add(1).max(1);
+        self.version
+    }
+
+    /// Absolute shard directory, resolving relative paths against the
+    /// database root (the directory that owns `catalog.json`).
+    pub fn shard_path(&self, root: &Path, shard: &ShardEntry) -> PathBuf {
+        let path = Path::new(&shard.path);
+        if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            root.join(path)
+        }
+    }
+
+    pub fn relative_paths(&self) -> bool {
+        self.shards
+            .iter()
+            .all(|shard| !Path::new(&shard.path).is_absolute())
+    }
+
+    /// Cheap presence probe: the shard directory must contain `data.mdb`.
+    pub fn shard_present(&self, root: &Path, shard: &ShardEntry) -> bool {
+        self.shard_path(root, shard).join("data.mdb").exists()
+    }
+
+    /// Metadata-only health snapshot (no shard environment is opened).
+    pub fn health(&self, root: &Path) -> ShardHealth {
+        let mut present = 0usize;
+        let mut missing = 0usize;
+        let mut failed = 0usize;
+        for shard in &self.shards {
+            if shard.state == ShardState::Failed {
+                failed += 1;
+                continue;
+            }
+            if self.shard_present(root, shard) {
+                present += 1;
+            } else {
+                missing += 1;
+            }
+        }
+        let repair_required = self.repair_required || missing > 0 || failed > 0;
+        let state = match self.state {
+            CatalogState::Building => ShardHealthState::Building,
+            CatalogState::Dropping => ShardHealthState::Dropping,
+            CatalogState::Failed => ShardHealthState::Failed,
+            CatalogState::Active if missing > 0 || failed > 0 || self.repair_required => {
+                ShardHealthState::Degraded
+            }
+            CatalogState::Active => ShardHealthState::Ok,
+        };
+        ShardHealth {
+            state,
+            shards_total: self.shards.len(),
+            shards_open: present,
+            shards_missing: missing,
+            shards_failed: failed,
+            active_catalog_version: self.version,
+            repair_required,
+        }
+    }
+
+    /// Fails when a recorded shard is missing or marked failed. Intended for
+    /// startup reconciliation and `attach_existing`; it never opens the shard.
+    pub fn validate(&self, root: &Path) -> Result<()> {
+        let missing: Vec<String> = self
+            .shards
+            .iter()
+            .filter(|shard| shard.state != ShardState::Failed)
+            .filter(|shard| !self.shard_present(root, shard))
+            .map(|shard| shard.id.to_string())
+            .collect();
+        if !missing.is_empty() {
+            return Err(Error::Query(format!(
+                "sharded collection `{}` is missing shard(s) {} (catalog version {})",
+                self.name,
+                missing.join(", "),
+                self.version
+            )));
+        }
+        let failed: Vec<String> = self
+            .shards
+            .iter()
+            .filter(|shard| shard.state == ShardState::Failed)
+            .map(|shard| shard.id.to_string())
+            .collect();
+        if !failed.is_empty() {
+            return Err(Error::Query(format!(
+                "sharded collection `{}` has failed shard(s) {} (catalog version {})",
+                self.name,
+                failed.join(", "),
+                self.version
+            )));
+        }
+        Ok(())
+    }
+
+    /// Metadata-only description; never opens a shard environment.
+    pub fn info(&self, root: &Path) -> CatalogInfo {
+        CatalogInfo {
+            name: self.name.clone(),
+            profile: self.profile.clone(),
+            sharded: true,
+            catalog_version: self.version,
+            schema: self.schema,
+            routing_epoch: self.routing_epoch,
+            state: self.state,
+            shard_key: self.key,
+            shard_count: self.shard_count(),
+            map_size: self.map_size,
+            settings: self.settings,
+            relative_paths: self.relative_paths(),
+            repair_required: self.repair_required,
+            shards: self.shards.clone(),
+            health: self.health(root),
+        }
+    }
+
+    /// Relative path for a shard directory below the database root.
+    pub fn relative_shard_path(root: &Path, path: &Path) -> String {
+        path.strip_prefix(root)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .into_owned()
+    }
 }
 
 /// A logical collection backed by independent columnar shards.
 pub struct ShardedCollection {
+    /// Directory that owns the logical collection (the database root). Shard
+    /// paths in the catalog are relative to it.
+    database_root: PathBuf,
     root: PathBuf,
-    catalog: Catalog,
+    catalog: ShardCatalog,
     stores: Vec<Store>,
 }
 
@@ -95,7 +473,8 @@ impl ShardedCollection {
                 "sharded collection needs at least one shard".into(),
             ));
         }
-        let root = root.as_ref().join(name);
+        let database_root = root.as_ref().to_path_buf();
+        let root = database_root.join(name);
         if root.join(CATALOG_FILE).exists() {
             return Err(Error::Query(format!(
                 "sharded collection `{name}` already exists"
@@ -105,27 +484,38 @@ impl ShardedCollection {
         let mut shards = Vec::with_capacity(options.shards);
         let mut stores = Vec::with_capacity(options.shards);
         for id in 0..options.shards {
-            let path = root.join(format!("shard-{id:04}"));
+            let path = root.join(format!("{SHARD_DIR_PREFIX}{id:04}"));
             std::fs::create_dir_all(&path)?;
             let store = Store::open_with_map_size(&path, options.map_size)?;
             store.create_columnar_collection(SHARD_COLLECTION, &options.settings)?;
-            shards.push(CatalogShard {
+            shards.push(ShardEntry {
                 id,
-                path: path.to_string_lossy().into_owned(),
+                path: ShardCatalog::relative_shard_path(&database_root, &path),
+                rows: 0,
+                state: ShardState::Active,
             });
             stores.push(store);
         }
-        let catalog = Catalog {
+        let catalog = ShardCatalog {
+            schema: CATALOG_SCHEMA,
             version: 1,
             name: name.to_string(),
             collection: SHARD_COLLECTION.to_string(),
+            profile: SHARDED_PROFILE.to_string(),
             settings: options.settings,
             map_size: options.map_size,
             key: options.key,
+            routing_epoch: 1,
+            state: CatalogState::Active,
+            ttl_seconds: None,
+            ttl_purge_history: false,
+            history_max_versions: None,
+            repair_required: false,
             shards,
         };
         write_catalog(&root, &catalog)?;
         Ok(Self {
+            database_root,
             root,
             catalog,
             stores,
@@ -144,7 +534,8 @@ impl ShardedCollection {
         if shard_paths.is_empty() {
             return Err(Error::Query("attach requires at least one shard".into()));
         }
-        let root = root.as_ref().join(name);
+        let database_root = root.as_ref().to_path_buf();
+        let root = database_root.join(name);
         if root.join(CATALOG_FILE).exists() {
             return Err(Error::Query(format!(
                 "sharded collection `{name}` already exists"
@@ -162,23 +553,34 @@ impl ShardedCollection {
                     path.display()
                 )));
             }
-            shards.push(CatalogShard {
+            shards.push(ShardEntry {
                 id,
-                path: path.to_string_lossy().into_owned(),
+                path: ShardCatalog::relative_shard_path(&database_root, path),
+                rows: 0,
+                state: ShardState::Active,
             });
             stores.push(store);
         }
-        let catalog = Catalog {
+        let catalog = ShardCatalog {
+            schema: CATALOG_SCHEMA,
             version: 1,
             name: name.to_string(),
             collection: SHARD_COLLECTION.to_string(),
+            profile: SHARDED_PROFILE.to_string(),
             settings: options.settings,
             map_size: options.map_size,
             key: options.key,
+            routing_epoch: 1,
+            state: CatalogState::Active,
+            ttl_seconds: None,
+            ttl_purge_history: false,
+            history_max_versions: None,
+            repair_required: false,
             shards,
         };
         write_catalog(&root, &catalog)?;
         Ok(Self {
+            database_root,
             root,
             catalog,
             stores,
@@ -187,11 +589,22 @@ impl ShardedCollection {
 
     /// Opens an existing logical collection.
     pub fn open(root: impl AsRef<Path>, name: &str) -> Result<Self> {
-        let root = root.as_ref().join(name);
+        let database_root = root.as_ref().to_path_buf();
+        let root = database_root.join(name);
         let catalog = read_catalog(&root)?;
+        let health = catalog.health(&database_root);
+        if health.shards_missing > 0 || health.shards_failed > 0 {
+            return Err(Error::Query(format!(
+                "sharded collection `{name}` cannot be opened: {} shard(s) missing, {} failed (catalog version {})",
+                health.shards_missing,
+                health.shards_failed,
+                catalog.version
+            )));
+        }
         let mut stores = Vec::with_capacity(catalog.shards.len());
         for shard in &catalog.shards {
-            let store = Store::open_with_map_size(&shard.path, catalog.map_size)?;
+            let path = catalog.shard_path(&database_root, shard);
+            let store = Store::open_with_map_size(&path, catalog.map_size)?;
             if store.columnar_settings(&catalog.collection)?.is_none() {
                 return Err(Error::Query(format!(
                     "shard {} is not a columnar collection",
@@ -201,6 +614,7 @@ impl ShardedCollection {
             stores.push(store);
         }
         Ok(Self {
+            database_root,
             root,
             catalog,
             stores,
@@ -211,8 +625,32 @@ impl ShardedCollection {
         &self.catalog.name
     }
 
+    /// The versioned catalog backing this logical collection.
+    pub fn catalog(&self) -> &ShardCatalog {
+        &self.catalog
+    }
+
+    /// Metadata-only description, safe to call without opening every shard.
+    pub fn catalog_info(&self) -> CatalogInfo {
+        self.catalog.info(&self.database_root)
+    }
+
+    /// Metadata-only health snapshot (no shard environment is opened).
+    pub fn health(&self) -> ShardHealth {
+        self.catalog.health(&self.database_root)
+    }
+
+    /// Fails when the catalog no longer matches the on-disk shard layout.
+    pub fn validate(&self) -> Result<()> {
+        self.catalog.validate(&self.database_root)
+    }
+
+    pub fn database_root(&self) -> &Path {
+        &self.database_root
+    }
+
     pub fn shard_count(&self) -> usize {
-        self.stores.len()
+        self.catalog.shard_count()
     }
 
     pub fn catalog_version(&self) -> u64 {
@@ -242,15 +680,25 @@ impl ShardedCollection {
         &self.root
     }
 
-    fn shard_for(&self, id: &str) -> usize {
+    /// Resolves the physical shard for a document `_id`.
+    ///
+    /// Deterministic for a fixed catalog version and shard count. `Suffix` is
+    /// a test/import helper; when the suffix is missing or out of range it
+    /// falls back to hash routing (legacy behaviour).
+    pub fn route_shard(&self, id: &str) -> usize {
+        let shards = self.catalog.shard_count().max(1) as u64;
         match self.catalog.key {
-            ShardKey::Hash => (stable_hash(id) % self.stores.len() as u64) as usize,
+            ShardKey::Hash => (stable_hash(id) % shards) as usize,
             ShardKey::Suffix => id
                 .rsplit_once("-s")
                 .and_then(|(_, suffix)| suffix.parse::<usize>().ok())
-                .filter(|shard| *shard < self.stores.len())
-                .unwrap_or_else(|| (stable_hash(id) % self.stores.len() as u64) as usize),
+                .filter(|shard| (*shard as u64) < shards)
+                .unwrap_or_else(|| (stable_hash(id) % shards) as usize),
         }
+    }
+
+    fn shard_for(&self, id: &str) -> usize {
+        self.route_shard(id)
     }
 
     fn collection(&self, shard: usize) -> Result<crate::Collection<'_>> {
@@ -505,16 +953,43 @@ fn compare_values(left: Option<&Value>, right: Option<&Value>) -> std::cmp::Orde
     }
 }
 
-fn write_catalog(root: &Path, catalog: &Catalog) -> Result<()> {
+/// Persists the catalog atomically and durably: write to `catalog.json.tmp`,
+/// fsync the file, rename, then fsync the parent directory.
+pub fn write_catalog(root: &Path, catalog: &ShardCatalog) -> Result<()> {
     let path = root.join(CATALOG_FILE);
     let temporary = root.join(format!("{CATALOG_FILE}.tmp"));
     let bytes = serde_json::to_vec_pretty(catalog)?;
-    std::fs::write(&temporary, bytes)?;
+    {
+        let mut file = std::fs::File::create(&temporary)?;
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+    }
     std::fs::rename(&temporary, path)?;
+    sync_dir(root)?;
     Ok(())
 }
 
-fn read_catalog(root: &Path) -> Result<Catalog> {
+/// Persists the catalog after bumping its version. Returns the new version.
+pub fn publish_catalog(root: &Path, catalog: &mut ShardCatalog) -> Result<u64> {
+    let version = catalog.next_version();
+    write_catalog(root, catalog)?;
+    Ok(version)
+}
+
+fn sync_dir(path: &Path) -> Result<()> {
+    #[cfg(unix)]
+    {
+        std::fs::File::open(path)?.sync_all()?;
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+    Ok(())
+}
+
+/// Reads the on-disk catalog without opening any shard environment.
+pub fn read_catalog(root: &Path) -> Result<ShardCatalog> {
     let path = root.join(CATALOG_FILE);
     let bytes = std::fs::read(&path).map_err(|error| {
         Error::Query(format!(
@@ -522,8 +997,29 @@ fn read_catalog(root: &Path) -> Result<Catalog> {
             path.display()
         ))
     })?;
-    let catalog: Catalog = serde_json::from_slice(&bytes)?;
+    let catalog: ShardCatalog = serde_json::from_slice(&bytes)?;
     Ok(catalog)
+}
+
+/// Reads the catalog of `<database_root>/<name>` from disk. This is the cheap
+/// metadata path used by `list_collections`: no shard environment is opened.
+pub fn catalog_info(root: impl AsRef<Path>, name: &str) -> Result<CatalogInfo> {
+    let database_root = root.as_ref();
+    let catalog = read_catalog(&database_root.join(name))?;
+    Ok(catalog.info(database_root))
+}
+
+/// Metadata-only health of `<database_root>/<name>`.
+pub fn health(root: impl AsRef<Path>, name: &str) -> Result<ShardHealth> {
+    Ok(catalog_info(root, name)?.health)
+}
+
+/// Verifies that every shard recorded in `<database_root>/<name>/catalog.json`
+/// is present on disk. Does not open any shard.
+pub fn validate(root: impl AsRef<Path>, name: &str) -> Result<()> {
+    let database_root = root.as_ref();
+    let catalog = read_catalog(&database_root.join(name))?;
+    catalog.validate(database_root)
 }
 
 /// A small inspection helper used by tests and the CLI.
@@ -534,5 +1030,181 @@ pub fn describe(root: impl AsRef<Path>, name: &str) -> Result<Value> {
         "version": collection.catalog_version(),
         "shards": collection.shard_count(),
         "documents": collection.count(&json!({}))?,
+        "state": collection.catalog().state.as_str(),
+        "health": collection.health(),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn options(shards: usize) -> ShardOptions {
+        ShardOptions {
+            shards,
+            map_size: 64 * 1024 * 1024,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn catalog_v2_writes_relative_paths_and_healthy_metadata() {
+        let root = tempfile::tempdir().unwrap();
+        let docs = ShardedCollection::create(root.path(), "docs", options(3)).unwrap();
+        let info = docs.catalog_info();
+        assert_eq!(info.name, "docs");
+        assert!(info.sharded);
+        assert_eq!(info.schema, CATALOG_SCHEMA);
+        assert_eq!(info.catalog_version, 1);
+        assert_eq!(info.routing_epoch, 1);
+        assert_eq!(info.shard_count, 3);
+        assert_eq!(info.shard_key, ShardKey::Hash);
+        assert_eq!(info.profile, SHARDED_PROFILE);
+        assert_eq!(info.state, CatalogState::Active);
+        assert!(info.relative_paths);
+        assert_eq!(info.health.state, ShardHealthState::Ok);
+        assert_eq!(info.health.shards_total, 3);
+        assert_eq!(info.health.shards_open, 3);
+        assert_eq!(info.health.shards_missing, 0);
+        assert_eq!(info.health.shards_failed, 0);
+        assert!(!info.health.repair_required);
+        assert_eq!(info.health.active_catalog_version, 1);
+
+        // The on-disk catalog.json is schema 2 with paths relative to the root.
+        let raw = read_catalog(&root.path().join("docs")).unwrap();
+        assert_eq!(raw.schema, CATALOG_SCHEMA);
+        assert_eq!(raw.name, "docs");
+        assert!(raw
+            .shards
+            .iter()
+            .all(|shard| !Path::new(&shard.path).is_absolute()));
+        assert_eq!(raw.shards[0].path, "docs/shard-0000");
+
+        // The metadata-only entry has the list_collections shape.
+        let entry = catalog_info(root.path(), "docs").unwrap().collection_info();
+        assert_eq!(entry["name"], json!("docs"));
+        assert_eq!(entry["sharded"], json!(true));
+        assert_eq!(entry["shard_count"], json!(3));
+        assert_eq!(entry["shard_key"], json!("hash"));
+        assert_eq!(entry["catalog_version"], json!(1));
+        assert_eq!(entry["health"]["state"], json!("ok"));
+        assert!(entry["columnar"].is_object());
+    }
+
+    #[test]
+    fn catalog_info_never_opens_shards_and_reports_missing_ones() {
+        let root = tempfile::tempdir().unwrap();
+        {
+            let _docs = ShardedCollection::create(root.path(), "docs", options(2)).unwrap();
+        }
+        // Corrupt one shard so any attempt to open it would fail, and remove
+        // the other shard directory entirely.
+        std::fs::write(root.path().join("docs/shard-0000/data.mdb"), b"not lmdb").unwrap();
+        std::fs::remove_dir_all(root.path().join("docs/shard-0001")).unwrap();
+
+        let info = catalog_info(root.path(), "docs").unwrap();
+        assert_eq!(info.health.shards_total, 2);
+        assert_eq!(info.health.shards_missing, 1);
+        assert_eq!(info.health.shards_open, 1);
+        assert_eq!(info.health.state, ShardHealthState::Degraded);
+        assert!(info.health.repair_required);
+
+        let error = validate(root.path(), "docs").unwrap_err();
+        assert!(error.to_string().contains("missing shard"));
+        assert!(ShardedCollection::open(root.path(), "docs").is_err());
+    }
+
+    #[test]
+    fn legacy_schema_one_catalog_with_absolute_paths_still_opens() {
+        let root = tempfile::tempdir().unwrap();
+        {
+            let _docs = ShardedCollection::create(root.path(), "docs", options(2)).unwrap();
+        }
+        let dir = root.path().join("docs");
+        let raw: Value =
+            serde_json::from_slice(&std::fs::read(dir.join(CATALOG_FILE)).unwrap()).unwrap();
+        let shards: Vec<Value> = raw["shards"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|shard| {
+                let relative = shard["path"].as_str().unwrap();
+                json!({
+                    "id": shard["id"],
+                    "path": root.path().join(relative).to_string_lossy(),
+                })
+            })
+            .collect();
+        // A schema-1 file: no schema/state/profile/routing_epoch, absolute paths.
+        let legacy = json!({
+            "version": 7,
+            "name": "docs",
+            "collection": "docs",
+            "settings": raw["settings"],
+            "map_size": raw["map_size"],
+            "key": "hash",
+            "shards": shards,
+        });
+        std::fs::write(dir.join(CATALOG_FILE), serde_json::to_vec(&legacy).unwrap()).unwrap();
+
+        let docs = ShardedCollection::open(root.path(), "docs").unwrap();
+        assert_eq!(docs.catalog_version(), 7);
+        assert_eq!(docs.catalog().schema, LEGACY_CATALOG_SCHEMA);
+        assert_eq!(docs.catalog().profile, SHARDED_PROFILE);
+        assert_eq!(docs.catalog().state, CatalogState::Active);
+        assert_eq!(docs.catalog().routing_epoch, 1);
+        assert!(!docs.catalog().relative_paths());
+        assert_eq!(docs.health().state, ShardHealthState::Ok);
+        assert_eq!(docs.count(&json!({})).unwrap(), 0);
+    }
+
+    #[test]
+    fn publish_catalog_bumps_version_and_is_durable() {
+        let root = tempfile::tempdir().unwrap();
+        {
+            let _docs = ShardedCollection::create(root.path(), "docs", options(1)).unwrap();
+        }
+        let dir = root.path().join("docs");
+        let mut catalog = read_catalog(&dir).unwrap();
+        catalog.state = CatalogState::Dropping;
+        let version = publish_catalog(&dir, &mut catalog).unwrap();
+        assert_eq!(version, 2);
+        let reloaded = read_catalog(&dir).unwrap();
+        assert_eq!(reloaded.version, 2);
+        assert_eq!(reloaded.state, CatalogState::Dropping);
+        assert!(!dir.join(format!("{CATALOG_FILE}.tmp")).exists());
+        let info = catalog_info(root.path(), "docs").unwrap();
+        assert_eq!(info.catalog_version, 2);
+        assert_eq!(info.health.state, ShardHealthState::Dropping);
+    }
+
+    #[test]
+    fn route_shard_is_deterministic_and_in_range() {
+        let root = tempfile::tempdir().unwrap();
+        let docs = ShardedCollection::create(root.path(), "docs", options(4)).unwrap();
+        for id in ["a", "b", "c", "d-1", "d-s3"] {
+            let first = docs.route_shard(id);
+            assert_eq!(first, docs.route_shard(id));
+            assert!(first < 4);
+        }
+
+        let mut suffix_options = options(2);
+        suffix_options.key = ShardKey::Suffix;
+        let suffix = ShardedCollection::create(root.path(), "suffix", suffix_options).unwrap();
+        assert_eq!(suffix.route_shard("doc-s1"), 1);
+        // Missing/out-of-range suffixes fall back to hash routing (legacy).
+        assert!(suffix.route_shard("doc") < 2);
+        assert!(suffix.route_shard("doc-s9") < 2);
+    }
+
+    #[test]
+    fn catalog_v2_json_round_trips() {
+        let root = tempfile::tempdir().unwrap();
+        let docs = ShardedCollection::create(root.path(), "docs", options(1)).unwrap();
+        let encoded = serde_json::to_vec(docs.catalog()).unwrap();
+        let decoded: ShardCatalog = serde_json::from_slice(&encoded).unwrap();
+        assert_eq!(decoded.version, docs.catalog_version());
+        assert_eq!(decoded.schema, CATALOG_SCHEMA);
+        assert_eq!(decoded.shards.len(), 1);
+    }
 }

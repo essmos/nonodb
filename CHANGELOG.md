@@ -4,6 +4,19 @@ Full release notes: https://github.com/essmos/nonodb/releases
 
 ## Unreleased
 
+- Add the sharded collection catalog v2 in `nonodb-core` (P0-1/P0-4):
+  `ShardCatalog` gains `schema`, `profile`, `state`, `routing_epoch`,
+  per-shard state/rows, relative shard paths and `repair_required`, all with
+  `serde(default)` so legacy `catalog.json` files keep loading. New
+  metadata-only `shard::catalog_info` / `health` / `validate` helpers report
+  missing shards and health without opening a single shard environment, and
+  `catalog.json` writes now fsync the file and directory. `Store` gains the
+  `META_DB` sharded registry (`register_sharded`, `register_sharded_in`,
+  `sharded_catalog(_in)`, `sharded_catalog_info(_in)`, `is_sharded(_in)`,
+  `sharded_names(_in)`, `set_sharded_state(_in)`, `drop_sharded(_in)`), so
+  `store.collections()` / `collections_info()` list sharded collections with
+  `sharded`, `shard_count`, `shard_key`, `catalog_version` and `health` without
+  changing single-collection behavior. See `docs/sharding-catalog-v2.md`.
 - Add experimental `profile: "columnar"` collections: general-purpose buckets
   keyed by `_id` hash, shared column codecs, locator-based point reads, update
   overlays, compaction, and full standard-collection parity for CRUD, indexes,

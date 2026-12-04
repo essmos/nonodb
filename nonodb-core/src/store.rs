@@ -19,6 +19,7 @@ use crate::history::{self, DEFAULT_HISTORY_MAX_VERSIONS, HISTORY_DB};
 use crate::replication::{
     ReplicationChange, ReplicationOp, ReplicationTxn, REPLICATION_DB, REPLICATION_SEQ_KEY,
 };
+use crate::shard::{CatalogInfo, CatalogState, ShardCatalog};
 use crate::streams::{ResetTo, StartAt, StreamDef, StreamGroup, StreamLease};
 use crate::subscriptions::{self, Subscription};
 use crate::ttl::{self, TTL_DB};
@@ -669,6 +670,79 @@ impl Store {
 
     fn profile_key(name: &str) -> String {
         format!("profile:{name}")
+    }
+
+    /// META_DB key holding the logical catalog of a sharded collection.
+    ///
+    /// This is the source of truth for `list_collections`; the on-disk
+    /// `catalog.json` remains the offline-tool format (contract §4.2).
+    fn sharded_key(name: &str) -> String {
+        format!("collection:{name}:sharded")
+    }
+
+    /// META_DB key holding the cheaply updatable lifecycle state. It wins over
+    /// the state embedded in the catalog JSON, so a state transition does not
+    /// have to rewrite the whole catalog value.
+    fn sharded_state_key(name: &str) -> String {
+        format!("collection:{name}:state")
+    }
+
+    /// Name hidden inside a `collection:<name>:<suffix>` metadata key.
+    fn shard_meta_base(candidate: &str) -> Option<&str> {
+        ["sharded", "state"].iter().find_map(|suffix| {
+            candidate
+                .strip_suffix(suffix)
+                .and_then(|rest| rest.strip_suffix(':'))
+                .filter(|base| !base.is_empty())
+        })
+    }
+
+    fn sharded_from_ro(
+        meta: Database<Bytes, Bytes>,
+        rtxn: &RoTxn<'_>,
+        name: &str,
+    ) -> Result<Option<ShardCatalog>> {
+        let Some(raw) = meta.get(rtxn, Self::sharded_key(name).as_bytes())? else {
+            return Ok(None);
+        };
+        // Guard against a standard collection literally named `<x>:sharded`, whose
+        // existence marker (`"1"`) occupies the same key.
+        if raw.iter().copied().find(|byte| !byte.is_ascii_whitespace()) != Some(b'{') {
+            return Ok(None);
+        }
+        let mut catalog: ShardCatalog = serde_json::from_slice(raw)?;
+        if let Some(raw_state) = meta.get(rtxn, Self::sharded_state_key(name).as_bytes())? {
+            if let Some(state) = std::str::from_utf8(raw_state)
+                .ok()
+                .and_then(CatalogState::parse)
+            {
+                catalog.state = state;
+            }
+        }
+        Ok(Some(catalog))
+    }
+
+    fn sharded_from_rw(
+        meta: Database<Bytes, Bytes>,
+        wtxn: &RwTxn<'_>,
+        name: &str,
+    ) -> Result<Option<ShardCatalog>> {
+        let Some(raw) = meta.get(wtxn, Self::sharded_key(name).as_bytes())? else {
+            return Ok(None);
+        };
+        if raw.iter().copied().find(|byte| !byte.is_ascii_whitespace()) != Some(b'{') {
+            return Ok(None);
+        }
+        let mut catalog: ShardCatalog = serde_json::from_slice(raw)?;
+        if let Some(raw_state) = meta.get(wtxn, Self::sharded_state_key(name).as_bytes())? {
+            if let Some(state) = std::str::from_utf8(raw_state)
+                .ok()
+                .and_then(CatalogState::parse)
+            {
+                catalog.state = state;
+            }
+        }
+        Ok(Some(catalog))
     }
 
     fn history_key(name: &str) -> String {
@@ -3404,6 +3478,21 @@ impl Store {
         {
             return Ok(false);
         }
+        // A sharded logical collection has no LMDB sub-database of its own in
+        // this environment; only its catalog registration lives here. Shard
+        // directories are reclaimed by the daemon's maintenance GC
+        // (contract §4.3), so this path only removes the registration.
+        if Self::sharded_from_rw(meta, &*wtxn, name)?.is_some() {
+            for key in [
+                format!("collection:{name}"),
+                Self::profile_key(name),
+                Self::sharded_key(name),
+                Self::sharded_state_key(name),
+            ] {
+                meta.delete(&mut *wtxn, key.as_bytes())?;
+            }
+            return Ok(true);
+        }
         let Some(collection) = self.collection_at(&*wtxn, name)? else {
             return Ok(false);
         };
@@ -4357,6 +4446,232 @@ impl Store {
         Ok(out)
     }
 
+    // ------------------------------------------------------------------
+    // Sharded collection registry (P0-1 / P0-4)
+    // ------------------------------------------------------------------
+
+    /// Registers (or replaces) the logical catalog of a sharded collection.
+    ///
+    /// Writes `collection:<name>`, `profile:<name>`,
+    /// `collection:<name>:sharded` and `collection:<name>:state` in one META_DB
+    /// write transaction. `store.collections()` and
+    /// `store.collections_info()` pick the collection up from there without
+    /// opening any shard environment.
+    ///
+    /// A catalog with `version == 0` is stored as version 1; otherwise the
+    /// caller-provided version is preserved so publish/recovery can decide the
+    /// bump.
+    pub fn register_sharded(&self, name: &str, catalog: &ShardCatalog) -> Result<u64> {
+        let mut wtxn = self.write_txn()?;
+        let version = self.register_sharded_in(&mut wtxn, name, catalog)?;
+        wtxn.commit()?;
+        Ok(version)
+    }
+
+    /// Registers a sharded catalog inside a caller-provided write transaction.
+    /// The daemon writer uses this to publish the catalog atomically with the
+    /// rest of the collection DDL.
+    pub fn register_sharded_in(
+        &self,
+        wtxn: &mut RwTxn<'_>,
+        name: &str,
+        catalog: &ShardCatalog,
+    ) -> Result<u64> {
+        Self::validate_name(name)?;
+        if catalog.name != name {
+            return Err(Error::Query(format!(
+                "sharded catalog name `{}` does not match collection `{name}`",
+                catalog.name
+            )));
+        }
+        if catalog.shards.is_empty() {
+            return Err(Error::Query(
+                "sharded catalog needs at least one shard".into(),
+            ));
+        }
+        let meta = self
+            .env
+            .create_database::<Bytes, Bytes>(&mut *wtxn, Some(META_DB))?;
+        let mut stored = catalog.clone();
+        if stored.version == 0 {
+            stored.version = 1;
+        }
+        meta.put(&mut *wtxn, format!("collection:{name}").as_bytes(), b"1")?;
+        meta.put(
+            &mut *wtxn,
+            Self::profile_key(name).as_bytes(),
+            stored.profile.as_bytes(),
+        )?;
+        meta.put(
+            &mut *wtxn,
+            Self::sharded_key(name).as_bytes(),
+            serde_json::to_vec(&stored)?.as_slice(),
+        )?;
+        meta.put(
+            &mut *wtxn,
+            Self::sharded_state_key(name).as_bytes(),
+            stored.state.as_str().as_bytes(),
+        )?;
+        Ok(stored.version)
+    }
+
+    /// Reads the logical catalog of a sharded collection, or `None` when the
+    /// name is not sharded.
+    pub fn sharded_catalog(&self, name: &str) -> Result<Option<ShardCatalog>> {
+        let rtxn = self.read_txn()?;
+        let out = self.sharded_catalog_in(&rtxn, name)?;
+        rtxn.commit()?;
+        Ok(out)
+    }
+
+    pub fn sharded_catalog_in(&self, rtxn: &RoTxn<'_>, name: &str) -> Result<Option<ShardCatalog>> {
+        Self::validate_name(name)?;
+        let meta = self
+            .env
+            .open_database::<Bytes, Bytes>(rtxn, Some(META_DB))?
+            .ok_or_else(|| Error::Query("meta database missing".into()))?;
+        Self::sharded_from_ro(meta, rtxn, name)
+    }
+
+    /// Cheap metadata-only catalog info (health included); never opens a shard.
+    pub fn sharded_catalog_info(&self, name: &str) -> Result<Option<CatalogInfo>> {
+        let rtxn = self.read_txn()?;
+        let out = self.sharded_catalog_info_in(&rtxn, name)?;
+        rtxn.commit()?;
+        Ok(out)
+    }
+
+    pub fn sharded_catalog_info_in(
+        &self,
+        rtxn: &RoTxn<'_>,
+        name: &str,
+    ) -> Result<Option<CatalogInfo>> {
+        Ok(self
+            .sharded_catalog_in(rtxn, name)?
+            .map(|catalog| catalog.info(self.env.path())))
+    }
+
+    /// `true` when `name` is registered as a sharded logical collection.
+    pub fn is_sharded(&self, name: &str) -> Result<bool> {
+        let rtxn = self.read_txn()?;
+        let out = self.is_sharded_in(&rtxn, name)?;
+        rtxn.commit()?;
+        Ok(out)
+    }
+
+    pub fn is_sharded_in(&self, rtxn: &RoTxn<'_>, name: &str) -> Result<bool> {
+        Self::validate_name(name)?;
+        let meta = self
+            .env
+            .open_database::<Bytes, Bytes>(rtxn, Some(META_DB))?
+            .ok_or_else(|| Error::Query("meta database missing".into()))?;
+        Ok(meta
+            .get(rtxn, Self::sharded_key(name).as_bytes())?
+            .is_some())
+    }
+
+    /// Names of every registered sharded collection, sorted.
+    pub fn sharded_names(&self) -> Result<Vec<String>> {
+        let rtxn = self.read_txn()?;
+        let out = self.sharded_names_in(&rtxn)?;
+        rtxn.commit()?;
+        Ok(out)
+    }
+
+    pub fn sharded_names_in(&self, rtxn: &RoTxn<'_>) -> Result<Vec<String>> {
+        let meta = self
+            .env
+            .open_database::<Bytes, Bytes>(rtxn, Some(META_DB))?
+            .ok_or_else(|| Error::Query("meta database missing".into()))?;
+        let mut out = Vec::new();
+        for item in meta.iter(rtxn)? {
+            let (key, _) = item?;
+            let Ok(key) = std::str::from_utf8(key) else {
+                continue;
+            };
+            if let Some(base) = key
+                .strip_prefix("collection:")
+                .and_then(Self::shard_meta_base)
+            {
+                if key.ends_with(":sharded") {
+                    out.push(base.to_string());
+                }
+            }
+        }
+        out.sort();
+        out.dedup();
+        Ok(out)
+    }
+
+    /// Updates only the lifecycle state of a sharded collection. The catalog
+    /// value itself is not rewritten.
+    pub fn set_sharded_state(&self, name: &str, state: CatalogState) -> Result<()> {
+        let mut wtxn = self.write_txn()?;
+        self.set_sharded_state_in(&mut wtxn, name, state)?;
+        wtxn.commit()?;
+        Ok(())
+    }
+
+    pub fn set_sharded_state_in(
+        &self,
+        wtxn: &mut RwTxn<'_>,
+        name: &str,
+        state: CatalogState,
+    ) -> Result<()> {
+        Self::validate_name(name)?;
+        let meta = self
+            .env
+            .open_database::<Bytes, Bytes>(&*wtxn, Some(META_DB))?
+            .ok_or_else(|| Error::Query("meta database missing".into()))?;
+        if meta
+            .get(&*wtxn, Self::sharded_key(name).as_bytes())?
+            .is_none()
+        {
+            return Err(Error::Query(format!(
+                "collection `{name}` is not a sharded collection"
+            )));
+        }
+        meta.put(
+            &mut *wtxn,
+            Self::sharded_state_key(name).as_bytes(),
+            state.as_str().as_bytes(),
+        )?;
+        Ok(())
+    }
+
+    /// Removes the sharded catalog registration. Data directories are not
+    /// touched: drop/unlink is the daemon's maintenance job (contract §4.3).
+    /// Returns `true` when a registration existed.
+    pub fn drop_sharded(&self, name: &str) -> Result<bool> {
+        let mut wtxn = self.write_txn()?;
+        let dropped = self.drop_sharded_in(&mut wtxn, name)?;
+        wtxn.commit()?;
+        Ok(dropped)
+    }
+
+    pub fn drop_sharded_in(&self, wtxn: &mut RwTxn<'_>, name: &str) -> Result<bool> {
+        Self::validate_name(name)?;
+        let meta = self
+            .env
+            .open_database::<Bytes, Bytes>(&*wtxn, Some(META_DB))?
+            .ok_or_else(|| Error::Query("meta database missing".into()))?;
+        if meta
+            .get(&*wtxn, Self::sharded_key(name).as_bytes())?
+            .is_none()
+        {
+            return Ok(false);
+        }
+        for key in [
+            format!("collection:{name}"),
+            Self::profile_key(name),
+            Self::sharded_key(name),
+            Self::sharded_state_key(name),
+        ] {
+            meta.delete(&mut *wtxn, key.as_bytes())?;
+        }
+        Ok(true)
+    }
+
     /// Names, profiles, and profile settings for every registered collection.
     pub fn collections_info(&self) -> Result<Vec<Value>> {
         let rtxn = self.read_txn()?;
@@ -4366,9 +4681,22 @@ impl Store {
     }
 
     /// Names, profiles, and profile settings inside an existing read transaction.
+    ///
+    /// Sharded collections are described from their logical catalog (profile,
+    /// shard count/key, catalog version, health) without opening a shard. Every
+    /// entry carries `sharded` (`true`/`false`) so clients need no missing-field
+    /// branch (contract §3.1).
     pub fn collections_info_in(&self, rtxn: &RoTxn<'_>) -> Result<Vec<Value>> {
+        let meta = self
+            .env
+            .open_database::<Bytes, Bytes>(rtxn, Some(META_DB))?
+            .ok_or_else(|| Error::Query("meta database missing".into()))?;
         let mut out = Vec::new();
         for name in self.collections_in(rtxn)? {
+            if let Some(catalog) = Self::sharded_from_ro(meta, rtxn, &name)? {
+                out.push(catalog.info(self.env.path()).collection_info());
+                continue;
+            }
             let Some(collection) = self.collection_at(rtxn, &name)? else {
                 continue;
             };
@@ -4378,6 +4706,7 @@ impl Store {
                 "profile".into(),
                 Value::String(collection.profile().as_str().to_string()),
             );
+            info.insert("sharded".into(), Value::Bool(false));
             if let Some(settings) = collection.columnar_settings_in(rtxn)? {
                 info.insert("columnar".into(), serde_json::to_value(settings)?);
             }
@@ -4511,13 +4840,28 @@ impl Store {
             let (key, _) = item?;
             if let Ok(k) = std::str::from_utf8(key) {
                 if let Some(name) = k.strip_prefix("collection:") {
-                    if name != CONTROL_DB {
-                        out.push(name.to_string());
+                    if name == CONTROL_DB {
+                        continue;
                     }
+                    // `collection:<name>:sharded|state` are sharded-catalog
+                    // metadata keys, not collection names. Only treat them as
+                    // metadata when the base collection is actually
+                    // registered, so a collection literally named
+                    // `foo:sharded` still lists.
+                    if let Some(base) = Self::shard_meta_base(name) {
+                        if meta
+                            .get(rtxn, format!("collection:{base}").as_bytes())?
+                            .is_some()
+                        {
+                            continue;
+                        }
+                    }
+                    out.push(name.to_string());
                 }
             }
         }
         out.sort();
+        out.dedup();
         Ok(out)
     }
 }
@@ -4722,5 +5066,131 @@ mod tests {
             .unwrap();
         let id = docs[0]["_id"].as_str().unwrap();
         assert!(c.find_by_key(id).unwrap().is_some());
+    }
+
+    // ----------------------------------------------------------------
+    // Sharded catalog registry (P0-1 / P0-4)
+    // ----------------------------------------------------------------
+
+    fn sharded_catalog(name: &str, shards: usize) -> crate::shard::ShardCatalog {
+        crate::shard::ShardCatalog {
+            schema: crate::shard::CATALOG_SCHEMA,
+            version: 3,
+            name: name.to_string(),
+            collection: "docs".into(),
+            profile: "columnar".into(),
+            settings: crate::columnar::Settings::default(),
+            map_size: 64 * 1024 * 1024,
+            key: crate::shard::ShardKey::Hash,
+            routing_epoch: 1,
+            state: crate::shard::CatalogState::Active,
+            ttl_seconds: None,
+            ttl_purge_history: false,
+            history_max_versions: None,
+            repair_required: false,
+            shards: (0..shards)
+                .map(|id| crate::shard::ShardEntry {
+                    id,
+                    path: format!("{name}/shard-{id:04}"),
+                    rows: 0,
+                    state: crate::shard::ShardState::Active,
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn sharded_registration_is_listed_and_survives_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let store = super::Store::open(dir.path()).unwrap();
+            store
+                .create_collection("plain", Default::default())
+                .unwrap();
+            let version = store
+                .register_sharded("docs", &sharded_catalog("docs", 2))
+                .unwrap();
+            assert_eq!(version, 3);
+            assert!(store.is_sharded("docs").unwrap());
+            assert!(!store.is_sharded("plain").unwrap());
+            assert_eq!(
+                store.collections().unwrap(),
+                vec!["docs".to_string(), "plain".to_string()]
+            );
+            assert_eq!(store.sharded_names().unwrap(), vec!["docs".to_string()]);
+
+            let info = store.collections_info().unwrap();
+            let docs = info
+                .iter()
+                .find(|item| item["name"] == serde_json::json!("docs"))
+                .unwrap();
+            assert_eq!(docs["sharded"], serde_json::json!(true));
+            assert_eq!(docs["profile"], serde_json::json!("columnar"));
+            assert_eq!(docs["shard_count"], serde_json::json!(2));
+            assert_eq!(docs["shard_key"], serde_json::json!("hash"));
+            assert_eq!(docs["catalog_version"], serde_json::json!(3));
+            assert!(docs["columnar"].is_object());
+            assert_eq!(docs["health"]["state"], serde_json::json!("degraded"));
+            assert_eq!(docs["health"]["shards_total"], serde_json::json!(2));
+            assert_eq!(docs["health"]["shards_missing"], serde_json::json!(2));
+            assert_eq!(
+                docs["health"]["active_catalog_version"],
+                serde_json::json!(3)
+            );
+
+            let plain = info
+                .iter()
+                .find(|item| item["name"] == serde_json::json!("plain"))
+                .unwrap();
+            assert_eq!(plain["sharded"], serde_json::json!(false));
+            assert_eq!(plain["profile"], serde_json::json!("standard"));
+        }
+
+        // Reopening the environment must preserve the registration (P0-1).
+        let store = super::Store::open(dir.path()).unwrap();
+        assert!(store.is_sharded("docs").unwrap());
+        assert_eq!(store.sharded_catalog("docs").unwrap().unwrap().version, 3);
+        assert_eq!(
+            store.collection_profile("docs").unwrap(),
+            Some(crate::vault::CollectionProfile::Columnar)
+        );
+
+        // The cheap state key wins over the state embedded in the catalog.
+        store
+            .set_sharded_state("docs", crate::shard::CatalogState::Dropping)
+            .unwrap();
+        let info = store.sharded_catalog_info("docs").unwrap().unwrap();
+        assert_eq!(info.state, crate::shard::CatalogState::Dropping);
+        assert_eq!(info.health.state, crate::shard::ShardHealthState::Dropping);
+
+        // Dropping removes only the registration; the data lives elsewhere.
+        assert!(store.drop_sharded("docs").unwrap());
+        assert!(!store.drop_sharded("docs").unwrap());
+        assert!(store.sharded_catalog("docs").unwrap().is_none());
+        assert_eq!(store.collections().unwrap(), vec!["plain".to_string()]);
+        assert!(store.collection("plain").is_ok());
+    }
+
+    #[test]
+    fn sharded_registration_requires_matching_name_and_shards() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = super::Store::open(dir.path()).unwrap();
+        let mut catalog = sharded_catalog("docs", 1);
+        assert!(store.register_sharded("other", &catalog).is_err());
+        catalog.shards.clear();
+        assert!(store.register_sharded("docs", &catalog).is_err());
+        assert!(!store.is_sharded("docs").unwrap());
+    }
+
+    #[test]
+    fn drop_collection_on_sharded_name_removes_registration() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = super::Store::open(dir.path()).unwrap();
+        store
+            .register_sharded("docs", &sharded_catalog("docs", 1))
+            .unwrap();
+        assert!(store.drop_collection("docs").unwrap());
+        assert!(!store.is_sharded("docs").unwrap());
+        assert!(store.collections().unwrap().is_empty());
     }
 }

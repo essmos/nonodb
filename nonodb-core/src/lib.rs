@@ -67,6 +67,10 @@ pub use search::{
     SearchField, SearchIndexDef, SearchKind, TextQuery, TextQueryMode, DEFAULT_FUZZY_DISTANCE,
 };
 pub use search_all::{SearchAllRequest, SearchAllResponse, SearchMode};
+pub use shard::{
+    CatalogInfo, CatalogState, ShardCatalog, ShardEntry, ShardHealth, ShardHealthState, ShardKey,
+    ShardOptions, ShardState,
+};
 pub use store::{
     parse_size, ReadTxn, Store, WriteTxn, CONTROL_DB, MAP_SIZE, MAX_DBS, MAX_DOCUMENT_BYTES,
     META_DB, PAGE_SIZE,
