@@ -108,12 +108,19 @@ fn run(columnar: bool, count: usize, work: &std::path::Path) -> Row {
     let docs = store.collection("docs").unwrap();
     let mut out = Row::default();
 
-    for chunk in (0..count).collect::<Vec<_>>().chunks(1000) {
+    // Bulk load with unsynced commits: the benchmark measures the operational
+    // paths after load, so per-batch fsync would only make setup fsync-bound.
+    for (batch, chunk) in (0..count).collect::<Vec<_>>().chunks(1000).enumerate() {
         let values: Vec<Value> = chunk.iter().map(|index| doc(*index)).collect();
-        let mut wtxn = store.write_txn().unwrap();
-        docs.insert_many_txn(&mut wtxn, &values).unwrap();
-        wtxn.commit().unwrap();
+        let mut wtxn = store.write_txn_unsynced().unwrap();
+        let tx_docs = store.collection_in(&mut wtxn, "docs").unwrap();
+        tx_docs.insert_many_txn(&mut wtxn, &values).unwrap();
+        wtxn.commit_unsynced().unwrap();
+        if (batch + 1) % 1000 == 0 {
+            store.force_sync().unwrap();
+        }
     }
+    store.force_sync().unwrap();
     if columnar {
         store.seal_columnar("docs").unwrap();
     }
