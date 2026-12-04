@@ -1,8 +1,7 @@
 # Sharding — co jeszcze zostało
 
-> Plik roboczy. Stan na moment zapisu: Phase 0 prawie gotowe.
-> Nie uruchamiać duplikatów importów/compactów — działają procesy w tle
-> i delegate `20261204204751-nbqa`.
+> Plik roboczy. Stan na moment zapisu: Phase 0 **PASS**, P0 core/daemon/GUI
+> zmergowane do `experiment/ts-general` (testy + clippy zielone).
 >
 > Legenda: `[x]` = zrobione lub przygotowane; `[ ]` = do zrobienia;
 > `[x]` nie oznacza, że test został już uruchomiony — jeśli test nie był
@@ -17,17 +16,18 @@
 - [x] `shard_bench` na 100M i zapisać raport `docs/sharding-phase0-report.md`.
 - [x] Ocenić bramkę Phase 0: dysk, RSS, brak OOM, degradacja throughputu.
       **PASS z ryzykami: find_filter_sort 174–185 s, find_limit ~13.5 s, compact RSS do 5.6 GB.**
-- [ ] Uruchomić zbiorczo testy skip/limit i mapowania błędów.
-- [ ] P0 backend: `ApiError.details`, `LogicalCollection`, metadata w
-      `list_collections`, point routing, jasne `unsupported_operation`.
-- [ ] P0 GUI: badge sharded, panel shardów, kreator, ukrycie nieobsługiwanych
-      sekcji.
-- [ ] Minimalny writer per shard dla point writes; partial commit jawny.
+- [x] Uruchomić zbiorczo testy skip/limit i mapowania błędów.
+- [x] P0 backend: `ApiError.details`, `LogicalCollection`, metadata w
+      `list_collections`, preflight i jasne `unsupported_operation`.
+- [x] P0 GUI: badge sharded, panel shardów, kreator, ukrycie nieobsługiwanych
+      sekcji (`npm run build` OK).
+- [ ] Point routing i minimalny writer per shard; partial commit jawny.
 
 ### P1 — MVP poprawnego shardingu
 
-- [ ] Katalog v2: wersjonowanie, recovery, blokada, walidacja spójności.
-- [ ] Integracja katalogu z `Store`/META_DB i startup recovery.
+- [x] Katalog v2: wersjonowanie, walidacja spójności, metadata health.
+- [x] Integracja katalogu z `Store`/META_DB i `list_collections`.
+- [ ] Recovery/rollback, blokada przed dwoma writerami, startup reconcile.
 - [ ] `create_collection`/`drop_collection` sharded: staging + atomowa publikacja.
 - [ ] Poprawne `find`/`count`/`find_stream` z globalnym `skip` (test + gate).
 - [ ] Trusted bulk import 100M: single-pass, manifest, resume, seal+compact.
@@ -88,10 +88,10 @@
 - [x] Scatter-gather `find` z podstawowym globalnym sortem i limitem.
 - [x] `find_stream` dla niesortowanych zapytań.
 - [x] Poprawiony bug `skip + limit`: shard lokalnie nie aplikuje globalnego
-      `skip`; test dopisany, **jeszcze nieuruchomiony**.
-- [x] Mapowanie `CrossShard` → `cross_shard` i
-      `ResourceExhausted` → `resource_exhausted`; test dopisany,
-      **jeszcze nieuruchomiony**.
+      `skip`; test przechodzi.
+- [x] Mapowanie `CrossShard` → `cross_shard`,
+      `ResourceExhausted` → `resource_exhausted`, `unsupported_operation`,
+      `unavailable_shard`, `partial_commit`; testy przechodzą.
 - [x] Trusted bulk path (`NONODB_COLUMNAR_TRUSTED`) — pomija sprawdzanie
       duplikatów w batchu; nadal zapisuje guard/locatory.
 - [x] `shard_import` z manifestem i resume (smoke 100k na 3 shardach).
@@ -108,14 +108,16 @@
 - [x] Import sharda 09.
 - [x] `reencode` shardów 08–09.
 - [x] Attach wszystkich shardów jako `docs`, weryfikacja 100M i `shard_bench`.
-- [ ] Delegates P0: daemon, GUI, ops, query, Mongo — czekają na integrację.
-- [x] P0 core: katalog v2 + META_DB registry zmergowane; testy shard 10/10.
-- [x] P0-0: mapowanie błędów + testy protokołu przechodzą.
+- [x] Delegates P0: core, daemon, GUI zmergowane; plany ops/query/Mongo gotowe.
+- [x] P0 core: katalog v2 + META_DB registry; `tests/shard.rs` 10/10,
+      `cargo test -p nonodb-core --lib` 351/351.
+- [x] P0 daemon: 107/107 testów; `cargo clippy -D warnings` czysty.
+- [x] P0 GUI: TypeScript + Vite build OK.
 
 ## Nie zrobione / później
 
-- [ ] Katalog v2 z wersjonowaniem i recovery.
-- [ ] Integracja `LogicalCollection` z daemonem i writerami per shard.
+- [ ] Recovery/rollback katalogu i blokada wielu writerów.
+- [ ] Integracja `LogicalCollection` z point routingiem i writerami per shard.
 - [ ] Cursor pagination i k-way merge.
 - [ ] Indeksy per shard i merge search/vector/fuzzy.
 - [ ] Agregacje cross-shard.
@@ -161,10 +163,10 @@
 - [x] Testy point ops, duplicate, cross-shard, reopen (`tests/shard.rs`).
 - [x] Udokumentowany kontrakt `ShardedCollection` w
       `docs/sharding-backend-contract.md` (do integracji z daemonem).
-- [ ] Dokończyć wersjonowanie katalogu:
-      - wiele wersji katalogu,
-      - atomowa publikacja nowej wersji,
-      - zachowanie poprzedniej wersji do rollbacku.
+- [x] Wersjonowanie katalogu v2:
+      - `schema`, `version`, `routing_epoch`, lifecycle state,
+      - atomowa publikacja (`catalog.json` + META_DB registry).
+- [ ] Zachowanie poprzedniej wersji do rollbacku.
 - [ ] Dodać recovery:
       - wykrywanie niekompletnego katalogu,
       - wykrywanie brakującego sharda,
@@ -187,12 +189,9 @@
 - [x] `count` jako suma po shardach.
 - [x] Scatter-gather `find` z podstawowym sortem i limitem.
 - [x] `find_stream` dla niesortowanych zapytań.
-- [x] Naprawić bug `skip + limit` (kod):
-      - per-shard limit uwzględnia globalny `skip`,
-      - shard nie aplikuje globalnego `skip` lokalnie.
-      - **Test dopisany, nieuruchomiony.**
-- [ ] Dodać test skip+limit i puhe shardy do Phase 2 (test już częściowo
-      dopisany w `tests/shard.rs`).
+- [x] Naprawić bug `skip + limit` (kod + test): per-shard limit uwzględnia
+      globalny `skip`, shard nie aplikuje globalnego `skip` lokalnie.
+- [x] Test skip+limit i puste shardy (`tests/shard.rs`, 10/10).
 - [ ] Dodać równoległy scatter-gather zamiast sekwencyjnego.
 - [ ] Dodać k-way merge dla globalnego sortu.
 - [ ] Dodać cursor pagination:
