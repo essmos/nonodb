@@ -22,6 +22,9 @@ pub enum Error {
     #[error("timeout: {0}")]
     Timeout(String),
 
+    #[error("cross-shard operation unsupported: {0}")]
+    CrossShard(String),
+
     #[error("invalid SQL: {0}")]
     Sql(String),
 
