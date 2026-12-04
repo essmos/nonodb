@@ -76,6 +76,17 @@ pub struct ShardedCollection {
     stores: Vec<Store>,
 }
 
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct ShardedStats {
+    pub shards: usize,
+    pub rows: u64,
+    pub buckets: u64,
+    pub data_bytes: u64,
+    pub id_bytes: u64,
+    pub open_bytes: u64,
+    pub sealed_bytes: u64,
+}
+
 impl ShardedCollection {
     /// Creates a new logical collection and its empty shards.
     pub fn create(root: impl AsRef<Path>, name: &str, options: ShardOptions) -> Result<Self> {
@@ -206,6 +217,25 @@ impl ShardedCollection {
 
     pub fn catalog_version(&self) -> u64 {
         self.catalog.version
+    }
+
+    pub fn stats(&self) -> Result<ShardedStats> {
+        let mut total = ShardedStats {
+            shards: self.stores.len(),
+            ..Default::default()
+        };
+        for store in &self.stores {
+            let Some(stats) = store.columnar_stats(&self.catalog.collection)? else {
+                continue;
+            };
+            total.rows = total.rows.saturating_add(stats.rows);
+            total.buckets = total.buckets.saturating_add(stats.buckets);
+            total.data_bytes = total.data_bytes.saturating_add(stats.data_bytes);
+            total.id_bytes = total.id_bytes.saturating_add(stats.id_bytes);
+            total.open_bytes = total.open_bytes.saturating_add(stats.open_bytes);
+            total.sealed_bytes = total.sealed_bytes.saturating_add(stats.sealed_bytes);
+        }
+        Ok(total)
     }
 
     pub fn root(&self) -> &Path {
