@@ -20,11 +20,13 @@ import {
   applyFirewall,
   authSummary,
   backupsList,
+  capabilities as fetchCapabilities,
   clusterStatus,
   testProgress,
   browseImports,
   clearConnection,
   collectionMetrics as fetchCollectionMetrics,
+  createShardedCollection,
   createAuthToken,
   createCertificate,
   createPrincipal,
@@ -40,6 +42,11 @@ import {
   generateBackupKey,
   generateBackupSecret,
   health,
+  healthState,
+  isShardedCollection,
+  parseListCollections,
+  shardingCapabilities,
+  DEFAULT_SHARDING_CAPABILITIES,
   importOverview,
   importStatus,
   demoteReplication,
@@ -70,8 +77,12 @@ import {
   type BackupsView,
   type ClusterStatus,
   type TestProgress,
+  type CollectionInfo,
   type ConnectionProfile,
   type DiscoveredImport,
+  type HealthState,
+  type ShardedInfo,
+  type ShardingCapabilities,
   type ImportSource,
   type ImportStatus,
   type ImportOverview,
@@ -3095,17 +3106,144 @@ function buildSchema(docs: Doc[]): Array<{ path: string; types: string[]; covera
     .sort((a, b) => a.path.localeCompare(b.path));
 }
 
+function ShardPanel({ info }: { info: ShardedInfo }) {
+  const shards = info.shard_list;
+  const hasShardStats = shards.length > 0;
+  const totals = hasShardStats
+    ? {
+        rows: shards.reduce((sum, shard) => sum + shard.rows, 0),
+        buckets: shards.reduce((sum, shard) => sum + shard.buckets, 0),
+        data_bytes: shards.reduce((sum, shard) => sum + shard.data_bytes, 0),
+        id_bytes: shards.reduce((sum, shard) => sum + shard.id_bytes, 0),
+        open_bytes: shards.reduce((sum, shard) => sum + shard.open_bytes, 0),
+        sealed_bytes: shards.reduce((sum, shard) => sum + shard.sealed_bytes, 0),
+      }
+    : info.stats;
+  const rows = shards.map((shard) => shard.rows);
+  const maxRows = hasShardStats ? Math.max(...rows) : totals.rows;
+  const avgRows = hasShardStats ? rows.reduce((sum, value) => sum + value, 0) / rows.length : 0;
+  const failed =
+    info.health?.shards_failed ?? shards.filter((shard) => shard.state === 'failed').length;
+  const inconsistent =
+    !info.consistency.uniform_settings || !info.consistency.uniform_events || failed > 0;
+  const health = info.health;
+  return (
+    <section className="panel shard-panel" aria-label="Sharded collection details">
+      <div className="panel-title">
+        <h3>
+          Shards <span className="badge badge-shard">sharded · {info.shards}</span>
+          {health && (
+            <span className={`badge ${health.state === 'ok' ? '' : 'danger-badge'}`}>
+              {health.state}
+            </span>
+          )}
+        </h3>
+        <span className="muted small">
+          key {info.key === 'hash' ? 'hash(_id)' : 'suffix'} · catalog v{info.catalog_version}
+        </span>
+      </div>
+      {health && health.state !== 'ok' && (
+        <div className="warning-box" role="status">
+          Shard health is <strong>{health.state}</strong>: {health.shards_open}/{health.shards_total}{' '}
+          shards open, {health.shards_missing} missing, {health.shards_failed} failed
+          {health.repair_required ? ' · operator repair required' : ''}. Data operations may fail
+          for ids routed to unavailable shards.
+        </div>
+      )}
+      <div className="stat-grid">
+        <div className="stat"><span>Shards</span><strong>{info.shards}</strong></div>
+        <div className="stat"><span>Rows (sum)</span><strong>{totals.rows.toLocaleString()}</strong></div>
+        <div className="stat"><span>Buckets</span><strong>{totals.buckets.toLocaleString()}</strong></div>
+        <div className="stat"><span>Data bytes</span><strong>{formatBytes(totals.data_bytes)}</strong></div>
+        <div className="stat"><span>Open / sealed</span><strong>{formatBytes(totals.open_bytes)} / {formatBytes(totals.sealed_bytes)}</strong></div>
+        <div className="stat"><span>Max / avg rows</span><strong>{maxRows.toLocaleString()} / {avgRows.toFixed(1)}</strong></div>
+      </div>
+      {inconsistent && (
+        <div className="warning-box" role="status">
+          Shard metadata is not uniform: {failed > 0 ? `${failed} failed shard(s); ` : ''}
+          {!info.consistency.uniform_settings ? 'settings differ between shards; ' : ''}
+          {!info.consistency.uniform_events ? 'event settings differ between shards; ' : ''}
+          fan-out jobs are required before relying on these values.
+        </div>
+      )}
+      <p className="field-hint">
+        Scatter reads may scan every shard. Offset pagination remains best-effort until
+        cursor pagination is available (TODO: migrate Documents to cursor_find/get_more).
+      </p>
+      {info.consistency.indexes.length > 0 && (
+        <div className="shard-indexes">
+          {info.consistency.indexes.map((index) => (
+            <div key={`${index.kind}-${index.name}`} className="index-row">
+              <span>
+                <strong>{index.name}</strong>
+                <span className="badge">{index.kind}</span>
+                {index.unique && (
+                  <span className="badge" title="Unique is enforced per shard, not globally">
+                    unique / shard
+                  </span>
+                )}
+              </span>
+              <span className="muted small">{index.shards_present}/{index.shard_total} shards</span>
+            </div>
+          ))}
+        </div>
+      )}
+      {shards.length === 0 ? (
+        <p className="muted small">This daemon did not return per-shard statistics.</p>
+      ) : (
+        <details className="shard-table-details">
+          <summary>Show {shards.length} shard{shards.length === 1 ? '' : 's'}</summary>
+          <div className="metric-table-wrap">
+            <table className="metric-table shard-table">
+              <thead>
+                <tr>
+                  <th>Shard</th>
+                  <th>State</th>
+                  <th>Rows</th>
+                  <th>Buckets</th>
+                  <th>Data</th>
+                  <th>Open / sealed</th>
+                  <th>Map size</th>
+                  <th>Catalog</th>
+                </tr>
+              </thead>
+              <tbody>
+                {shards.map((shard) => (
+                  <tr key={shard.id}>
+                    <td className="mono">{shard.id}</td>
+                    <td><span className={`badge ${shard.state === 'failed' ? 'danger-badge' : ''}`}>{shard.state}</span></td>
+                    <td>{shard.rows.toLocaleString()}</td>
+                    <td>{shard.buckets.toLocaleString()}</td>
+                    <td>{formatBytes(shard.data_bytes)}</td>
+                    <td>{formatBytes(shard.open_bytes)} / {formatBytes(shard.sealed_bytes)}</td>
+                    <td>{shard.map_size === undefined ? '-' : formatBytes(shard.map_size)}</td>
+                    <td>v{shard.catalog_version}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      )}
+    </section>
+  );
+}
+
 function CollectionView({
   connection,
   name,
+  info,
   initialTab = 'documents',
   onOpenEventing,
 }: {
   connection: Connection;
   name: string;
+  info?: CollectionInfo;
   initialTab?: CollectionTab;
   onOpenEventing?: () => void;
 }) {
+  const sharded = isShardedCollection(info) ? info.sharded : null;
+  const isSharded = sharded !== null;
   const [tab, setTab] = useState<CollectionTab>(initialTab);
   const [docs, setDocs] = useState<Doc[]>([]);
   const [sampleDocs, setSampleDocs] = useState<Doc[]>([]);
@@ -3227,7 +3365,11 @@ function CollectionView({
           }),
           exec<{ ttl_seconds: number | null }>(connection, { op: 'get_collection_ttl', coll: name }),
           exec<{ max_versions: number }>(connection, { op: 'get_collection_history', coll: name }),
-          exec<{ enabled: boolean }>(connection, { op: 'get_collection_events', coll: name }),
+          // Change events are not fan-out aware yet; do not send unsupported
+          // requests for sharded collections.
+          isSharded
+            ? Promise.resolve(null)
+            : exec<{ enabled: boolean }>(connection, { op: 'get_collection_events', coll: name }),
           exec<{ timeseries: TimeSeriesSettings; stats: TimeSeriesStats }>(connection, {
             op: 'get_collection_timeseries',
             coll: name,
@@ -3246,7 +3388,7 @@ function CollectionView({
       setVectorIndexes(vectorResult.vector_indexes ?? []);
       setTtl(ttlResult.ttl_seconds == null ? '' : String(ttlResult.ttl_seconds));
       setHistory(String(historyResult.max_versions ?? 0));
-      setEventsEnabled(Boolean(eventsResult.enabled));
+      setEventsEnabled(Boolean(eventsResult?.enabled));
       setTsSettings(timeseriesResult?.timeseries ?? null);
       setTsStats(timeseriesResult?.stats ?? null);
       setColumnarSettings(columnarResult?.columnar ?? null);
@@ -3275,9 +3417,13 @@ function CollectionView({
     } finally {
       setBusy(false);
     }
-  }, [connection, filterText, limit, name, projectionText, selected, skip, sort]);
+  }, [connection, filterText, isSharded, limit, name, projectionText, selected, skip, sort]);
 
   const loadSubscriptions = useCallback(async () => {
+    if (isSharded) {
+      setSubscriptions([]);
+      return;
+    }
     try {
       const result = await exec<{ subscriptions: Array<Record<string, unknown>> }>(connection, {
         op: 'list_subscriptions',
@@ -3287,7 +3433,7 @@ function CollectionView({
     } catch (err) {
       setError(errorText(err));
     }
-  }, [connection, name]);
+  }, [connection, isSharded, name]);
 
   const detectFields = useCallback(async () => {
     try {
@@ -3617,6 +3763,10 @@ function CollectionView({
   };
 
   const saveEvents = async () => {
+    if (isSharded) {
+      setError('Automatic change events are not available for sharded collections in this version. No request was sent.');
+      return;
+    }
     setBusy(true);
     setError('');
     try {
@@ -3786,6 +3936,10 @@ function CollectionView({
     }
   };
 
+  // TODO(sharding-gui-p0): replace offset export with cursor_find/get_more or an
+  // _id keyset. For sharded collections offset pages are scatter reads and can
+  // overlap or miss documents while shards change. Do not change pagination in
+  // this task; keep the existing single-collection behavior intact.
   const exportCollection = async () => {
     setBusy(true);
     setError('');
@@ -3815,6 +3969,8 @@ function CollectionView({
     }
   };
 
+  // TODO(sharding-gui-p0): same offset caveat as exportCollection; migrate to
+  // cursor/keyset before enabling large sharded exports.
   const exportCsv = async () => {
     setBusy(true);
     setError('');
@@ -3900,6 +4056,10 @@ function CollectionView({
   };
 
   const createSubscription = async () => {
+    if (isSharded) {
+      setError('Subscriptions are not available for sharded collections in this version. No request was sent.');
+      return;
+    }
     setBusy(true);
     setError('');
     try {
@@ -3925,6 +4085,10 @@ function CollectionView({
   };
 
   const renewSubscription = async (subscriptionName: string) => {
+    if (isSharded) {
+      setError('Subscriptions are not available for sharded collections in this version. No request was sent.');
+      return;
+    }
     setBusy(true);
     try {
       await exec(connection, {
@@ -3943,6 +4107,10 @@ function CollectionView({
   };
 
   const deleteSubscription = async (subscriptionName: string) => {
+    if (isSharded) {
+      setError('Subscriptions are not available for sharded collections in this version. No request was sent.');
+      return;
+    }
     if (!window.confirm(`Delete subscription ${subscriptionName}?`)) return;
     setBusy(true);
     try {
@@ -3957,6 +4125,10 @@ function CollectionView({
   };
 
   const runSearch = async () => {
+    if (isSharded) {
+      setError('Search is not available for sharded collections in this version. No request was sent.');
+      return;
+    }
     setBusy(true);
     setError('');
     setSearchResult(null);
@@ -4001,6 +4173,10 @@ function CollectionView({
   };
 
   const startLive = async () => {
+    if (isSharded) {
+      setLiveError('Live watch is not available for sharded collections in this version. No request was sent.');
+      return;
+    }
     setLiveError('');
     setLiveRunning(true);
     setLiveEvents([]);
@@ -4036,6 +4212,10 @@ function CollectionView({
   };
 
   const runAggregate = async () => {
+    if (isSharded) {
+      setError('Aggregation is not available for sharded collections in this version. No request was sent.');
+      return;
+    }
     setBusy(true);
     setError('');
     setAggregateResult(null);
@@ -4072,7 +4252,16 @@ function CollectionView({
   };
 
   const schema = useMemo(() => buildSchema(sampleDocs.length > 0 ? sampleDocs : docs), [docs, sampleDocs]);
-  const title = useMemo(() => `${name}${count == null ? '' : ` · ${count} docs`}`, [count, name]);
+  const title = useMemo(
+    () =>
+      `${name}${count == null ? '' : ` · ${count} docs`}${
+        sharded ? ` · ${sharded.shards} shards · v${sharded.catalog_version}` : ''
+      }`,
+    [count, name, sharded],
+  );
+  // TODO(sharding-gui-p0): replace the skip offset with a cursor stack
+  // (cursor_find/get_more) for sharded collections. Current offset pagination is
+  // left unchanged to avoid regressing the single-collection path.
   const pageStart = count === null || count === 0 ? 0 : skip + 1;
   const pageEnd = Math.min(skip + docs.length, count ?? 0);
   const selectedRevisionIndex = selectedRevision
@@ -4102,6 +4291,8 @@ function CollectionView({
       </header>
       {error && <div className="error-box" role="alert">{error}</div>}
       {notice && <div className="notice-box" role="status">{notice}</div>}
+
+      {sharded && <ShardPanel info={sharded} />}
 
       <div className="tab-bar" role="tablist" aria-label="Collection views">
         {(['documents', 'indexes', 'events', 'search', 'aggregate', 'schema', 'metrics'] as const).map((item) => (
@@ -4274,6 +4465,13 @@ function CollectionView({
       {tab === 'indexes' && (
         <section className="panel">
           <div className="panel-title"><h3>Indexes</h3><span>{indexes.length + textIndexes.length + fuzzyIndexes.length + vectorIndexes.length}</span></div>
+          {isSharded && (
+            <div className="warning-box" role="status">
+              Index definitions are per shard. <strong>unique</strong> only rejects duplicates
+              inside one shard, never globally, and a partially built index may exist on some
+              shards. Index fan-out and async jobs are not available in this version.
+            </div>
+          )}
           <div className="toolbar">
             <label className="compact">
               Type
@@ -4294,7 +4492,7 @@ function CollectionView({
                   Include
                   <input value={indexInclude} onChange={(e) => setIndexInclude(e.target.value)} placeholder="fields" />
                 </label>
-                <label className="checkbox" title="Reject documents with duplicate index keys"><input type="checkbox" checked={indexUnique} onChange={(e) => setIndexUnique(e.target.checked)} /> unique</label>
+                <label className="checkbox" title={isSharded ? 'Reject duplicate index keys within each shard, not globally' : 'Reject documents with duplicate index keys'}><input type="checkbox" checked={indexUnique} onChange={(e) => setIndexUnique(e.target.checked)} /> unique{isSharded ? ' / shard' : ''}</label>
                 <label className="checkbox" title="Omit documents where the indexed field is absent"><input type="checkbox" checked={indexSparse} onChange={(e) => setIndexSparse(e.target.checked)} /> sparse</label>
                 <label className="checkbox" title="Index a GeoJSON point field"><input type="checkbox" checked={indexGeo} onChange={(e) => setIndexGeo(e.target.checked)} /> geo</label>
                 <label className="compact">
@@ -4324,6 +4522,7 @@ function CollectionView({
               GeoJSON points; <strong>include</strong> adds covering fields; <strong>directions</strong>{' '}
               sets compound order (<code>1</code> ascending, <code>-1</code> descending);{' '}
               <strong>partial filter</strong> indexes only documents matching a query predicate.
+              {isSharded && ' On sharded collections every option is enforced per shard only.'}
             </p>
             <p className="field-hint">
               Documentation: <a href="https://github.com/essmos/nonodb/blob/main/docs/timeseries.md#secondary-indexes" target="_blank" rel="noreferrer">time-series indexes</a>{' '}
@@ -4333,7 +4532,7 @@ function CollectionView({
           <div className="index-list">
             {indexes.map((index) => (
               <div key={`secondary-${index.field}`} className="index-row">
-                <span><strong>{index.field}</strong><span className="badge">secondary</span>{index.unique && <span className="badge">unique</span>}{index.sparse && <span className="badge">sparse</span>}{index.partial_filter_expression != null && <span className="badge">partial</span>}{index.geo && <span className="badge">geo</span>}</span>
+                <span><strong>{index.field}</strong><span className="badge">secondary</span>{index.unique && <span className="badge" title={isSharded ? 'Unique only within one shard, not global' : undefined}>{isSharded ? 'unique / shard' : 'unique'}</span>}{index.sparse && <span className="badge">sparse</span>}{index.partial_filter_expression != null && <span className="badge">partial</span>}{index.geo && <span className="badge">geo</span>}</span>
                 <button className="danger small" onClick={() => void dropIndex(index.field, 'secondary')}>Drop</button>
               </div>
             ))}
@@ -4353,6 +4552,13 @@ function CollectionView({
 
       {tab === 'events' && (
         <>
+        {isSharded && (
+          <div className="warning-box" role="status">
+            Change events, subscriptions, and live watch are not shard-aware in this version.
+            No event requests are sent for this collection. Use exact <code>_id</code> reads or
+            the <code>_events</code> collection for inspection.
+          </div>
+        )}
         <section className="panel">
           <div className="panel-title">
             <h3>Automatic change events</h3>
@@ -4363,11 +4569,11 @@ function CollectionView({
             watch, and webhooks all consume these changes; webhook filters and aggregates still run outside the writer.
           </p>
           <label className="checkbox">
-            <input type="checkbox" checked={eventsEnabled} onChange={(e) => setEventsEnabled(e.target.checked)} />
+            <input type="checkbox" checked={eventsEnabled} onChange={(e) => setEventsEnabled(e.target.checked)} disabled={isSharded} />
             Write change events to <code>_events</code>
           </label>
           <div className="actions">
-            <button className="primary" onClick={() => void saveEvents()} disabled={busy}>Save event source</button>
+            <button className="primary" onClick={() => void saveEvents()} disabled={busy || isSharded} title={isSharded ? 'Not available for sharded collections' : undefined}>Save event source</button>
             {onOpenEventing && <button onClick={onOpenEventing}>Open Eventing</button>}
           </div>
         </section>
@@ -4382,14 +4588,14 @@ function CollectionView({
             <label>Ops<input value={subOps} onChange={(e) => setSubOps(e.target.value)} placeholder="insert,update,delete" /></label>
             <label className="checkbox"><input type="checkbox" checked={subOnce} onChange={(e) => setSubOnce(e.target.checked)} /> once / edge-triggered</label>
           </div>
-          <div><button className="primary" onClick={() => void createSubscription()} disabled={busy || !subName}>Create subscription</button></div>
+          <div><button className="primary" onClick={() => void createSubscription()} disabled={busy || isSharded || !subName}>Create subscription</button></div>
           <div className="index-list">
             {subscriptions.map((subscription) => {
               const subNameValue = String(subscription.name ?? '');
               return (
                 <div key={subNameValue} className="index-row">
                   <span><strong>{subNameValue}</strong><span className="badge">{String(subscription.event_type ?? `subscription.${subNameValue}`)}</span><span className="muted small"> expires {subscription.expires_at ? new Date(Number(subscription.expires_at)).toLocaleString() : '-'}</span></span>
-                  <span className="actions"><button className="small" onClick={() => void renewSubscription(subNameValue)}>Renew</button><button className="danger small" onClick={() => void deleteSubscription(subNameValue)}>Delete</button></span>
+                  <span className="actions"><button className="small" onClick={() => void renewSubscription(subNameValue)} disabled={isSharded}>Renew</button><button className="danger small" onClick={() => void deleteSubscription(subNameValue)} disabled={isSharded}>Delete</button></span>
                 </div>
               );
             })}
@@ -4398,7 +4604,7 @@ function CollectionView({
           <div className="panel-title">
             <h3>Live condition stream</h3>
             <div className="actions">
-              <button onClick={() => void startLive()} disabled={liveRunning}>Start live</button>
+              <button onClick={() => void startLive()} disabled={liveRunning || isSharded} title={isSharded ? 'Live watch is not available for sharded collections' : undefined}>Start live</button>
               <button className="danger" onClick={stopLive} disabled={!liveRunning}>Stop</button>
             </div>
           </div>
@@ -4425,20 +4631,32 @@ function CollectionView({
       {tab === 'search' && (
         <section className="panel">
           <div className="panel-title"><h3>Search</h3></div>
+          {isSharded && (
+            <div className="warning-box" role="status">
+              Search is not available for sharded collections in this version. The form is
+              disabled and no request is sent.
+            </div>
+          )}
           <div className="form-grid">
             <label>Mode<select value={searchMode} onChange={(e) => setSearchMode(e.target.value as typeof searchMode)}><option value="text">text / BM25</option><option value="fuzzy">fuzzy</option><option value="vector">vector</option></select></label>
             <label>Field<input value={searchField} onChange={(e) => setSearchField(e.target.value)} list="nonodb-field-paths" placeholder="name (without quotes)" /></label>
             {searchMode === 'vector' ? <label>Vector JSON<input value={searchVector} onChange={(e) => setSearchVector(e.target.value)} spellCheck={false} /></label> : <label>Query<input value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} /></label>}
             <label>Limit<input value={searchLimit} onChange={(e) => setSearchLimit(e.target.value)} /></label>
           </div>
-          <div><button className="primary" onClick={() => void runSearch()} disabled={busy || !searchField}>Run search</button></div>
+          <div><button className="primary" onClick={() => void runSearch()} disabled={busy || isSharded || !searchField} title={isSharded ? 'Search is not available for sharded collections' : undefined}>Run search</button></div>
           {searchResult !== null && <pre className="result">{pretty(searchResult)}</pre>}
         </section>
       )}
 
       {tab === 'aggregate' && (
         <section className="panel">
-          <div className="panel-title"><h3>Aggregation pipeline</h3><button className="primary" onClick={() => void runAggregate()} disabled={busy}>Run</button></div>
+          <div className="panel-title"><h3>Aggregation pipeline</h3><button className="primary" onClick={() => void runAggregate()} disabled={busy || isSharded} title={isSharded ? 'Aggregation is not available for sharded collections' : undefined}>Run</button></div>
+          {isSharded && (
+            <div className="warning-box" role="status">
+              Aggregation is not available for sharded collections in this version. Pipelines
+              need shard-local execution and merge semantics; no request is sent.
+            </div>
+          )}
           <p className="muted small">JSON array of stages: $match, $group, $sort, $project, $limit, $skip, $unwind and other supported stages.</p>
           <JsonEditor value={pipeline} onChange={setPipeline} height="240px" fields={fieldPaths} />
           {aggregateResult !== null && (
@@ -5820,6 +6038,11 @@ function Shell({
   onDisconnect: () => void;
 }) {
   const [collections, setCollections] = useState<string[]>([]);
+  const [collectionInfo, setCollectionInfo] = useState<CollectionInfo[]>([]);
+  const [healthStatus, setHealthStatus] = useState<HealthState | null>(null);
+  const [shardingCaps, setShardingCaps] = useState<ShardingCapabilities>({
+    ...DEFAULT_SHARDING_CAPABILITIES,
+  });
   const [selected, setSelected] = useState<string | null>(null);
   const [tab, setTab] = useState<'dashboard' | 'storage' | 'playground' | 'database' | 'backups' | 'import' | 'replication' | 'cluster' | 'network' | 'auth' | 'eventing' | 'streams' | 'graph'>('dashboard');
   const [showNewCollection, setShowNewCollection] = useState(false);
@@ -5836,6 +6059,9 @@ function Shell({
   const [expireAfter, setExpireAfter] = useState('');
   const [bucketMaxDocs, setBucketMaxDocs] = useState('512');
   const [bucketMaxBytes, setBucketMaxBytes] = useState('524288');
+  const [shardedEnabled, setShardedEnabled] = useState(false);
+  const [shardCount, setShardCount] = useState('10');
+  const [shardMapSize, setShardMapSize] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [databases, setDatabases] = useState<string[]>([]);
@@ -5873,10 +6099,12 @@ function Shell({
 
   const refreshCollections = useCallback(async () => {
     try {
-      const result = await exec<{ collections: string[] }>(connection, {
+      const result = await exec<unknown>(connection, {
         op: 'list_collections',
       });
-      setCollections(result.collections ?? []);
+      const parsed = parseListCollections(result);
+      setCollections(parsed.collections);
+      setCollectionInfo(parsed.info);
       setError('');
     } catch (err) {
       setError(errorText(err));
@@ -5886,6 +6114,68 @@ function Shell({
   useEffect(() => {
     void refreshCollections();
   }, [refreshCollections]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void health(connection)
+      .then((result) => {
+        if (!cancelled) setHealthStatus(healthState(result));
+      })
+      .catch((err) => {
+        if (!cancelled) setHealthStatus(healthState(null, err));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [connection]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchCapabilities(connection)
+      .then((result) => {
+        if (!cancelled) setShardingCaps(shardingCapabilities(result));
+      })
+      .catch(() => {
+        // Missing capabilities must not imply support.
+        if (!cancelled) setShardingCaps({ ...DEFAULT_SHARDING_CAPABILITIES });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [connection]);
+
+  const infoByName = useMemo(() => {
+    const map: Record<string, CollectionInfo> = {};
+    for (const item of collectionInfo) map[item.name] = item;
+    return map;
+  }, [collectionInfo]);
+
+  const shardedNames = useMemo(
+    () => collectionInfo.filter((item) => isShardedCollection(item)).map((item) => item.name),
+    [collectionInfo],
+  );
+
+  const shardCountValue = Number(shardCount);
+  const shardValidation = useMemo(() => {
+    if (!shardedEnabled) return '';
+    if (!Number.isInteger(shardCountValue) || shardCountValue < 1) {
+      return 'Shard count must be a positive integer.';
+    }
+    if (shardCountValue > shardingCaps.max_shards) {
+      return `Shard count must be at most ${shardingCaps.max_shards}.`;
+    }
+    if (shardMapSize.trim()) {
+      const mapSize = Number(shardMapSize);
+      if (!Number.isFinite(mapSize) || mapSize <= 0) {
+        return 'Map size per shard must be a positive number of bytes.';
+      }
+    }
+    return '';
+  }, [shardedEnabled, shardCountValue, shardMapSize, shardingCaps.max_shards]);
+
+  useEffect(() => {
+    if (profile !== 'columnar' && shardedEnabled) setShardedEnabled(false);
+  }, [profile, shardedEnabled]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -5901,45 +6191,65 @@ function Shell({
 
   const createCollection = async () => {
     if (!newCollection.trim()) return;
+    if (shardedEnabled && shardValidation) {
+      setError(shardValidation);
+      return;
+    }
     setBusy(true);
     setError('');
     try {
       const name = newCollection.trim();
-      const request: Record<string, unknown> = {
-        op: 'create_collection',
-        coll: name,
-        profile,
-        ttl_seconds: profile === 'timeseries' || ttl.trim() === '' ? null : Number(ttl),
+      const columnarSettings = {
+        bucket_max_docs: Number(bucketMaxDocs || 512),
+        bucket_max_bytes: Number(bucketMaxBytes || 524288),
+        compression: tsCompression,
       };
-      if (profile === 'columnar') {
-        request.columnar = {
-          bucket_max_docs: Number(bucketMaxDocs || 512),
-          bucket_max_bytes: Number(bucketMaxBytes || 524288),
-          compression: tsCompression,
-        };
-      }
-      if (profile === 'timeseries') {
-        request.timeseries = {
-          timeField: timeField.trim(),
-          ...(metaField.trim() ? { metaField: metaField.trim() } : {}),
-          granularity,
-          compression: tsCompression,
-          ...(expireAfter.trim() ? { expireAfterSeconds: Number(expireAfter) } : {}),
-        };
-      }
-      await exec(connection, request);
-      const versions = Number(history || 0);
-      if (versions > 0) {
-        await exec(connection, {
-          op: 'set_collection_history',
+      if (shardedEnabled) {
+        // Sharded collections are columnar-only; TTL/history fan-out is not
+        // available yet, so only storage settings are sent at create time.
+        await createShardedCollection(connection, {
           coll: name,
-          max_versions: versions,
+          shards: shardCountValue,
+          key: 'hash',
+          ...(shardMapSize.trim() ? { map_size: Number(shardMapSize) } : {}),
+          columnar: columnarSettings,
         });
+      } else {
+        const request: Record<string, unknown> = {
+          op: 'create_collection',
+          coll: name,
+          profile,
+          ttl_seconds: profile === 'timeseries' || ttl.trim() === '' ? null : Number(ttl),
+        };
+        if (profile === 'columnar') {
+          request.columnar = columnarSettings;
+        }
+        if (profile === 'timeseries') {
+          request.timeseries = {
+            timeField: timeField.trim(),
+            ...(metaField.trim() ? { metaField: metaField.trim() } : {}),
+            granularity,
+            compression: tsCompression,
+            ...(expireAfter.trim() ? { expireAfterSeconds: Number(expireAfter) } : {}),
+          };
+        }
+        await exec(connection, request);
+        const versions = Number(history || 0);
+        if (versions > 0) {
+          await exec(connection, {
+            op: 'set_collection_history',
+            coll: name,
+            max_versions: versions,
+          });
+        }
       }
       setNewCollection('');
       setTtl('');
       setHistory('0');
       setProfile('standard');
+      setShardedEnabled(false);
+      setShardCount('10');
+      setShardMapSize('');
       setTimeField('ts');
       setMetaField('');
       setGranularity('seconds');
@@ -6043,22 +6353,44 @@ function Shell({
           <span>Collections</span>
         </div>
         <div className="collection-list">
-          {collections.map((name) => (
-            <button
-              key={name}
-              className={selected === name && tab === 'dashboard' ? 'active' : ''}
-              aria-current={selected === name && tab === 'dashboard' ? 'page' : undefined}
-              onClick={() => openCollection(name)}
-            >
-              {name}
-            </button>
-          ))}
+          {collections.map((name) => {
+            const info = infoByName[name];
+            const sharded = isShardedCollection(info) ? info.sharded : null;
+            return (
+              <button
+                key={name}
+                className={selected === name && tab === 'dashboard' ? 'active' : ''}
+                aria-current={selected === name && tab === 'dashboard' ? 'page' : undefined}
+                title={
+                  sharded
+                    ? `sharded · ${sharded.shards} shards · key ${sharded.key} · catalog v${sharded.catalog_version}`
+                    : undefined
+                }
+                onClick={() => openCollection(name)}
+              >
+                <span className="collection-name">{name}</span>
+                {sharded && (
+                  <span className="badge badge-shard" aria-label={`sharded, ${sharded.shards} shards`}>
+                    S·{sharded.shards}
+                  </span>
+                )}
+              </button>
+            );
+          })}
           {collections.length === 0 && <p className="muted small">No collections</p>}
         </div>
         <button className="primary new-collection-button" onClick={() => setShowNewCollection(true)}>
           + New collection
         </button>
         <div className="sidebar-footer">
+          {healthStatus && (
+            <span
+              className={`health-pill ${healthStatus.ok ? 'ok' : 'bad'}`}
+              title={healthStatus.error ?? 'Daemon /healthz status'}
+            >
+              {healthStatus.ok ? '●' : '○'} {healthStatus.label}
+            </span>
+          )}
           <span title={connection.endpoint}>{connection.endpoint}</span>
           <button className="link-button" onClick={() => setShowPalette(true)}>
             Command palette · Ctrl+K
@@ -6108,6 +6440,7 @@ function Shell({
             key={`${selected}:${collectionTab}`}
             connection={connection}
             name={selected}
+            info={infoByName[selected]}
             initialTab={collectionTab}
             onOpenEventing={() => setTab('eventing')}
           />
@@ -6151,7 +6484,20 @@ function Shell({
               { label: 'Open Network', run: () => setTab('network') },
               { label: 'Open Authorization', run: () => setTab('auth') },
               { label: 'New collection', run: () => setShowNewCollection(true) },
-              ...collections.map((coll) => ({ label: `Open collection: ${coll}`, run: () => openCollection(coll) })),
+              ...(shardingCaps.enabled
+                ? [{
+                    label: 'Create sharded collection',
+                    run: () => {
+                      setProfile('columnar');
+                      setShardedEnabled(true);
+                      setShowNewCollection(true);
+                    },
+                  }]
+                : []),
+              ...collections.map((coll) => ({
+                label: `Open collection: ${coll}${shardedNames.includes(coll) ? ' (sharded)' : ''}`,
+                run: () => openCollection(coll),
+              })),
             ]
               .filter((item) => item.label.toLowerCase().includes(paletteQuery.toLowerCase()))
               .slice(0, 20)
@@ -6174,7 +6520,11 @@ function Shell({
       {showNewCollection && (
         <Modal
           title="New collection"
-          subtitle="Create a standard collection in the current database"
+          subtitle={
+            shardedEnabled
+              ? 'Create a sharded columnar collection in the current database'
+              : 'Create a standard collection in the current database'
+          }
           onClose={() => setShowNewCollection(false)}
         >
           <div className="form-grid">
@@ -6269,6 +6619,74 @@ function Shell({
             )}
             {profile === 'columnar' && (
               <>
+                <label className="span-2 checkbox">
+                  <input
+                    type="checkbox"
+                    checked={shardedEnabled}
+                    disabled={!shardingCaps.enabled}
+                    onChange={(e) => setShardedEnabled(e.target.checked)}
+                    title={
+                      shardingCaps.enabled
+                        ? undefined
+                        : 'The daemon does not advertise sharding capabilities'
+                    }
+                  />
+                  Create as sharded collection (beta)
+                  {!shardingCaps.enabled && (
+                    <span className="field-hint">
+                      Sharding is disabled: this daemon does not expose
+                      `features.sharding` in `/v1/capabilities`.
+                    </span>
+                  )}
+                </label>
+                {shardingCaps.enabled && shardedEnabled && (
+                  <>
+                    <label>
+                      Number of shards
+                      <input
+                        type="number"
+                        min={1}
+                        max={shardingCaps.max_shards}
+                        value={shardCount}
+                        onChange={(e) => setShardCount(e.target.value)}
+                      />
+                      <span className="field-hint">
+                        Between 1 and {shardingCaps.max_shards}. Routing uses hash(_id), so the
+                        shard count is fixed for the lifetime of the collection.
+                      </span>
+                    </label>
+                    <label>
+                      Shard key
+                      <select value="hash" disabled>
+                        <option value="hash">hash(_id)</option>
+                      </select>
+                      <span className="field-hint">
+                        `suffix` is a test/import helper and is not exposed in the GUI.
+                      </span>
+                    </label>
+                    <label>
+                      Map size per shard (bytes)
+                      <input
+                        value={shardMapSize}
+                        onChange={(e) => setShardMapSize(e.target.value)}
+                        placeholder="empty = daemon default"
+                      />
+                      <span className="field-hint">
+                        Optional. One LMDB environment per shard; leave empty to inherit the
+                        daemon map size.
+                      </span>
+                    </label>
+                    <div className="warning-box span-2" role="status">
+                      Sharding phase 1 limits: no cross-shard transactions, no global unique
+                      indexes (uniqueness is per shard), no cross-shard graph, search, or
+                      aggregate. TTL and history fan-out are not wired yet, so those fields are
+                      disabled for sharded collections.
+                    </div>
+                    {shardValidation && (
+                      <div className="error-box span-2" role="alert">{shardValidation}</div>
+                    )}
+                  </>
+                )}
                 <label>
                   Bucket max documents
                   <input
@@ -6305,10 +6723,12 @@ function Shell({
                 value={ttl}
                 onChange={(e) => setTtl(e.target.value)}
                 placeholder="empty = disabled"
+                disabled={shardedEnabled}
               />
               <span className="field-hint">
-                Optional. After this many seconds documents expire automatically. Use 0 or
-                empty to disable.
+                {shardedEnabled
+                  ? 'TTL fan-out to shards is not available yet; set it after sharding support lands.'
+                  : 'Optional. After this many seconds documents expire automatically. Use 0 or empty to disable.'}
               </span>
             </label>
             <label>
@@ -6318,10 +6738,12 @@ function Shell({
                 min={0}
                 value={history}
                 onChange={(e) => setHistory(e.target.value)}
+                disabled={shardedEnabled}
               />
               <span className="field-hint">
-                0 disables revision history. A positive number keeps that many previous
-                versions per document.
+                {shardedEnabled
+                  ? 'History fan-out to shards is not available yet; this value is not sent.'
+                  : '0 disables revision history. A positive number keeps that many previous versions per document.'}
               </span>
             </label>
           </div>
@@ -6330,7 +6752,12 @@ function Shell({
             <button
               className="primary"
               onClick={() => void createCollection()}
-              disabled={busy || !newCollection.trim() || (profile === 'timeseries' && !timeField.trim())}
+              disabled={
+                busy ||
+                !newCollection.trim() ||
+                (profile === 'timeseries' && !timeField.trim()) ||
+                (shardedEnabled && Boolean(shardValidation))
+              }
             >
               Create collection
             </button>

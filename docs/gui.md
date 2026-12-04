@@ -745,6 +745,38 @@ Settings are edited in a focused dialog:
 Automatic collection events are configured in the collection's **Changes** tab,
 not in this dialog.
 
+## Sharded collections (P0 GUI)
+
+The console is sharding-aware only when the daemon advertises
+`features.sharding` in `/v1/capabilities`. If the block is missing or
+`enabled` is false, no sharding controls are shown.
+
+When enabled:
+
+- the sidebar marks sharded collections with an `S·<shards>` badge, and the
+  collection footer shows the daemon `/healthz` status;
+- the collection header and a **Shards** panel show `shard_count`,
+  `shard_key`, `catalog_version`, `health`, row/byte totals, skew, and per-shard
+  rows when the daemon returns `shard_list` or `shard_stats`;
+- **New collection** offers a beta sharded option for the `columnar` profile
+  with a shard count (bounded by `max_shards`) and optional per-shard map size.
+  It sends `create_sharded_collection`. TTL and history are not sent for
+  sharded collections until shard fan-out is available;
+- **Search**, **Aggregation**, change events, subscriptions, and live watch
+  are disabled for sharded collections with an explanation (the daemon does not
+  provide shard-aware semantics yet);
+- `unique` is labelled `unique / shard` because uniqueness is enforced per
+  shard, not globally;
+- Documents still use offset pagination. Offset pages on sharded collections
+  are scatter reads and are not safe beyond the first page until the daemon
+  exposes cursor pagination; the GUI does not change the single-collection
+  path.
+
+`list_collections` metadata is accepted in both documented shapes: the nested
+`sharded` object from `docs/sharding-gui-plan.md` and the flat
+`sharded: true` + `shard_count`/`shard_key`/`catalog_version`/`health` shape
+from `docs/sharding-backend-contract.md`.
+
 ## Multiple databases
 
 One daemon can host several independent databases, each with its own LMDB

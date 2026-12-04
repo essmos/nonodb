@@ -225,10 +225,447 @@ export function disableFirewall(connection: Connection): Promise<NetworkInfo> {
   return authRequest<NetworkInfo>(connection, '/v1/network/firewall', 'DELETE');
 }
 
-export async function health(connection: Connection): Promise<unknown> {
+export type HealthInfo = {
+  ok?: boolean;
+  status?: string;
+  version?: string;
+  uptime_seconds?: number;
+  [key: string]: unknown;
+};
+
+export type HealthState = {
+  ok: boolean;
+  label: string;
+  raw: HealthInfo | null;
+  error?: string;
+};
+
+export async function health(connection: Connection): Promise<HealthInfo> {
   const response = await fetch(endpointFor(connection, '/healthz'));
   if (!response.ok) throw new ApiError('http_error', `HTTP ${response.status}`, response.status);
-  return response.json();
+  const payload = await response.json();
+  return (payload?.result ?? payload) as HealthInfo;
+}
+
+/** Normalize the many shapes of `/healthz` into a small sidebar-friendly value. */
+export function healthState(raw: HealthInfo | null, error?: unknown): HealthState {
+  if (error) return { ok: false, label: 'unreachable', raw, error: errorText(error) };
+  if (!raw) return { ok: false, label: 'unknown', raw };
+  const status = typeof raw.status === 'string' ? raw.status : raw.ok === true ? 'ok' : 'unknown';
+  const ok = raw.ok === true || ['ok', 'healthy', 'up', 'ready'].includes(status.toLowerCase());
+  return { ok, label: ok ? status : status || 'unhealthy', raw };
+}
+
+// ---------------------------------------------------------------------------
+// Sharding-aware collection metadata
+// ---------------------------------------------------------------------------
+
+export type ShardState = 'building' | 'active' | 'draining' | 'failed' | 'unknown';
+
+export type ShardInfo = {
+  id: number;
+  path?: string;
+  state: ShardState;
+  rows: number;
+  buckets: number;
+  data_bytes: number;
+  id_bytes: number;
+  open_bytes: number;
+  sealed_bytes: number;
+  map_size?: number;
+  catalog_version: number;
+  last_update_ms?: number;
+};
+
+export type ShardIndexInfo = {
+  name: string;
+  kind: 'secondary' | 'text' | 'fuzzy' | 'vector';
+  unique: boolean;
+  global_unique: false;
+  shards_present: number;
+  shard_total: number;
+};
+
+export type ShardedHealthState = 'ok' | 'degraded' | 'building' | 'dropping' | 'failed' | 'unknown';
+
+export type ShardedHealth = {
+  state: ShardedHealthState;
+  shards_total: number;
+  shards_open: number;
+  shards_missing: number;
+  shards_failed: number;
+  active_catalog_version: number;
+  repair_required: boolean;
+};
+
+export type ShardedInfo = {
+  enabled: true;
+  key: 'hash' | 'suffix';
+  shards: number;
+  catalog_version: number;
+  target_docs_per_shard?: number | null;
+  health?: ShardedHealth;
+  stats: {
+    rows: number;
+    buckets: number;
+    data_bytes: number;
+    id_bytes: number;
+    open_bytes: number;
+    sealed_bytes: number;
+  };
+  shard_list: ShardInfo[];
+  consistency: {
+    uniform_settings: boolean;
+    uniform_events: boolean;
+    indexes: ShardIndexInfo[];
+  };
+};
+
+export type CollectionInfo = {
+  name: string;
+  profile: 'standard' | 'vault' | 'timeseries' | 'columnar' | string;
+  columnar?: Record<string, unknown>;
+  timeseries?: Record<string, unknown>;
+  sharded?: ShardedInfo | null;
+  [key: string]: unknown;
+};
+
+export type CollectionList = {
+  collections: string[];
+  info: CollectionInfo[];
+  infoByName: Record<string, CollectionInfo>;
+};
+
+function recordOf(value: unknown): Record<string, unknown> | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  return value as Record<string, unknown>;
+}
+
+function numberField(value: unknown, fallback = 0): number {
+  const numeric = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(numeric) ? numeric : fallback;
+}
+
+function optionalNumber(value: unknown): number | undefined {
+  if (value === undefined || value === null || value === '') return undefined;
+  const numeric = Number(value);
+  return Number.isFinite(numeric) ? numeric : undefined;
+}
+
+function shardStateOf(value: unknown): ShardState {
+  return value === 'building' || value === 'active' || value === 'draining' || value === 'failed'
+    ? value
+    : 'unknown';
+}
+
+function shardedHealthStateOf(value: unknown): ShardedHealthState {
+  return value === 'ok' ||
+    value === 'degraded' ||
+    value === 'building' ||
+    value === 'dropping' ||
+    value === 'failed'
+    ? value
+    : 'unknown';
+}
+
+function parseShardedHealth(raw: unknown): ShardedHealth | undefined {
+  const record = recordOf(raw);
+  if (!record) return undefined;
+  return {
+    state: shardedHealthStateOf(record.state),
+    shards_total: numberField(record.shards_total),
+    shards_open: numberField(record.shards_open),
+    shards_missing: numberField(record.shards_missing),
+    shards_failed: numberField(record.shards_failed),
+    active_catalog_version: numberField(record.active_catalog_version),
+    repair_required: record.repair_required === true,
+  };
+}
+
+function parseShardInfo(raw: unknown, index: number): ShardInfo | null {
+  const record = recordOf(raw);
+  if (!record) return null;
+  return {
+    id: numberField(record.id, index),
+    ...(typeof record.path === 'string' ? { path: record.path } : {}),
+    state: shardStateOf(record.state),
+    rows: numberField(record.rows),
+    buckets: numberField(record.buckets),
+    data_bytes: numberField(record.data_bytes),
+    id_bytes: numberField(record.id_bytes),
+    open_bytes: numberField(record.open_bytes),
+    sealed_bytes: numberField(record.sealed_bytes),
+    ...(optionalNumber(record.map_size) === undefined ? {} : { map_size: optionalNumber(record.map_size) }),
+    catalog_version: numberField(record.catalog_version),
+    ...(optionalNumber(record.last_update_ms) === undefined
+      ? {}
+      : { last_update_ms: optionalNumber(record.last_update_ms) }),
+  };
+}
+
+function parseShardIndex(raw: unknown): ShardIndexInfo | null {
+  const record = recordOf(raw);
+  if (!record || typeof record.name !== 'string') return null;
+  const kind =
+    record.kind === 'text' || record.kind === 'fuzzy' || record.kind === 'vector'
+      ? record.kind
+      : 'secondary';
+  return {
+    name: record.name,
+    kind,
+    unique: Boolean(record.unique),
+    global_unique: false,
+    shards_present: numberField(record.shards_present),
+    shard_total: numberField(record.shard_total),
+  };
+}
+
+/**
+ * Parse a sharding block. Accepts both shapes documented in the repo:
+ * - `sharding-gui-plan.md` nested: `{ sharded: { enabled, key, shards, ... } }`
+ * - `sharding-backend-contract.md` flat: `{ sharded: true, shard_count, shard_key,
+ *   catalog_version, health }` on the `collection_info` entry.
+ * `fallback` is the parent collection entry, used for the flat contract shape.
+ * Returns `null` for non-sharded collections and older daemons without metadata.
+ */
+export function parseShardedInfo(
+  raw: unknown,
+  fallback?: Record<string, unknown>,
+): ShardedInfo | null {
+  const flat = fallback ?? {};
+  const record = recordOf(raw);
+  const enabledFlag = raw === true || record?.enabled === true;
+  if (!enabledFlag && !(record && record.enabled !== false)) return null;
+  const source = record ? { ...flat, ...record } : { ...flat };
+  const shardListRaw = Array.isArray(source.shard_list)
+    ? source.shard_list
+    : Array.isArray(source.shard_stats)
+      ? source.shard_stats
+      : Array.isArray(source.shards)
+        ? source.shards
+        : [];
+  const shardList = shardListRaw
+    .map((item, index) => parseShardInfo(item, index))
+    .filter((item): item is ShardInfo => item !== null);
+  const statsRecord = recordOf(source.stats) ?? {};
+  const consistencyRecord = recordOf(source.consistency) ?? {};
+  const indexesRaw = Array.isArray(consistencyRecord.indexes) ? consistencyRecord.indexes : [];
+  const health = parseShardedHealth(source.health);
+  const shards =
+    optionalNumber(source.shard_count) ??
+    optionalNumber(source.shards) ??
+    shardList.length;
+  const catalogVersion =
+    optionalNumber(source.catalog_version) ?? health?.active_catalog_version ?? 0;
+  return {
+    enabled: true,
+    key: source.shard_key === 'suffix' || source.key === 'suffix' ? 'suffix' : 'hash',
+    shards,
+    catalog_version: catalogVersion,
+    ...(optionalNumber(source.target_docs_per_shard) === undefined
+      ? {}
+      : { target_docs_per_shard: optionalNumber(source.target_docs_per_shard) }),
+    ...(health === undefined ? {} : { health }),
+    stats: {
+      rows: numberField(statsRecord.rows),
+      buckets: numberField(statsRecord.buckets),
+      data_bytes: numberField(statsRecord.data_bytes),
+      id_bytes: numberField(statsRecord.id_bytes),
+      open_bytes: numberField(statsRecord.open_bytes),
+      sealed_bytes: numberField(statsRecord.sealed_bytes),
+    },
+    shard_list: shardList,
+    consistency: {
+      uniform_settings: consistencyRecord.uniform_settings !== false,
+      uniform_events: consistencyRecord.uniform_events !== false,
+      indexes: indexesRaw
+        .map(parseShardIndex)
+        .filter((item): item is ShardIndexInfo => item !== null),
+    },
+  };
+}
+
+export function isShardedCollection(info: CollectionInfo | null | undefined): info is CollectionInfo & { sharded: ShardedInfo } {
+  return Boolean(info?.sharded);
+}
+
+export function shardCount(info: CollectionInfo | null | undefined): number {
+  return info?.sharded?.shards ?? 0;
+}
+
+/** Parse `list_collections`, accepting both the legacy `{collections}` and the sharding-aware shape. */
+export function parseListCollections(raw: unknown): CollectionList {
+  const record = recordOf(raw) ?? {};
+  const names = Array.isArray(record.collections)
+    ? record.collections.filter((item): item is string => typeof item === 'string')
+    : [];
+  const infoRaw = Array.isArray(record.collection_info) ? record.collection_info : [];
+  const info = infoRaw
+    .map((item, index) => {
+      const entry = recordOf(item);
+      if (!entry) return null;
+      const name = typeof entry.name === 'string' ? entry.name : names[index];
+      if (!name) return null;
+      return {
+        ...entry,
+        name,
+        profile: typeof entry.profile === 'string' ? entry.profile : 'standard',
+        columnar: recordOf(entry.columnar) ?? undefined,
+        timeseries: recordOf(entry.timeseries) ?? undefined,
+        sharded:
+          (entry.sharded ?? entry.sharding) === false || (entry.sharded ?? entry.sharding) == null
+            ? null
+            : parseShardedInfo(entry.sharded ?? entry.sharding, entry),
+      } as CollectionInfo;
+    })
+    .filter((item): item is CollectionInfo => item !== null);
+  const known = new Set(info.map((item) => item.name));
+  for (const name of names) {
+    if (!known.has(name)) {
+      info.push({ name, profile: 'standard', sharded: null });
+      known.add(name);
+    }
+  }
+  const infoByName: Record<string, CollectionInfo> = {};
+  for (const item of info) infoByName[item.name] = item;
+  return { collections: names, info, infoByName };
+}
+
+// ---------------------------------------------------------------------------
+// Capabilities and sharded collection creation
+// ---------------------------------------------------------------------------
+
+export type ShardingCapabilities = {
+  enabled: boolean;
+  profiles: Array<'columnar'>;
+  shard_keys: Array<'hash' | 'suffix'>;
+  max_shards: number;
+  cross_shard_writes: boolean;
+  global_unique_indexes: boolean;
+  global_sort: boolean;
+  cursor_pagination: boolean;
+  offset_pagination: 'unsupported_for_scatter' | 'supported';
+  bulk_by_ids: boolean;
+  async_index_jobs: boolean;
+  backup_includes_shards: boolean;
+  restore_validates_catalog: boolean;
+  replication_catalog_metadata: boolean;
+  search: boolean;
+  aggregate: boolean;
+  sql: boolean;
+  graph: boolean;
+  streams: boolean;
+};
+
+export const DEFAULT_SHARDING_CAPABILITIES: ShardingCapabilities = {
+  enabled: false,
+  profiles: ['columnar'],
+  shard_keys: ['hash'],
+  max_shards: 128,
+  cross_shard_writes: false,
+  global_unique_indexes: false,
+  global_sort: false,
+  cursor_pagination: false,
+  offset_pagination: 'unsupported_for_scatter',
+  bulk_by_ids: false,
+  async_index_jobs: false,
+  backup_includes_shards: false,
+  restore_validates_catalog: false,
+  replication_catalog_metadata: false,
+  search: false,
+  aggregate: false,
+  sql: false,
+  graph: false,
+  streams: false,
+};
+
+export type Capabilities = {
+  schema_version?: number;
+  server_version?: string;
+  features?: Record<string, unknown>;
+  limits?: Record<string, unknown>;
+  [key: string]: unknown;
+};
+
+export async function capabilities(connection: Connection): Promise<Capabilities> {
+  // `/v1/capabilities` returns the capability document directly (not the
+  // `{ ok, result }` envelope used by `/v1/exec`).
+  const response = await fetch(
+    endpointFor(connection, scopedPath(connection, '/v1/capabilities')),
+    { headers: headers(connection) },
+  );
+  let payload: any = null;
+  try {
+    payload = await response.json();
+  } catch {
+    throw new ApiError('invalid_response', `HTTP ${response.status}`, response.status);
+  }
+  if (!response.ok || payload?.ok === false) {
+    const error = payload?.error ?? {};
+    throw new ApiError(
+      error.code ?? 'http_error',
+      error.message ?? `HTTP ${response.status}`,
+      response.status,
+    );
+  }
+  return (payload?.result ?? payload) as Capabilities;
+}
+
+/** Missing capability is treated as sharding disabled, never as implicit support. */
+export function shardingCapabilities(capabilities: Capabilities | null | undefined): ShardingCapabilities {
+  const features = recordOf(capabilities?.features);
+  const raw = recordOf(features?.sharding);
+  if (!raw) return { ...DEFAULT_SHARDING_CAPABILITIES };
+  const profiles = Array.isArray(raw.profiles)
+    ? raw.profiles.filter((item): item is 'columnar' => item === 'columnar')
+    : DEFAULT_SHARDING_CAPABILITIES.profiles;
+  const shardKeys = Array.isArray(raw.shard_keys)
+    ? raw.shard_keys.filter((item): item is 'hash' | 'suffix' => item === 'hash' || item === 'suffix')
+    : DEFAULT_SHARDING_CAPABILITIES.shard_keys;
+  return {
+    enabled: raw.enabled === true,
+    profiles: profiles.length > 0 ? profiles : DEFAULT_SHARDING_CAPABILITIES.profiles,
+    shard_keys: shardKeys.length > 0 ? shardKeys : DEFAULT_SHARDING_CAPABILITIES.shard_keys,
+    max_shards: numberField(raw.max_shards, DEFAULT_SHARDING_CAPABILITIES.max_shards),
+    cross_shard_writes: raw.cross_shard_writes === true,
+    global_unique_indexes: raw.global_unique_indexes === true,
+    global_sort: raw.global_sort === true,
+    cursor_pagination: raw.cursor_pagination === true,
+    offset_pagination:
+      raw.offset_pagination === 'supported' ? 'supported' : 'unsupported_for_scatter',
+    bulk_by_ids: raw.bulk_by_ids === true,
+    async_index_jobs: raw.async_index_jobs === true,
+    backup_includes_shards: raw.backup_includes_shards === true,
+    restore_validates_catalog: raw.restore_validates_catalog === true,
+    replication_catalog_metadata: raw.replication_catalog_metadata === true,
+    search: raw.search === true,
+    aggregate: raw.aggregate === true,
+    sql: raw.sql === true,
+    graph: raw.graph === true,
+    streams: raw.streams === true,
+  };
+}
+
+export type CreateShardedCollectionInput = {
+  coll: string;
+  shards: number;
+  key?: 'hash' | 'suffix';
+  map_size?: number;
+  columnar?: Record<string, unknown>;
+};
+
+export function createShardedCollection(
+  connection: Connection,
+  input: CreateShardedCollectionInput,
+): Promise<Record<string, unknown>> {
+  return exec<Record<string, unknown>>(connection, {
+    op: 'create_sharded_collection',
+    coll: input.coll,
+    shards: input.shards,
+    key: input.key ?? 'hash',
+    ...(input.map_size === undefined ? {} : { map_size: input.map_size }),
+    ...(input.columnar === undefined ? {} : { columnar: input.columnar }),
+  });
 }
 
 export async function metrics(connection: Connection): Promise<Record<string, unknown>> {
