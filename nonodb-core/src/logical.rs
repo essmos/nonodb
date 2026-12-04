@@ -20,6 +20,10 @@ use crate::vault::CollectionProfile;
 use crate::Store;
 
 /// A logical collection resolved from one database name.
+///
+/// `Single` intentionally owns the same `Collection` value as before so the
+/// standard path stays allocation-free; the sharded arm is only a cheap handle.
+#[allow(clippy::large_enum_variant)]
 pub enum LogicalCollection<'a> {
     /// Exactly today's behavior. No extra branch or allocation is required for
     /// any operation that matches this arm.
