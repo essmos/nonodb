@@ -221,7 +221,8 @@
 ## Phase 3 — trusted bulk import
 
 - [x] Trusted path pomija sprawdzanie duplikatów w batchu.
-- [x] `shard_import` z manifestem i resume — smoke test 100k/3 shardy.
+- [x] `shard_import` z manifestem, resume, `IMPORT_LIMIT` i opcjonalnym
+      `IMPORT_COMPACT` — smoke 3k/3 shardy, resume 2k→3k, powtórka idempotentna.
 - [x] `shard_attach` dla istniejących shardów.
 - [ ] Zrobić single-pass streaming partitioner:
       - czytać źródło raz,
@@ -233,7 +234,8 @@
 - [ ] Zaimplementować deferred build:
       - sekwencyjny zapis raw/open,
       - późniejsze budowanie guard/locatorów w posortowanej kolejności.
-- [ ] Zrobić crash-safe manifest:
+- [ ] Zrobić crash-safe manifest z pending batch (obecnie manifest jest po
+      commicie batcha; resume po crashu może powtórzyć ostatni batch):
       - pending batch,
       - commit batch,
       - idempotentny retry,

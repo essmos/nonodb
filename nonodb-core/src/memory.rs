@@ -314,6 +314,33 @@ mod tests {
     }
 
     #[test]
+    fn exhausted_reservation_is_typed_and_releases() {
+        let budget: &'static MemoryBudget = Box::leak(Box::new(MemoryBudget::new(MemoryConfig {
+            limit_bytes: 1,
+            soft_ratio: 0.7,
+            hard_ratio: 0.9,
+            watchdog_ms: 0,
+            disabled: false,
+        })));
+        let error = match budget.reserve("sharded_find", 1024) {
+            Ok(_) => panic!("reservation must fail under a tiny budget"),
+            Err(error) => error,
+        };
+        match error {
+            Error::ResourceExhausted {
+                operation,
+                requested_bytes,
+                ..
+            } => {
+                assert_eq!(operation, "sharded_find");
+                assert_eq!(requested_bytes, 1024);
+            }
+            other => panic!("unexpected error: {other}"),
+        }
+        assert_eq!(budget.reserved_bytes(), 0);
+    }
+
+    #[test]
     fn config_ratios_are_sane() {
         let config = MemoryConfig {
             limit_bytes: 1000,

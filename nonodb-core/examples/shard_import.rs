@@ -50,6 +50,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .ok()
         .and_then(|value| value.parse().ok())
         .unwrap_or(32usize * 1024 * 1024 * 1024);
+    let limit: Option<usize> = std::env::var("IMPORT_LIMIT")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .filter(|value| *value > 0);
+    let compact = std::env::var("IMPORT_COMPACT")
+        .ok()
+        .is_some_and(|value| matches!(value.as_str(), "1" | "true" | "yes" | "on"));
 
     let collection_root = std::path::Path::new(root);
     let catalog = collection_root.join(name).join("catalog.json");
@@ -105,6 +112,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 written += 1;
                 continue;
             }
+            if limit.is_some_and(|limit| written >= limit) {
+                break 'copies;
+            }
             let mut doc: Value = match serde_json::from_str(&line) {
                 Ok(value) => value,
                 Err(_) => {
@@ -138,7 +148,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         written as f64 / elapsed
                     );
                 }
-                if written >= copies.saturating_mul(10_000_000) {
+                if limit.is_some_and(|limit| written >= limit) {
                     break 'copies;
                 }
             }
@@ -147,12 +157,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if !rows.is_empty() {
         collection.insert_many(&rows)?;
         written += rows.len();
+        manifest["docs"] = json!(written);
+        std::fs::write(&manifest_path, serde_json::to_vec_pretty(&manifest)?)?;
+    }
+    if compact {
+        eprintln!("sealing shards...");
+        collection.seal()?;
+        eprintln!("compacting shards serially...");
+        collection.compact()?;
     }
     let elapsed = started.elapsed().as_secs_f64();
     let count = collection.count(&json!({}))?;
     manifest["docs"] = json!(count);
     manifest["status"] = json!("complete");
     manifest["elapsed_seconds"] = json!(elapsed);
+    manifest["compacted"] = json!(compact);
+    manifest["finished_unix"] = json!(std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|value| value.as_secs())
+        .unwrap_or(0));
     std::fs::write(&manifest_path, serde_json::to_vec_pretty(&manifest)?)?;
     println!(
         "done: written={written} skipped={skipped} count={count} shards={} elapsed={elapsed:.1}s",
