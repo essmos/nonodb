@@ -18,12 +18,23 @@ use crate::{FindQuery, Store};
 const CATALOG_FILE: &str = "catalog.json";
 const SHARD_COLLECTION: &str = "docs";
 
+/// How a document `_id` maps to a physical shard.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ShardKey {
+    #[default]
+    Hash,
+    /// Test/import helper: IDs carry a trailing `-sNN` shard suffix.
+    Suffix,
+}
+
 /// Options for creating a logical sharded collection.
 #[derive(Debug, Clone)]
 pub struct ShardOptions {
     pub shards: usize,
     pub map_size: usize,
     pub settings: ColumnarSettings,
+    pub key: ShardKey,
 }
 
 impl Default for ShardOptions {
@@ -35,6 +46,7 @@ impl Default for ShardOptions {
                 .and_then(|value| value.parse().ok())
                 .unwrap_or(32usize * 1024 * 1024 * 1024),
             settings: ColumnarSettings::default(),
+            key: ShardKey::Hash,
         }
     }
 }
@@ -52,6 +64,8 @@ struct Catalog {
     collection: String,
     settings: ColumnarSettings,
     map_size: usize,
+    #[serde(default)]
+    key: ShardKey,
     shards: Vec<CatalogShard>,
 }
 
@@ -96,6 +110,60 @@ impl ShardedCollection {
             collection: SHARD_COLLECTION.to_string(),
             settings: options.settings,
             map_size: options.map_size,
+            key: options.key,
+            shards,
+        };
+        write_catalog(&root, &catalog)?;
+        Ok(Self {
+            root,
+            catalog,
+            stores,
+        })
+    }
+
+    /// Attaches already-imported columnar shard directories to a new catalog.
+    /// This is used by the Phase 0 benchmark, where each shard was imported
+    /// independently and already contains its complete 10M slice.
+    pub fn attach_existing(
+        root: impl AsRef<Path>,
+        name: &str,
+        shard_paths: &[PathBuf],
+        options: ShardOptions,
+    ) -> Result<Self> {
+        if shard_paths.is_empty() {
+            return Err(Error::Query("attach requires at least one shard".into()));
+        }
+        let root = root.as_ref().join(name);
+        if root.join(CATALOG_FILE).exists() {
+            return Err(Error::Query(format!(
+                "sharded collection `{name}` already exists"
+            )));
+        }
+        std::fs::create_dir_all(&root)?;
+        let mut shards = Vec::with_capacity(shard_paths.len());
+        let mut stores = Vec::with_capacity(shard_paths.len());
+        for (id, path) in shard_paths.iter().enumerate() {
+            let store = Store::open_with_map_size(path, options.map_size)?;
+            if store.columnar_settings(SHARD_COLLECTION)?.is_none() {
+                return Err(Error::Query(format!(
+                    "shard {} at {} is not columnar",
+                    id,
+                    path.display()
+                )));
+            }
+            shards.push(CatalogShard {
+                id,
+                path: path.to_string_lossy().into_owned(),
+            });
+            stores.push(store);
+        }
+        let catalog = Catalog {
+            version: 1,
+            name: name.to_string(),
+            collection: SHARD_COLLECTION.to_string(),
+            settings: options.settings,
+            map_size: options.map_size,
+            key: options.key,
             shards,
         };
         write_catalog(&root, &catalog)?;
@@ -145,7 +213,14 @@ impl ShardedCollection {
     }
 
     fn shard_for(&self, id: &str) -> usize {
-        (stable_hash(id) % self.stores.len() as u64) as usize
+        match self.catalog.key {
+            ShardKey::Hash => (stable_hash(id) % self.stores.len() as u64) as usize,
+            ShardKey::Suffix => id
+                .rsplit_once("-s")
+                .and_then(|(_, suffix)| suffix.parse::<usize>().ok())
+                .filter(|shard| *shard < self.stores.len())
+                .unwrap_or_else(|| (stable_hash(id) % self.stores.len() as u64) as usize),
+        }
     }
 
     fn collection(&self, shard: usize) -> Result<crate::Collection<'_>> {
