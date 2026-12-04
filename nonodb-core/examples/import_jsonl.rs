@@ -61,6 +61,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .and_then(|value| value.parse().ok())
         .filter(|value| *value > 0)
         .unwrap_or(1);
+    let id_suffix = std::env::var("IMPORT_ID_SUFFIX").unwrap_or_default();
     let mut rows: Vec<Value> = Vec::with_capacity(batch);
     let mut written = 0usize;
     let mut skipped = 0usize;
@@ -86,8 +87,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 skipped += 1;
                 continue;
             };
-            if copy > 0 {
-                doc["_id"] = Value::String(format!("{base_id}-c{copy:02}"));
+            if copy > 0 || !id_suffix.is_empty() {
+                let copy_suffix = if copy > 0 {
+                    format!("-c{copy:02}")
+                } else {
+                    String::new()
+                };
+                doc["_id"] = Value::String(format!("{base_id}{id_suffix}{copy_suffix}"));
             }
             rows.push(doc);
             if rows.len() >= batch {
