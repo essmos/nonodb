@@ -659,11 +659,14 @@ export function createShardedCollection(
   input: CreateShardedCollectionInput,
 ): Promise<Record<string, unknown>> {
   return exec<Record<string, unknown>>(connection, {
-    op: 'create_sharded_collection',
+    op: 'create_collection',
     coll: input.coll,
-    shards: input.shards,
-    key: input.key ?? 'hash',
-    ...(input.map_size === undefined ? {} : { map_size: input.map_size }),
+    profile: 'columnar',
+    sharded: {
+      shards: input.shards,
+      shard_key: input.key ?? 'hash',
+      ...(input.map_size === undefined ? {} : { map_size: input.map_size }),
+    },
     ...(input.columnar === undefined ? {} : { columnar: input.columnar }),
   });
 }

@@ -18,17 +18,23 @@
       **PASS z ryzykami: find_filter_sort 174–185 s, find_limit ~13.5 s, compact RSS do 5.6 GB.**
 - [x] Uruchomić zbiorczo testy skip/limit i mapowania błędów.
 - [x] P0 backend: `ApiError.details`, `LogicalCollection`, metadata w
-      `list_collections`, preflight i jasne `unsupported_operation`.
+      `list_collections`, preflight, point CRUD/find/count i
+      `create_collection` sharded.
 - [x] P0 GUI: badge sharded, panel shardów, kreator, ukrycie nieobsługiwanych
       sekcji (`npm run build` OK).
-- [ ] Point routing i minimalny writer per shard; partial commit jawny.
+- [x] Point routing w API: `insert`, `insert_many`, `find`, `find_one`,
+      `count`, `update`, `delete`; cross-shard filtry odrzucane.
+- [x] `create_collection` z `sharded` materializuje shardy i publikuje katalog.
+- [ ] Minimalny writer per shard z partial commit; teraz point writes idą
+      bezpośrednio przez `ShardedCollection` (bez eventów/replikacji).
 
 ### P1 — MVP poprawnego shardingu
 
 - [x] Katalog v2: wersjonowanie, walidacja spójności, metadata health.
 - [x] Integracja katalogu z `Store`/META_DB i `list_collections`.
 - [ ] Recovery/rollback, blokada przed dwoma writerami, startup reconcile.
-- [ ] `create_collection`/`drop_collection` sharded: staging + atomowa publikacja.
+- [x] `create_collection` sharded: shardy + rejestr META_DB + walidacja.
+- [ ] `drop_collection` sharded: atomowe usunięcie katalogu i katalogów shardów.
 - [ ] Poprawne `find`/`count`/`find_stream` z globalnym `skip` (test + gate).
 - [ ] Trusted bulk import 100M: single-pass, manifest, resume, seal+compact.
 - [ ] Deferred locator build dla columnar (Phase 3).
@@ -117,8 +123,10 @@
 ## Nie zrobione / później
 
 - [ ] Recovery/rollback katalogu i blokada wielu writerów.
-- [ ] Integracja `LogicalCollection` z point routingiem i writerami per shard.
+- [x] Integracja point routingu z API (find/count/insert/update/delete).
+- [ ] Writery per shard z partial commit i eventami.
 - [ ] Cursor pagination i k-way merge.
+- [ ] `drop_collection` sharded.
 - [ ] Indeksy per shard i merge search/vector/fuzzy.
 - [ ] Agregacje cross-shard.
 - [ ] Backup/restore, import, replikacja per shard.

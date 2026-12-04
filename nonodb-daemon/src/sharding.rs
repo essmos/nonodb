@@ -13,8 +13,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use nonodb_core::shard::{ShardCatalog, ShardKey};
-use nonodb_core::{CollectionProfile, Store};
+use nonodb_core::shard::{ShardCatalog, ShardKey, ShardedCollection};
+use nonodb_core::{CollectionProfile, FindQuery, Store};
 
 use crate::protocol::{ApiError, Request};
 
@@ -185,20 +185,13 @@ pub struct UnsupportedSpec {
 /// create validation that is explicitly handled elsewhere.
 pub fn unsupported_for_op(op: &str) -> Option<UnsupportedSpec> {
     let spec = match op {
-        // P0-3 point surface is intentionally not wired in this change. Reject
-        // honestly until the point router lands; never read only shard 0.
-        "insert" | "insert_many" | "update" | "find_and_modify" | "delete" | "write_batch" => {
-            UnsupportedSpec {
-                group: "crud",
-                reason: "sharded_point_writer_not_wired",
-            }
-        }
-        "find" | "find_one" | "lookup" | "explain_lookup" | "count" | "history" | "get_version" => {
-            UnsupportedSpec {
-                group: "point_read",
-                reason: "sharded_point_reader_not_wired",
-            }
-        }
+        // P0-3 point surface is wired below. Cross-shard filters are rejected
+        // by `ShardedCollection`; find/count may scatter-gather.
+        "lookup" | "explain_lookup" | "history" | "get_version" | "find_and_modify"
+        | "write_batch" => UnsupportedSpec {
+            group: "point_read",
+            reason: "sharded_point_reader_not_wired",
+        },
         "aggregate" => UnsupportedSpec {
             group: "aggregate",
             reason: "not_mergeable",
@@ -386,6 +379,150 @@ pub fn collection_info_fields(catalog: &ShardCatalog) -> Value {
     Value::Object(catalog.info_fields())
 }
 
+/// Materialises a new sharded collection and publishes its logical catalog.
+///
+/// Physical shards are created first; the catalog is registered only after all
+/// shard environments exist. A failed registration removes the staging
+/// directory so a retry does not see a half-created collection.
+pub fn create_sharded(
+    store: &Store,
+    coll: &str,
+    plan: &ValidatedShardedCreate,
+) -> Result<Value, ApiError> {
+    if store.sharded_catalog(coll)?.is_some() {
+        return Err(ApiError::new(
+            "collection_exists",
+            format!("sharded collection `{coll}` already exists"),
+        ));
+    }
+    let root = store.env().path();
+    let options = nonodb_core::shard::ShardOptions {
+        shards: plan.shards,
+        map_size: plan.map_size,
+        settings: Default::default(),
+        key: plan.shard_key,
+    };
+    let collection = nonodb_core::shard::ShardedCollection::create(root, coll, options)?;
+    let catalog = collection.catalog().clone();
+    let catalog_version = match store.register_sharded(coll, &catalog) {
+        Ok(version) => version,
+        Err(error) => {
+            drop(collection);
+            let _ = std::fs::remove_dir_all(root.join(coll));
+            return Err(error.into());
+        }
+    };
+    Ok(json!({
+        "coll": coll,
+        "sharded": true,
+        "shard_count": plan.shards,
+        "shard_key": plan.shard_key.as_str(),
+        "map_size": plan.map_size,
+        "catalog_version": catalog_version,
+    }))
+}
+
+/// Executes the P0 point surface against a sharded logical collection.
+///
+/// Returns `Ok(None)` when the request does not target a sharded collection so
+/// the unchanged single-environment path can handle it. Only requests that the
+/// preflight matrix allows reach this function; unsupported operations are
+/// rejected before touching a shard.
+pub fn try_execute(store: &Store, req: &Request) -> Result<Option<Value>, ApiError> {
+    let collections = req.collections();
+    if collections.len() != 1 {
+        return Ok(None);
+    }
+    let coll = &collections[0];
+    let Some(_catalog) = store.sharded_catalog(coll)? else {
+        return Ok(None);
+    };
+    let collection = ShardedCollection::open(store.env().path(), coll)?;
+
+    let value = match req {
+        Request::Find {
+            filter,
+            projection,
+            sort,
+            skip,
+            limit,
+            comment,
+            max_time_ms,
+            hint,
+            ..
+        } => Value::Array(collection.find(&FindQuery {
+            filter: filter.clone(),
+            projection: projection.clone(),
+            sort: sort.clone(),
+            skip: *skip,
+            limit: *limit,
+            comment: comment.clone(),
+            max_time_ms: *max_time_ms,
+            hint: hint.clone(),
+        })?),
+        Request::FindOne {
+            filter,
+            projection,
+            comment,
+            max_time_ms,
+            hint,
+            ..
+        } => collection
+            .find(&FindQuery {
+                filter: filter.clone(),
+                projection: projection.clone(),
+                sort: Vec::new(),
+                skip: 0,
+                limit: Some(1),
+                comment: comment.clone(),
+                max_time_ms: *max_time_ms,
+                hint: hint.clone(),
+            })?
+            .into_iter()
+            .next()
+            .unwrap_or(Value::Null),
+        Request::Count {
+            filter,
+            max_time_ms,
+            ..
+        } => {
+            let _ = max_time_ms;
+            json!({ "count": collection.count(filter)? })
+        }
+        Request::Insert { doc, .. } => {
+            let requested_id = doc.get("_id").cloned();
+            let id = collection.insert_one(doc.clone())?;
+            json!({ "inserted_id": requested_id.unwrap_or(Value::String(id)) })
+        }
+        Request::InsertMany { docs, .. } => {
+            let ids = collection.insert_many(docs)?;
+            json!({
+                "inserted_ids": ids.into_iter().map(Value::String).collect::<Vec<_>>()
+            })
+        }
+        Request::Update {
+            filter,
+            update,
+            upsert,
+            multi,
+            ..
+        } => {
+            if *upsert {
+                return Err(ApiError::from(nonodb_core::Error::CrossShard(
+                    "upsert needs an exact `_id` and a single shard".into(),
+                )));
+            }
+            let n = collection.update(filter, update, *multi)?;
+            json!({ "matched": n, "modified": n, "upserted_id": Value::Null })
+        }
+        Request::Delete { filter, multi, .. } => {
+            json!({ "deleted": collection.delete(filter, *multi)? })
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(value))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -395,12 +532,107 @@ mod tests {
     }
 
     #[test]
+    fn create_sharded_publishes_catalog_and_is_visible_to_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let plan = ValidatedShardedCreate {
+            shards: 3,
+            shard_key: ShardKey::Hash,
+            map_size: 16 * 1024 * 1024,
+            profile: CollectionProfile::Columnar,
+        };
+        let out = create_sharded(&store, "docs", &plan).unwrap();
+        assert_eq!(out["sharded"], true);
+        assert_eq!(out["shard_count"], 3);
+        let catalog = store.sharded_catalog("docs").unwrap().unwrap();
+        assert_eq!(catalog.shard_count(), 3);
+        assert_eq!(catalog.key, ShardKey::Hash);
+        assert!(store.collections().unwrap().contains(&"docs".to_string()));
+
+        let duplicate = create_sharded(&store, "docs", &plan).unwrap_err();
+        assert_eq!(duplicate.code, "collection_exists");
+    }
+
+    #[test]
+    fn point_surface_executes_against_sharded_collection() {
+        let dir = tempfile::tempdir().unwrap();
+        let sharded = ShardedCollection::create(
+            dir.path(),
+            "docs",
+            nonodb_core::shard::ShardOptions {
+                shards: 4,
+                map_size: 16 * 1024 * 1024,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        store
+            .register_sharded("docs", sharded.catalog())
+            .unwrap();
+        drop(sharded);
+
+        let insert: Request = serde_json::from_value(json!({
+            "op": "insert",
+            "coll": "docs",
+            "doc": {"_id": "doc-1", "n": 1}
+        }))
+        .unwrap();
+        let out = try_execute(&store, &insert).unwrap().unwrap();
+        assert_eq!(out["inserted_id"], "doc-1");
+
+        let find: Request = serde_json::from_value(json!({
+            "op": "find",
+            "coll": "docs",
+            "filter": {"_id": "doc-1"}
+        }))
+        .unwrap();
+        let out = try_execute(&store, &find).unwrap().unwrap();
+        assert_eq!(out.as_array().unwrap().len(), 1);
+
+        let count: Request = serde_json::from_value(json!({
+            "op": "count",
+            "coll": "docs",
+            "filter": {}
+        }))
+        .unwrap();
+        let out = try_execute(&store, &count).unwrap().unwrap();
+        assert_eq!(out["count"], 1);
+
+        let update: Request = serde_json::from_value(json!({
+            "op": "update",
+            "coll": "docs",
+            "filter": {"_id": "doc-1"},
+            "update": {"$set": {"n": 2}}
+        }))
+        .unwrap();
+        let out = try_execute(&store, &update).unwrap().unwrap();
+        assert_eq!(out["modified"], 1);
+
+        let cross: Request = serde_json::from_value(json!({
+            "op": "delete",
+            "coll": "docs",
+            "filter": {"n": 2}
+        }))
+        .unwrap();
+        let err = try_execute(&store, &cross).unwrap_err();
+        assert_eq!(err.code, "cross_shard");
+
+        let delete: Request = serde_json::from_value(json!({
+            "op": "delete",
+            "coll": "docs",
+            "filter": {"_id": "doc-1"}
+        }))
+        .unwrap();
+        let out = try_execute(&store, &delete).unwrap().unwrap();
+        assert_eq!(out["deleted"], 1);
+    }
+
+    #[test]
     fn p0_unsupported_matrix_has_one_assertion_per_group() {
         // Keep this list aligned with the contract table. Adding a new group
         // without a test is a deliberate review failure.
         let cases = [
-            ("insert", "crud"),
-            ("find", "point_read"),
             ("aggregate", "aggregate"),
             ("sql", "sql"),
             ("explain", "explain"),
@@ -424,6 +656,9 @@ mod tests {
         }
         assert!(unsupported_for_op("list_collections").is_none());
         assert!(unsupported_for_op("sync").is_none());
+        assert!(unsupported_for_op("insert").is_none());
+        assert!(unsupported_for_op("find").is_none());
+        assert!(unsupported_for_op("count").is_none());
     }
 
     #[test]

@@ -3160,6 +3160,58 @@ async fn exec_inner(
         state.auto_index.record(&req, true);
     }
 
+    // P0 point surface for a logical sharded collection. The preflight above
+    // already rejected every operation that is not wired; supported ops are
+    // routed to exactly one shard (or scatter-gather for find/count).
+    if vault_auth.is_none() {
+        let store = state.store.clone();
+        let sharded_req = req.clone();
+        let sharded = tokio::task::spawn_blocking(move || {
+            crate::sharding::try_execute(&store, &sharded_req)
+        });
+        match tokio::time::timeout(request_timeout(), sharded).await {
+            Ok(Ok(Ok(Some(value)))) => {
+                if req.is_read_only() {
+                    metrics::inc(&metrics::READ_OPS);
+                } else {
+                    metrics::inc(&metrics::WRITE_OPS);
+                    state.cache.invalidate();
+                }
+                let response = respond(Ok(value));
+                audit_response(
+                    &state,
+                    &connection,
+                    principal.name(),
+                    audit_op,
+                    &audit_collections,
+                    &response,
+                    started,
+                    audit_needed,
+                );
+                return response;
+            }
+            Ok(Ok(Ok(None))) => {}
+            Ok(Ok(Err(err))) => {
+                let response = respond(Err(err));
+                audit_response(
+                    &state,
+                    &connection,
+                    principal.name(),
+                    audit_op,
+                    &audit_collections,
+                    &response,
+                    started,
+                    audit_needed,
+                );
+                return response;
+            }
+            Ok(Err(join)) => {
+                return respond(Err(ApiError::internal(format!("join error: {join}"))));
+            }
+            Err(_) => return respond(Err(ApiError::timeout())),
+        }
+    }
+
     let response = match req {
         Request::Find {
             coll,
@@ -4619,23 +4671,30 @@ async fn exec_inner(
                             Ok(plan) => plan,
                             Err(err) => return respond(Err(err)),
                         };
-                        return respond(Err(ApiError::new(
-                            "unsupported_operation",
-                            format!(
-                                "sharded create_collection for `{coll}` is not wired yet \
-                                 ({} shards, {:?}, map_size {})",
-                                plan.shards, plan.shard_key, plan.map_size
-                            ),
-                        )
-                        .with_details(json!({
-                            "operation": "create_collection",
-                            "group": "admin",
-                            "reason": "sharded_catalog_publish_not_wired",
-                            "shards": plan.shards,
-                            "shard_key": plan.shard_key,
-                            "map_size": plan.map_size,
-                            "profile": plan.profile.as_str(),
-                        }))));
+                        let store = state.store.clone();
+                        let coll = coll.clone();
+                        let created = tokio::task::spawn_blocking(move || {
+                            crate::sharding::create_sharded(&store, &coll, &plan)
+                        })
+                        .await;
+                        state.cache.invalidate();
+                        let response = match created {
+                            Ok(result) => respond(result),
+                            Err(join) => respond(Err(ApiError::internal(format!(
+                                "join error: {join}"
+                            )))),
+                        };
+                        audit_response(
+                            &state,
+                            &connection,
+                            principal.name(),
+                            audit_op,
+                            &audit_collections,
+                            &response,
+                            started,
+                            audit_needed,
+                        );
+                        return response;
                     }
                     let timeseries = match timeseries {
                         Some(settings) => {
