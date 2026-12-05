@@ -1,6 +1,6 @@
 # Plan: przeniesienie zamkniętych bucketów kolumnowych do plików segmentowych
 
-Status: propozycja (niezatwierdzona). Autor: analiza zewnętrzna, 2026-12-05.
+Status: **wdrożone** (2026-12). Autor planu: analiza zewnętrzna, 2026-12-05. Implementacja: `nonodb-core/src/segment.rs`, `columnar.rs`, `store.rs`, testy `tests/segment.rs` i `tests/segment_storage.rs`.
 
 ## Problem
 
@@ -200,3 +200,37 @@ rozjazd rejestru z dyskiem | `seg verify` + `seg repair` |
 - multi-writer (LMDB nadal jeden writer per shard),
 - replikacji/WAL (ale segmenty są niezmienne → replikacja = kopia pliku + wpis),
 - pełnego skanu całego dokumentu przy PB (to planista + pre-agregacja).
+
+
+## Status wdrożenia (2026-12)
+
+Zrealizowane w `experiment/ts-general`:
+
+- `BucketSource` / `CompositeBuckets`: wszystkie odczyty `KEY_BUCKET` przechodzą
+  przez wspólną abstrakcję LMDB + `.seg`; jest tylko jedna implementacja LMDB.
+- Format `.seg`: nagłówek 128 B, bloki 32 KiB (`none`/`zstd-1`/`lz4`), tablica
+  długości bloków, directory 64 B na bucket (posortowane, z `min/max`) i footer
+  64 B; CRC32 całości i per bucket. Odczyty przez mmap, `verify` wykrywa
+  ucięcie, bit-flip i uszkodzony nagłówek/directory.
+- Seal: pending do 256 bucketów / 512 MB, plik fsyncowany **przed** zapisem
+  rejestru `KEY_SEG`; rejestr używa ścieżek relatywnych, a sieroty są usuwane
+  przez `seg gc`. Nowe kolekcje domyślnie `storage: segment`; rollback przez
+  `storage: legacy`.
+- Migracja online per shard, wznawialna, z weryfikacją liczb wierszy,
+  `data_bytes` i wyników `find`/`aggregate`; kompakcja pojedynczego segmentu
+  usuwa stare pliki po commicie, bez pełnego przepisywania kolekcji.
+- `nonodb-cli seg verify|repair|gc|compact` + `Store::{verify_columnar_segments,
+  gc_columnar_segments, migrate_columnar_to_segments, compact_columnar}`.
+- `purge_unsealed` nie jest potrzebne na ścieżce segmentowej; zwolnienie
+  miejsca to `rm` pliku poza aktywnym snapshotem (rejestr jest czyszczony przez
+  `seg gc`).
+- Agregacja: stabilne sidecary `colproj-group-<hash>.bin`; mutacja przelicza
+  tylko brudne buckety, nowy seal dokłada brakujące buckety. 100M `$group`:
+  239 ms świeżo, 272–337 ms po update, 289 ms po delete, po restarcie — patrz
+  `docs/sharding-perf-baseline.md`.
+
+Znane odstępstwa od pierwotnego planu: directory ma 64 B (nie 48 B) i jest
+poprzedzone 64-bajtowym footerem; `Error::SegmentCorrupt`/`SegmentFormat` są
+zdefiniowane, ale większość ścieżki zwraca `Error::Query` z czytelnym opisem.
+Testy crash-injection `kill -9` i ZFS rollback nie są wykonywane w tym
+środowisku (brak `zfs`); ich rolę pokrywają testy ucięcia/bit-flip i GC sierot.

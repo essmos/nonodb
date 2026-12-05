@@ -1741,6 +1741,8 @@ impl From<nonodb_core::Error> for ApiError {
             E::StreamTruncated(_) => "stream_truncated",
             E::StaleLease(_) => "stale_lease",
             E::CommitOutOfOrder(_) => "commit_out_of_order",
+            E::SegmentCorrupt(_) => "segment_corrupt",
+            E::SegmentFormat(_) => "segment_format",
         };
         let details = match &e {
             E::CrossShard(reason) => Some(serde_json::json!({

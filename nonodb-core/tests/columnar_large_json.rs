@@ -5,7 +5,15 @@ use serde_json::{json, Value};
 
 fn columnar<'a>(store: &'a Store, name: &'a str) -> Collection<'a> {
     store
-        .create_columnar_collection(name, &nonodb_core::columnar::Settings::default())
+        .create_columnar_collection(
+            name,
+            &nonodb_core::columnar::Settings {
+                // Backup/restore in this drill copies only the LMDB file; the
+                // segment directory is outside the untouched backup scope.
+                storage: nonodb_core::columnar::Storage::Legacy,
+                ..Default::default()
+            },
+        )
         .unwrap()
 }
 

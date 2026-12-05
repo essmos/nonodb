@@ -4,6 +4,14 @@ use nonodb_core::search_all::{SearchAllRequest, SearchMode};
 use nonodb_core::{CollectionProfile, Store, VectorMetric};
 use serde_json::json;
 
+fn legacy_settings() -> nonodb_core::columnar::Settings {
+    nonodb_core::columnar::Settings {
+        // Backup/restore in these drills copies only the LMDB file.
+        storage: nonodb_core::columnar::Storage::Legacy,
+        ..Default::default()
+    }
+}
+
 fn docs() -> Vec<serde_json::Value> {
     vec![
         json!({"_id": "a", "body": "rust database engine", "name": "hello", "embedding": [1.0, 0.0]}),
@@ -28,7 +36,7 @@ fn columnar_text_fuzzy_and_vector_indexes_backfill_and_track_mutations() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path()).unwrap();
     let c = store
-        .create_columnar_collection("docs", &nonodb_core::columnar::Settings::default())
+        .create_columnar_collection("docs", &legacy_settings())
         .unwrap();
     for doc in docs() {
         c.insert_one(doc).unwrap();
@@ -81,7 +89,7 @@ fn columnar_search_all_matches_standard_in_every_mode() {
         .create_collection("docs", CollectionProfile::Standard)
         .unwrap();
     let cc = cs
-        .create_columnar_collection("docs", &nonodb_core::columnar::Settings::default())
+        .create_columnar_collection("docs", &legacy_settings())
         .unwrap();
     for doc in docs() {
         sc.insert_one(doc.clone()).unwrap();
@@ -151,10 +159,10 @@ fn columnar_graph_mutations_and_traversal_match_standard() {
     for (store, columnar) in [(&ss, false), (&cs, true)] {
         if columnar {
             store
-                .create_columnar_collection("nodes", &nonodb_core::columnar::Settings::default())
+                .create_columnar_collection("nodes", &legacy_settings())
                 .unwrap();
             store
-                .create_columnar_collection("edges", &nonodb_core::columnar::Settings::default())
+                .create_columnar_collection("edges", &legacy_settings())
                 .unwrap();
         } else {
             store
@@ -255,7 +263,7 @@ fn columnar_search_sidecars_survive_backup_reopen_and_crash_reopen() {
     let backup_dir = tempfile::tempdir().unwrap();
     let store = Store::open(source_dir.path()).unwrap();
     let c = store
-        .create_columnar_collection("docs", &nonodb_core::columnar::Settings::default())
+        .create_columnar_collection("docs", &legacy_settings())
         .unwrap();
     for doc in docs() {
         c.insert_one(doc).unwrap();

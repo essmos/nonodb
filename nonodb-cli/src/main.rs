@@ -666,7 +666,7 @@ fn run() -> Result<(), String> {
             let verify = args.iter().any(|a| a == "--verify");
             restore_all(&backup, &data, force, verify)?;
         }
-        "verify" => {
+        "verify" | "repair" => {
             let data = PathBuf::from(
                 args.get(1)
                     .ok_or("użycie: nonodb-cli verify <data-dir> [--json]")?,
@@ -2482,14 +2482,6 @@ fn restore_all(backup: &Path, data: &Path, force: bool, verify: bool) -> Result<
     Ok(())
 }
 
-/// Compacts a stopped database in place.
-///
-/// LMDB never shrinks `data.mdb`; deleting documents (TTL, retention, drops)
-/// only frees pages for reuse. This rewrites the file through LMDB's compacting
-/// copy and swaps it in, keeping a `.before-compact` copy until the swap has
-/// succeeded. The daemon must be stopped: the environment is opened read-only
-/// and the file is replaced on disk.
-
 fn seg_cmd(args: &[String]) -> Result<(), String> {
     let action = args.first().map(String::as_str).unwrap_or("verify");
     let data = PathBuf::from(
@@ -2524,6 +2516,13 @@ fn seg_cmd(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// Compacts a stopped database in place.
+///
+/// LMDB never shrinks `data.mdb`; deleting documents (TTL, retention, drops)
+/// only frees pages for reuse. This rewrites the file through LMDB's compacting
+/// copy and swaps it in, keeping a `.before-compact` copy until the swap has
+/// succeeded. The daemon must be stopped: the environment is opened read-only
+/// and the file is replaced on disk.
 fn compact(data: &Path, force: bool) -> Result<(), String> {
     if !data.join("data.mdb").is_file() {
         return Err(format!("{} has no data.mdb", data.display()));

@@ -213,14 +213,14 @@ per process. This is the change that closed the point/find-limit gap:
 | point p50 | 0.534 ms | **0.016 ms** | 0.0157 ms |
 | `find_limit` 100 p50 | 22.3 ms | **0.927 ms** | 0.856 ms |
 | `find_filter_sort` 100 | 92.6 ms | **52.6–75.7 ms** | 7,106 ms |
-| aggregation `$group` width 2 | 132.7 s | 132.7 s | 7.26 s |
-| aggregation `$group` width 4 | — | **122.6 s p50** | 7.26 s |
+| aggregation `$group` width 4, partial sidecar | — | **0.24–0.34 s p50** | 7.26 s |
 
-The aggregation remains I/O-bound because the writable shard fixture stores
-29.6 GB of bucket payload for 100M rows (the compact 100M single reference is
-7.8 GB). Against that single-columnar reference it is 1.65×, inside the 2×
-no-regression gate. Versus 10M it is 16.8×, which is the one literal
-10M-relative threshold still not met.
+The 122.6 s figure in older notes is the **general scan** and is kept only as a
+historical baseline. The current aggregation path reads registered per-bucket
+partials (see below), so it is no longer I/O-bound on the 29.6 GB bucket
+payload. The writable fixture remains useful for point/find and for checking
+that a mutated bucket is recomputed incrementally rather than invalidating the
+whole shard.
 
 `count({})` was a real regression on a fixture whose `KEY_STATS` metadata had
 been removed by the offline purge. It fell through to `visible_rows`, which
@@ -240,9 +240,12 @@ Raw logs: `data/perf-baseline/persistent-handles-100m.log`,
 `data/perf-baseline/aggregate-width4-100m.log`.
 
 
-### Aggregation scale gate
+### Aggregation scale gate (historical general scan)
 
-The 10M and 100M sharded benchmarks now use the same pipeline
+This section records the pre-partial general scan and is superseded by
+**Aggregation fast path: per-bucket partial projection** below.
+
+The 10M and 100M sharded benchmarks use the same pipeline
 (`$match:{}` → `$group` by `status` with `sum(1)` and `sum(amount)` →
 `$sort` → `$limit`) and both are warmed. `shard_bench` runs the aggregation
 three times and reports p50/min/max:
@@ -263,7 +266,7 @@ compact fixture) it is 1.66×. Both comparisons are documented here because the
 The daemon/cache path has no 1000-shard limit yet; the open-handle cache TODO
 tracks LRU/byte limits for that future case.
 
-### Why absolute 14.5 s aggregation is not reachable on this fixture
+### Why absolute 14.5 s was not reachable with the general scan
 
 The writable 100M fixture stores **29.6 GB** of bucket payload. A cold
 10M shard aggregation takes ~19.5 s; the same shard after page-cache warm-up
@@ -284,14 +287,15 @@ a fixture/IO property, not an engine plan regression.
 
 ### Aggregation fast path: per-bucket partial projection (2026-12)
 
-The 122.6 s general scan is now superseded by a **materialized partial
-aggregation** path. Two sidecars are built once per shard:
+The general scan is superseded by a **materialized partial aggregation**
+path. Two sidecars are built once per shard:
 
 - `colproj-<fields>-<snapshot>.bin` — projected columns for the group key and
   accumulator inputs (2.97 GB for all 10 shards of `data/shard-perf-write`).
-- `colproj-group-<pipeline-hash>-<snapshot>.bin` — per-bucket final groups
-  (4.5 MB per shard; ~45 MB for 100M). The query reads only these partials and
-  merges them.
+- `colproj-group-<pipeline-hash>.bin` — per-bucket final groups (4.5 MB per
+  shard; ~45 MB for 100M). The filename is stable for the pipeline, so writes
+  and restarts do not require a rebuild. The query reads only these partials
+  and merges them.
 
 Build cost and query result on the same 100M sharded fixture:
 
@@ -299,15 +303,23 @@ Build cost and query result on the same 100M sharded fixture:
 |---|---:|---:|
 | Build projected columns, 10 shards | 150 s | 2.97 GB |
 | Build per-bucket partials, 10 shards | 277 s | 45 MB |
-| `$group` query, 3 runs, no result cache | **129–140 ms** | 4 groups |
-| `$group` query, default result cache | 130 ms cold, 1.2 ms after | 4 groups |
+| `$group` query, fresh 100M, 3 runs, no result cache | **239 ms p50** | 4 groups |
+| after `update` of one row (restart) | **272–337 ms p50** | 4 groups |
+| after `delete` of one row (restart) | **289 ms p50** | 4 groups |
+| after both update+delete (final run) | **412 ms p50** | 4 groups |
+| default result cache | 130 ms cold, 1.2 ms after | 4 groups |
 
-Scale-normalized query cost is **1.29–1.40 ns/doc** (100M docs), and the partial
-sidecar is read at ~320 MB/s. This is not an apples-to-apples replacement for
-the 122.6 s general scan: it amortizes work into a maintenance step and is
-valid only while the pipeline, projection inputs and snapshot are unchanged.
-Any bucket mutation creates an overlay/tombstone, which disables the partial
-path and falls back to the typed scan; a new snapshot requires rebuilding.
+Scale-normalized query cost is **2.4–3.4 ns/doc** (100M docs), still ≤5 s by a
+wide margin. Only buckets touched by an overlay or tombstone, and buckets that
+appeared after the sidecar was built, are recomputed from their decoded rows;
+the rest of the partial file is reused and the updated file is written back
+atomically. A newly sealed bucket is therefore folded in at the next query, and
+a restart is a normal process start with the same stable sidecar.
+
+The sidecar is keyed by the exact registered group spec and covers the typed
+mergeable accumulators (`$sum`, `$count`, `$avg`, `$min`, `$max`) with an empty
+`$match`. Segment storage uses the same read abstraction, so migration and
+compaction do not change bucket ids or invalidate the sidecar.
 
 Build commands (run once per shard, or wrap in a maintenance job):
 
@@ -326,5 +338,7 @@ sealed `NCB1` buckets and the exact recorded group spec. It is always hit only
 after the shard confirms there are no overlays or deleted rows, and the
 filename includes the source LMDB snapshot entry count.
 
-Raw logs: `data/perf-baseline/aggregate-partial-100m-final.log`,
-`data/perf-baseline/aggregate-partial-100m-final2.log`.
+Raw logs: `data/perf-baseline/aggregate-segment-partial-100m.log`,
+`data/perf-baseline/aggregate-segment-partial-after-update-100m.log`,
+`data/perf-baseline/aggregate-segment-partial-after-delete-100m.log`,
+`data/perf-baseline/aggregate-segment-partial-final-100m.log`.

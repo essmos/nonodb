@@ -355,7 +355,7 @@ fn columnar_limited_sample_returns_distinct_rows() {
 
 #[test]
 fn columnar_partial_group_projection_matches_standard() {
-    let (_sd, _cd, _ss, cs, sc, cc) = setup();
+    let (_sd, cd, _ss, cs, sc, cc) = setup();
     cs.seal_columnar("docs").unwrap();
     let group = json!({
         "_id": "$g",
@@ -379,4 +379,22 @@ fn columnar_partial_group_projection_matches_standard() {
     sc.delete(&json!({"_id": "b"}), false).unwrap();
     cc.delete(&json!({"_id": "b"}), false).unwrap();
     assert_eq!(cc.aggregate(&pipeline).unwrap(), sc.aggregate(&pipeline).unwrap());
+
+    // The stable partial sidecar remains usable after reopening the store.
+    let reopened = Store::open(cd.path()).unwrap();
+    let reopened_coll = reopened.collection("docs").unwrap();
+    assert_eq!(reopened_coll.aggregate(&pipeline).unwrap(), sc.aggregate(&pipeline).unwrap());
+    reopened_coll
+        .update(&json!({"_id": "c"}), &json!({"$set": {"v": 50}}), false)
+        .unwrap();
+    sc.update(&json!({"_id": "c"}), &json!({"$set": {"v": 50}}), false).unwrap();
+    assert_eq!(reopened_coll.aggregate(&pipeline).unwrap(), sc.aggregate(&pipeline).unwrap());
+
+    // A newly sealed bucket is folded into the existing per-bucket partials.
+    sc.insert_one(json!({"_id": "f", "g": "x", "v": 100})).unwrap();
+    reopened_coll
+        .insert_one(json!({"_id": "f", "g": "x", "v": 100}))
+        .unwrap();
+    cs.seal_columnar("docs").unwrap();
+    assert_eq!(reopened_coll.aggregate(&pipeline).unwrap(), sc.aggregate(&pipeline).unwrap());
 }

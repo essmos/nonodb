@@ -84,18 +84,13 @@ fn trusted_batch_checks(ids: &[String]) -> Vec<BatchIdCheck> {
 }
 
 /// Columnar collection settings.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Storage {
     Legacy,
+    #[default]
     Segment,
     SegmentLz4,
-}
-
-impl Default for Storage {
-    fn default() -> Self {
-        Self::Segment
-    }
 }
 
 impl Storage {
@@ -141,7 +136,7 @@ impl Default for Settings {
             bucket_max_docs: DEFAULT_BUCKET_MAX_DOCS,
             bucket_max_bytes: DEFAULT_BUCKET_MAX_BYTES,
             compression: Compression::default(),
-            storage: Storage::Legacy,
+            storage: Storage::Segment,
         }
     }
 }
@@ -1855,7 +1850,7 @@ fn decode_blocks(blocks: &[RawBlock<'_>]) -> Result<Vec<(Locator, Map<String, Va
                 docs.push((*locator, serde_json::from_slice(raw)?));
             }
             RawBlock::Bucket(bucket, raw) => {
-                for (row, doc) in decode_bucket(&raw)?.into_iter().enumerate() {
+                for (row, doc) in decode_bucket(raw)?.into_iter().enumerate() {
                     docs.push(((*bucket, row as u32), doc));
                 }
             }
@@ -1904,7 +1899,7 @@ where
                 }
                 Ok(())
             } else {
-                for (row, doc) in decode_bucket(&raw)?.into_iter().enumerate() {
+                for (row, doc) in decode_bucket(raw)?.into_iter().enumerate() {
                     emit((*bucket, row as u32), doc)?;
                 }
                 Ok(())
@@ -3399,6 +3394,7 @@ fn flush_segment_pending(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn queue_segment_bucket(
     wtxn: &mut RwTxn<'_>,
     env: &Env,
@@ -3478,6 +3474,7 @@ pub fn compact_segments(
     let Some(db) = env.open_database::<Bytes, Bytes>(wtxn, Some(&db_name(name)))? else {
         return Ok(Vec::new());
     };
+    failpoint("compact_before_clear")?;
     let mut records = Vec::new();
     for item in db.prefix_iter(&*wtxn, &[KEY_SEG][..])? {
         let (key, raw) = item?;
@@ -3539,6 +3536,8 @@ pub fn compact_segments(
         db.put(&mut *wtxn, &key, &encoded)?;
         old_paths.push(old_path);
     }
+    failpoint("compact_after_clear")?;
+    failpoint("compact_after_rebuild")?;
     Ok(old_paths)
 }
 
@@ -3742,8 +3741,11 @@ pub fn seal_all(wtxn: &mut RwTxn<'_>, env: &Env, name: &str, settings: &Settings
     // Sealing rewrites storage but does not change visibility; restore the
     // pre-seal count (the cached counter can lag behind direct open docs).
     write_visible_stats(&db, wtxn, visible_before)?;
-    compact_overlays(wtxn, env, name, settings)?;
+    // Flush queued buckets before folding overlays: an immutable segment
+    // keeps its overlays, while rewriting a queued LMDB bucket here would make
+    // the already-queued body stale.
     flush_segment_pending(wtxn, env, name, &db, true)?;
+    compact_overlays(wtxn, env, name, settings)?;
     Ok(sealed)
 }
 
@@ -4141,7 +4143,7 @@ pub(crate) fn drop_empty_bucket(
 fn decode_bucket_blocks(blocks: &[(u64, Cow<'_, [u8]>)]) -> Result<Vec<Map<String, Value>>> {
     let mut docs = Vec::new();
     for (_, raw) in blocks {
-        docs.extend(decode_bucket(&raw)?);
+        docs.extend(decode_bucket(raw)?);
     }
     Ok(docs)
 }
@@ -4550,7 +4552,7 @@ pub fn scan_count(rtxn: &RoTxn<'_>, env: &Env, name: &str) -> Result<u64> {
         let mut rows = 0u64;
         for block in &blocks {
             rows += match block {
-                RawBlock::Bucket(_, raw) => decode_bucket(&raw)?.len() as u64,
+                RawBlock::Bucket(_, raw) => decode_bucket(raw)?.len() as u64,
                 RawBlock::Open(_, _) => 1,
             };
         }
@@ -4566,7 +4568,7 @@ pub fn scan_count(rtxn: &RoTxn<'_>, env: &Env, name: &str) -> Result<u64> {
                     let mut rows = 0u64;
                     for block in chunk {
                         rows += match block {
-                            RawBlock::Bucket(_, raw) => decode_bucket(&raw)?.len() as u64,
+                            RawBlock::Bucket(_, raw) => decode_bucket(raw)?.len() as u64,
                             RawBlock::Open(_, _) => 1,
                         };
                     }
@@ -4654,7 +4656,7 @@ where
         for block in &blocks {
             match block {
                 RawBlock::Bucket(_, raw) => {
-                    for doc in decode_bucket(&raw)? {
+                    for doc in decode_bucket(raw)? {
                         emit(Value::Object(doc))?;
                     }
                 }
@@ -4676,7 +4678,7 @@ where
                     for block in chunk {
                         match block {
                             RawBlock::Bucket(_, raw) => {
-                                for doc in decode_bucket(&raw)? {
+                                for doc in decode_bucket(raw)? {
                                     let mut emit = emit.lock().unwrap_or_else(|e| e.into_inner());
                                     emit(Value::Object(doc))?;
                                 }
@@ -4765,7 +4767,7 @@ fn decode_backfill_item(
             let bucket = u64::from_be_bytes(key[1..9].try_into().expect("8 bytes"));
             let docs = match wanted {
                 Some(wanted) => decode_bucket_projected(value, wanted)?,
-                None => decode_bucket(&value)?,
+                None => decode_bucket(value)?,
             };
             for (row, doc) in docs.into_iter().enumerate() {
                 let locator = (bucket, row as u32);
@@ -6008,7 +6010,7 @@ fn fast_group_typed(
                 .as_ref()
                 .and_then(|cache| cache.get(bucket).cloned())
                 .or_else(|| {
-                    decode_bucket_columns(&raw, &wanted)
+                    decode_bucket_columns(raw, &wanted)
                         .ok()
                         .flatten()
                         .map(std::sync::Arc::new)
@@ -6161,7 +6163,7 @@ fn fast_group_columns(
             let RawBlock::Bucket(_, raw) = block else {
                 continue;
             };
-            let Some((rows, columns)) = decode_bucket_columns(&raw, &wanted)? else {
+            let Some((rows, columns)) = decode_bucket_columns(raw, &wanted)? else {
                 continue;
             };
             for row in 0..rows {
@@ -7200,9 +7202,9 @@ fn projection_group_hash(spec: &Value) -> u64 {
     hash
 }
 
-fn projection_group_path(env: &Env, hash: u64, snapshot: usize) -> std::path::PathBuf {
+fn projection_group_path(env: &Env, hash: u64, _snapshot: usize) -> std::path::PathBuf {
     env.path()
-        .join(format!("colproj-group-{hash:016x}-{snapshot}.bin"))
+        .join(format!("colproj-group-{hash:016x}.bin"))
 }
 
 fn projection_key(hash: u64, bucket: u64) -> [u8; 16] {
@@ -7554,6 +7556,7 @@ fn all_bucket_keys(
     Ok(keys)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn fast_group_partial(
     env: &Env,
     name: &str,
@@ -7826,7 +7829,7 @@ fn find_top_k_columns(
             let RawBlock::Bucket(bucket, raw) = block else {
                 continue;
             };
-            let Some((rows, columns)) = decode_bucket_columns(&raw, &wanted)? else {
+            let Some((rows, columns)) = decode_bucket_columns(raw, &wanted)? else {
                 return Ok(Vec::new());
             };
             for row in 0..rows {
@@ -8004,7 +8007,7 @@ fn find_projected_parallel(
                             }
                         }
                     } else {
-                        for doc in decode_bucket_projected(&raw, &paths)? {
+                        for doc in decode_bucket_projected(raw, &paths)? {
                             let value = Value::Object(doc);
                             if crate::query::matcher::matches(&value, filter) {
                                 candidates.push(value);
@@ -8013,7 +8016,7 @@ fn find_projected_parallel(
                     }
                 }
                 RawBlock::Bucket(_, raw) => {
-                    for doc in decode_bucket(&raw)? {
+                    for doc in decode_bucket(raw)? {
                         let value = Value::Object(doc);
                         if crate::query::matcher::matches(&value, filter) {
                             candidates.push(value);
@@ -9540,10 +9543,12 @@ pub fn compact_overlays(
     }
     let merged = overlays.values().map(Vec::len).sum();
     for (bucket, docs) in overlays {
+        // Immutable segment buckets cannot be rewritten in place; keep their
+        // overlays as the read path already composes segment rows with them.
         let Some(raw) = db.get(&*wtxn, &bucket_key(bucket))? else {
-            return Err(corrupt("overlay points at a missing bucket"));
+            continue;
         };
-        let mut rows = decode_bucket(&raw)?;
+        let mut rows = decode_bucket(raw)?;
         let mut keys = Vec::new();
         for (row, doc) in docs {
             let slot = rows
@@ -9746,7 +9751,7 @@ fn count_eq_sealed(
                 scope.spawn(move || -> Result<Option<usize>> {
                     let mut total = 0;
                     for bucket in chunk {
-                        let Some(count) = count_eq_bucket(&bucket, field, expected)? else {
+                        let Some(count) = count_eq_bucket(bucket, field, expected)? else {
                             return Ok(None);
                         };
                         total += count;
@@ -9953,7 +9958,7 @@ fn count_filter_sealed(
                 scope.spawn(move || -> Result<Option<usize>> {
                     let mut total = 0;
                     for bucket in chunk {
-                        let Some(count) = count_filter_bucket(&bucket, fields, filter)? else {
+                        let Some(count) = count_filter_bucket(bucket, fields, filter)? else {
                             return Ok(None);
                         };
                         total += count;
@@ -10129,7 +10134,7 @@ pub fn reencode_compact(
         if raw_bucket_has_large_row(raw, RAW_ROW_THRESHOLD)? {
             continue;
         }
-        let rows = decode_bucket(&raw)?;
+        let rows = decode_bucket(raw)?;
         let payload = encode_bucket_compact(&rows, settings)?;
         db.put(&mut *wtxn, &key, &payload)?;
         reencoded += 1;
@@ -10395,7 +10400,7 @@ pub fn compact(wtxn: &mut RwTxn<'_>, env: &Env, name: &str, settings: &Settings)
                 .try_into()
                 .map_err(|_| corrupt("malformed bucket key"))?,
         );
-        for (row, doc) in decode_bucket(&raw)?.into_iter().enumerate() {
+        for (row, doc) in decode_bucket(raw)?.into_iter().enumerate() {
             let locator = (source_bucket, row as u32);
             if deleted.contains(&locator) {
                 continue;
@@ -10539,6 +10544,7 @@ mod tests {
         let store = Store::open(dir.path()).unwrap();
         let settings = Settings {
             bucket_max_docs: 2,
+            storage: Storage::Legacy,
             ..Default::default()
         };
         let coll = store.create_columnar_collection("docs", &settings).unwrap();
@@ -10774,6 +10780,7 @@ mod tests {
         let store = Store::open(dir.path()).unwrap();
         let settings = Settings {
             bucket_max_docs: 4,
+            storage: Storage::Legacy,
             ..Default::default()
         };
         let coll = store.create_columnar_collection("docs", &settings).unwrap();

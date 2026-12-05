@@ -126,6 +126,9 @@ fn segment_compaction_rewrites_only_segment_files() {
     let old: Vec<_> = std::fs::read_dir(dir.path().join("seg")).unwrap().map(|e| e.unwrap().path()).collect();
     assert!(!old.is_empty());
     store.compact_columnar("docs").unwrap();
+    // Compaction is safe under concurrent readers; obsolete files are
+    // reclaimed explicitly once no snapshot can name them.
+    store.gc_columnar_segments("docs").unwrap();
     let after: Vec<_> = std::fs::read_dir(dir.path().join("seg")).unwrap().map(|e| e.unwrap().path()).collect();
     assert!(!after.is_empty());
     assert!(old.iter().all(|path| !path.exists()), "old segment files remain");

@@ -15,6 +15,10 @@ fn concurrent_insert_update_delete_seal_compact_and_reads_are_consistent() {
             "docs",
             &nonodb_core::columnar::Settings {
                 bucket_max_docs: 32,
+                // This drill exercises LMDB overlay compaction under
+                // concurrent seals; segment-specific concurrency lives in
+                // tests/segment_storage.rs.
+                storage: nonodb_core::columnar::Storage::Legacy,
                 ..Default::default()
             },
         )

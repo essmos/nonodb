@@ -5,7 +5,13 @@ use serde_json::json;
 
 fn columnar(store: &Store) -> nonodb_core::Collection<'_> {
     store
-        .create_columnar_collection("docs", &nonodb_core::columnar::Settings::default())
+        .create_columnar_collection(
+            "docs",
+            &nonodb_core::columnar::Settings {
+                storage: nonodb_core::columnar::Storage::Legacy,
+                ..Default::default()
+            },
+        )
         .unwrap()
 }
 
@@ -165,6 +171,7 @@ fn columnar_ttl_drops_a_wholly_expired_sealed_bucket() {
             "docs",
             &nonodb_core::columnar::Settings {
                 bucket_max_docs: 2,
+                storage: nonodb_core::columnar::Storage::Legacy,
                 ..Default::default()
             },
         )

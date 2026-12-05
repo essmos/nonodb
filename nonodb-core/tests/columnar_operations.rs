@@ -5,7 +5,13 @@ use serde_json::json;
 
 fn columnar<'a>(store: &'a Store, name: &'a str) -> nonodb_core::Collection<'a> {
     store
-        .create_columnar_collection(name, &nonodb_core::columnar::Settings::default())
+        .create_columnar_collection(
+            name,
+            &nonodb_core::columnar::Settings {
+                storage: nonodb_core::columnar::Storage::Legacy,
+                ..Default::default()
+            },
+        )
         .unwrap()
 }
 

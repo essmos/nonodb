@@ -38,6 +38,7 @@ fn dropped_columnar_transaction_rolls_back_data_index_ttl_history_and_settings()
                 bucket_max_docs: 3,
                 compression: nonodb_core::columnar::Settings::default().compression,
                 bucket_max_bytes: 512 * 1024,
+                storage: Default::default(),
             },
         )
         .unwrap();

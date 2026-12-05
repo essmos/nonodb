@@ -1043,9 +1043,10 @@ impl Store {
             )?;
             let rows = crate::columnar::refresh_stats(&mut wtxn, &self.env, name)? as usize;
             wtxn.commit()?;
-            for path in old {
-                let _ = std::fs::remove_file(path);
-            }
+            // Old files stay until `gc_columnar_segments`; unlinking them here
+            // could strand a concurrent reader whose LMDB read snapshot still
+            // names the old registry entry.
+            drop(old);
             return Ok(rows);
         }
         let rows = if crate::columnar::needs_full_compact(&wtxn, &self.env, name)? {
