@@ -298,7 +298,45 @@ struct SegmentBuckets {
     index: Vec<(u64, usize)>,
 }
 
+static SEGMENT_READER_CACHE: std::sync::OnceLock<
+    std::sync::Mutex<HashMap<String, std::sync::Arc<SegmentBuckets>>>,
+> = std::sync::OnceLock::new();
+
+fn segment_reader_cache() -> &'static std::sync::Mutex<HashMap<String, std::sync::Arc<SegmentBuckets>>> {
+    SEGMENT_READER_CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
+fn clear_segment_reader_cache() {
+    if let Ok(mut cache) = segment_reader_cache().lock() {
+        cache.clear();
+    }
+}
+
 impl SegmentBuckets {
+    fn open_cached(
+        env: &Env,
+        name: &str,
+        db: &Database<Bytes, Bytes>,
+        txn: &RoTxn<'_>,
+    ) -> Result<std::sync::Arc<Self>> {
+        let key = format!(
+            "{}:{}:{}",
+            env.path().display(),
+            name,
+            db.stat(txn)?.entries
+        );
+        if let Ok(cache) = segment_reader_cache().lock() {
+            if let Some(cached) = cache.get(&key) {
+                return Ok(std::sync::Arc::clone(cached));
+            }
+        }
+        let built = std::sync::Arc::new(Self::open(env, name, db, txn)?);
+        if let Ok(mut cache) = segment_reader_cache().lock() {
+            cache.insert(key, std::sync::Arc::clone(&built));
+        }
+        Ok(built)
+    }
+
     fn open(env: &Env, name: &str, db: &Database<Bytes, Bytes>, txn: &RoTxn<'_>) -> Result<Self> {
         let mut readers = Vec::new();
         let mut index = Vec::new();
@@ -336,11 +374,24 @@ impl SegmentBuckets {
     fn keys(&self) -> impl Iterator<Item = u64> + '_ {
         self.index.iter().map(|(bucket, _)| *bucket)
     }
+
+    fn ts_bounds(&self, bucket: u64) -> Option<(i64, i64)> {
+        let position = self
+            .index
+            .binary_search_by_key(&bucket, |(candidate, _)| *candidate)
+            .ok()?;
+        let (_, reader) = self.index[position];
+        let entry = self.readers[reader]
+            .entries()
+            .iter()
+            .find(|entry| entry.bucket_id == bucket)?;
+        Some((entry.min_ts, entry.max_ts))
+    }
 }
 
 struct CompositeBuckets<'db, 'txn> {
     lmdb: LmdbBuckets<'db, 'txn>,
-    segments: SegmentBuckets,
+    segments: std::sync::Arc<SegmentBuckets>,
 }
 
 impl<'db, 'txn> CompositeBuckets<'db, 'txn> {
@@ -352,7 +403,7 @@ impl<'db, 'txn> CompositeBuckets<'db, 'txn> {
     ) -> Result<Self> {
         Ok(Self {
             lmdb: LmdbBuckets::new(db, txn),
-            segments: SegmentBuckets::open(env, name, db, txn)?,
+            segments: SegmentBuckets::open_cached(env, name, db, txn)?,
         })
     }
 }
@@ -387,6 +438,9 @@ impl<'db, 'txn> CompositeBuckets<'db, 'txn> {
             last = Some(last.map_or(segment_last, |value| value.max(segment_last)));
         }
         Ok(last)
+    }
+    fn ts_bounds(&self, bucket: u64) -> Option<(i64, i64)> {
+        self.segments.ts_bounds(bucket)
     }
 }
 
@@ -3409,6 +3463,7 @@ fn flush_segment_pending(
     for (bucket, _, _) in &pending.bodies {
         db.delete(&mut *wtxn, &bucket_key(*bucket))?;
     }
+    clear_segment_reader_cache();
     Ok(())
 }
 
@@ -3590,6 +3645,7 @@ pub fn compact_segments(
     }
     failpoint("compact_after_clear")?;
     failpoint("compact_after_rebuild")?;
+    clear_segment_reader_cache();
     Ok(old_paths)
 }
 
@@ -6632,8 +6688,18 @@ fn group_parallel_inner(
         blocks.push(RawBlock::Open((bucket, 0), value));
     }
     let source = bucket_source(env, name, &db, rtxn)?;
+    let ts_bounds = filter_ts_bounds(filter);
     for item in source.iter_buckets()? {
         let (bucket, value) = item?;
+        if let (Some((lower, upper)), Some((min_ts, max_ts))) =
+            (ts_bounds, source.ts_bounds(bucket))
+        {
+            if lower.is_some_and(|limit| max_ts < limit)
+                || upper.is_some_and(|limit| min_ts > limit)
+            {
+                continue;
+            }
+        }
         blocks.push(RawBlock::Bucket(
             bucket,
             if use_sidecar {
@@ -6851,8 +6917,18 @@ fn find_parallel(rtxn: &RoTxn<'_>, env: &Env, name: &str, query: &FindQuery) -> 
         }
     }
     let source = bucket_source(env, name, &db, rtxn)?;
+    let ts_bounds = filter_ts_bounds(&query.filter);
     for item in source.iter_buckets()? {
         let (bucket, value) = item?;
+        if let (Some((lower, upper)), Some((min_ts, max_ts))) =
+            (ts_bounds, source.ts_bounds(bucket))
+        {
+            if lower.is_some_and(|limit| max_ts < limit)
+                || upper.is_some_and(|limit| min_ts > limit)
+            {
+                continue;
+            }
+        }
         blocks.push(RawBlock::Bucket(bucket, value));
     }
 
@@ -7775,6 +7851,31 @@ fn insert_column_candidate(
     }
 }
 
+fn filter_ts_bounds(filter: &Value) -> Option<(Option<i64>, Option<i64>)> {
+    let value = filter.as_object()?.get("ts")?;
+    let mut lower = None;
+    let mut upper = None;
+    if let Some(number) = value.as_i64() {
+        lower = Some(number);
+        upper = Some(number);
+    } else {
+        let object = value.as_object()?;
+        for (op, limit) in object {
+            let Some(limit) = limit.as_i64() else { continue };
+            match op.as_str() {
+                "$gte" | "$gt" => lower = Some(lower.map_or(limit, |old: i64| old.max(limit))),
+                "$lte" | "$lt" => upper = Some(upper.map_or(limit, |old: i64| old.min(limit))),
+                "$eq" => {
+                    lower = Some(limit);
+                    upper = Some(limit);
+                }
+                _ => return None,
+            }
+        }
+    }
+    (lower.is_some() || upper.is_some()).then_some((lower, upper))
+}
+
 fn find_top_k_columns(
     rtxn: &RoTxn<'_>,
     env: &Env,
@@ -7871,8 +7972,18 @@ fn find_top_k_columns(
     let want = query.skip.saturating_add(limit);
     let mut blocks: Vec<RawBlock<'_>> = Vec::new();
     let source = bucket_source(env, name, &db, rtxn)?;
+    let ts_bounds = filter_ts_bounds(&query.filter);
     for item in source.iter_buckets()? {
         let (bucket, value) = item?;
+        if let (Some((lower, upper)), Some((min_ts, max_ts))) =
+            (ts_bounds, source.ts_bounds(bucket))
+        {
+            if lower.is_some_and(|limit| max_ts < limit)
+                || upper.is_some_and(|limit| min_ts > limit)
+            {
+                continue;
+            }
+        }
         blocks.push(RawBlock::Bucket(bucket, value));
     }
     let process = |chunk: &[RawBlock<'_>]| -> Result<Vec<ColumnTopCandidate>> {
@@ -8012,8 +8123,18 @@ fn find_projected_parallel(
     let paths = projected_find_paths(query);
     let mut blocks: Vec<RawBlock<'_>> = Vec::new();
     let source = bucket_source(env, name, &db, rtxn)?;
+    let ts_bounds = filter_ts_bounds(&query.filter);
     for item in source.iter_buckets()? {
         let (bucket, value) = item?;
+        if let (Some((lower, upper)), Some((min_ts, max_ts))) =
+            (ts_bounds, source.ts_bounds(bucket))
+        {
+            if lower.is_some_and(|limit| max_ts < limit)
+                || upper.is_some_and(|limit| min_ts > limit)
+            {
+                continue;
+            }
+        }
         blocks.push(RawBlock::Bucket(bucket, value));
     }
     for item in db.prefix_iter(rtxn, &[KEY_OPEN_ROW][..])? {

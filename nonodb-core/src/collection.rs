@@ -3891,16 +3891,20 @@ impl<'e> Collection<'e> {
     /// The stored direction of every remaining field must match the requested
     /// sort direction. A compound `{status: 1, ts: -1}` index therefore covers
     /// `{status: "paid"}` sorted by `ts` descending, which is the common
-    /// sharded filter+sort shape.
-    fn index_covers_sort(def: &IndexDef, filter: &Value, sort: &[(String, i32)]) -> bool {
+    /// Returns whether the index scan must run in reverse to satisfy the
+    /// sort after an equality prefix. A stored direction opposite to the
+    /// requested one is usable by reversing the whole scan.
+    fn index_sort_reverse(
+        def: &IndexDef,
+        filter: &Value,
+        sort: &[(String, i32)],
+    ) -> Option<bool> {
         if sort.is_empty() {
-            return false;
+            return None;
         }
         let fields = def.effective_fields();
         let directions = def.storage_directions();
-        let Some(object) = filter.as_object() else {
-            return false;
-        };
+        let object = filter.as_object()?;
         let mut prefix = 0usize;
         for field in &fields {
             let equality = object.get(field).is_some_and(|value| {
@@ -3916,19 +3920,24 @@ impl<'e> Collection<'e> {
         }
         let remaining = &fields[prefix..];
         if remaining.len() != sort.len() {
-            return false;
+            return None;
         }
-        remaining
-            .iter()
-            .zip(sort.iter())
-            .enumerate()
-            .all(|(offset, (field, (sort_field, order)))| {
-                if field != sort_field {
-                    return false;
-                }
-                let stored = directions.get(prefix + offset).copied().unwrap_or(1);
-                (*order >= 0) == (stored >= 0)
-            })
+        let mut reverse: Option<bool> = None;
+        for (offset, (field, (sort_field, order))) in
+            remaining.iter().zip(sort.iter()).enumerate()
+        {
+            if field != sort_field {
+                return None;
+            }
+            let stored = directions.get(prefix + offset).copied().unwrap_or(1);
+            let forward_matches = (*order >= 0) == (stored >= 0);
+            let needed = !forward_matches;
+            if reverse.is_some_and(|current| current != needed) {
+                return None;
+            }
+            reverse = Some(needed);
+        }
+        reverse
     }
 
     /// Builds a tight range for the equality prefix of a compound index.
@@ -13271,11 +13280,18 @@ impl<'e> Collection<'e> {
                     }
                     return Ok(out);
                 }
-                if !query.sort.is_empty()
-                    && (Self::index_covers_sort(&plan.def, &query.filter, &query.sort)
-                        || (is_match_all(&query.filter)
-                            && index_matches_sort(&plan.def, &query.sort).is_some()))
-                {
+                let sort_reverse = if query.sort.is_empty() {
+                    None
+                } else {
+                    Self::index_sort_reverse(&plan.def, &query.filter, &query.sort).or_else(|| {
+                        if is_match_all(&query.filter) {
+                            index_matches_sort(&plan.def, &query.sort)
+                        } else {
+                            None
+                        }
+                    })
+                };
+                if let Some(reverse) = sort_reverse {
                     let full_range = matches!(plan.bounds.0, Bound::Unbounded)
                         && matches!(plan.bounds.1, Bound::Unbounded);
                     let bounds = if full_range {
@@ -13310,32 +13326,46 @@ impl<'e> Collection<'e> {
                         self.columnar_point_generation
                             .store(generation, std::sync::atomic::Ordering::Release);
                     }
-                    for item in plan.db.range(rtxn, &range)? {
+                    let iter: IndexIter<'_> = if reverse {
+                        Box::new(plan.db.rev_range(rtxn, &range)?)
+                    } else {
+                        Box::new(plan.db.range(rtxn, &range)?)
+                    };
+                    let want = query.skip.saturating_add(limit);
+                    let mut ids = Vec::with_capacity(want.min(1024));
+                    for item in iter {
                         let (key, value) = item?;
                         let Some((id, _)) = index::decode_index_entry(key, value) else {
                             continue;
                         };
-                        let Some(doc) = crate::columnar::find_by_id_cached(
-                            rtxn, self.env, &self.name, &id, &mut cache,
-                        )?
-                        else {
+                        ids.push(id);
+                        if ids.len() >= want {
+                            break;
+                        }
+                    }
+                    let docs = crate::columnar::find_many_by_ids(
+                        rtxn, self.env, &self.name, &ids,
+                    )?;
+                    for id in ids {
+                        let Some(doc) = docs.get(&id) else {
                             continue;
                         };
-                        if !crate::query::matcher::matches(&doc, &query.filter) {
+                        if !crate::query::matcher::matches(doc, &query.filter) {
                             continue;
                         }
-                        if strict_ttl && !self.ttl_doc_visible(rtxn, &doc, now)? {
+                        if strict_ttl && !self.ttl_doc_visible(rtxn, doc, now)? {
                             continue;
                         }
                         if seen < query.skip {
                             seen += 1;
                             continue;
                         }
-                        out.push(project_document(&doc, query.projection.as_ref()));
+                        out.push(project_document(doc, query.projection.as_ref()));
                         if out.len() >= limit {
                             break;
                         }
                     }
+                    let _ = &mut cache;
                     return Ok(out);
                 }
             }
