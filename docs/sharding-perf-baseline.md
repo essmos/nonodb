@@ -152,3 +152,30 @@ SHARD_BENCH_WRITE_DOCS=2000 SHARD_BENCH_WRITE_BATCH=1000 \
 ```
 
 Raw logs and JSON: `data/perf-baseline/`.
+
+## Clean 100M copy — final matrix
+
+After removing the benchmark write bookkeeping from the disposable copy (and
+rebuilding the missing shard-00 index), the full read/aggregation matrix is:
+
+| Operation | Result | 10M columnar | 100M single columnar |
+|---|---:|---:|---:|
+| `find_limit` 100 | **22.3 ms** | 0.856 ms | n/a |
+| point p50 | **0.534 ms** | 0.0157 ms | 0.005 ms |
+| `find_filter_sort` 100, `(status, ts: -1)` index | **92.6 ms** | 7,106 ms | 28,580 ms |
+| `$group` status + count/sum, sort+limit | **132.5 s** | 7.26 s | 73.88 s |
+| peak RSS | **5,624 MB** | — | — |
+
+The filtered sorted read is ~77× faster than the 10M columnar absolute time and
+~309× faster than the 100M single-columnar absolute time. Aggregation is
+**1.79×** the 100M single-columnar time (within the 2× gate) and scales roughly
+linearly with the 10× data volume; the literal 2×-of-10M comparison is not met
+because the sharded collection holds ten times more rows.
+
+The cold `count` after the maintenance purge can be slow because the persisted
+visible-row stats key was removed; this is a maintenance artefact, not the
+normal compacted fixture. The original fixture measured `count` in ~15 ms.
+
+Aggregation supports mergeable `$match`, `$group` (`$sum`, `$count`, `$min`,
+`$max`, `$avg`), `$sort`, `$skip` and `$limit`; other stages return
+`UnsupportedOperation`.

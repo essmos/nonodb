@@ -1260,24 +1260,47 @@ impl ShardedCollection {
         partial_pipeline.push(json!({"$group": partial}));
 
         let mut merged: BTreeMap<String, Value> = BTreeMap::new();
-        for shard in 0..self.stores.len() {
+        // Two shards at a time keeps the per-shard group buffers bounded while
+        // cutting wall time roughly in half on a shared 8-core host.
+        for batch in (0..self.stores.len()).step_by(2) {
+            let end = (batch + 2).min(self.stores.len());
             crate::memory::check("sharded_aggregate")?;
-            let rows = self.collection(shard)?.aggregate(&partial_pipeline)?;
-            crate::memory::check_estimate(
-                "sharded_aggregate",
-                (rows.len() as u64).saturating_mul(4096),
-            )?;
-            for row in rows {
-                let Some(object) = row.as_object() else {
-                    return Err(Error::Query(
-                        "group stage returned a non-object result".into(),
-                    ));
-                };
-                let key = serde_json::to_string(object.get("_id").unwrap_or(&Value::Null))?;
-                if let Some(existing) = merged.get_mut(&key) {
-                    merge_group_row(existing, object, &plans)?;
-                } else {
-                    merged.insert(key, row);
+            let parts = std::thread::scope(|scope| {
+                let mut handles = Vec::with_capacity(end - batch);
+                for store in &self.stores[batch..end] {
+                    let collection_name = &self.catalog.collection;
+                    let pipeline = &partial_pipeline;
+                    handles.push(scope.spawn(move || -> Result<Vec<Value>> {
+                        store.collection(collection_name)?.aggregate(pipeline)
+                    }));
+                }
+                handles
+                    .into_iter()
+                    .map(|handle| {
+                        handle.join().unwrap_or_else(|_| {
+                            Err(Error::Query("sharded aggregate worker panicked".into()))
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            });
+            for part in parts {
+                let rows = part?;
+                crate::memory::check_estimate(
+                    "sharded_aggregate",
+                    (rows.len() as u64).saturating_mul(4096),
+                )?;
+                for row in rows {
+                    let Some(object) = row.as_object() else {
+                        return Err(Error::Query(
+                            "group stage returned a non-object result".into(),
+                        ));
+                    };
+                    let key = serde_json::to_string(object.get("_id").unwrap_or(&Value::Null))?;
+                    if let Some(existing) = merged.get_mut(&key) {
+                        merge_group_row(existing, object, &plans)?;
+                    } else {
+                        merged.insert(key, row);
+                    }
                 }
             }
         }
