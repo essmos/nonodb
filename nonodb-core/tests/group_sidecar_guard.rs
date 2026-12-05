@@ -1,4 +1,5 @@
 use nonodb_core::shard::{ShardOptions, ShardedCollection};
+use nonodb_core::Error;
 use serde_json::json;
 
 #[test]
@@ -30,7 +31,12 @@ fn sharded_group_without_sidecar_is_explicit_and_then_materializes() {
         "total": {"$sum": "$amount"},
     });
     let pipeline = [json!({"$group": partial.clone()})];
-    let error = docs.aggregate(&pipeline).unwrap_err().to_string();
+    let error = docs.aggregate(&pipeline).unwrap_err();
+    assert!(
+        matches!(error, Error::GroupSidecarNotMaterialized(_)),
+        "{error}"
+    );
+    let error = error.to_string();
     assert!(error.contains("group spec not materialized"), "{error}");
     assert!(error.contains("NONODB_AGGREGATE_ALLOW_SCAN=1"), "{error}");
     for _ in 0..400 {

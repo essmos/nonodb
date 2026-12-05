@@ -219,4 +219,27 @@ fn group_spec_registry_is_lru_bounded() {
     let (removed, _) = store.gc_group_sidecars().unwrap();
     assert_eq!(removed, 8);
     assert_eq!(std::fs::read_dir(&registry).unwrap().count(), 32);
+
+    let old = registry.join("ffffffffffffffff.json");
+    std::fs::write(
+        &old,
+        br#"{"status":{"state":"ready","done":0,"total":0,"error":null}}"#,
+    )
+    .unwrap();
+    let old_sidecar = dir.path().join("colproj-group-ffffffffffffffff.bin");
+    std::fs::write(&old_sidecar, b"old").unwrap();
+    let old_time = std::time::SystemTime::now() - std::time::Duration::from_secs(8 * 24 * 60 * 60);
+    std::fs::File::options()
+        .write(true)
+        .open(&old)
+        .unwrap()
+        .set_times(std::fs::FileTimes::new().set_modified(old_time))
+        .unwrap();
+    let (removed, _) = store.gc_group_sidecars().unwrap();
+    assert!(removed >= 1);
+    assert!(!old.exists());
+    assert!(
+        !old_sidecar.exists(),
+        "expired group sidecar must be removed"
+    );
 }
