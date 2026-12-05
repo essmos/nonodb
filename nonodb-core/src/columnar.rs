@@ -6315,6 +6315,120 @@ pub struct FindBucketCache {
     buckets: Vec<(u64, Vec<Value>, bool)>,
 }
 
+/// Sequential bounded scan used when a limit is present and the collection has
+/// raw/open/deleted rows (so the pure natural-limit cache cannot be used).
+///
+/// It decodes one bucket at a time, applies deletes/overlays, and stops as soon
+/// as `skip + limit` visible rows have been emitted. Memory is O(one bucket +
+/// limit), not O(collection size).
+fn find_limited_sequential(
+    rtxn: &RoTxn<'_>,
+    env: &Env,
+    name: &str,
+    query: &FindQuery,
+) -> Result<Option<Vec<Value>>> {
+    let Some(limit) = query.limit else {
+        return Ok(None);
+    };
+    if limit == 0 {
+        return Ok(Some(Vec::new()));
+    }
+    let Some(db) = env.open_database::<Bytes, Bytes>(rtxn, Some(&db_name(name)))? else {
+        return Ok(Some(Vec::new()));
+    };
+    let mut overlays: HashMap<Locator, Map<String, Value>> = HashMap::new();
+    let mut deleted: HashSet<Locator> = HashSet::new();
+    for item in db.prefix_iter(rtxn, &[KEY_OVERLAY][..])? {
+        let (key, value) = item?;
+        if let Some(locator) = key_locator(key) {
+            overlays.insert(locator, serde_json::from_slice(value)?);
+        }
+    }
+    for item in db.prefix_iter(rtxn, &[KEY_DELETED][..])? {
+        let (key, _) = item?;
+        if let Some(locator) = key_locator(key) {
+            deleted.insert(locator);
+        }
+    }
+    let mut skip = query.skip;
+    let mut out = Vec::with_capacity(limit.min(1024));
+    let filter = &query.filter;
+    let done = std::cell::Cell::new(false);
+    let mut emit = |locator: Locator, mut doc: Map<String, Value>| -> Result<()> {
+        if done.get() {
+            return Ok(());
+        }
+        if deleted.contains(&locator) {
+            return Ok(());
+        }
+        if let Some(overlay) = overlays.get(&locator) {
+            doc = overlay.clone();
+        }
+        let value = Value::Object(doc);
+        if !crate::query::matcher::matches(&value, filter) {
+            return Ok(());
+        }
+        if skip > 0 {
+            skip -= 1;
+            return Ok(());
+        }
+        out.push(project_document(&value, query.projection.as_ref()));
+        if out.len() >= limit {
+            done.set(true);
+        }
+        Ok(())
+    };
+    for item in db.prefix_iter(rtxn, &[KEY_BUCKET][..])? {
+        if done.get() {
+            break;
+        }
+        let (key, value) = item?;
+        if key.len() != 9 {
+            return Err(corrupt("malformed bucket key"));
+        }
+        let bucket = u64::from_be_bytes(key[1..9].try_into().expect("8 bytes"));
+        visit_block(&RawBlock::Bucket(bucket, value), None, |locator, doc| {
+            emit(locator, doc)
+        })?;
+    }
+    for item in db.prefix_iter(rtxn, &[KEY_OPEN_ROW][..])? {
+        if done.get() {
+            break;
+        }
+        let (key, value) = item?;
+        let Some(locator) = key_locator(key) else {
+            continue;
+        };
+        visit_block(&RawBlock::Open(locator, value), None, |locator, doc| {
+            emit(locator, doc)
+        })?;
+    }
+    for item in db.prefix_iter(rtxn, &[KEY_OPEN_DOC][..])? {
+        if done.get() {
+            break;
+        }
+        let (_, value) = item?;
+        let (locator, encoded) = decode_open_doc(value)?;
+        visit_block(&RawBlock::Open(locator, encoded), None, |locator, doc| {
+            emit(locator, doc)
+        })?;
+    }
+    for item in db.prefix_iter(rtxn, &[KEY_RAW_DOC][..])? {
+        if done.get() {
+            break;
+        }
+        let (key, value) = item?;
+        if key.len() != 9 {
+            return Err(corrupt("malformed raw document key"));
+        }
+        let bucket = u64::from_be_bytes(key[1..9].try_into().expect("8 bytes"));
+        visit_block(&RawBlock::Open((bucket, 0), value), None, |locator, doc| {
+            emit(locator, doc)
+        })?;
+    }
+    Ok(Some(out))
+}
+
 /// Natural-order limit scan. Buckets are normally appended in `_id` order; a
 /// small `find`/`find_one` can stop after the first matching bucket instead of
 /// materializing the whole collection. Documents inside a bucket are sorted by
@@ -6458,6 +6572,12 @@ pub fn find(rtxn: &RoTxn<'_>, env: &Env, name: &str, query: &FindQuery) -> Resul
     if query.sort.is_empty() && query.limit.is_some() {
         let mut cache = FindBucketCache::default();
         if let Some(out) = find_natural_limit_cached(rtxn, env, name, query, &mut cache, 0)? {
+            return Ok(out);
+        }
+        // Raw/open/deleted rows disable the fast natural-limit path. Do not
+        // fall through to `find_parallel`, which collects every matching row
+        // before sorting; stream in physical order and stop at skip + limit.
+        if let Some(out) = find_limited_sequential(rtxn, env, name, query)? {
             return Ok(out);
         }
     }
