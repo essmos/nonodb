@@ -7824,6 +7824,29 @@ fn visible_rows(rtxn: &RoTxn<'_>, env: &Env, name: &str) -> Result<usize> {
 }
 
 /// Reads the persisted visible row count, if present.
+/// Returns whether `count({})` can be answered from the persisted metadata.
+pub fn count_is_cached(rtxn: &RoTxn<'_>, env: &Env, name: &str) -> Result<bool> {
+    let Some(db) = open_db(rtxn, env, name)? else {
+        return Ok(false);
+    };
+    Ok(cached_count(rtxn, &db)?.is_some())
+}
+
+/// Recomputes and persists the visible row count. This is the repair path for
+/// a collection whose `KEY_STATS` entry is missing (for example after an
+/// offline maintenance/purge). Callers should check `cached_count` first so a
+/// normal open never pays for the scan.
+pub fn rebuild_visible_stats(
+    wtxn: &mut RwTxn<'_>,
+    env: &Env,
+    name: &str,
+) -> Result<u64> {
+    let db = env.create_database::<Bytes, Bytes>(wtxn, Some(&db_name(name)))?;
+    let rows = visible_rows(&*wtxn, env, name)? as u64;
+    write_visible_stats(&db, wtxn, rows)?;
+    Ok(rows)
+}
+
 pub fn cached_count(rtxn: &RoTxn<'_>, db: &Database<Bytes, Bytes>) -> Result<Option<usize>> {
     let Some(rows) = read_visible_stats(db, rtxn)? else {
         return Ok(None);

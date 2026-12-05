@@ -641,6 +641,7 @@ impl ShardedCollection {
             std::fs::create_dir_all(&path)?;
             let store = Store::open_with_map_size(&path, options.map_size)?;
             store.create_columnar_collection(SHARD_COLLECTION, &options.settings)?;
+            store.ensure_columnar_count(SHARD_COLLECTION)?;
             shards.push(ShardEntry {
                 id,
                 path: ShardCatalog::relative_shard_path(&database_root, &path),
@@ -711,6 +712,7 @@ impl ShardedCollection {
                     path.display()
                 )));
             }
+            store.ensure_columnar_count(SHARD_COLLECTION)?;
             shards.push(ShardEntry {
                 id,
                 path: ShardCatalog::relative_shard_path(&database_root, path),
@@ -777,6 +779,7 @@ impl ShardedCollection {
                     shard.id
                 )));
             }
+            store.ensure_columnar_count(&catalog.collection)?;
             stores.push(store);
         }
         let collections = persistent_collections(&stores, &catalog.collection)?;

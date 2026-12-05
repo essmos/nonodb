@@ -3294,6 +3294,22 @@ impl Store {
         Ok(Some(Self::profile_from_ro(meta, rtxn, name)?))
     }
 
+    /// Repairs a missing columnar visible-row cache once. `count({})` uses the
+    /// cached value; without it the fallback walks every bucket header, which
+    /// is seconds on a 10M-row shard.
+    pub fn ensure_columnar_count(&self, name: &str) -> Result<()> {
+        let rtxn = self.read_txn()?;
+        let cached = crate::columnar::count_is_cached(&rtxn, &self.env, name)?;
+        rtxn.commit()?;
+        if cached {
+            return Ok(());
+        }
+        let mut wtxn = self.write_txn()?;
+        crate::columnar::rebuild_visible_stats(&mut wtxn, &self.env, name)?;
+        wtxn.commit()?;
+        Ok(())
+    }
+
     /// Opens a collection; creates it if it does not exist.
     ///
     /// An existing collection is opened with a read-only transaction.

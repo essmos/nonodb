@@ -109,7 +109,9 @@ insert/update/find/aggregation na 100M nie jest zmierzona i zaakceptowana.
 - Priorytet: wydajność; ciężki import 100M został zatrzymany.
 - Query-opt wdrożony: `find_limit` **13,3 s → 0,93 ms p50**,
       `find_filter_sort` z indeksem **~172 s → 53–93 ms**.
-- Persistent shard handles: point **0,016 ms**, `find_limit` **0,93 ms**.
+- Persistent shard handles: point **0,016 ms**, `find_limit` **0,87–0,93 ms p50**
+      (cold max 7,4–7,9 ms; bramka na warm p50).
+- `count({})` po jednorazowej naprawie stats: **0,410 ms**.
 - Agregacja: `$group` **122,3 s** (1,65× 100M single, 16,8× 10M).
 - Baseline i liczby: `docs/sharding-perf-baseline.md`.
 - Kopia zapisów: `data/shard-perf-write` (68 GB, czysta po usunięciu
@@ -252,6 +254,10 @@ insert/update/find/aggregation na 100M nie jest zmierzona i zaakceptowana.
 - [x] Dodać bounded scan dla raw/open/deleted rows (bez zbierania 100M).
 - [x] Dodać równoległy scatter-gather zamiast sekwencyjnego.
 - [x] Dodać cursor pagination `_id` keyset (daemon test + core keyset test).
+- [ ] Ograniczyć cache uchwytów `ShardedCollection`: maks. liczba/bytes,
+      LRU/weak refs, invalidacja po zewnętrznej zmianie katalogu i przy
+      `create`/`drop`/restart. Obecny cache trzyma `CatalogLock` i przy 1000
+      shardach zjada RAM; dziś 10 shardów jest bezpieczne.
 - [ ] Dodać per-shard text/fuzzy/vector indexes (secondary `status,ts` gotowe).
 - [ ] Dodać merge TopK dla text/fuzzy/vector.
 - [x] Dodać targeted query po `_id` (shard key filter poza zakresem).

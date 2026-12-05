@@ -160,7 +160,8 @@ rebuilding the missing shard-00 index), the full read/aggregation matrix is:
 
 | Operation | Result | 10M columnar | 100M single columnar |
 |---|---:|---:|---:|
-| `find_limit` 100 p50 | **0.927 ms** | 0.856 ms | n/a |
+| `find_limit` 100 p50 (warm, 5 runs) | **0.867–0.927 ms** | 0.856 ms | n/a |
+| `find_limit` 100 cold max | 7.4–7.9 ms | — | n/a |
 | point p50 | **0.016 ms** | 0.0157 ms | 0.005 ms |
 | `find_filter_sort` 100, `(status, ts: -1)` index | **52.6–92.6 ms** | 7,106 ms | 28,580 ms |
 | `$group` status + count/sum, sort+limit | **132.5 s** | 7.26 s | 73.88 s |
@@ -219,5 +220,19 @@ The aggregation remains I/O-bound because the writable shard fixture stores
 no-regression gate. Versus 10M it is 16.8×, which is the one literal
 10M-relative threshold still not met.
 
+`count({})` was a real regression on a fixture whose `KEY_STATS` metadata had
+been removed by the offline purge. It fell through to `visible_rows`, which
+walks every bucket header (4–6 s on 100M). `ShardedCollection::open` now checks
+`cached_count` per shard and performs a one-time
+`columnar::rebuild_visible_stats` repair only when the key is missing. After
+that, count is a single metadata read per shard: **0.410 ms**.
+
+Measurement protocol for read gates: `shard_bench` runs `find_limit` five
+times (`SHARD_BENCH_FIND_RUNS`) and reports **p50, min and max**. The gate uses
+the warm p50 because the 10M reference (`single_find_bench`) is also a p50 of
+repeated runs. Cold max is reported separately and is not used for the 2× gate.
+All point samples are individual point reads after the find warm-up.
+
 Raw logs: `data/perf-baseline/persistent-handles-100m.log`,
+`data/perf-baseline/count-repair-100m.log`,
 `data/perf-baseline/aggregate-width4-100m.log`.
