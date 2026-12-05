@@ -2035,18 +2035,15 @@ fn sharded_cursor_page(
             ))
         }
     };
-    let collection =
-        nonodb_core::shard::ShardedCollection::open(store.env().path(), coll)
-            .map_err(ApiError::from)?;
-    let id_only = sort.is_empty() || (sort.len() == 1 && matches!(sort[0].0.as_str(), "_id" | "$natural"));
+    let collection = nonodb_core::shard::ShardedCollection::open(store.env().path(), coll)
+        .map_err(ApiError::from)?;
+    let id_only =
+        sort.is_empty() || (sort.len() == 1 && matches!(sort[0].0.as_str(), "_id" | "$natural"));
     // Shards have independent natural orders. For a cursor to be globally
     // resumable, force an explicit `_id` order; the filter uses the last id as
     // a keyset token.
     let effective_sort = if id_only {
-        vec![(
-            "_id".to_string(),
-            if ascending { 1 } else { -1 },
-        )]
+        vec![("_id".to_string(), if ascending { 1 } else { -1 })]
     } else {
         sort.clone()
     };
@@ -3261,9 +3258,8 @@ async fn exec_inner(
     if vault_auth.is_none() {
         let store = state.store.clone();
         let sharded_req = req.clone();
-        let sharded = tokio::task::spawn_blocking(move || {
-            crate::sharding::try_execute(&store, &sharded_req)
-        });
+        let sharded =
+            tokio::task::spawn_blocking(move || crate::sharding::try_execute(&store, &sharded_req));
         match tokio::time::timeout(request_timeout(), sharded).await {
             Ok(Ok(Ok(Some(value)))) => {
                 if req.is_read_only() {
@@ -4776,9 +4772,9 @@ async fn exec_inner(
                         state.cache.invalidate();
                         let response = match created {
                             Ok(result) => respond(result),
-                            Err(join) => respond(Err(ApiError::internal(format!(
-                                "join error: {join}"
-                            )))),
+                            Err(join) => {
+                                respond(Err(ApiError::internal(format!("join error: {join}"))))
+                            }
                         };
                         audit_response(
                             &state,

@@ -229,6 +229,15 @@ Zrealizowane w `experiment/ts-general`:
   tylko brudne buckety, nowy seal dokłada brakujące buckety. 100M `$group`:
   239 ms świeżo, 272–337 ms po update, 289 ms po delete, po restarcie — patrz
   `docs/sharding-perf-baseline.md`.
+- Automatyzacja sidecarów grup: pierwsze zapytanie o plan bez sidecara
+  rejestruje spec w `group-specs/<hash>.json`, uruchamia budowę w tle
+  (`Store::start_group_sidecar`) i zwraca jawny
+  `Error("group spec not materialized …")` z podpowiedzią; postęp jest
+  obserwowalny przez `Store::group_sidecar_status`/`ShardedCollection`.
+  Nie ma cichego fallbacku do skanu ogólnego; skan wymaga jawnego
+  `NONODB_AGGREGATE_ALLOW_SCAN=1`. Rejestr ma LRU (32 specy) i TTL (7 dni,
+  `NONODB_GROUP_SPEC_TTL_SECS`), a po gotowym sidecarze pliki
+  `colproj-<hash>-<snapshot>.bin` są usuwane (`gc_projection_files`).
 
 Znane odstępstwa od pierwotnego planu: zamiast opcjonalnych pól w 48-bajtowym
 directory jest osobny 16-bajtowy zone-map sidecar przed directory; `Codec::None`

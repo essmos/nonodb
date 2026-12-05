@@ -13,7 +13,9 @@ fn ms(value: Duration) -> f64 {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().collect();
-    let dir = args.get(1).ok_or("usage: <dir> <collection> <limit> [runs]")?;
+    let dir = args
+        .get(1)
+        .ok_or("usage: <dir> <collection> <limit> [runs]")?;
     let name = args.get(2).ok_or("missing collection")?;
     let limit: usize = args.get(3).map(|v| v.parse()).transpose()?.unwrap_or(100);
     let runs: usize = args.get(4).map(|v| v.parse()).transpose()?.unwrap_or(3);

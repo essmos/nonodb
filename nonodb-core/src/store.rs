@@ -1035,12 +1035,7 @@ impl Store {
             return Ok(0);
         };
         if settings.storage.is_segment() {
-            let old = crate::columnar::compact_segments(
-                &mut wtxn,
-                &self.env,
-                name,
-                &settings,
-            )?;
+            let old = crate::columnar::compact_segments(&mut wtxn, &self.env, name, &settings)?;
             let rows = crate::columnar::refresh_stats(&mut wtxn, &self.env, name)? as usize;
             wtxn.commit()?;
             // Old files stay until `gc_columnar_segments`; unlinking them here
@@ -1436,6 +1431,33 @@ impl Store {
         };
         rtxn.commit()?;
         Ok(out)
+    }
+
+    /// Starts (or observes) a background group-sidecar materialization.
+    pub fn start_group_sidecar(
+        &self,
+        name: &str,
+        spec: &serde_json::Value,
+    ) -> Result<crate::columnar::GroupSidecarStatus> {
+        crate::columnar::start_group_sidecar(&self.env, name, spec)
+    }
+
+    /// Observable progress for a group-sidecar materialization.
+    pub fn group_sidecar_status(
+        &self,
+        name: &str,
+        spec: &serde_json::Value,
+    ) -> Option<crate::columnar::GroupSidecarStatus> {
+        let _ = name;
+        crate::columnar::group_sidecar_status(&self.env, spec)
+    }
+
+    /// Drops old/unused group specs and per-bucket projection files.
+    pub fn gc_group_sidecars(&self) -> Result<(usize, usize)> {
+        Ok((
+            crate::columnar::gc_group_sidecars(&self.env)?,
+            crate::columnar::gc_projection_files(&self.env)?,
+        ))
     }
 
     /// Replaces columnar settings for an existing collection.

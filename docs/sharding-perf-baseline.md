@@ -310,7 +310,8 @@ Build cost and query result on the same 100M sharded fixture:
 | default result cache | 130 ms cold, 1.2 ms after | 4 groups |
 
 Scale-normalized query cost is **2.4–3.4 ns/doc** (100M docs), still ≤5 s by a
-wide margin. Only buckets touched by an overlay or tombstone, and buckets that
+wide margin. A re-run after the automatic-sidecar change (existing materialized
+sidecar, 1 run) measured **296.9 ms / 2.97 ns/doc** with the guard active. Only buckets touched by an overlay or tombstone, and buckets that
 appeared after the sidecar was built, are recomputed from their decoded rows;
 the rest of the partial file is reused and the updated file is written back
 atomically. A newly sealed bucket is therefore folded in at the next query, and
@@ -321,16 +322,17 @@ mergeable accumulators (`$sum`, `$count`, `$avg`, `$min`, `$max`) with an empty
 `$match`. Segment storage uses the same read abstraction, so migration and
 compaction do not change bucket ids or invalidate the sidecar.
 
-Build commands (run once per shard, or wrap in a maintenance job):
-
-```sh
-for i in 0 1 2 3 4 5 6 7 8 9; do
-  NONODB_MAP_SIZE=34359738368 ./target/release/examples/build_projection \
-    data/shard-perf-write/shard-0$i docs status amount
-  NONODB_MAP_SIZE=34359738368 ./target/release/examples/build_group_projection \
-    data/shard-perf-write/shard-0$i docs
-done
-```
+The sidecar is now built automatically from `src`: the first sharded query
+registers the exact group spec and starts a background build in every shard
+(`Store::start_group_sidecar` / `ShardedCollection::start_group_sidecar`).
+While it is building, the query returns the explicit
+`group spec not materialized …` error with a retry hint; progress is visible
+through `group_sidecar_status`. A general scan is available only with the
+explicit `NONODB_AGGREGATE_ALLOW_SCAN=1` opt-in. The spec registry is bounded
+by LRU (32) and TTL (7 days, `NONODB_GROUP_SPEC_TTL_SECS`), and once a group
+sidecar is ready the per-bucket `colproj-<hash>-<snapshot>.bin` files are
+removed automatically. The maintenance examples remain for offline rebuilds,
+but are no longer required for normal daemon/API operation.
 
 The partial path is deliberately narrow: it covers the typed mergeable
 accumulators (`$sum`, `$count`, `$avg`, `$min`, `$max`), an empty `$match`,

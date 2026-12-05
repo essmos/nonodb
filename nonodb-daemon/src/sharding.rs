@@ -702,9 +702,7 @@ mod tests {
         )
         .unwrap();
         let store = Store::open(dir.path()).unwrap();
-        store
-            .register_sharded("docs", sharded.catalog())
-            .unwrap();
+        store.register_sharded("docs", sharded.catalog()).unwrap();
         drop(sharded);
 
         let insert: Request = serde_json::from_value(json!({
@@ -816,9 +814,11 @@ mod tests {
         }))
         .unwrap();
         let out = try_execute(&store, &list).unwrap().unwrap();
-        assert!(out["indexes"].as_array().unwrap().iter().any(|index| {
-            index["fields"] == json!(["status", "amount"])
-        }));
+        assert!(out["indexes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|index| { index["fields"] == json!(["status", "amount"]) }));
 
         let drop: Request = serde_json::from_value(json!({
             "op": "drop_index",

@@ -1198,6 +1198,30 @@ impl ShardedCollection {
     /// pipeline is translated to the normal bounded `find` path. Group results
     /// are merged per shard; a non-mergeable stage fails with a typed error
     /// instead of being silently evaluated on one shard only.
+    /// Starts or observes all shard-local group sidecars for `spec`.
+    pub fn start_group_sidecar(
+        &self,
+        spec: &Value,
+    ) -> Result<Vec<crate::columnar::GroupSidecarStatus>> {
+        self.collections
+            .iter()
+            .map(|collection| {
+                crate::columnar::start_group_sidecar(collection.env(), collection.name(), spec)
+            })
+            .collect()
+    }
+
+    /// Progress for every shard-local group sidecar for `spec`.
+    pub fn group_sidecar_status(
+        &self,
+        spec: &Value,
+    ) -> Vec<Option<crate::columnar::GroupSidecarStatus>> {
+        self.collections
+            .iter()
+            .map(|collection| crate::columnar::group_sidecar_status(collection.env(), spec))
+            .collect()
+    }
+
     pub fn aggregate(&self, pipeline: &[Value]) -> Result<Vec<Value>> {
         let mut filter = json!({});
         let mut projection = None;
@@ -1244,7 +1268,7 @@ impl ShardedCollection {
                         group: "aggregate".into(),
                         reason: format!("stage `{other}` is not mergeable across shards"),
                         alternatives: vec![
-                            "$match, $group, $sort, $skip, $limit are supported".into(),
+                            "$match, $group, $sort, $skip, $limit are supported".into()
                         ],
                     })
                 }
@@ -1286,6 +1310,38 @@ impl ShardedCollection {
         }
         partial_pipeline.push(json!({"$group": partial}));
 
+        if std::env::var("NONODB_AGGREGATE_ALLOW_SCAN").ok().as_deref() != Some("1") {
+            let mut missing = 0usize;
+            let mut status = None;
+            for collection in &self.collections {
+                let rows = collection.count(&json!({})).unwrap_or(0);
+                let min_rows: usize = std::env::var("NONODB_GROUP_SIDECAR_MIN_ROWS")
+                    .ok()
+                    .and_then(|value| value.parse().ok())
+                    .unwrap_or(1_000_000);
+                if rows < min_rows {
+                    continue;
+                }
+                if !crate::columnar::group_sidecar_ready(collection.env(), &partial) {
+                    if status.is_none() {
+                        status = Some(collection.store_id());
+                    }
+                    crate::columnar::start_group_sidecar(
+                        collection.env(),
+                        collection.name(),
+                        &partial,
+                    )?;
+                    missing += 1;
+                }
+            }
+            if missing > 0 {
+                return Err(Error::Query(format!(
+                    "group spec not materialized for {missing} shard(s); background build started (first shard {}); retry when `group_sidecar_status` reports ready, or set NONODB_AGGREGATE_ALLOW_SCAN=1 for explicit general fallback",
+                    status.unwrap_or(0)
+                )));
+            }
+        }
+
         let mut merged: BTreeMap<String, Value> = BTreeMap::new();
         // Bound concurrency so several group scans cannot exhaust the shared
         // host memory budget. Four is a good default for an 8-core host; the
@@ -1299,23 +1355,24 @@ impl ShardedCollection {
         for batch in (0..self.collections.len()).step_by(width) {
             let end = (batch + width).min(self.collections.len());
             crate::memory::check("sharded_aggregate")?;
-            let parts = std::thread::scope(|scope| {
-                let mut handles = Vec::with_capacity(end - batch);
-                for collection in &self.collections[batch..end] {
-                    let pipeline = &partial_pipeline;
-                    handles.push(scope.spawn(move || -> Result<Vec<Value>> {
-                        collection.aggregate(pipeline)
-                    }));
-                }
-                handles
-                    .into_iter()
-                    .map(|handle| {
-                        handle.join().unwrap_or_else(|_| {
-                            Err(Error::Query("sharded aggregate worker panicked".into()))
+            let parts =
+                std::thread::scope(|scope| {
+                    let mut handles = Vec::with_capacity(end - batch);
+                    for collection in &self.collections[batch..end] {
+                        let pipeline = &partial_pipeline;
+                        handles.push(scope.spawn(move || -> Result<Vec<Value>> {
+                            collection.aggregate(pipeline)
+                        }));
+                    }
+                    handles
+                        .into_iter()
+                        .map(|handle| {
+                            handle.join().unwrap_or_else(|_| {
+                                Err(Error::Query("sharded aggregate worker panicked".into()))
+                            })
                         })
-                    })
-                    .collect::<Vec<_>>()
-            });
+                        .collect::<Vec<_>>()
+                });
             for part in parts {
                 let rows = part?;
                 crate::memory::check_estimate(
@@ -1432,9 +1489,9 @@ fn build_group_plan(group: &Value) -> Result<(Value, Vec<GroupPlan>)> {
             partial.insert(field.clone(), spec.clone());
             continue;
         }
-        let spec = spec
-            .as_object()
-            .ok_or_else(|| Error::Query(format!("$group accumulator `{field}` must be an object")))?;
+        let spec = spec.as_object().ok_or_else(|| {
+            Error::Query(format!("$group accumulator `{field}` must be an object"))
+        })?;
         if spec.len() != 1 {
             return Err(Error::Query(format!(
                 "$group accumulator `{field}` must contain exactly one operator"
@@ -1507,7 +1564,11 @@ fn compare_json(left: &Value, right: &Value) -> std::cmp::Ordering {
     }
 }
 
-fn merge_group_row(existing: &mut Value, incoming: &Map<String, Value>, plans: &[GroupPlan]) -> Result<()> {
+fn merge_group_row(
+    existing: &mut Value,
+    incoming: &Map<String, Value>,
+    plans: &[GroupPlan],
+) -> Result<()> {
     let object = existing
         .as_object_mut()
         .ok_or_else(|| Error::Query("group result must be an object".into()))?;

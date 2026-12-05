@@ -672,9 +672,7 @@ impl SegmentReader {
 
     /// Read one bucket by id. The returned bytes are exactly `encoded_body`.
     pub fn read_bucket(&self, bucket_id: u64) -> Result<Option<Vec<u8>>> {
-        Ok(self
-            .read_bucket_cow(bucket_id)?
-            .map(Cow::into_owned))
+        Ok(self.read_bucket_cow(bucket_id)?.map(Cow::into_owned))
     }
 
     /// Reads a bucket as a borrowed slice when the segment codec is `None`.

@@ -124,6 +124,11 @@ insert/update/find/aggregation na 100M nie jest zmierzona i zaakceptowana.
 - Agregacja: partiale per bucket zamiast 122,6 s; liczby wyłącznie w
   `docs/sharding-perf-baseline.md`. Po update/delete/restarcie nadal poniżej
   bramki 5 s.
+- Sidecary grup budują się automatycznie: pierwsze zapytanie rejestruje spec
+  i startuje budowę w tle, a do czasu gotowości zwraca jawny
+  `group spec not materialized` (bez cichego skanu); skan tylko przez
+  `NONODB_AGGREGATE_ALLOW_SCAN=1`. Rejestr speców ma LRU/TTL, a zbędne
+  `colproj-*` są usuwane po gotowym sidecarze.
 - Point/find działają na segmentach; `find_filter_sort` warm wraca do bramki
   ≤2× dzięki reverse index scan, batch fetch i cache readerów; liczby i
   szczegóły w baseline. Directory `min_ts/max_ts` jest już używane do pruning

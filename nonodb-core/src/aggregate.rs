@@ -1355,8 +1355,7 @@ impl GroupBuilder {
         let group_limit = self.group_limit;
         let at_limit = self.groups.len() >= group_limit;
         let entry = match self.groups.entry(key) {
-            std::collections::btree_map::Entry::Vacant(_entry) if at_limit =>
-            {
+            std::collections::btree_map::Entry::Vacant(_entry) if at_limit => {
                 return Err(Error::Query(format!(
                     "$group cardinality exceeds {group_limit} groups (adaptive MemoryBudget limit)"
                 )));

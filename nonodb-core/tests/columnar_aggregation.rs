@@ -374,27 +374,43 @@ fn columnar_partial_group_projection_matches_standard() {
 
     // Mutations must update only the affected bucket partials; the sidecar
     // path must not be silently invalidated for the whole collection.
-    sc.update(&json!({"_id": "a"}), &json!({"$set": {"v": 20}}), false).unwrap();
-    cc.update(&json!({"_id": "a"}), &json!({"$set": {"v": 20}}), false).unwrap();
+    sc.update(&json!({"_id": "a"}), &json!({"$set": {"v": 20}}), false)
+        .unwrap();
+    cc.update(&json!({"_id": "a"}), &json!({"$set": {"v": 20}}), false)
+        .unwrap();
     sc.delete(&json!({"_id": "b"}), false).unwrap();
     cc.delete(&json!({"_id": "b"}), false).unwrap();
-    assert_eq!(cc.aggregate(&pipeline).unwrap(), sc.aggregate(&pipeline).unwrap());
+    assert_eq!(
+        cc.aggregate(&pipeline).unwrap(),
+        sc.aggregate(&pipeline).unwrap()
+    );
 
     // The stable partial sidecar remains usable after reopening the store.
     let reopened = Store::open(cd.path()).unwrap();
     let reopened_coll = reopened.collection("docs").unwrap();
-    assert_eq!(reopened_coll.aggregate(&pipeline).unwrap(), sc.aggregate(&pipeline).unwrap());
+    assert_eq!(
+        reopened_coll.aggregate(&pipeline).unwrap(),
+        sc.aggregate(&pipeline).unwrap()
+    );
     reopened_coll
         .update(&json!({"_id": "c"}), &json!({"$set": {"v": 50}}), false)
         .unwrap();
-    sc.update(&json!({"_id": "c"}), &json!({"$set": {"v": 50}}), false).unwrap();
-    assert_eq!(reopened_coll.aggregate(&pipeline).unwrap(), sc.aggregate(&pipeline).unwrap());
+    sc.update(&json!({"_id": "c"}), &json!({"$set": {"v": 50}}), false)
+        .unwrap();
+    assert_eq!(
+        reopened_coll.aggregate(&pipeline).unwrap(),
+        sc.aggregate(&pipeline).unwrap()
+    );
 
     // A newly sealed bucket is folded into the existing per-bucket partials.
-    sc.insert_one(json!({"_id": "f", "g": "x", "v": 100})).unwrap();
+    sc.insert_one(json!({"_id": "f", "g": "x", "v": 100}))
+        .unwrap();
     reopened_coll
         .insert_one(json!({"_id": "f", "g": "x", "v": 100}))
         .unwrap();
     cs.seal_columnar("docs").unwrap();
-    assert_eq!(reopened_coll.aggregate(&pipeline).unwrap(), sc.aggregate(&pipeline).unwrap());
+    assert_eq!(
+        reopened_coll.aggregate(&pipeline).unwrap(),
+        sc.aggregate(&pipeline).unwrap()
+    );
 }

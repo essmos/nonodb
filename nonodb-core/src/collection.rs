@@ -1109,6 +1109,11 @@ impl<'e> Collection<'e> {
         self.env as *const _ as usize
     }
 
+    /// Environment backing this collection (used by segment/group sidecars).
+    pub fn env(&self) -> &Env {
+        self.env
+    }
+
     pub fn name(&self) -> &str {
         &self.name
     }
@@ -3301,8 +3306,8 @@ impl<'e> Collection<'e> {
             // its equality prefix. `bounds_for_index` requires a condition for
             // every field, so fall back to a prefix range (`(status) -> scan
             // all ts values` for `(status, ts)`).
-            let bounds = bounds_for_index(&def, obj)
-                .or_else(|| Self::index_prefix_bounds(&def, filter));
+            let bounds =
+                bounds_for_index(&def, obj).or_else(|| Self::index_prefix_bounds(&def, filter));
             let Some(bounds) = bounds else {
                 continue;
             };
@@ -3894,11 +3899,7 @@ impl<'e> Collection<'e> {
     /// Returns whether the index scan must run in reverse to satisfy the
     /// sort after an equality prefix. A stored direction opposite to the
     /// requested one is usable by reversing the whole scan.
-    fn index_sort_reverse(
-        def: &IndexDef,
-        filter: &Value,
-        sort: &[(String, i32)],
-    ) -> Option<bool> {
+    fn index_sort_reverse(def: &IndexDef, filter: &Value, sort: &[(String, i32)]) -> Option<bool> {
         if sort.is_empty() {
             return None;
         }
@@ -3923,8 +3924,7 @@ impl<'e> Collection<'e> {
             return None;
         }
         let mut reverse: Option<bool> = None;
-        for (offset, (field, (sort_field, order))) in
-            remaining.iter().zip(sort.iter()).enumerate()
+        for (offset, (field, (sort_field, order))) in remaining.iter().zip(sort.iter()).enumerate()
         {
             if field != sort_field {
                 return None;
@@ -12069,9 +12069,7 @@ impl<'e> Collection<'e> {
             // per-document estimate instead; the real decoded batch is bounded
             // by the limit and by the bucket decoder.
             let requested = query.limit.unwrap_or(0) as u64;
-            let estimated = requested
-                .saturating_mul(4096)
-                .saturating_add(64 * 1024);
+            let estimated = requested.saturating_mul(4096).saturating_add(64 * 1024);
             crate::memory::check_estimate("find", estimated)?;
             return Ok(Some(crate::memory::global().reserve("find", estimated)?));
         }
@@ -12116,7 +12114,10 @@ impl<'e> Collection<'e> {
             .min(stats.records.max(1));
         // Conservative per-document estimate for a limited columnar find:
         // the exact row count is deliberately not scanned.
-        let average = stats.logical_bytes.checked_div(stats.records).unwrap_or(4096);
+        let average = stats
+            .logical_bytes
+            .checked_div(stats.records)
+            .unwrap_or(4096);
         let estimated = requested_docs
             .saturating_mul(average.max(64))
             .saturating_add(64 * 1024);
@@ -13343,9 +13344,7 @@ impl<'e> Collection<'e> {
                             break;
                         }
                     }
-                    let docs = crate::columnar::find_many_by_ids(
-                        rtxn, self.env, &self.name, &ids,
-                    )?;
+                    let docs = crate::columnar::find_many_by_ids(rtxn, self.env, &self.name, &ids)?;
                     for id in ids {
                         let Some(doc) = docs.get(&id) else {
                             continue;

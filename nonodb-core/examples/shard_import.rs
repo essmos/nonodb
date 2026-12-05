@@ -94,9 +94,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let start = pending["start"].as_u64().unwrap_or(0) as usize;
         let count = pending["count"].as_u64().unwrap_or(0) as usize;
         let current = collection.count(&json!({}))?;
-        eprintln!(
-            "repairing pending batch start={start} count={count} collection_count={current}"
-        );
+        eprintln!("repairing pending batch start={start} count={count} collection_count={current}");
         let committed = current >= start.saturating_add(count);
         let not_committed = current == start;
         if !committed && !not_committed {

@@ -78,13 +78,13 @@ fn sharded_point_ops_and_scatter_find() {
     assert_eq!(docs.count(&json!({})).unwrap(), 29);
 }
 
-
 #[test]
 fn sharded_limited_find_stays_bounded_after_deletes() {
     let root = tempfile::tempdir().unwrap();
     let docs = ShardedCollection::create(root.path(), "docs", options(3)).unwrap();
     for index in 0..120 {
-        docs.insert_one(doc(&format!("b{index:03}"), index)).unwrap();
+        docs.insert_one(doc(&format!("b{index:03}"), index))
+            .unwrap();
     }
     for index in (0..120).step_by(2) {
         assert_eq!(
@@ -166,15 +166,20 @@ fn sharded_aggregation_merges_groups_across_shards() {
     assert_eq!(paid["avg"].as_f64(), Some(29.0));
 
     for stage in ["$unwind", "$lookup", "$facet", "$bucket"] {
-        let error = docs
-            .aggregate(&[json!({stage: {}})])
-            .unwrap_err();
+        let error = docs.aggregate(&[json!({stage: {}})]).unwrap_err();
         assert!(
             matches!(error, Error::UnsupportedOperation { .. }),
             "stage {stage}: {error}"
         );
     }
-    for op in ["$push", "$first", "$last", "$addToSet", "$percentile", "$stdDevPop"] {
+    for op in [
+        "$push",
+        "$first",
+        "$last",
+        "$addToSet",
+        "$percentile",
+        "$stdDevPop",
+    ] {
         let error = docs
             .aggregate(&[json!({"$group": {"_id": "$status", "x": {op: "$amount"}}})])
             .unwrap_err();
@@ -247,7 +252,9 @@ fn sharded_insert_assigns_ids_like_the_single_collection_path() {
     assert!(!id.is_empty());
     assert_eq!(docs.find_by_key(&id).unwrap().unwrap()["v"], 1);
 
-    let ids = docs.insert_many(&[json!({"v": 2}), json!({"v": 3})]).unwrap();
+    let ids = docs
+        .insert_many(&[json!({"v": 2}), json!({"v": 3})])
+        .unwrap();
     assert_eq!(ids.len(), 2);
     assert_eq!(docs.count(&json!({})).unwrap(), 3);
     for id in ids {
@@ -597,7 +604,6 @@ fn sharded_open_reports_missing_corrupt_and_incomplete_catalogs() {
     );
 }
 
-
 #[test]
 fn catalog_lock_blocks_a_second_writer_and_recovery_finishes_building() {
     let root = tempfile::tempdir().unwrap();
@@ -616,5 +622,8 @@ fn catalog_lock_blocks_a_second_writer_and_recovery_finishes_building() {
     assert_eq!(report.shards, 3);
     assert_eq!(report.catalog_version, 2);
     assert_eq!(report.state, nonodb_core::shard::CatalogState::Active);
-    assert_eq!(report.health.state, nonodb_core::shard::ShardHealthState::Ok);
+    assert_eq!(
+        report.health.state,
+        nonodb_core::shard::ShardHealthState::Ok
+    );
 }

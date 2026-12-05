@@ -302,7 +302,8 @@ static SEGMENT_READER_CACHE: std::sync::OnceLock<
     std::sync::Mutex<HashMap<String, std::sync::Arc<SegmentBuckets>>>,
 > = std::sync::OnceLock::new();
 
-fn segment_reader_cache() -> &'static std::sync::Mutex<HashMap<String, std::sync::Arc<SegmentBuckets>>> {
+fn segment_reader_cache(
+) -> &'static std::sync::Mutex<HashMap<String, std::sync::Arc<SegmentBuckets>>> {
     SEGMENT_READER_CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
 }
 
@@ -2825,7 +2826,9 @@ fn existing_batch_entries(env: &Env, name: &str, ids: &[String]) -> Result<Vec<B
                             entries.push((id.clone(), (bucket, 0)));
                         } else if !all_guarded && db.get(&rtxn, &stats_key())?.is_some() {
                             for locator in read_locators(&rtxn, &db, hash)? {
-                                if let Some(row) = read_doc_at(env, name, cache_key, &rtxn, &db, locator)? {
+                                if let Some(row) =
+                                    read_doc_at(env, name, cache_key, &rtxn, &db, locator)?
+                                {
                                     let existing = doc_id(&row)?;
                                     if existing == *id {
                                         duplicate = true;
@@ -3364,9 +3367,8 @@ struct PendingSegment {
     bytes: u64,
 }
 
-static SEGMENT_PENDING: std::sync::OnceLock<
-    std::sync::Mutex<HashMap<String, PendingSegment>>,
-> = std::sync::OnceLock::new();
+static SEGMENT_PENDING: std::sync::OnceLock<std::sync::Mutex<HashMap<String, PendingSegment>>> =
+    std::sync::OnceLock::new();
 
 fn segment_pending() -> &'static std::sync::Mutex<HashMap<String, PendingSegment>> {
     SEGMENT_PENDING.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
@@ -3439,15 +3441,7 @@ fn flush_segment_pending(
     let mut writer = SegmentWriter::create(&absolute, header)?;
     for (bucket, rows, body) in &pending.bodies {
         let (min_ts, max_ts, min_key, max_key) = segment_bucket_meta(body);
-        writer.append(
-            *bucket,
-            *rows,
-            body,
-            min_ts,
-            max_ts,
-            min_key,
-            max_key,
-        )?;
+        writer.append(*bucket, *rows, body, min_ts, max_ts, min_key, max_key)?;
     }
     let info = writer.finish()?;
     let record = SegmentRecord {
@@ -3556,13 +3550,15 @@ pub fn migrate_to_segments(
         let Some(payload) = db.get(&*wtxn, &key)?.map(|raw| raw.to_vec()) else {
             continue;
         };
-        let Some(bucket) = key.get(1..9).and_then(|raw| raw.try_into().ok()).map(u64::from_be_bytes) else {
+        let Some(bucket) = key
+            .get(1..9)
+            .and_then(|raw| raw.try_into().ok())
+            .map(u64::from_be_bytes)
+        else {
             continue;
         };
         let rows = bucket_row_count(&payload)? as u32;
-        queue_segment_bucket(
-            wtxn, env, name, &db, settings, bucket, &payload, rows,
-        )?;
+        queue_segment_bucket(wtxn, env, name, &db, settings, bucket, &payload, rows)?;
         moved = moved.saturating_add(1);
     }
     flush_segment_pending(wtxn, env, name, &db, settings, true)?;
@@ -4266,7 +4262,8 @@ where
     // Sealed-only scans can decode bucket chunks in parallel and still emit
     // them in physical order. Mutation keys fall through to the mixed path.
     let source = bucket_source(env, name, &db, rtxn)?;
-    let sealed_buckets: Vec<(u64, Cow<'_, [u8]>)> = source.iter_buckets()?.collect::<Result<_>>()?;
+    let sealed_buckets: Vec<(u64, Cow<'_, [u8]>)> =
+        source.iter_buckets()?.collect::<Result<_>>()?;
     let mut sealed_only = true;
     for item in db.iter(rtxn)? {
         let (key, _value) = item?;
@@ -7331,8 +7328,219 @@ fn projection_group_hash(spec: &Value) -> u64 {
 }
 
 fn projection_group_path(env: &Env, hash: u64, _snapshot: usize) -> std::path::PathBuf {
-    env.path()
-        .join(format!("colproj-group-{hash:016x}.bin"))
+    env.path().join(format!("colproj-group-{hash:016x}.bin"))
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GroupSidecarStatus {
+    pub state: String,
+    pub done: u64,
+    pub total: u64,
+    pub error: Option<String>,
+}
+
+fn group_spec_dir(env: &Env) -> std::path::PathBuf {
+    env.path().join("group-specs")
+}
+
+fn group_spec_record_path(env: &Env, hash: u64) -> std::path::PathBuf {
+    group_spec_dir(env).join(format!("{hash:016x}.json"))
+}
+
+fn write_group_status(
+    env: &Env,
+    spec: &Value,
+    hash: u64,
+    status: &GroupSidecarStatus,
+) -> Result<()> {
+    std::fs::create_dir_all(group_spec_dir(env))?;
+    let payload = serde_json::json!({
+        "spec": spec,
+        "status": status,
+        "updated_unix": std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|value| value.as_secs())
+            .unwrap_or(0),
+    });
+    let path = group_spec_record_path(env, hash);
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, serde_json::to_vec(&payload)?)?;
+    std::fs::rename(tmp, path)?;
+    Ok(())
+}
+
+fn read_group_status(env: &Env, hash: u64) -> Option<GroupSidecarStatus> {
+    let raw = std::fs::read(group_spec_record_path(env, hash)).ok()?;
+    let value: Value = serde_json::from_slice(&raw).ok()?;
+    serde_json::from_value(value.get("status")?.clone()).ok()
+}
+
+/// Starts (or observes) a background materialization of one `$group` spec.
+/// The returned status is always observable, including `building` progress.
+pub fn start_group_sidecar(env: &Env, name: &str, spec: &Value) -> Result<GroupSidecarStatus> {
+    let hash = projection_group_hash(spec);
+    let path = projection_group_path(env, hash, 0);
+    if path.exists() {
+        if let Some(status) = read_group_status(env, hash) {
+            if status.state == "ready" {
+                return Ok(status);
+            }
+        }
+        let status = GroupSidecarStatus {
+            state: "ready".into(),
+            done: 0,
+            total: 0,
+            error: None,
+        };
+        write_group_status(env, spec, hash, &status)?;
+        return Ok(status);
+    }
+    if let Some(status) = read_group_status(env, hash) {
+        if status.state == "building" {
+            return Ok(status);
+        }
+    }
+    gc_group_sidecars(env)?;
+    let mut total = 0u64;
+    if let Ok(rtxn) = env.read_txn() {
+        if let Some(db) = env.open_database::<Bytes, Bytes>(&rtxn, Some(&db_name(name)))? {
+            let source = bucket_source(env, name, &db, &rtxn)?;
+            total = source
+                .last_bucket()?
+                .map_or(0, |bucket| bucket.saturating_add(1));
+        }
+    }
+    let status = GroupSidecarStatus {
+        state: "building".into(),
+        done: 0,
+        total,
+        error: None,
+    };
+    write_group_status(env, spec, hash, &status)?;
+    let env = env.clone();
+    let name = name.to_string();
+    let spec = spec.clone();
+    std::thread::spawn(move || {
+        let result = build_group_projection(&env, &name, &spec);
+        let status = match result {
+            Ok(buckets) if buckets > 0 => {
+                let _ = gc_projection_files(&env);
+                GroupSidecarStatus {
+                    state: "ready".into(),
+                    done: buckets as u64,
+                    total: total.max(buckets as u64),
+                    error: None,
+                }
+            }
+            Ok(_) => GroupSidecarStatus {
+                state: "error".into(),
+                done: 0,
+                total,
+                error: Some("no complete sealed buckets to materialize".into()),
+            },
+            Err(error) => GroupSidecarStatus {
+                state: "error".into(),
+                done: 0,
+                total,
+                error: Some(error.to_string()),
+            },
+        };
+        let _ = write_group_status(&env, &spec, hash, &status);
+    });
+    Ok(status)
+}
+
+pub fn group_sidecar_status(env: &Env, spec: &Value) -> Option<GroupSidecarStatus> {
+    read_group_status(env, projection_group_hash(spec))
+}
+
+pub fn group_sidecar_ready(env: &Env, spec: &Value) -> bool {
+    projection_group_path(env, projection_group_hash(spec), 0).exists()
+}
+
+/// Removes per-bucket column projection files after a group sidecar is ready.
+pub fn gc_projection_files(env: &Env) -> Result<usize> {
+    let mut removed = 0usize;
+    let Ok(entries) = std::fs::read_dir(env.path()) else {
+        return Ok(0);
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|value| value.to_str()) else {
+            continue;
+        };
+        if !name.starts_with("colproj-") || name.starts_with("colproj-group-") {
+            continue;
+        }
+        let Some(rest) = name.strip_prefix("colproj-") else {
+            continue;
+        };
+        let Some((hash, snapshot)) = rest.split_once('-') else {
+            continue;
+        };
+        if hash.len() == 16 && snapshot.ends_with(".bin") && std::fs::remove_file(&path).is_ok() {
+            removed += 1;
+        }
+    }
+    Ok(removed)
+}
+
+/// Keeps at most 32 group specs (LRU by file mtime) and drops spec files older
+/// than `NONODB_GROUP_SPEC_TTL_SECS` (default 7 days).
+pub fn gc_group_sidecars(env: &Env) -> Result<usize> {
+    let dir = group_spec_dir(env);
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return Ok(0);
+    };
+    let mut records: Vec<(std::time::SystemTime, std::path::PathBuf)> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            (path.extension().and_then(|value| value.to_str()) == Some("json"))
+                .then(|| {
+                    entry
+                        .metadata()
+                        .ok()
+                        .and_then(|meta| meta.modified().ok())
+                        .map(|time| (time, path))
+                })
+                .flatten()
+        })
+        .collect();
+    let now = std::time::SystemTime::now();
+    let ttl = std::env::var("NONODB_GROUP_SPEC_TTL_SECS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(7 * 24 * 60 * 60);
+    let mut removed = 0usize;
+    let mut keep = Vec::new();
+    records.sort_by_key(|(time, _)| *time);
+    let drop_record = |path: &std::path::Path| {
+        let _ = std::fs::remove_file(path);
+        if let Some(stem) = path.file_stem().and_then(|value| value.to_str()) {
+            if let Ok(hash) = u64::from_str_radix(stem, 16) {
+                let _ = std::fs::remove_file(projection_group_path(env, hash, 0));
+            }
+        }
+    };
+    for (modified, path) in records {
+        let age = now
+            .duration_since(modified)
+            .map(|value| value.as_secs())
+            .unwrap_or(0);
+        if age > ttl {
+            drop_record(&path);
+            removed += 1;
+        } else {
+            keep.push((modified, path));
+        }
+    }
+    while keep.len() > 32 {
+        let (_, path) = keep.remove(0);
+        drop_record(&path);
+        removed += 1;
+    }
+    Ok(removed)
 }
 
 fn projection_key(hash: u64, bucket: u64) -> [u8; 16] {
@@ -7573,10 +7781,7 @@ fn load_partial_map(path: &std::path::Path) -> Result<HashMap<u64, Vec<SideParti
     Ok(map)
 }
 
-fn write_partial_map(
-    path: &std::path::Path,
-    map: &HashMap<u64, Vec<SidePartial>>,
-) -> Result<()> {
+fn write_partial_map(path: &std::path::Path, map: &HashMap<u64, Vec<SidePartial>>) -> Result<()> {
     use std::io::Write as _;
     let tmp = path.with_extension("tmp");
     let mut out = std::io::BufWriter::new(std::fs::File::create(&tmp)?);
@@ -7594,7 +7799,10 @@ fn write_partial_map(
     Ok(())
 }
 
-fn typed_partials_for_docs(plan: &TypedPlan, docs: Vec<Map<String, Value>>) -> Result<Vec<SidePartial>> {
+fn typed_partials_for_docs(
+    plan: &TypedPlan,
+    docs: Vec<Map<String, Value>>,
+) -> Result<Vec<SidePartial>> {
     let mut groups: HashMap<String, TypedGroup> = HashMap::new();
     let mut scratch = String::new();
     for doc in docs {
@@ -7605,23 +7813,22 @@ fn typed_partials_for_docs(plan: &TypedPlan, docs: Vec<Map<String, Value>>) -> R
         let Some(key_text) = typed_key(key_value, &mut scratch) else {
             continue;
         };
-        let entry = groups.entry(key_text.to_string()).or_insert_with(|| TypedGroup {
-            key: key_value.clone(),
-            fields: plan
-                .fields
-                .iter()
-                .map(|field| TypedField {
-                    name: field.name.clone(),
-                    path: field.path.clone(),
-                    acc: field.acc.clone(),
-                })
-                .collect(),
-        });
+        let entry = groups
+            .entry(key_text.to_string())
+            .or_insert_with(|| TypedGroup {
+                key: key_value.clone(),
+                fields: plan
+                    .fields
+                    .iter()
+                    .map(|field| TypedField {
+                        name: field.name.clone(),
+                        path: field.path.clone(),
+                        acc: field.acc.clone(),
+                    })
+                    .collect(),
+            });
         for field in &mut entry.fields {
-            let value = field
-                .path
-                .as_ref()
-                .and_then(|path| value_at(&value, path));
+            let value = field.path.as_ref().and_then(|path| value_at(&value, path));
             match &mut field.acc {
                 TypedAcc::Count(count) => *count = count.saturating_add(1),
                 TypedAcc::Sum(sum) => {
@@ -7708,7 +7915,12 @@ fn fast_group_partial(
         return Ok(None);
     }
     for prefix in [KEY_OPEN_ROW, KEY_OPEN_DOC, KEY_RAW_DOC] {
-        if db.prefix_iter(rtxn, &[prefix][..])?.next().transpose()?.is_some() {
+        if db
+            .prefix_iter(rtxn, &[prefix][..])?
+            .next()
+            .transpose()?
+            .is_some()
+        {
             return Ok(None);
         }
     }
@@ -7861,7 +8073,9 @@ fn filter_ts_bounds(filter: &Value) -> Option<(Option<i64>, Option<i64>)> {
     } else {
         let object = value.as_object()?;
         for (op, limit) in object {
-            let Some(limit) = limit.as_i64() else { continue };
+            let Some(limit) = limit.as_i64() else {
+                continue;
+            };
             match op.as_str() {
                 "$gte" | "$gt" => lower = Some(lower.map_or(limit, |old: i64| old.max(limit))),
                 "$lte" | "$lt" => upper = Some(upper.map_or(limit, |old: i64| old.min(limit))),
