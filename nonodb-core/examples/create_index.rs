@@ -39,11 +39,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .ok()
             .map(|value| value.split(',').map(str::to_string).collect())
             .unwrap_or_default();
-        if sparse || unique || !include.is_empty() {
+        let directions: Vec<i8> = std::env::var("DIRECTIONS")
+            .ok()
+            .map(|value| {
+                value
+                    .split(',')
+                    .map(|part| part.trim().parse().unwrap_or(1))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if sparse || unique || !include.is_empty() || !directions.is_empty() {
             coll.create_indexes(&[IndexSpec {
                 fields: fields.clone(),
                 name: String::new(),
-                directions: Vec::new(),
+                directions,
                 unique,
                 sparse,
                 partial_filter_expression: None,
