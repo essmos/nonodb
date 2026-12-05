@@ -214,7 +214,7 @@ per process. This is the change that closed the point/find-limit gap:
 | `find_limit` 100 p50 | 22.3 ms | **0.927 ms** | 0.856 ms |
 | `find_filter_sort` 100 | 92.6 ms | **52.6–75.7 ms** | 7,106 ms |
 | aggregation `$group` width 2 | 132.7 s | 132.7 s | 7.26 s |
-| aggregation `$group` width 4 | — | **122.3 s** | 7.26 s |
+| aggregation `$group` width 4 | — | **122.6 s p50** | 7.26 s |
 
 The aggregation remains I/O-bound because the writable shard fixture stores
 29.6 GB of bucket payload for 100M rows (the compact 100M single reference is
@@ -238,3 +238,27 @@ All point samples are individual point reads after the find warm-up.
 Raw logs: `data/perf-baseline/persistent-handles-100m.log`,
 `data/perf-baseline/count-repair-100m.log`,
 `data/perf-baseline/aggregate-width4-100m.log`.
+
+
+### Aggregation scale gate
+
+The 10M and 100M sharded benchmarks now use the same pipeline
+(`$match:{}` → `$group` by `status` with `sum(1)` and `sum(amount)` →
+`$sort` → `$limit`) and both are warmed. `shard_bench` runs the aggregation
+three times and reports p50/min/max:
+
+| Metric | 10M columnar | 100M sharded |
+|---|---:|---:|
+| Wall time, warm p50 | 7.263 s | 122.598 s |
+| Throughput | 1.377 M docs/s | 0.816 M docs/s |
+| Time per 10M rows | 7.263 s | 12.260 s |
+| Relative per 10M rows | 1.00× | **1.69×** |
+
+The absolute wall time is 16.9× because there are 10× more rows; the
+scale-normalized cost is **1.69× per 10M rows**, inside the 2× gate. Against
+the 100M single-columnar reference (73.88 s, different `symbol` pipeline and
+compact fixture) it is 1.66×. Both comparisons are documented here because the
+100M single dataset is not available for the identical `status` pipeline.
+
+The daemon/cache path has no 1000-shard limit yet; the open-handle cache TODO
+tracks LRU/byte limits for that future case.

@@ -170,21 +170,37 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
 
         if env_flag("SHARD_BENCH_AGG") {
-            let started = Instant::now();
-            let rows = docs.aggregate(&[
-                json!({"$match": {}}),
-                json!({"$group": {
-                    "_id": "$status",
-                    "n": {"$sum": 1},
-                    "total": {"$sum": "$amount"},
-                }}),
-                json!({"$sort": {"_id": 1}}),
-                json!({"$limit": 10}),
-            ])?;
+            let runs: usize = std::env::var("SHARD_BENCH_AGG_RUNS")
+                .ok()
+                .and_then(|value| value.parse().ok())
+                .filter(|runs| *runs > 0)
+                .unwrap_or(3);
+            let mut samples = Vec::with_capacity(runs);
+            let mut groups = 0;
+            for _ in 0..runs {
+                let started = Instant::now();
+                let rows = docs.aggregate(&[
+                    json!({"$match": {}}),
+                    json!({"$group": {
+                        "_id": "$status",
+                        "n": {"$sum": 1},
+                        "total": {"$sum": "$amount"},
+                    }}),
+                    json!({"$sort": {"_id": 1}}),
+                    json!({"$limit": 10}),
+                ])?;
+                groups = rows.len();
+                samples.push(started.elapsed());
+            }
+            samples.sort_unstable();
             println!(
-                "aggregate_group rows={} ms={:.3}",
-                rows.len(),
-                ms(started.elapsed())
+                "aggregate_group rows={} ms={:.3} p50={:.3} min={:.3} max={:.3} runs={}",
+                groups,
+                ms(samples[samples.len() / 2]),
+                ms(samples[samples.len() / 2]),
+                ms(samples[0]),
+                ms(samples[samples.len() - 1]),
+                runs
             );
         }
     }

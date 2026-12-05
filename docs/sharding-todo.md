@@ -112,7 +112,8 @@ insert/update/find/aggregation na 100M nie jest zmierzona i zaakceptowana.
 - Persistent shard handles: point **0,016 ms**, `find_limit` **0,87–0,93 ms p50**
       (cold max 7,4–7,9 ms; bramka na warm p50).
 - `count({})` po jednorazowej naprawie stats: **0,410 ms**.
-- Agregacja: `$group` **122,3 s** (1,65× 100M single, 16,8× 10M).
+- Agregacja: `$group` **122,6 s** p50 = **1,69× na 10M wierszy**
+      (1,66× 100M single; wall 16,9× przez 10× danych).
 - Baseline i liczby: `docs/sharding-perf-baseline.md`.
 - Kopia zapisów: `data/shard-perf-write` (68 GB, czysta po usunięciu
       bookkeepingów; indeks na 10 shardach).
