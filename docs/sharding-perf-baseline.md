@@ -186,7 +186,7 @@ Aggregation supports mergeable `$match`, `$group` (`$sum`, `$count`, `$min`,
 - `cargo test -p nonodb-core --lib`: **353 passed**
 - `cargo test -p nonodb-core --test shard`: **15 passed**
 - `cargo test -p nonodb-core --test shard_memory`: **3 passed**
-- `cargo test -p nonodb-daemon`: **109 passed**
+- `cargo test -p nonodb-daemon`: **110 passed**
 - `cargo clippy -p nonodb-core -p nonodb-daemon --all-targets -- -D warnings`: clean
 - `gui && npm run build`: succeeds
 - Full aggregation/search functional matrix:

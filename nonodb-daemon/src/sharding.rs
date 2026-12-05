@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use nonodb_core::shard::{ShardCatalog, ShardKey, ShardedCollection};
-use nonodb_core::{CollectionProfile, FindQuery, Store};
+use nonodb_core::{CollectionProfile, FindQuery, IndexSpec, Store};
 
 use crate::protocol::{ApiError, Request};
 
@@ -196,10 +196,6 @@ pub fn unsupported_for_op(op: &str) -> Option<UnsupportedSpec> {
             group: "point_read",
             reason: "sharded_point_reader_not_wired",
         },
-        "aggregate" => UnsupportedSpec {
-            group: "aggregate",
-            reason: "not_mergeable",
-        },
         "sql" | "explain_sql" => UnsupportedSpec {
             group: "sql",
             reason: "sql_without_shard_key",
@@ -212,12 +208,10 @@ pub fn unsupported_for_op(op: &str) -> Option<UnsupportedSpec> {
             group: "cursors",
             reason: "aggregate_cursor_needs_catalog_resume_token",
         },
-        "create_index" | "create_indexes" | "drop_index" | "list_indexes" | "index_status" => {
-            UnsupportedSpec {
-                group: "index",
-                reason: "index_fanout_not_implemented",
-            }
-        }
+        "index_status" => UnsupportedSpec {
+            group: "index",
+            reason: "shard_index_progress_not_wired",
+        },
         "create_text_index"
         | "drop_text_index"
         | "list_text_indexes"
@@ -574,6 +568,81 @@ pub fn try_execute(store: &Store, req: &Request) -> Result<Option<Value>, ApiErr
         Request::Delete { filter, multi, .. } => {
             json!({ "deleted": collection.delete(filter, *multi)? })
         }
+        Request::Aggregate {
+            pipeline,
+            max_time_ms,
+            ..
+        } => {
+            let _ = max_time_ms;
+            json!({ "results": collection.aggregate(pipeline)? })
+        }
+        Request::CreateIndex {
+            field,
+            fields,
+            unique,
+            sparse,
+            partial_filter_expression,
+            include,
+            geo,
+            ..
+        } => {
+            let fields = fields
+                .clone()
+                .or_else(|| field.clone().map(|field| vec![field]))
+                .ok_or_else(|| {
+                    ApiError::new("invalid_query", "create_index requires `field` or `fields`")
+                })?;
+            let spec = IndexSpec {
+                fields: fields.clone(),
+                name: String::new(),
+                directions: Vec::new(),
+                unique: *unique,
+                sparse: *sparse,
+                partial_filter_expression: partial_filter_expression.clone(),
+                include: include.clone(),
+                geo: *geo,
+            };
+            collection.create_index(&spec)?;
+            json!({ "created": fields })
+        }
+        Request::CreateIndexes { indexes, .. } => {
+            let mut created = Vec::with_capacity(indexes.len());
+            for index in indexes {
+                let fields = index
+                    .fields
+                    .clone()
+                    .or_else(|| index.field.clone().map(|field| vec![field]))
+                    .ok_or_else(|| {
+                        ApiError::new("invalid_query", "create_index requires `field` or `fields`")
+                    })?;
+                let spec = IndexSpec {
+                    fields: fields.clone(),
+                    name: index.name.clone(),
+                    directions: index.directions.clone(),
+                    unique: index.unique,
+                    sparse: index.sparse,
+                    partial_filter_expression: index.partial_filter_expression.clone(),
+                    include: index.include.clone(),
+                    geo: index.geo,
+                };
+                collection.create_index(&spec)?;
+                created.push(Value::Array(
+                    fields.into_iter().map(Value::String).collect(),
+                ));
+            }
+            json!({ "created": created })
+        }
+        Request::DropIndex { field, .. } => {
+            json!({ "dropped": collection.drop_index(field)? })
+        }
+        Request::ListIndexes { .. } => {
+            let mut list = Vec::new();
+            for (name, unique) in collection.list_indexes()? {
+                let fields: Vec<&str> = name.split('+').collect();
+                list.push(json!({ "field": name, "fields": fields, "unique": unique }));
+            }
+            json!({ "indexes": list })
+        }
         _ => return Ok(None),
     };
     Ok(Some(value))
@@ -695,15 +764,81 @@ mod tests {
     }
 
     #[test]
+    fn sharded_aggregate_and_indexes_are_user_facing() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let plan = ValidatedShardedCreate {
+            shards: 3,
+            shard_key: ShardKey::Hash,
+            map_size: 32 * 1024 * 1024,
+            profile: CollectionProfile::Columnar,
+        };
+        create_sharded(&store, "docs", &plan, Default::default()).unwrap();
+        for index in 0..30 {
+            let insert: Request = serde_json::from_value(json!({
+                "op": "insert",
+                "coll": "docs",
+                "doc": {
+                    "_id": format!("d{index:03}"),
+                    "status": if index % 2 == 0 { "paid" } else { "other" },
+                    "amount": index,
+                }
+            }))
+            .unwrap();
+            try_execute(&store, &insert).unwrap().unwrap();
+        }
+
+        let aggregate: Request = serde_json::from_value(json!({
+            "op": "aggregate",
+            "coll": "docs",
+            "pipeline": [
+                {"$group": {"_id": "$status", "n": {"$sum": 1}, "total": {"$sum": "$amount"}}},
+                {"$sort": {"_id": 1}}
+            ]
+        }))
+        .unwrap();
+        let out = try_execute(&store, &aggregate).unwrap().unwrap();
+        assert_eq!(out["results"].as_array().unwrap().len(), 2);
+        assert_eq!(out["results"][0]["_id"], "other");
+
+        let create: Request = serde_json::from_value(json!({
+            "op": "create_index",
+            "coll": "docs",
+            "fields": ["status", "amount"]
+        }))
+        .unwrap();
+        let out = try_execute(&store, &create).unwrap().unwrap();
+        assert_eq!(out["created"], json!(["status", "amount"]));
+
+        let list: Request = serde_json::from_value(json!({
+            "op": "list_indexes",
+            "coll": "docs"
+        }))
+        .unwrap();
+        let out = try_execute(&store, &list).unwrap().unwrap();
+        assert!(out["indexes"].as_array().unwrap().iter().any(|index| {
+            index["fields"] == json!(["status", "amount"])
+        }));
+
+        let drop: Request = serde_json::from_value(json!({
+            "op": "drop_index",
+            "coll": "docs",
+            "field": "status+amount"
+        }))
+        .unwrap();
+        let out = try_execute(&store, &drop).unwrap().unwrap();
+        assert_eq!(out["dropped"], true);
+    }
+
+    #[test]
     fn p0_unsupported_matrix_has_one_assertion_per_group() {
         // Keep this list aligned with the contract table. Adding a new group
         // without a test is a deliberate review failure.
         let cases = [
-            ("aggregate", "aggregate"),
             ("sql", "sql"),
             ("explain", "explain"),
             ("cursor_aggregate", "cursors"),
-            ("create_index", "index"),
+            ("index_status", "index"),
             ("search", "search"),
             ("set_collection_history", "history"),
             ("set_collection_ttl", "ttl"),
@@ -728,6 +863,11 @@ mod tests {
         assert!(unsupported_for_op("cursor_find").is_none());
         assert!(unsupported_for_op("get_more").is_none());
         assert!(unsupported_for_op("close_cursor").is_none());
+        assert!(unsupported_for_op("aggregate").is_none());
+        assert!(unsupported_for_op("create_index").is_none());
+        assert!(unsupported_for_op("create_indexes").is_none());
+        assert!(unsupported_for_op("drop_index").is_none());
+        assert!(unsupported_for_op("list_indexes").is_none());
     }
 
     #[test]

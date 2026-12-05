@@ -110,5 +110,10 @@ The scalar expression surface is covered by:
   the typed rejection for `$unwind`, `$lookup`, `$facet`, `$bucket` and for
   `$push`, `$first`, `$last`, `$addToSet`, `$percentile`, `$stdDevPop`.
 
-Search operations on a sharded collection are still rejected by the daemon P0
-matrix; search is tested on standard/columnar single collections only.
+The daemon now routes `aggregate` and secondary `create_index` /
+`create_indexes` / `drop_index` / `list_indexes` to the sharded coordinator;
+`tests/shard.rs` and the daemon
+`sharding::tests::sharded_aggregate_and_indexes_are_user_facing` cover the
+HTTP wire path. `cursor_aggregate` and `index_status` remain unsupported
+(typed errors), and search operations on a sharded collection are still
+rejected by the P0 matrix.

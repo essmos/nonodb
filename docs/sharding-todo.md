@@ -251,6 +251,7 @@ insert/update/find/aggregation na 100M nie jest zmierzona i zaakceptowana.
 - [x] Jasne błędy cross-shard.
 - [x] Wyjaśnić i naprawić `find_limit_2000` = 13,5 s → 21–35 ms.
 - [x] Dodać per-shard secondary index `(status, ts: -1)` + fan-out create/drop.
+      Daemon: `create_index`/`create_indexes`/`drop_index`/`list_indexes` routowane.
 - [x] Dodać k-way merge dla globalnego sortu.
 - [x] Dodać bounded scan dla raw/open/deleted rows (bez zbierania 100M).
 - [x] Dodać równoległy scatter-gather zamiast sekwencyjnego.
@@ -274,6 +275,7 @@ insert/update/find/aggregation na 100M nie jest zmierzona i zaakceptowana.
 - [x] Wykrywanie planów mergeowalnych.
 - [x] Pushdown `$match`/`$sort`/`$limit`.
 - [x] Partial aggregate + merge `$group` (sum/count/min/max/avg).
+- [x] Daemon `aggregate` dla sharded (tylko mergeowalne; typed error reszty).
 - [x] TopK/globalny sort po merge.
 - [x] MemoryBudget na merge.
 - [x] Benchmark 100M: `$group` 132,5 s (1,79× 100M single, 10 shardów).
