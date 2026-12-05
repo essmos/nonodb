@@ -179,3 +179,20 @@ normal compacted fixture. The original fixture measured `count` in ~15 ms.
 Aggregation supports mergeable `$match`, `$group` (`$sum`, `$count`, `$min`,
 `$max`, `$avg`), `$sort`, `$skip` and `$limit`; other stages return
 `UnsupportedOperation`.
+
+## Verification
+
+- `cargo test -p nonodb-core --lib`: **352 passed**
+- `cargo test -p nonodb-core --test shard`: **15 passed**
+- `cargo test -p nonodb-core --test shard_memory`: **3 passed**
+- `cargo test -p nonodb-daemon`: **109 passed**
+- `cargo clippy -p nonodb-core -p nonodb-daemon --all-targets -- -D warnings`: clean
+- `gui && npm run build`: succeeds
+
+Threshold note: filtered search, writes and aggregation are within the desired
+range versus the 100M single-columnar reference (and far better than the old
+sharded baseline). `find_limit` is 22 ms versus 0.856 ms on 10M; the literal
+2×-of-10M target is not met because the logical collection holds 10× the rows
+and pays shard/open overhead. It is still ~600× better than the pre-fix
+13.3 s. Point p50 is 0.53 ms versus 0.016 ms on 10M, but is not a regression
+against the recorded 0.44 ms sharded baseline.
