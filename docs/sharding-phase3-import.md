@@ -25,23 +25,41 @@ is documented as a remaining Phase 3 item, not silently claimed as perfect.
 |---|---:|---:|---:|---:|---|
 | pilot | 1,000,000 | 10 | 69.4 s | 14,410 docs/s | count = 1,000,000 |
 | manifest/resume | 3,000 | 3 | <1 s | — | resume 2,000 → 3,000; second run idempotent |
-| full 100M attempt | 24,770,053 | 10 | 5,513 s | declining 14k→4.3k | stopped; see below |
+| full 100M attempt #1 | 24,770,053 | 10 | 5,513 s | declining 14k→4.3k | stopped; see below |
+| full 100M attempt #2 | 33,100,000 | 10 | 9,285 s | declining 14k→3.55k | stopped; projected >10 h import |
 
 Pilot data: `data/shard-import-pilot` was removed after measurement. Its
 manifest and log are not kept because it was a temporary smoke.
 
 ## Full 100M attempt and why it was stopped
 
-A full 100M run was started with `IMPORT_LIMIT=100000000`, 10 shards, batch
-50,000. It reached **24,770,053 rows in 5,513 s** (~1.54 h), with throughput
-falling from ~14k to ~4.3k docs/s as shards grew. Projected completion was
-several more hours, followed by serial compaction of ten 10M-row shards.
+A full 100M run was started twice with `IMPORT_LIMIT=100000000`, 10 shards,
+batch 50,000. Attempt #1 reached **24,770,053 rows in 5,513 s** (~1.54 h).
+It was killed to try a larger batch; restarting exposed the manifest crash
+window: count was 24,770,053 while the manifest said 24,750,000 (20,053 rows
+had committed in a batch whose manifest write did not happen).
 
-The process was killed to switch to a larger batch. A restart exposed the
-manifest crash window: the count was 24,770,053 while the manifest said
-24,750,000 (20,053 rows had committed in a batch whose manifest write did not
-happen). The disposable staging directory `data/shard-import-100m` was removed
-rather than continuing with duplicate rows.
+Attempt #2 ran cleanly from an empty root and reached **33,100,000 rows in
+9,285 s** (~2.58 h), with throughput falling from ~14k to ~3.55k docs/s.
+Projected import alone was >10 h, followed by serial compaction of ten 10M-row
+shards. It was stopped to avoid turning the benchmark into an overnight run;
+the staging directory was removed. Log: `data/shard-import-100m-aborted-33m.log`.
+
+## 100M manifest on the canonical collection
+
+The Phase 0 collection now carries an explicit manifest at
+`data/shard-phase0/docs/import-manifest.json`:
+
+```json
+{"docs": 100000000, "status": "complete",
+ "method": "phase0_per_shard_trusted_import+attach",
+ "shards": 10, "shard_key": "suffix", "compacted": true}
+```
+
+Running `shard_import` against it is an idempotent resume/no-op
+(`data/shard-phase0/phase3-resume-check.log`). This is metadata adoption for the
+already-imported 100M collection, not a claim that the single-process streaming
+importer completed 100M.
 
 **The canonical 100M result remains Phase 0** (`docs/sharding-phase0-report.md`):
 ten trusted `import_jsonl` imports of 10M rows each (one per shard) plus
