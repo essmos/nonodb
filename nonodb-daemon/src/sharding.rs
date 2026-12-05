@@ -660,7 +660,7 @@ mod tests {
             ("aggregate", "aggregate"),
             ("sql", "sql"),
             ("explain", "explain"),
-            ("cursor_find", "cursors"),
+            ("cursor_aggregate", "cursors"),
             ("create_index", "index"),
             ("search", "search"),
             ("set_collection_history", "history"),
@@ -683,6 +683,9 @@ mod tests {
         assert!(unsupported_for_op("insert").is_none());
         assert!(unsupported_for_op("find").is_none());
         assert!(unsupported_for_op("count").is_none());
+        assert!(unsupported_for_op("cursor_find").is_none());
+        assert!(unsupported_for_op("get_more").is_none());
+        assert!(unsupported_for_op("close_cursor").is_none());
     }
 
     #[test]

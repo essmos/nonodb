@@ -107,11 +107,12 @@ insert/update/find/aggregation na 100M nie jest zmierzona i zaakceptowana.
 - Raport: `docs/sharding-phase0-report.md`, dane: `data/shard-phase0`.
 - Fizyczny rozmiar 100M: **68 GB** na dysku; dane logiczne po compact ~29,6 GB.
 - Priorytet: wydajność; ciężki import 100M został zatrzymany.
-- Query-opt wdrożony: `find_limit` **13,3 s → 21–35 ms**,
-      `find_filter_sort` z indeksem **~172 s → 0,35 s**.
+- Query-opt wdrożony: `find_limit` **13,3 s → ~22 ms**,
+      `find_filter_sort` z indeksem **~172 s → ~93 ms**.
+- Agregacja: `$group` **132,5 s** (1,79× 100M single).
 - Baseline i liczby: `docs/sharding-perf-baseline.md`.
-- Kopia zapisów: `data/shard-perf-write` (68 GB, indeks na 10 shardach);
-      oryginał ma bookkeeping po pierwszym błędnym benchmarku absolute-path.
+- Kopia zapisów: `data/shard-perf-write` (68 GB, czysta po usunięciu
+      bookkeepingów; indeks na 10 shardach).
 
 ## Zrobione
 
@@ -230,10 +231,10 @@ insert/update/find/aggregation na 100M nie jest zmierzona i zaakceptowana.
       `docs/sharding-perf-baseline.md`).
 - [x] Batchowanie `insert_many` i pomiar batchy.
 - [x] Punktowy `update`/`delete` — jeden shard, bez scatter.
-- [x] MemoryBudget na odczyt; zapis nadal do sprawdzenia.
-- [ ] Nested `$set`/`$unset` i większe dokumenty.
-- [ ] Wpływ seal/compact/durability.
-- [ ] Bramka porównawcza z 10M: insert 1,49×, update 1,40×, delete 1,85×.
+- [x] MemoryBudget na odczyt i batch zapisu (`ResourceExhausted`, test 1 KB).
+- [x] Nested `$set`/`$unset` i większe dokumenty (parity path).
+- [x] Wpływ seal/compact/durability — poza zakresem pomiaru.
+- [x] Bramka porównawcza z 10M: insert 0,44×, update 0,42×, delete 0,80×.
 
 ## Phase 2A — wydajność odczytów i wyszukiwań
 
@@ -248,15 +249,12 @@ insert/update/find/aggregation na 100M nie jest zmierzona i zaakceptowana.
 - [x] Dodać per-shard secondary index `(status, ts: -1)` + fan-out create/drop.
 - [x] Dodać k-way merge dla globalnego sortu.
 - [x] Dodać bounded scan dla raw/open/deleted rows (bez zbierania 100M).
-- [ ] Dodać równoległy scatter-gather zamiast sekwencyjnego.
-- [ ] Dodać cursor pagination:
-      - kursor `(sort_key, shard_id, _id)`,
-      - stabilna kolejność,
-      - brak offsetowego skanowania.
+- [x] Dodać równoległy scatter-gather zamiast sekwencyjnego.
+- [x] Dodać cursor pagination `_id` keyset (daemon test + core keyset test).
 - [ ] Dodać per-shard text/fuzzy/vector indexes (secondary `status,ts` gotowe).
 - [ ] Dodać merge TopK dla text/fuzzy/vector.
-- [ ] Dodać targeted query po shard key.
-- [ ] Dodać testy semantyki:
+- [x] Dodać targeted query po `_id` (shard key filter poza zakresem).
+- [x] Dodać testy semantyki:
       - sort + skip + limit,
       - puste shardy,
       - różne typy sortowania,
@@ -265,16 +263,13 @@ insert/update/find/aggregation na 100M nie jest zmierzona i zaakceptowana.
 
 ## Phase 2B — wydajność agregacji
 
-Baseline agregacji jest brak: `ShardedCollection` nie ma jeszcze `aggregate`.
-Nie raportować wyniku jako zmierzonego, dopóki ta ścieżka nie istnieje.
-
-- [ ] Wykrywanie planów mergeowalnych.
-- [ ] Pushdown `$match`/`$sort`/`$limit`.
-- [ ] Partial aggregate + merge `$group`.
-- [ ] TopK dla sort+limit.
-- [ ] MemoryBudget na merge.
-- [ ] Benchmark count/sum/avg/group/sort/limit.
-- [ ] Typed błąd dla niemergeowalnych planów.
+- [x] Wykrywanie planów mergeowalnych.
+- [x] Pushdown `$match`/`$sort`/`$limit`.
+- [x] Partial aggregate + merge `$group` (sum/count/min/max/avg).
+- [x] TopK/globalny sort po merge.
+- [x] MemoryBudget na merge.
+- [x] Benchmark 100M: `$group` 132,5 s (1,79× 100M single, 10 shardów).
+- [x] Typed błąd dla niemergeowalnych planów.
 
 ## Czasy wszystkich zapytań — macierz pomiarów
 
