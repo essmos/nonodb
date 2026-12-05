@@ -1,0 +1,150 @@
+# Sharding performance baseline — 100M
+
+Status: measurement baseline for the active performance goal. Import throughput
+and replication are deliberately out of scope.
+
+## Dataset
+
+- Logical collection: `data/shard-phase0`, name `docs`
+- 10 shards × 10M rows = 100,000,000 documents, suffix sharding
+- compacted columnar shards, no secondary index in the original baseline
+- `NONODB_MAP_SIZE=34359738368`
+
+## Reference: 10M columnar (pre-sharding)
+
+| Operation | Standard | Columnar |
+|---|---:|---:|
+| Import wall | 534.4 s | 1497.3 s |
+| Import throughput | 18,717 docs/s | 6,716 docs/s |
+| Storage after import | 20.55 GB | 4.62 GB |
+| Full compact | — | 1,150.6 s wall / 1,143.8 s internal |
+| Compact peak RSS | — | 7,398 MB |
+| `count({})` p50 | 0.003 ms | <0.001 ms |
+| Point read p50 | 14.413 µs | 15.680 µs |
+| Point read p95 | 36.513 µs | 17.375 µs |
+| `$group` + sort + limit | 58,963.557 ms | 7,262.958 ms |
+| Insert single | 4,509 µs | 2,923 µs |
+| Insert batch 1000 | 9,036 µs | 32,228 µs |
+| Update single | 1,267 µs | 2,258 µs |
+| Delete single | 1,710 µs | 1,625 µs |
+| `find_filter` before TopK | 76,066 ms | 440,611 ms |
+| `find_filter` after TopK | 76,066 ms | 7,106 ms |
+
+## Reference: 100M single-collection columnar
+
+From `docs/columnar-100m-benchmark.md`, no secondary indexes:
+
+| Operation | Standard | Columnar |
+|---|---:|---:|
+| `count({})` p50 | 0.003 ms | <0.001 ms |
+| Point read p50 | 5.138 µs | 5.041 µs |
+| `$group` + sort + limit | 84.46 s | 73.88 s |
+| Full streaming scan | 315.73 s | 80.23 s |
+| Full find, no limit | 319.76 s | 145.85 s |
+| Find filter+sort+limit, no index | 70.58 s | 28.58 s |
+| Insert single | 0.989 ms | 0.970 ms |
+| Insert batch 1000 | 10.874 ms | 14.078 ms |
+| Update single | 0.886 ms | 1.091 ms |
+| Delete single | 0.854 ms | 1.068 ms |
+
+## 100M sharded — original baseline (pre-fix)
+
+Cold and warm runs of the pre-fix binary. `find_filter_sort` uses
+`{"status":"paid"}` sorted by `ts` descending, limit 100.
+
+| Run | count | find_limit 2000 | point p50 | point p95 | find_filter_sort | peak RSS |
+|---|---:|---:|---:|---:|---:|---:|
+| cold | 17.039 ms | 13,295.090 ms | 0.445 ms | 0.481 ms | 172,543.142 ms | 5,962 MB |
+| warm | 16.743 ms | 13,235.526 ms | 0.442 ms | 0.479 ms | 172,410.797 ms | 5,960 MB |
+
+The dominant `find_limit` cost was `ensure_find_budget` calling
+`columnar::stats`/`count_in` on every shard, not the limit scan itself.
+
+## 100M sharded — after bounded limited find (no index)
+
+The limited columnar path now streams one bucket at a time when raw/open/deleted
+rows exist and stops after `skip + limit`.
+
+| Operation | Result |
+|---|---:|
+| `find_limit` 100 | **21.0 ms** |
+| point p50 | 0.487 ms |
+| point p95 | 0.533 ms |
+| peak RSS | **14.5 MB** |
+
+`find_filter_sort` without an index still scans all shards and was stopped after
+900 s on the dirty benchmark copy; it is not a usable baseline.
+
+## 100M sharded — with per-shard `(status, ts: -1)` index
+
+Index build, one shard at a time:
+
+- one 10M shard: **36.1 s**, peak RSS **4,551 MB**
+- all 10 shards: **443.8 s**, peak RSS **6,096 MB**
+- index created by `ShardedCollection::create_index`, same definition on every shard
+
+Post-index read on the 100M copy:
+
+| Operation | Result |
+|---|---:|
+| `find_limit` 100 | **35.2 ms** |
+| point p50 | 0.682 ms |
+| point p95 | 0.804 ms |
+| `find_filter_sort` 100 rows | **349.5 ms** |
+| peak RSS | **29.9 MB** |
+
+Compared with the pre-fix no-index result, filtered sorted find drops from
+~172 s to ~0.35 s (~490×). The remaining gap to the 10M columnar result
+(7.1 s) is more than covered; the next bottleneck is point-read/open overhead.
+
+## 100M sharded — write baseline
+
+Measured on `data/shard-perf-write` after its catalog paths were rewritten to
+relative paths. The original 100M catalog used absolute shard paths, so the
+first copy still pointed at the source shards; that bug is fixed by
+`ShardCatalog::normalize_paths` and by canonicalizing `relative_shard_path`.
+
+| Operation | Result | 10M columnar | Ratio |
+|---|---:|---:|---:|
+| Insert single p50 | 4.346 ms | 2.923 ms | 1.49× |
+| Insert batch 1000 | 26.15 ms | 32.23 ms | 0.81× |
+| Update single p50 | 3.172 ms | 2.258 ms | 1.40× |
+| Delete single p50 | 3.005 ms | 1.625 ms | 1.85× |
+| Peak RSS (including open/stats) | 5,089 MB | — | — |
+
+Insert and update are within the 1.5× gate. Delete is above it and needs the
+same point-path/caching work as point reads.
+
+## Gaps and caveats
+
+- The first writable copy was made from a catalog with absolute shard paths;
+  the write benchmark therefore touched the source shards before the path bug
+  was found. The source still reports 100M rows, but it now has deleted/open
+  bookkeeping rows. A cleanup compact is required before using it as a pristine
+  fixture again.
+- All 10 shards now have the `(status, ts: -1)` index on the writable copy.
+- Sharded aggregation (`$group`/`$sort`/`$limit`) is not implemented yet, so
+  the aggregation baseline is intentionally missing.
+- The host is shared; absolute numbers vary. Use the ratios and the same
+  binary for before/after comparisons.
+
+## Reproduction
+
+```bash
+# limited read, no stats/count/filter
+NONODB_MAP_SIZE=34359738368 \
+SHARD_BENCH_SKIP_STATS=1 SHARD_BENCH_SKIP_COUNT=1 SHARD_BENCH_SKIP_FILTER=1 \
+  ./target/release/examples/shard_bench data/shard-perf-write docs 100
+
+# filtered sorted read (index present)
+NONODB_MAP_SIZE=34359738368 \
+SHARD_BENCH_SKIP_STATS=1 SHARD_BENCH_SKIP_COUNT=1 \
+  ./target/release/examples/shard_bench data/shard-perf-write docs 100
+
+# write baseline
+NONODB_MAP_SIZE=34359738368 SHARD_BENCH_WRITE_ONLY=1 \
+SHARD_BENCH_WRITE_DOCS=2000 SHARD_BENCH_WRITE_BATCH=1000 \
+  ./target/release/examples/shard_bench data/shard-perf-write docs 2000
+```
+
+Raw logs and JSON: `data/perf-baseline/`.

@@ -196,3 +196,27 @@ fix, but `find_filter_sort` remains a full filter/column scan.
 
 Existing shard tests continue to cover sorted skip/limit, streaming skip/limit,
 empty shards, catalog reopen and point routing.
+
+## 7. Post-patch measurements on 100M
+
+After the branch was merged into `experiment/ts-general` and built, the
+measurements changed materially:
+
+| Case | Before | After |
+|---|---:|---:|
+| `find_limit` 2000, no index | ~13.3 s | **~21–35 ms** |
+| `find_filter_sort` 100, index `(status, ts: -1)` | ~172 s | **~349 ms** |
+| peak RSS, limited read | ~5.96 GB | **~15 MB** (no index) / **~30 MB** (index) |
+
+Additional fixes discovered while validating:
+
+- a limited columnar find with raw/open/deleted rows used to fall through to
+  `find_parallel`, which collected every matching row before sorting; it now
+  streams one bucket at a time and stops at `skip + limit`;
+- `ensure_find_budget` no longer scans the whole shard for a limited find;
+  it uses a conservative fixed estimate when the exact row count is unknown;
+- `attach_existing` could persist absolute shard paths. Opening now normalizes
+  paths below the database root and bumps the catalog version, so copying a
+  database no longer writes back into the source shards.
+
+See `docs/sharding-perf-baseline.md` for the full matrix and caveats.
