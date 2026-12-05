@@ -1,115 +1,113 @@
-# Sharding — co jeszcze zostało
+# Sharding — plan i status
 
-> **Stan po MVP (2026-12-05):** Phase 0 100M **PASS** i porównane z 10M.
-> API daemon obsługuje create/drop sharded oraz point CRUD/find/count.
-> Testy: core lib **352**, `tests/shard.rs` **12**, `tests/shard_memory.rs`
-> **3**, daemon **109**;
-> clippy `-D warnings` czysty, GUI `npm run build` OK.
-> Otwarte świadomie: pełny 100M przebieg `shard_import` z manifestem
-> (smoke 1M/3k OK), cursor/k-way merge, indeksy per shard, agregacje,
-> backup/replikacja per shard. Szczegóły w Phase 2–4 i
-> `docs/sharding-phase3-import.md`.
-
-> Plik roboczy. Stan na moment zapisu: Phase 0 **PASS**, P0 core/daemon/GUI
-> zmergowane do `experiment/ts-general` (testy + clippy zielone).
+> **Aktualny priorytet:** wydajność shardingu na 100M. Najpierw insert/update,
+> potem find/search, potem agregacje. Import 100M, backup i replikacja są
+> świadomie później.
 >
-> Legenda: `[x]` = zrobione lub przygotowane; `[ ]` = do zrobienia;
-> `[x]` nie oznacza, że test został już uruchomiony — jeśli test nie był
-> wykonany, jest to dopisane w treści.
+> Phase 0 (100M measurement) jest zakończone i służy jako punkt odniesienia.
+> Testy: core lib **352**, `tests/shard.rs` **12**, `tests/shard_memory.rs`
+> **3**, daemon **109**; clippy `-D warnings` czysty, GUI build OK.
+>
+> Legenda: `[x]` = zrobione lub przygotowane; `[ ]` = do zrobienia.
+> Sekcje „Appendix” to materiał referencyjny, nie lista zadań na teraz.
 
-## Aktualna kolejność — decyzja
+## Kolejność nadrzędna
 
-1. **Wydajność wyszukiwań na 100M (najważniejsze).**
-   - baseline cold/warm na `data/shard-phase0`,
-   - usunąć przyczynę `find_limit_2000` = 13,5 s,
-   - per-shard indeksy `status`/`ts`,
-   - TopK + k-way merge bez zbierania całego wyniku,
-   - cursor/keyset zamiast offsetu,
-   - porównanie z 10M: `find_filter_sort` ~7 s, `find_limit` rzędu setek ms.
-2. **Poprawność i API shardingu** (recovery, lock, routing, testy).
-3. **Import 100M z manifestem/resume.**
-4. **Backup/restore, replikacja, TTL/history/index maintenance per shard.**
-5. **Rebalancing/multi-node.**
+1. **Wydajność zapisów:** insert_one, insert_many, update, delete.
+2. **Wydajność odczytów:** find, find_limit, filtry, indeksy, TopK/k-way, cursor.
+3. **Wydajność agregacji:** tylko plany mergeowalne, `$match`/`$sort`/`$limit`/`$group`.
+4. **Poprawność i API:** recovery, lock, routing, typed errors.
+5. **Import 100M z manifestem/resume** — dopiero po bramce wydajności.
+6. **Backup/restore, replikacja, TTL/history/index maintenance** — później.
+7. **Rebalancing/multi-node/timeseries** — na końcu.
 
-Import i backup są świadomie na końcu. Nie uruchamiać kolejnego ciężkiego importu,
-dopóki bramka wydajności wyszukiwań nie jest zmierzona.
+Nie uruchamiać kolejnego ciężkiego importu ani backupu, dopóki wydajność
+insert/update/find/aggregation na 100M nie jest zmierzona i zaakceptowana.
 
-## Priorytety — od najważniejszego
+## Priorytety — wykonanie
 
-### P0 — teraz / blokuje 100M i dalszą integrację
+### P0 — wydajność (teraz)
 
-- [x] Dokończyć Phase 0: import sharda 09, `reencode` 08–09.
-- [x] Attach 10 shardów jako `docs`, potwierdzić `count = 100000000`.
-- [x] `shard_bench` na 100M i zapisać raport `docs/sharding-phase0-report.md`.
-- [x] Ocenić bramkę Phase 0: dysk, RSS, brak OOM, degradacja throughputu.
-      **PASS z ryzykami: find_filter_sort 174–185 s, find_limit ~13.5 s, compact RSS do 5.6 GB.**
-- [x] Uruchomić zbiorczo testy skip/limit i mapowania błędów.
-- [x] P0 backend: `ApiError.details`, `LogicalCollection`, metadata w
-      `list_collections`, preflight, point CRUD/find/count i
-      `create_collection` sharded.
-- [x] P0 GUI: badge sharded, panel shardów, kreator, ukrycie nieobsługiwanych
-      sekcji (`npm run build` OK).
-- [x] Point routing w API: `insert`, `insert_many`, `find`, `find_one`,
-      `count`, `update`, `delete`; cross-shard filtry odrzucane.
-- [x] `create_collection` z `sharded` materializuje shardy i publikuje katalog.
-- [ ] Minimalny writer per shard z partial commit; teraz point writes idą
-      bezpośrednio przez `ShardedCollection` (bez eventów/replikacji).
+#### P0-A. Zapis: insert/update/delete
 
-### P1 — MVP poprawnego shardingu
+- [ ] Zmierzyć baseline 100M i 10M: `insert_one`, `insert_many` (batch 1k/10k/50k),
+      `update` po `_id`, nested `$set`/`$unset`, `delete` po `_id`.
+- [ ] Zmierzyć per-shard i logical: p50/p95/p99, throughput, CPU, peak RSS.
+- [ ] Sprawdzić, czy `insert_many` nie tworzy zbędnych kopii dokumentów
+      i czy batchowanie per shard jest optymalne.
+- [ ] Ograniczyć `MemoryBudget` na batch; przy przekroczeniu `ResourceExhausted`,
+      nigdy OOM.
+- [ ] Zmierzyć wpływ seal/compact i durability (`full`/`relaxed`) na zapis.
+- [ ] Punktowe `update`/`delete` mają trafiać do jednego sharda; cross-shard
+      nadal jawny błąd.
+- [ ] Bramka: brak regresji względem 10M single/columnar poza akceptowanym pasmem.
 
-- [x] Katalog v2: wersjonowanie, walidacja spójności, metadata health.
-- [x] Integracja katalogu z `Store`/META_DB i `list_collections`.
-- [x] Recovery `building`/stale tmp, blokada `CATALOG.lock`.
-- [ ] Rollback poprzedniej wersji i startup reconcile onsite.
-- [x] `create_collection` sharded: shardy + rejestr META_DB + walidacja.
-- [x] `drop_collection` sharded: usunięcie wpisu META_DB i katalogów shardów.
-- [x] Poprawne `find`/`count`/`find_stream` z globalnym `skip` (test + gate).
-- [ ] Trusted bulk import 100M: single-pass, manifest, resume, seal+compact
-      (**trwa pełny run**).
-- [ ] Deferred locator build dla columnar (Phase 3).
-- [x] Fan-out ograniczony `MemoryBudget`; test subprocess z 1 KB budżetem.
-- [x] Storage/stats core: logical + per shard (`ShardedCollection::stats`).
+#### P0-B. Odczyt i wyszukiwanie
 
-### P2 — parity zapytań i indeksów
+- [ ] Wyjaśnić `find_limit_2000` = 13,5 s (open env, natural-limit scan,
+      brak early-stop, cold cache).
+- [ ] Dodać per-shard secondary index na pola filtrowane/sortowane
+      (`status`, `ts`) oraz fan-out create/drop index.
+- [ ] Użyć indeksu w sharded `find`; każdy shard zwraca TopK `skip+limit`.
+- [ ] Dodać k-way merge globalnego sortu bez zbierania całego 100M.
+- [ ] Dodać targeted query po shard key (bez scatter).
+- [ ] Dodać cursor/keyset pagination zamiast offsetu.
+- [ ] Bramka: `find_filter_sort` zbliżone do 10M (~7 s), `find_limit`
+      rzędu setek ms, point p50 bez regresji.
 
-- [ ] Cursor pagination zamiast offsetu.
-- [ ] Równoległy scatter-gather i k-way merge.
-- [ ] Stabilny sort z tie-breakerem `_id` i obsługą typów.
-- [ ] Merge agregacji dla planów mergeowalnych.
-- [ ] Per-shard secondary/text/fuzzy/vector indexes + merge TopK.
-- [ ] `reindex` i indeksy jako job w tle z progressem.
-- [ ] Ustawienia/history/TTL propagowane na shardy.
-- [ ] GUI: cursor, bulk po `_id`, async joby, targeted/scatter.
-- [ ] SQL i Mongo wire dla logical collection.
+#### P0-C. Agregacje
 
-### P3 — operations (później, po bramce wydajności)
+- [ ] Merge tylko dla planów mergeowalnych; inne odrzucać typed errorem.
+- [ ] Pushdown `$match`, `$sort`, `$limit`; partial aggregate per shard.
+- [ ] Merge `$group` (sum/avg/min/max/count) i TopK.
+- [ ] MemoryBudget na merge; brak OOM.
+- [ ] Benchmark count/sum/avg/group/sort/limit na 10M i 100M.
 
-- [ ] Backup/restore katalogu + wszystkich shardów.
-- [ ] Import/restore sharded i weryfikacja checksum/count.
+#### P0-D. Wspólna bramka wydajności
+
+- [ ] Zapisać cold/warm wyniki w JSON + Markdown.
+- [ ] Porównać z 10M single/columnar i z Phase 0.
+- [ ] Nie akceptować wyniku, dopóki `find_filter_sort` i `find_limit`
+      nie są wyjaśnione i poprawione.
+
+### P1 — poprawność/API (po wydajności)
+
+- [x] Katalog v2, recovery `building`, `CATALOG.lock`.
+- [x] Routing point ops, cross-shard reject, typed errors.
+- [x] Daemon create/drop i point CRUD/find/count.
+- [ ] Rollback poprzedniej wersji katalogu.
+- [ ] Pełna walidacja count/map_size/shard key per shard.
+- [ ] Writer per shard z jawnym partial commit i eventami.
+
+### P2 — import 100M (później)
+
+- [ ] Single-pass streaming partitioner 100M.
+- [ ] `trusted_unique` tylko dla pustych staging shardów.
+- [ ] Deferred guard/locator build.
+- [ ] Manifest/resume, seal+compact, atomowa publikacja katalogu.
+- [ ] Zmierzyć import po optymalizacji zapisu; nie przed nią.
+
+### P3 — operations: backup/replikacja (później)
+
+- [ ] Backup/restore per shard.
 - [ ] Replikacja per shard, lag, failover, split-brain.
 - [ ] TTL/history/index maintenance per shard.
-- [ ] Metryki i alerty: rows/bytes, lag, fan-out, merge, catalog version, RSS.
-- [ ] Procedury recovery po awarii pojedynczego sharda.
+- [ ] Metryki rows/bytes, fan-out, merge time, catalog version, RSS.
 
 ### P4 — później
 
-- [ ] Sharding timeseries (`hash(metaField)`, osobny projekt).
+- [ ] Timeseries sharding (`hash(metaField)`).
 - [ ] Split/drain/rebalancing.
 - [ ] Multi-node placement.
 - [ ] Distributed query planning.
 
-> Szczegóły wykonania są w sekcjach Phase 0–5 poniżej. Macierz funkcji F/P
-> jest gate’em dla każdego punktu, a nie osobnym etapem.
-
 ## Stan bieżący
 
 - Phase 0: **10/10 importów**, **10/10 compactów**, attach i benchmark 100M **PASS**.
-- Raport: `docs/sharding-phase0-report.md`, dane: `data/shard-phase0/phase0-summary.json`.
-- Root danych: `data/shard-phase0`.
-- Delegate nadzorujący: `20261204204751-nbqa`.
-- Log importu: `data/shard-phase0.log`.
-- Log compactu: `data/shard-phase0/reencode-XX.log`.
-- Nie usuwać `data/shard-phase0` przed attach i benchmarkiem.
+- Raport: `docs/sharding-phase0-report.md`, dane: `data/shard-phase0`.
+- Fizyczny rozmiar 100M: **68 GB** na dysku; dane logiczne po compact ~29,6 GB.
+- Priorytet: wydajność; ciężki import 100M został zatrzymany.
+- Aktywny delegate wydajnościowy: `20261205075606-s3mt` (`shard/query-opt`).
 
 ## Zrobione
 
@@ -143,34 +141,22 @@ dopóki bramka wydajności wyszukiwań nie jest zmierzona.
 
 ## W toku
 
-- [ ] Pełny 100M `shard_import` z manifestem — **trwa run**
-      `data/shard-import-100m-full` (PID `1573382`, log
-      `data/shard-import-100m-full.log`, ~29M/100M). Wcześniejsze próby:
-      24,77M i 33,1M (patrz `docs/sharding-phase3-import.md`). Kanoniczny
-      100M manifest Phase 0 jest generowany przez
-      `scripts/finalize_phase0_manifest.py`.
-- [x] Import sharda 09.
-- [x] `reencode` shardów 08–09.
-- [x] Attach wszystkich shardów jako `docs`, weryfikacja 100M i `shard_bench`.
-- [x] Delegates P0: core, daemon, GUI zmergowane; plany ops/query/Mongo gotowe.
-- [x] P0 core: katalog v2 + META_DB registry; `tests/shard.rs` 12/12,
-      `tests/shard_memory.rs` 3/3, `cargo test -p nonodb-core --lib` 352/352.
-- [x] P0 daemon: 109/109 testów; `cargo clippy -D warnings` czysty.
-- [x] P0 GUI: TypeScript + Vite build OK.
+- [ ] Wydajność 100M: baseline cold/warm, diagnoza `find_limit`,
+      indeksy per shard, TopK/k-way.
+- [ ] Porównanie wyników z 10M i Phase 0.
+- [ ] Review/build patcha z `shard/query-opt`.
 
 ## Nie zrobione / później
 
-- [ ] Rollback poprzedniej wersji katalogu (recovery i lock już są).
-- [x] Integracja point routingu z API (find/count/insert/update/delete).
+- [ ] Rollback poprzedniej wersji katalogu.
 - [ ] Writery per shard z partial commit i eventami.
 - [ ] Cursor pagination i k-way merge.
-- [x] `drop_collection` sharded.
 - [ ] Indeksy per shard i merge search/vector/fuzzy.
 - [ ] Agregacje cross-shard.
-- [ ] Backup/restore, import, replikacja per shard.
+- [ ] Import 100M z manifestem/resume.
+- [ ] Backup/restore, replikacja, maintenance per shard.
 - [ ] Sharding timeseries.
-
-## Phase 0 — dokończyć measurement spike
+## Phase 0 — measurement spike (zakończone, referencja)
 
 - [x] Poczekać na import shardów 06–09.
 - [x] Poczekać na `reencode` wszystkich 10 shardów.
@@ -230,25 +216,35 @@ dopóki bramka wydajności wyszukiwań nie jest zmierzona.
       - przerwane tworzenie/incomplete catalog,
       - reopen po crashu i recovery `building`.
 
-## Phase 2 — query semantics
+## Phase 2 — wydajność zapisów
+
+- [ ] Baseline insert/update/delete na 10M i 100M.
+- [ ] Batchowanie `insert_many` i pomiar batchy.
+- [ ] Punktowy `update`/`delete` — jeden shard, bez scatter.
+- [ ] Nested `$set`/`$unset` i większe dokumenty.
+- [ ] MemoryBudget na batch zapisu.
+- [ ] Wpływ seal/compact/durability.
+- [ ] Bramka porównawcza z 10M.
+
+## Phase 2A — wydajność odczytów i wyszukiwań
 
 - [x] `count` jako suma po shardach.
 - [x] Scatter-gather `find` z podstawowym sortem i limitem.
 - [x] `find_stream` dla niesortowanych zapytań.
-- [x] Naprawić bug `skip + limit` (kod + test): per-shard limit uwzględnia
-      globalny `skip`, shard nie aplikuje globalnego `skip` lokalnie.
-- [x] Test skip+limit i puste shardy (`tests/shard.rs`, 10/10).
+- [x] Naprawiony `skip + limit` (globalny skip, bez podwójnego offsetu).
+- [x] Test skip+limit i puste shardy (`tests/shard.rs`).
+- [x] Fan-out ograniczony `MemoryBudget` (find + find_stream + test 1 KB).
+- [x] Jasne błędy cross-shard.
+- [ ] Wyjaśnić i naprawić `find_limit_2000` = 13,5 s.
 - [ ] Dodać równoległy scatter-gather zamiast sekwencyjnego.
 - [ ] Dodać k-way merge dla globalnego sortu.
 - [ ] Dodać cursor pagination:
       - kursor `(sort_key, shard_id, _id)`,
       - stabilna kolejność,
       - brak offsetowego skanowania.
-- [ ] Dodać merge agregacji tylko dla planów mergeowalnych.
 - [ ] Dodać per-shard secondary/text/fuzzy/vector indexes.
-- [ ] Dodać merge wyników tych indeksów.
-- [x] Ograniczyć fan-out przez `MemoryBudget` (find + find_stream + test 1 KB).
-- [x] Dodać jasne błędy dla nieobsługiwanych operacji cross-shard.
+- [ ] Dodać merge TopK dla tych indeksów.
+- [ ] Dodać targeted query po shard key.
 - [ ] Dodać testy semantyki:
       - sort + skip + limit,
       - puste shardy,
@@ -256,7 +252,70 @@ dopóki bramka wydajności wyszukiwań nie jest zmierzona.
       - duplikaty wyników,
       - anulowanie przy memory budget.
 
-## Phase 3 — trusted bulk import
+## Phase 2B — wydajność agregacji
+
+- [ ] Wykrywanie planów mergeowalnych.
+- [ ] Pushdown `$match`/`$sort`/`$limit`.
+- [ ] Partial aggregate + merge `$group`.
+- [ ] TopK dla sort+limit.
+- [ ] MemoryBudget na merge.
+- [ ] Benchmark count/sum/avg/group/sort/limit.
+- [ ] Typed błąd dla niemergeowalnych planów.
+
+## Czasy wszystkich zapytań — macierz pomiarów
+
+`shard_bench` obecnie mierzy tylko stats, count, find z limitem, point read
+i filtrowany find z sortowaniem. Brakuje pełnej macierzy.
+
+Dla każdej operacji mierzyć na 10M i 100M, per shard i logicznie:
+
+- [ ] `find_by_key` — hot cache i cold cache.
+- [ ] `find_by_key` — dokument istniejący i nieistniejący.
+- [ ] `count` — bez filtra.
+- [ ] `count` — z filtrem equality.
+- [ ] `count` — z filtrem range.
+- [ ] `find` — bez filtra, z limitem.
+- [ ] `find` — filtr equality + limit.
+- [ ] `find` — filtr range + limit.
+- [ ] `find` — sort + limit.
+- [ ] `find` — sort + skip + limit.
+- [ ] `find` — bez sortu, `skip` + `limit`.
+- [ ] `find_stream` — pierwsze N i pełny przebieg.
+- [ ] `find` — wiele warunków w filtrze.
+- [ ] `find` — projekcja pól.
+- [ ] `find` — zapytanie bez shard key (scatter).
+- [ ] `find` — zapytanie z shard key (targeted).
+- [ ] agregacje — `count`, `sum`, `avg`, `min`, `max`, `group`.
+- [ ] text search — create index i query.
+- [ ] fuzzy search — create index i query.
+- [ ] vector search — create index i query.
+- [ ] graph traversal.
+- [ ] `insert_one`.
+- [ ] `insert_many` — różne rozmiary batchy.
+- [ ] `update` po `_id`.
+- [ ] `update` nested `$set` / `$unset`.
+- [ ] `delete` po `_id`.
+- [ ] `delete_many` z filtrem.
+- [ ] odrzucenie cross-shard write.
+- [ ] backup i reopen.
+- [ ] replikacja — opóźnienie zapisu i odczytu z repliki.
+
+Dla każdego pomiaru zapisywać:
+
+- [ ] p50, p95, p99, max,
+- [ ] throughput,
+- [ ] CPU user/system/total,
+- [ ] peak RSS,
+- [ ] bytes read/write i IOPS, jeśli dostępne,
+- [ ] rozmiar danych i liczbę dokumentów,
+- [ ] zimny i ciepły cache,
+- [ ] wynik standard vs columnar,
+- [ ] wynik single-collection vs sharded.
+
+Wyniki zapisywać w JSON oraz tabeli Markdown, z informacją o wersji
+katalogu, liczbie shardów i stanie compactu.
+
+## Phase 3 — trusted bulk import (później, po bramce wydajności)
 
 - [x] Trusted path pomija sprawdzanie duplikatów w batchu.
 - [x] `shard_import` z manifestem, resume, `IMPORT_LIMIT` i opcjonalnym
@@ -284,8 +343,9 @@ dopóki bramka wydajności wyszukiwań nie jest zmierzona.
 - [ ] Dodać atomową publikację nowego katalogu po zakończeniu importu.
 - [ ] Dodać równoległych readerów/partitioning dla 100M.
 - [ ] Zbenchmarkować 100M single-pass vs 10× osobny import.
+- [ ] Nie uruchamiać pełnego importu przed bramką wydajności zapisu.
 
-## Phase 4 — operations
+## Phase 4 — operations: backup/replikacja (później)
 
 - [ ] Backup/restore per shard.
 - [ ] Replikacja per shard.
@@ -397,6 +457,29 @@ i nie obsługuje bucketów timeseries ani syntetycznych `_id`.
 - [ ] Kompresja nie gorsza niż single-store poza naturalnym balansem.
 - [ ] TTL/retention spójne na wszystkich shardach.
 - [ ] Brak globalnego unique jest jawnie zgłoszone w GUI/API.
+
+## Replikacja — co trzeba sprawdzić
+
+Obecnie replikacja nie jest zaimplementowana per shard. Trzeba ją zaprojektować,
+wdrożyć i przetestować oddzielnie dla każdego sharda.
+
+- [ ] Sprawdzić istniejący `replication.rs` pod kątem użycia per shard.
+- [ ] Zdefiniować model replikacji sharda: leader/follower, async/sync.
+- [ ] Zrobić replikę dla każdego sharda niezależnie.
+- [ ] Sprawdzić propagację zapisów: insert/update/delete.
+- [ ] Sprawdzić propagację TTL, history, seal i compact.
+- [ ] Zmierzyć replication lag: p50/p95/p99, max.
+- [ ] Sprawdzić zachowanie przy zerwaniu połączenia i ponownym połączeniu.
+- [ ] Sprawdzić promote followera po awarii leadera.
+- [ ] Sprawdzić brak split-brain przy dwóch leaderach.
+- [ ] Sprawdzić read-your-writes i spójność odczytu z repliki.
+- [ ] Sprawdzić odtworzenie repliki po utracie węzła.
+- [ ] Sprawdzić checksum/liczbę dokumentów leader vs follower.
+- [ ] Sprawdzić backup/restore pojedynczego sharda.
+- [ ] Sprawdzić zachowanie katalogu przy failover sharda.
+- [ ] Dodać testy: awaria w trakcie importu, awaria w trakcie compactu,
+      restart całego klastra, utrata jednego sharda.
+- [ ] Dodać metryki: lag, stan replik, ostatni sync, błędy replikacji.
 
 ## Appendix A — Writerzy: stan obecny i docelowy
 
@@ -732,87 +815,14 @@ Dla 10M i 100M, per shard i logical, cold/warm:
 - [ ] Deferred locator build jeszcze nie istnieje.
 - [ ] Testy nie pokrywają crash/recovery i 100M.
 
-## Replikacja — co trzeba sprawdzić
-
-Obecnie replikacja nie jest zaimplementowana per shard. Trzeba ją zaprojektować,
-wdrożyć i przetestować oddzielnie dla każdego sharda.
-
-- [ ] Sprawdzić istniejący `replication.rs` pod kątem użycia per shard.
-- [ ] Zdefiniować model replikacji sharda: leader/follower, async/sync.
-- [ ] Zrobić replikę dla każdego sharda niezależnie.
-- [ ] Sprawdzić propagację zapisów: insert/update/delete.
-- [ ] Sprawdzić propagację TTL, history, seal i compact.
-- [ ] Zmierzyć replication lag: p50/p95/p99, max.
-- [ ] Sprawdzić zachowanie przy zerwaniu połączenia i ponownym połączeniu.
-- [ ] Sprawdzić promote followera po awarii leadera.
-- [ ] Sprawdzić brak split-brain przy dwóch leaderach.
-- [ ] Sprawdzić read-your-writes i spójność odczytu z repliki.
-- [ ] Sprawdzić odtworzenie repliki po utracie węzła.
-- [ ] Sprawdzić checksum/liczbę dokumentów leader vs follower.
-- [ ] Sprawdzić backup/restore pojedynczego sharda.
-- [ ] Sprawdzić zachowanie katalogu przy failover sharda.
-- [ ] Dodać testy: awaria w trakcie importu, awaria w trakcie compactu,
-      restart całego klastra, utrata jednego sharda.
-- [ ] Dodać metryki: lag, stan replik, ostatni sync, błędy replikacji.
-
-## Czasy wszystkich zapytań — macierz pomiarów
-
-`shard_bench` obecnie mierzy tylko stats, count, find z limitem, point read
-i filtrowany find z sortowaniem. Brakuje pełnej macierzy.
-
-Dla każdej operacji mierzyć na 10M i 100M, per shard i logicznie:
-
-- [ ] `find_by_key` — hot cache i cold cache.
-- [ ] `find_by_key` — dokument istniejący i nieistniejący.
-- [ ] `count` — bez filtra.
-- [ ] `count` — z filtrem equality.
-- [ ] `count` — z filtrem range.
-- [ ] `find` — bez filtra, z limitem.
-- [ ] `find` — filtr equality + limit.
-- [ ] `find` — filtr range + limit.
-- [ ] `find` — sort + limit.
-- [ ] `find` — sort + skip + limit.
-- [ ] `find` — bez sortu, `skip` + `limit`.
-- [ ] `find_stream` — pierwsze N i pełny przebieg.
-- [ ] `find` — wiele warunków w filtrze.
-- [ ] `find` — projekcja pól.
-- [ ] `find` — zapytanie bez shard key (scatter).
-- [ ] `find` — zapytanie z shard key (targeted).
-- [ ] agregacje — `count`, `sum`, `avg`, `min`, `max`, `group`.
-- [ ] text search — create index i query.
-- [ ] fuzzy search — create index i query.
-- [ ] vector search — create index i query.
-- [ ] graph traversal.
-- [ ] `insert_one`.
-- [ ] `insert_many` — różne rozmiary batchy.
-- [ ] `update` po `_id`.
-- [ ] `update` nested `$set` / `$unset`.
-- [ ] `delete` po `_id`.
-- [ ] `delete_many` z filtrem.
-- [ ] odrzucenie cross-shard write.
-- [ ] backup i reopen.
-- [ ] replikacja — opóźnienie zapisu i odczytu z repliki.
-
-Dla każdego pomiaru zapisywać:
-
-- [ ] p50, p95, p99, max,
-- [ ] throughput,
-- [ ] CPU user/system/total,
-- [ ] peak RSS,
-- [ ] bytes read/write i IOPS, jeśli dostępne,
-- [ ] rozmiar danych i liczbę dokumentów,
-- [ ] zimny i ciepły cache,
-- [ ] wynik standard vs columnar,
-- [ ] wynik single-collection vs sharded.
-
-Wyniki zapisywać w JSON oraz tabeli Markdown, z informacją o wersji
-katalogu, liczbie shardów i stanie compactu.
-
 ## Kolejność najbliższych prac
 
-Aktualna kolejność znajduje się w sekcji **Priorytety — od najważniejszego**
-na początku pliku. Nie duplikować jej tutaj, żeby uniknąć rozjazdu.
+1. **Wydajność zapisów:** insert/update/delete, batchowanie, MemoryBudget.
+2. **Baseline i diagnoza** `find_limit` / `find_filter_sort` na 100M.
+3. **Indeksy per shard** `status`/`ts` + targeted query.
+4. **TopK + k-way merge** i cursor/keyset.
+5. **Wydajność agregacji** mergeowalnych.
+6. **Bramka porównawcza z 10M/Phase 0.**
+7. Dopiero potem: import 100M, backup, replikacja, rebalancing.
 
-Najkrócej: **wydajność wyszukiwań 100M (indeksy per shard, TopK/k-way,
-find_limit) → poprawność/API → import 100M z manifestem → backup/replikacja
-→ timeseries/rebalancing.** Import i operations są świadomie na końcu.
+Ta sekcja jest tylko skrótem; wiążąca jest „Kolejność nadrzędna” na górze.
