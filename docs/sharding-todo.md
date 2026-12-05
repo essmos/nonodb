@@ -17,6 +17,23 @@
 > `[x]` nie oznacza, że test został już uruchomiony — jeśli test nie był
 > wykonany, jest to dopisane w treści.
 
+## Aktualna kolejność — decyzja
+
+1. **Wydajność wyszukiwań na 100M (najważniejsze).**
+   - baseline cold/warm na `data/shard-phase0`,
+   - usunąć przyczynę `find_limit_2000` = 13,5 s,
+   - per-shard indeksy `status`/`ts`,
+   - TopK + k-way merge bez zbierania całego wyniku,
+   - cursor/keyset zamiast offsetu,
+   - porównanie z 10M: `find_filter_sort` ~7 s, `find_limit` rzędu setek ms.
+2. **Poprawność i API shardingu** (recovery, lock, routing, testy).
+3. **Import 100M z manifestem/resume.**
+4. **Backup/restore, replikacja, TTL/history/index maintenance per shard.**
+5. **Rebalancing/multi-node.**
+
+Import i backup są świadomie na końcu. Nie uruchamiać kolejnego ciężkiego importu,
+dopóki bramka wydajności wyszukiwań nie jest zmierzona.
+
 ## Priorytety — od najważniejszego
 
 ### P0 — teraz / blokuje 100M i dalszą integrację
@@ -65,7 +82,7 @@
 - [ ] GUI: cursor, bulk po `_id`, async joby, targeted/scatter.
 - [ ] SQL i Mongo wire dla logical collection.
 
-### P3 — operations
+### P3 — operations (później, po bramce wydajności)
 
 - [ ] Backup/restore katalogu + wszystkich shardów.
 - [ ] Import/restore sharded i weryfikacja checksum/count.
