@@ -165,10 +165,24 @@ fn sharded_aggregation_merges_groups_across_shards() {
     assert_eq!(paid["max"].as_f64(), Some(58.0));
     assert_eq!(paid["avg"].as_f64(), Some(29.0));
 
-    let error = docs
-        .aggregate(&[json!({"$unwind": "$tags"})])
-        .unwrap_err();
-    assert!(matches!(error, Error::UnsupportedOperation { .. }), "{error}");
+    for stage in ["$unwind", "$lookup", "$facet", "$bucket"] {
+        let error = docs
+            .aggregate(&[json!({stage: {}})])
+            .unwrap_err();
+        assert!(
+            matches!(error, Error::UnsupportedOperation { .. }),
+            "stage {stage}: {error}"
+        );
+    }
+    for op in ["$push", "$first", "$last", "$addToSet", "$percentile", "$stdDevPop"] {
+        let error = docs
+            .aggregate(&[json!({"$group": {"_id": "$status", "x": {op: "$amount"}}})])
+            .unwrap_err();
+        assert!(
+            matches!(error, Error::UnsupportedOperation { .. }),
+            "accumulator {op}: {error}"
+        );
+    }
 }
 
 #[test]

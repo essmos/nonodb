@@ -7580,6 +7580,68 @@ mod tests {
     }
 
     #[test]
+    fn every_group_accumulator_smoke() {
+        let base = 1_700_000_000_000i64;
+        let date = |ms: i64| json!({"$date": {"$numberLong": ms.to_string()}});
+        let docs = vec![
+            json!({"_id": "1", "g": "a", "v": 1, "v2": 2, "price": 10, "volume": 1,
+                   "counter": 10, "gauge": 10, "ts": date(base), "tag": "x"}),
+            json!({"_id": "2", "g": "a", "v": 2, "v2": 4, "price": 20, "volume": 3,
+                   "counter": 15, "gauge": 20, "ts": date(base + 1000), "tag": "y"}),
+            json!({"_id": "3", "g": "a", "v": 3, "v2": 6, "price": 30, "volume": 2,
+                   "counter": 3, "gauge": 10, "ts": date(base + 2000), "tag": "x"}),
+        ];
+        let pipeline = vec![json!({"$group": {
+            "_id": "$g",
+            "sum": {"$sum": "$v"},
+            "avg": {"$avg": "$v"},
+            "min": {"$min": "$v"},
+            "max": {"$max": "$v"},
+            "first": {"$first": "$v"},
+            "last": {"$last": "$v"},
+            "push": {"$push": "$v"},
+            "add": {"$addToSet": "$tag"},
+            "add_unordered": {"$addToSetUnordered": "$tag"},
+            "count": {"$count": {}},
+            "p50": {"$percentile": {"input": "$v", "p": [0.5]}},
+            "median": {"$median": "$v"},
+            "sd_pop": {"$stdDevPop": "$v"},
+            "sd_samp": {"$stdDevSamp": "$v"},
+            "hist": {"$histogram": {"input": "$v", "boundaries": [0, 2, 4]}},
+            "counter": {"$counterAgg": {"input": "$counter", "time": "$ts"}},
+            "gauge": {"$gaugeAgg": {"input": "$gauge", "time": "$ts"}},
+            "vwap": {"$vwap": {"price": "$price", "volume": "$volume"}},
+            "corr": {"$corr": {"x": "$v", "y": "$v2"}},
+            "cov": {"$covariance": {"x": "$v", "y": "$v2"}},
+            "reg": {"$regression": {"x": "$v", "y": "$v2"}}
+        }})];
+        let out = run(docs, &pipeline, 100).unwrap();
+        assert_eq!(out.len(), 1);
+        let row = &out[0];
+        assert_eq!(row["sum"], json!(6));
+        assert_eq!(row["avg"], json!(2));
+        assert_eq!(row["min"], json!(1));
+        assert_eq!(row["max"], json!(3));
+        assert_eq!(row["first"], json!(1));
+        assert_eq!(row["last"], json!(3));
+        assert_eq!(row["push"], json!([1, 2, 3]));
+        assert_eq!(row["count"], json!(3));
+        assert_eq!(row["median"], json!(2));
+        assert_eq!(row["p50"], json!([2]));
+        assert!(row["add"].as_array().is_some_and(|v| v.len() == 2));
+        assert!(row["add_unordered"].as_array().is_some_and(|v| v.len() == 2));
+        assert!(row["sd_pop"].as_f64().is_some());
+        assert!(row["sd_samp"].as_f64().is_some());
+        assert_eq!(row["hist"], json!([1, 2]));
+        assert!(row["counter"]["delta"].as_f64().is_some());
+        assert!(row["gauge"]["integral"].as_f64().is_some());
+        assert!((row["vwap"].as_f64().unwrap() - 130.0 / 6.0).abs() < 1e-12);
+        assert!((row["corr"].as_f64().unwrap() - 1.0).abs() < 1e-12);
+        assert!((row["cov"].as_f64().unwrap() - 2.0).abs() < 1e-12);
+        assert!((row["reg"]["slope"].as_f64().unwrap() - 2.0).abs() < 1e-12);
+    }
+
+    #[test]
     fn project_accepts_extended_json_numeric_inclusions() {
         let docs = vec![json!({
             "_id": "a",
