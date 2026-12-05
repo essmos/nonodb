@@ -107,9 +107,10 @@ insert/update/find/aggregation na 100M nie jest zmierzona i zaakceptowana.
 - Raport: `docs/sharding-phase0-report.md`, dane: `data/shard-phase0`.
 - Fizyczny rozmiar 100M: **68 GB** na dysku; dane logiczne po compact ~29,6 GB.
 - Priorytet: wydajność; ciężki import 100M został zatrzymany.
-- Query-opt wdrożony: `find_limit` **13,3 s → ~22 ms**,
-      `find_filter_sort` z indeksem **~172 s → ~93 ms**.
-- Agregacja: `$group` **132,5 s** (1,79× 100M single).
+- Query-opt wdrożony: `find_limit` **13,3 s → 0,93 ms p50**,
+      `find_filter_sort` z indeksem **~172 s → 53–93 ms**.
+- Persistent shard handles: point **0,016 ms**, `find_limit` **0,93 ms**.
+- Agregacja: `$group` **122,3 s** (1,65× 100M single, 16,8× 10M).
 - Baseline i liczby: `docs/sharding-perf-baseline.md`.
 - Kopia zapisów: `data/shard-perf-write` (68 GB, czysta po usunięciu
       bookkeepingów; indeks na 10 shardach).

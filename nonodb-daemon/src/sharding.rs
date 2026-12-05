@@ -10,6 +10,10 @@
 //! The standard (non-sharded) path never enters the matrix: if no catalogue
 //! metadata exists for a collection, preflight is a no-op.
 
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::{Arc, Mutex, OnceLock};
+
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -372,6 +376,42 @@ pub fn preflight_request(store: &Store, req: &Request) -> Result<(), ApiError> {
     Ok(())
 }
 
+/// Process-wide open shard handles. Opening a `ShardedCollection` opens all
+/// shard LMDB environments and takes the catalog lock; doing that per request
+/// dominates point reads and limited finds on a 10-shard collection.
+fn collection_cache() -> &'static Mutex<HashMap<std::path::PathBuf, Arc<ShardedCollection>>> {
+    static CACHE: OnceLock<Mutex<HashMap<std::path::PathBuf, Arc<ShardedCollection>>>> =
+        OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn cache_key(root: &Path, coll: &str) -> std::path::PathBuf {
+    root.join(coll)
+}
+
+fn cached_sharded(root: &Path, coll: &str) -> Result<Arc<ShardedCollection>, ApiError> {
+    let key = cache_key(root, coll);
+    {
+        let cache = collection_cache()
+            .lock()
+            .map_err(|_| ApiError::new("internal", "shard cache poisoned"))?;
+        if let Some(collection) = cache.get(&key) {
+            return Ok(Arc::clone(collection));
+        }
+    }
+    let collection = Arc::new(ShardedCollection::open(root, coll)?);
+    let mut cache = collection_cache()
+        .lock()
+        .map_err(|_| ApiError::new("internal", "shard cache poisoned"))?;
+    Ok(cache.entry(key).or_insert(collection).clone())
+}
+
+fn invalidate_sharded(root: &Path, coll: &str) {
+    if let Ok(mut cache) = collection_cache().lock() {
+        cache.remove(&cache_key(root, coll));
+    }
+}
+
 /// Additive catalogue metadata for `list_collections`. Kept here so the daemon
 /// and future writer share one representation.
 #[allow(dead_code)]
@@ -390,6 +430,7 @@ pub fn create_sharded(
     plan: &ValidatedShardedCreate,
     settings: nonodb_core::columnar::Settings,
 ) -> Result<Value, ApiError> {
+    invalidate_sharded(store.env().path(), coll);
     if store.sharded_catalog(coll)?.is_some() || store.collection_profile(coll)?.is_some() {
         return Err(ApiError::new(
             "collection_exists",
@@ -441,6 +482,7 @@ pub fn try_execute(store: &Store, req: &Request) -> Result<Option<Value>, ApiErr
         return Ok(None);
     };
     if matches!(req, Request::DropCollection { .. }) {
+        invalidate_sharded(store.env().path(), coll);
         let removed = store.drop_sharded(coll)?;
         if removed {
             let path = store.env().path().join(coll);
@@ -451,7 +493,7 @@ pub fn try_execute(store: &Store, req: &Request) -> Result<Option<Value>, ApiErr
         return Ok(Some(json!({ "dropped": removed })));
     }
 
-    let collection = ShardedCollection::open(store.env().path(), coll)?;
+    let collection = cached_sharded(store.env().path(), coll)?;
 
     let value = match req {
         Request::Find {

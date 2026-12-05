@@ -102,21 +102,36 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("count={count} ms={:.3}", ms(started.elapsed()));
         }
 
-        let started = Instant::now();
-        let rows = docs.find(&FindQuery {
-            filter: json!({}),
-            limit: Some(sample),
-            ..Default::default()
-        })?;
-        let ids: Vec<String> = rows
-            .iter()
-            .filter_map(|doc| doc["_id"].as_str().map(str::to_string))
-            .collect();
+        let find_runs: usize = std::env::var("SHARD_BENCH_FIND_RUNS")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .filter(|runs| *runs > 0)
+            .unwrap_or(5);
+        let mut find_samples = Vec::with_capacity(find_runs);
+        let mut ids = Vec::new();
+        for _ in 0..find_runs {
+            let started = Instant::now();
+            let rows = docs.find(&FindQuery {
+                filter: json!({}),
+                limit: Some(sample),
+                ..Default::default()
+            })?;
+            find_samples.push(started.elapsed());
+            ids = rows
+                .iter()
+                .filter_map(|doc| doc["_id"].as_str().map(str::to_string))
+                .collect();
+        }
+        find_samples.sort_unstable();
         println!(
-            "find_limit_{} rows={} ms={:.3}",
+            "find_limit_{} rows={} ms={:.3} p50={:.3} min={:.3} max={:.3} runs={}",
             sample,
             ids.len(),
-            ms(started.elapsed())
+            ms(find_samples[find_samples.len() / 2]),
+            ms(find_samples[find_samples.len() / 2]),
+            ms(find_samples[0]),
+            ms(find_samples[find_samples.len() - 1]),
+            find_runs
         );
         let mut points = Vec::with_capacity(sample.min(ids.len()));
         for id in ids.iter().take(sample) {

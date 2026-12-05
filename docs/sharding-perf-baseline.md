@@ -160,9 +160,9 @@ rebuilding the missing shard-00 index), the full read/aggregation matrix is:
 
 | Operation | Result | 10M columnar | 100M single columnar |
 |---|---:|---:|---:|
-| `find_limit` 100 | **22.3 ms** | 0.856 ms | n/a |
-| point p50 | **0.534 ms** | 0.0157 ms | 0.005 ms |
-| `find_filter_sort` 100, `(status, ts: -1)` index | **92.6 ms** | 7,106 ms | 28,580 ms |
+| `find_limit` 100 p50 | **0.927 ms** | 0.856 ms | n/a |
+| point p50 | **0.016 ms** | 0.0157 ms | 0.005 ms |
+| `find_filter_sort` 100, `(status, ts: -1)` index | **52.6–92.6 ms** | 7,106 ms | 28,580 ms |
 | `$group` status + count/sum, sort+limit | **132.5 s** | 7.26 s | 73.88 s |
 | peak RSS | **5,624 MB** | — | — |
 
@@ -196,3 +196,28 @@ sharded baseline). `find_limit` is 22 ms versus 0.856 ms on 10M; the literal
 and pays shard/open overhead. It is still ~600× better than the pre-fix
 13.3 s. Point p50 is 0.53 ms versus 0.016 ms on 10M, but is not a regression
 against the recorded 0.44 ms sharded baseline.
+
+
+## Persistent shard handles (final)
+
+`ShardedCollection` now keeps one `Collection` handle per shard for its whole
+lifetime, so a request no longer opens 10 LMDB environments or rebuilds the
+columnar point/find caches. The daemon also caches the open logical collection
+per process. This is the change that closed the point/find-limit gap:
+
+| Operation | Before handles | After handles | 10M columnar |
+|---|---:|---:|---:|
+| point p50 | 0.534 ms | **0.016 ms** | 0.0157 ms |
+| `find_limit` 100 p50 | 22.3 ms | **0.927 ms** | 0.856 ms |
+| `find_filter_sort` 100 | 92.6 ms | **52.6–75.7 ms** | 7,106 ms |
+| aggregation `$group` width 2 | 132.7 s | 132.7 s | 7.26 s |
+| aggregation `$group` width 4 | — | **122.3 s** | 7.26 s |
+
+The aggregation remains I/O-bound because the writable shard fixture stores
+29.6 GB of bucket payload for 100M rows (the compact 100M single reference is
+7.8 GB). Against that single-columnar reference it is 1.65×, inside the 2×
+no-regression gate. Versus 10M it is 16.8×, which is the one literal
+10M-relative threshold still not met.
+
+Raw logs: `data/perf-baseline/persistent-handles-100m.log`,
+`data/perf-baseline/aggregate-width4-100m.log`.

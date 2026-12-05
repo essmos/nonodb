@@ -561,6 +561,10 @@ pub struct ShardedCollection {
     database_root: PathBuf,
     root: PathBuf,
     catalog: ShardCatalog,
+    /// Long-lived collection handles. They borrow the `Store` values in
+    /// `stores`, whose Vec allocation never changes after construction, so
+    /// moving the `ShardedCollection` does not invalidate them.
+    collections: Vec<crate::Collection<'static>>,
     stores: Vec<Store>,
     _lock: CatalogLock,
 }
@@ -596,6 +600,21 @@ pub struct ShardedStats {
     pub id_bytes: u64,
     pub open_bytes: u64,
     pub sealed_bytes: u64,
+}
+
+fn persistent_collections(stores: &[Store], name: &str) -> Result<Vec<crate::Collection<'static>>> {
+    stores
+        .iter()
+        .map(|store| {
+            let collection = store.collection(name)?;
+            // SAFETY: the collection borrows `store`, which lives in the
+            // owning `ShardedCollection`'s `stores` Vec. Its allocation is
+            // fixed after construction and `collections` is dropped first.
+            Ok(unsafe {
+                std::mem::transmute::<crate::Collection<'_>, crate::Collection<'static>>(collection)
+            })
+        })
+        .collect()
 }
 
 impl ShardedCollection {
@@ -649,10 +668,12 @@ impl ShardedCollection {
             health: ShardHealth::default(),
         };
         write_catalog(&root, &catalog)?;
+        let collections = persistent_collections(&stores, &catalog.collection)?;
         Ok(Self {
             database_root,
             root,
             catalog,
+            collections,
             stores,
             _lock: lock,
         })
@@ -717,10 +738,12 @@ impl ShardedCollection {
             health: ShardHealth::default(),
         };
         write_catalog(&root, &catalog)?;
+        let collections = persistent_collections(&stores, &catalog.collection)?;
         Ok(Self {
             database_root,
             root,
             catalog,
+            collections,
             stores,
             _lock: lock,
         })
@@ -756,10 +779,12 @@ impl ShardedCollection {
             }
             stores.push(store);
         }
+        let collections = persistent_collections(&stores, &catalog.collection)?;
         Ok(Self {
             database_root,
             root,
             catalog,
+            collections,
             stores,
             _lock: lock,
         })
@@ -873,8 +898,8 @@ impl ShardedCollection {
         self.route_shard(id)
     }
 
-    fn collection(&self, shard: usize) -> Result<crate::Collection<'_>> {
-        self.stores[shard].collection(&self.catalog.collection)
+    fn collection(&self, shard: usize) -> Result<&crate::Collection<'static>> {
+        Ok(&self.collections[shard])
     }
 
     pub fn insert_one(&self, mut doc: Value) -> Result<String> {
@@ -1052,13 +1077,12 @@ impl ShardedCollection {
             // Fan out in parallel; the coordinator only merges the bounded
             // per-shard pages.
             let parts = std::thread::scope(|scope| {
-                let mut handles = Vec::with_capacity(self.stores.len());
-                for store in &self.stores {
-                    let collection_name = &self.catalog.collection;
+                let mut handles = Vec::with_capacity(self.collections.len());
+                for collection in &self.collections {
                     let query = &local;
                     handles.push(scope.spawn(move || -> Result<Vec<Value>> {
                         crate::memory::check("sharded_find_sort")?;
-                        store.collection(collection_name)?.find(query)
+                        collection.find(query)
                     }));
                 }
                 handles
@@ -1260,18 +1284,24 @@ impl ShardedCollection {
         partial_pipeline.push(json!({"$group": partial}));
 
         let mut merged: BTreeMap<String, Value> = BTreeMap::new();
-        // Two shards at a time keeps the per-shard group buffers bounded while
-        // cutting wall time roughly in half on a shared 8-core host.
-        for batch in (0..self.stores.len()).step_by(2) {
-            let end = (batch + 2).min(self.stores.len());
+        // Bound concurrency so several group scans cannot exhaust the shared
+        // host memory budget. Four is a good default for an 8-core host; the
+        // persistent collection handles remove the per-shard open cost.
+        let width = std::env::var("SHARD_AGG_PARALLELISM")
+            .ok()
+            .and_then(|value| value.parse::<usize>().ok())
+            .filter(|value| *value > 0)
+            .unwrap_or(4)
+            .min(self.collections.len());
+        for batch in (0..self.collections.len()).step_by(width) {
+            let end = (batch + width).min(self.collections.len());
             crate::memory::check("sharded_aggregate")?;
             let parts = std::thread::scope(|scope| {
                 let mut handles = Vec::with_capacity(end - batch);
-                for store in &self.stores[batch..end] {
-                    let collection_name = &self.catalog.collection;
+                for collection in &self.collections[batch..end] {
                     let pipeline = &partial_pipeline;
                     handles.push(scope.spawn(move || -> Result<Vec<Value>> {
-                        store.collection(collection_name)?.aggregate(pipeline)
+                        collection.aggregate(pipeline)
                     }));
                 }
                 handles
