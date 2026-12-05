@@ -107,7 +107,11 @@ insert/update/find/aggregation na 100M nie jest zmierzona i zaakceptowana.
 - Raport: `docs/sharding-phase0-report.md`, dane: `data/shard-phase0`.
 - Fizyczny rozmiar 100M: **68 GB** na dysku; dane logiczne po compact ~29,6 GB.
 - Priorytet: wydajność; ciężki import 100M został zatrzymany.
-- Aktywny delegate wydajnościowy: `20261205075606-s3mt` (`shard/query-opt`).
+- Query-opt wdrożony: `find_limit` **13,3 s → 21–35 ms**,
+      `find_filter_sort` z indeksem **~172 s → 0,35 s**.
+- Baseline i liczby: `docs/sharding-perf-baseline.md`.
+- Kopia zapisów: `data/shard-perf-write` (68 GB, indeks na 10 shardach);
+      oryginał ma bookkeeping po pierwszym błędnym benchmarku absolute-path.
 
 ## Zrobione
 
@@ -141,10 +145,14 @@ insert/update/find/aggregation na 100M nie jest zmierzona i zaakceptowana.
 
 ## W toku
 
-- [ ] Wydajność 100M: baseline cold/warm, diagnoza `find_limit`,
-      indeksy per shard, TopK/k-way.
-- [ ] Porównanie wyników z 10M i Phase 0.
-- [ ] Review/build patcha z `shard/query-opt`.
+- [x] Baseline 100M: cold/warm `count`/`find_limit`/point/filter, zapis na
+      jednorazowej kopii (patrz `docs/sharding-perf-baseline.md`).
+- [x] Diagnoza `find_limit`: `ensure_find_budget` skanował cały shard.
+- [x] Indeksy per shard `(status, ts: -1)` + create/drop/list.
+- [x] TopK/k-way merge dla sortowanych wyników.
+- [ ] Równoległy fan-out odczytu.
+- [ ] Baseline i implementacja agregacji `$group`/`$sort`/`$limit`.
+- [ ] Domknięcie progu dla point/delete (obecnie poza 1,5×).
 
 ## Nie zrobione / później
 
@@ -218,13 +226,14 @@ insert/update/find/aggregation na 100M nie jest zmierzona i zaakceptowana.
 
 ## Phase 2 — wydajność zapisów
 
-- [ ] Baseline insert/update/delete na 10M i 100M.
-- [ ] Batchowanie `insert_many` i pomiar batchy.
-- [ ] Punktowy `update`/`delete` — jeden shard, bez scatter.
+- [x] Baseline insert/update/delete na 100M (kopia; 10M reference w
+      `docs/sharding-perf-baseline.md`).
+- [x] Batchowanie `insert_many` i pomiar batchy.
+- [x] Punktowy `update`/`delete` — jeden shard, bez scatter.
+- [x] MemoryBudget na odczyt; zapis nadal do sprawdzenia.
 - [ ] Nested `$set`/`$unset` i większe dokumenty.
-- [ ] MemoryBudget na batch zapisu.
 - [ ] Wpływ seal/compact/durability.
-- [ ] Bramka porównawcza z 10M.
+- [ ] Bramka porównawcza z 10M: insert 1,49×, update 1,40×, delete 1,85×.
 
 ## Phase 2A — wydajność odczytów i wyszukiwań
 
@@ -235,15 +244,17 @@ insert/update/find/aggregation na 100M nie jest zmierzona i zaakceptowana.
 - [x] Test skip+limit i puste shardy (`tests/shard.rs`).
 - [x] Fan-out ograniczony `MemoryBudget` (find + find_stream + test 1 KB).
 - [x] Jasne błędy cross-shard.
-- [ ] Wyjaśnić i naprawić `find_limit_2000` = 13,5 s.
+- [x] Wyjaśnić i naprawić `find_limit_2000` = 13,5 s → 21–35 ms.
+- [x] Dodać per-shard secondary index `(status, ts: -1)` + fan-out create/drop.
+- [x] Dodać k-way merge dla globalnego sortu.
+- [x] Dodać bounded scan dla raw/open/deleted rows (bez zbierania 100M).
 - [ ] Dodać równoległy scatter-gather zamiast sekwencyjnego.
-- [ ] Dodać k-way merge dla globalnego sortu.
 - [ ] Dodać cursor pagination:
       - kursor `(sort_key, shard_id, _id)`,
       - stabilna kolejność,
       - brak offsetowego skanowania.
-- [ ] Dodać per-shard secondary/text/fuzzy/vector indexes.
-- [ ] Dodać merge TopK dla tych indeksów.
+- [ ] Dodać per-shard text/fuzzy/vector indexes (secondary `status,ts` gotowe).
+- [ ] Dodać merge TopK dla text/fuzzy/vector.
 - [ ] Dodać targeted query po shard key.
 - [ ] Dodać testy semantyki:
       - sort + skip + limit,
@@ -253,6 +264,9 @@ insert/update/find/aggregation na 100M nie jest zmierzona i zaakceptowana.
       - anulowanie przy memory budget.
 
 ## Phase 2B — wydajność agregacji
+
+Baseline agregacji jest brak: `ShardedCollection` nie ma jeszcze `aggregate`.
+Nie raportować wyniku jako zmierzonego, dopóki ta ścieżka nie istnieje.
 
 - [ ] Wykrywanie planów mergeowalnych.
 - [ ] Pushdown `$match`/`$sort`/`$limit`.
