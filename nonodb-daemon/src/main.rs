@@ -4673,8 +4673,9 @@ async fn exec_inner(
                         };
                         let store = state.store.clone();
                         let coll = coll.clone();
+                        let settings = columnar.clone().unwrap_or_default();
                         let created = tokio::task::spawn_blocking(move || {
-                            crate::sharding::create_sharded(&store, &coll, &plan)
+                            crate::sharding::create_sharded(&store, &coll, &plan, settings)
                         })
                         .await;
                         state.cache.invalidate();

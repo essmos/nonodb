@@ -106,11 +106,16 @@
       `count = 100 000 000`, `shard_bench`, raport.
 - [x] Dokumentacja: plan shardingu, kontrakt backendu, plan GUI,
       harness testowy, ten TODO.
+- [x] Raport Phase 3: `docs/sharding-phase3-import.md` (uczciwie: smoke i
+      przerwany pełny run).
 - [x] Harness `scripts/shard_parity_gate.py` (dry-run i `py_compile` OK;
       pełny benchmark jeszcze nieuruchomiony).
 
 ## W toku
 
+- [ ] Pełny 100M `shard_import` z manifestem (patrz
+      `docs/sharding-phase3-import.md`; smoke 1M i resume 3k OK, pełny run
+      przerwany po 24,77M z powodu wolnego tempa i okna crashu manifestu).
 - [x] Import sharda 09.
 - [x] `reencode` shardów 08–09.
 - [x] Attach wszystkich shardów jako `docs`, weryfikacja 100M i `shard_bench`.

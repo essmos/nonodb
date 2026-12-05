@@ -761,8 +761,8 @@ impl ShardedCollection {
         self.stores[shard].collection(&self.catalog.collection)
     }
 
-    pub fn insert_one(&self, doc: Value) -> Result<String> {
-        let id = doc_id(&doc)?;
+    pub fn insert_one(&self, mut doc: Value) -> Result<String> {
+        let id = ensure_doc_id(&mut doc)?;
         let shard = self.shard_for(&id);
         self.collection(shard)?.insert_one(doc)
     }
@@ -770,11 +770,9 @@ impl ShardedCollection {
     pub fn insert_many(&self, docs: &[Value]) -> Result<Vec<String>> {
         let mut by_shard: BTreeMap<usize, Vec<Value>> = BTreeMap::new();
         for doc in docs {
-            let id = doc_id(doc)?;
-            by_shard
-                .entry(self.shard_for(&id))
-                .or_default()
-                .push(doc.clone());
+            let mut doc = doc.clone();
+            let id = ensure_doc_id(&mut doc)?;
+            by_shard.entry(self.shard_for(&id)).or_default().push(doc);
         }
         let mut out = Vec::with_capacity(docs.len());
         let mut errors = Vec::new();
@@ -846,6 +844,7 @@ impl ShardedCollection {
         // would be applied twice: once by every shard and once after the merge.
         let per_shard_limit = query.limit.map(|limit| query.skip.saturating_add(limit));
         for shard in 0..self.stores.len() {
+            crate::memory::check("sharded_find")?;
             let mut local = query.clone();
             local.skip = 0;
             local.limit = per_shard_limit;
@@ -859,6 +858,7 @@ impl ShardedCollection {
             }
         }
         if !query.sort.is_empty() {
+            crate::memory::check_estimate("sharded_find_sort", (rows.len() as u64).saturating_mul(256))?;
             sort_rows(&mut rows, &query.sort);
         }
         let skip = query.skip.min(rows.len());
@@ -942,11 +942,20 @@ impl ShardedCollection {
     }
 }
 
-fn doc_id(doc: &Value) -> Result<String> {
-    doc.get("_id")
-        .and_then(Value::as_str)
-        .map(str::to_string)
-        .ok_or(Error::InvalidId)
+/// Returns the document `_id`, assigning the same UUID v4 shape as the
+/// single-collection insert path when it is absent.
+fn ensure_doc_id(doc: &mut Value) -> Result<String> {
+    if let Some(id) = doc.get("_id").and_then(Value::as_str) {
+        return Ok(id.to_string());
+    }
+    if doc.get("_id").is_some() {
+        return Err(Error::InvalidId);
+    }
+    let id = uuid::Uuid::new_v4().to_string();
+    doc.as_object_mut()
+        .ok_or_else(|| Error::Query("document must be an object".into()))?
+        .insert("_id".into(), Value::String(id.clone()));
+    Ok(id)
 }
 
 fn direct_id(filter: &Value) -> Option<String> {

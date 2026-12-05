@@ -388,18 +388,19 @@ pub fn create_sharded(
     store: &Store,
     coll: &str,
     plan: &ValidatedShardedCreate,
+    settings: nonodb_core::columnar::Settings,
 ) -> Result<Value, ApiError> {
-    if store.sharded_catalog(coll)?.is_some() {
+    if store.sharded_catalog(coll)?.is_some() || store.collection_profile(coll)?.is_some() {
         return Err(ApiError::new(
             "collection_exists",
-            format!("sharded collection `{coll}` already exists"),
+            format!("collection `{coll}` already exists"),
         ));
     }
     let root = store.env().path();
     let options = nonodb_core::shard::ShardOptions {
         shards: plan.shards,
         map_size: plan.map_size,
-        settings: Default::default(),
+        settings,
         key: plan.shard_key,
     };
     let collection = nonodb_core::shard::ShardedCollection::create(root, coll, options)?;
@@ -552,7 +553,7 @@ mod tests {
             map_size: 16 * 1024 * 1024,
             profile: CollectionProfile::Columnar,
         };
-        let out = create_sharded(&store, "docs", &plan).unwrap();
+        let out = create_sharded(&store, "docs", &plan, Default::default()).unwrap();
         assert_eq!(out["sharded"], true);
         assert_eq!(out["shard_count"], 3);
         let catalog = store.sharded_catalog("docs").unwrap().unwrap();
@@ -560,7 +561,7 @@ mod tests {
         assert_eq!(catalog.key, ShardKey::Hash);
         assert!(store.collections().unwrap().contains(&"docs".to_string()));
 
-        let duplicate = create_sharded(&store, "docs", &plan).unwrap_err();
+        let duplicate = create_sharded(&store, "docs", &plan, Default::default()).unwrap_err();
         assert_eq!(duplicate.code, "collection_exists");
 
         let drop: Request = serde_json::from_value(json!({

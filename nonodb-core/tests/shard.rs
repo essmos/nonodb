@@ -79,6 +79,22 @@ fn sharded_point_ops_and_scatter_find() {
 }
 
 #[test]
+fn sharded_insert_assigns_ids_like_the_single_collection_path() {
+    let root = tempfile::tempdir().unwrap();
+    let docs = ShardedCollection::create(root.path(), "docs", options(2)).unwrap();
+    let id = docs.insert_one(json!({"v": 1})).unwrap();
+    assert!(!id.is_empty());
+    assert_eq!(docs.find_by_key(&id).unwrap().unwrap()["v"], 1);
+
+    let ids = docs.insert_many(&[json!({"v": 2}), json!({"v": 3})]).unwrap();
+    assert_eq!(ids.len(), 2);
+    assert_eq!(docs.count(&json!({})).unwrap(), 3);
+    for id in ids {
+        assert!(docs.find_by_key(&id).unwrap().is_some());
+    }
+}
+
+#[test]
 fn sharded_duplicate_and_cross_shard_writes_are_rejected() {
     let root = tempfile::tempdir().unwrap();
     let docs = ShardedCollection::create(root.path(), "docs", options(2)).unwrap();
