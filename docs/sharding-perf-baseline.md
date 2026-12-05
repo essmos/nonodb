@@ -183,12 +183,14 @@ Aggregation supports mergeable `$match`, `$group` (`$sum`, `$count`, `$min`,
 
 ## Verification
 
-- `cargo test -p nonodb-core --lib`: **352 passed**
+- `cargo test -p nonodb-core --lib`: **353 passed**
 - `cargo test -p nonodb-core --test shard`: **15 passed**
 - `cargo test -p nonodb-core --test shard_memory`: **3 passed**
 - `cargo test -p nonodb-daemon`: **109 passed**
 - `cargo clippy -p nonodb-core -p nonodb-daemon --all-targets -- -D warnings`: clean
 - `gui && npm run build`: succeeds
+- Full aggregation/search functional matrix:
+  `docs/aggregation-search-test-matrix.md`
 
 Threshold note: filtered search, writes and aggregation are within the desired
 range versus the 100M single-columnar reference (and far better than the old
