@@ -2,7 +2,8 @@
 
 > **Stan po MVP (2026-12-05):** Phase 0 100M **PASS** i porównane z 10M.
 > API daemon obsługuje create/drop sharded oraz point CRUD/find/count.
-> Testy: core lib **352**, `tests/shard.rs` **11**, daemon **109**;
+> Testy: core lib **352**, `tests/shard.rs` **12**, `tests/shard_memory.rs`
+> **3**, daemon **109**;
 > clippy `-D warnings` czysty, GUI `npm run build` OK.
 > Otwarte świadomie: pełny 100M przebieg `shard_import` z manifestem
 > (smoke 1M/3k OK), cursor/k-way merge, indeksy per shard, agregacje,
@@ -45,11 +46,12 @@
 - [ ] Rollback poprzedniej wersji i startup reconcile onsite.
 - [x] `create_collection` sharded: shardy + rejestr META_DB + walidacja.
 - [x] `drop_collection` sharded: usunięcie wpisu META_DB i katalogów shardów.
-- [ ] Poprawne `find`/`count`/`find_stream` z globalnym `skip` (test + gate).
-- [ ] Trusted bulk import 100M: single-pass, manifest, resume, seal+compact.
+- [x] Poprawne `find`/`count`/`find_stream` z globalnym `skip` (test + gate).
+- [ ] Trusted bulk import 100M: single-pass, manifest, resume, seal+compact
+      (**trwa pełny run**).
 - [ ] Deferred locator build dla columnar (Phase 3).
-- [ ] Fan-out ograniczony `MemoryBudget`; brak OOM.
-- [ ] Storage/stats: logical + per shard.
+- [x] Fan-out ograniczony `MemoryBudget`; test subprocess z 1 KB budżetem.
+- [x] Storage/stats core: logical + per shard (`ShardedCollection::stats`).
 
 ### P2 — parity zapytań i indeksów
 
@@ -110,7 +112,8 @@
       `unavailable_shard`, `partial_commit`; testy przechodzą.
 - [x] Trusted bulk path (`NONODB_COLUMNAR_TRUSTED`) — pomija sprawdzanie
       duplikatów w batchu; nadal zapisuje guard/locatory.
-- [x] `shard_import` z manifestem i resume (smoke 100k na 3 shardach).
+- [x] `shard_import` z manifestem, resume, pending-batch repair,
+      `IMPORT_LIMIT`/`IMPORT_COMPACT` (smoke 1M i 3k resume).
 - [x] `shard_attach`, `shard_bench`, `scripts/shard_phase0.py`.
 - [x] Phase 0: 10/10 importów po 10M, 10/10 `reencode`, attach `docs`,
       `count = 100 000 000`, `shard_bench`, raport.
@@ -123,23 +126,24 @@
 
 ## W toku
 
-- [ ] Pełny 100M `shard_import` z manifestem (patrz
-      `docs/sharding-phase3-import.md`; smoke 1M i resume 3k OK; pełny
-      single-process run przerwany po 33,1M. Kanoniczny 100M manifest jest
-      generowany z artefaktów Phase 0 przez
-      `scripts/finalize_phase0_manifest.py`).
+- [ ] Pełny 100M `shard_import` z manifestem — **trwa run**
+      `data/shard-import-100m-full` (PID `1573382`, log
+      `data/shard-import-100m-full.log`, ~29M/100M). Wcześniejsze próby:
+      24,77M i 33,1M (patrz `docs/sharding-phase3-import.md`). Kanoniczny
+      100M manifest Phase 0 jest generowany przez
+      `scripts/finalize_phase0_manifest.py`.
 - [x] Import sharda 09.
 - [x] `reencode` shardów 08–09.
 - [x] Attach wszystkich shardów jako `docs`, weryfikacja 100M i `shard_bench`.
 - [x] Delegates P0: core, daemon, GUI zmergowane; plany ops/query/Mongo gotowe.
-- [x] P0 core: katalog v2 + META_DB registry; `tests/shard.rs` 10/10,
-      `cargo test -p nonodb-core --lib` 351/351.
-- [x] P0 daemon: 107/107 testów; `cargo clippy -D warnings` czysty.
+- [x] P0 core: katalog v2 + META_DB registry; `tests/shard.rs` 12/12,
+      `tests/shard_memory.rs` 3/3, `cargo test -p nonodb-core --lib` 352/352.
+- [x] P0 daemon: 109/109 testów; `cargo clippy -D warnings` czysty.
 - [x] P0 GUI: TypeScript + Vite build OK.
 
 ## Nie zrobione / później
 
-- [ ] Recovery/rollback katalogu i blokada wielu writerów.
+- [ ] Rollback poprzedniej wersji katalogu (recovery i lock już są).
 - [x] Integracja point routingu z API (find/count/insert/update/delete).
 - [ ] Writery per shard z partial commit i eventami.
 - [ ] Cursor pagination i k-way merge.
@@ -203,11 +207,11 @@
       - shard key,
       - count per shard.
 - [ ] Ustalić i udokumentować kontrakt `ShardedCollection`.
-- [ ] Dodać testy:
+- [x] Dodać testy:
       - uszkodzony katalog,
       - brakujący shard,
-      - przerwane tworzenie,
-      - reopen po crashu.
+      - przerwane tworzenie/incomplete catalog,
+      - reopen po crashu i recovery `building`.
 
 ## Phase 2 — query semantics
 
@@ -226,8 +230,8 @@
 - [ ] Dodać merge agregacji tylko dla planów mergeowalnych.
 - [ ] Dodać per-shard secondary/text/fuzzy/vector indexes.
 - [ ] Dodać merge wyników tych indeksów.
-- [ ] Ograniczyć fan-out przez `MemoryBudget`.
-- [ ] Dodać jasne błędy dla nieobsługiwanych operacji cross-shard.
+- [x] Ograniczyć fan-out przez `MemoryBudget` (find + find_stream + test 1 KB).
+- [x] Dodać jasne błędy dla nieobsługiwanych operacji cross-shard.
 - [ ] Dodać testy semantyki:
       - sort + skip + limit,
       - puste shardy,
