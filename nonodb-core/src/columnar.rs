@@ -5170,12 +5170,14 @@ fn predicate_matches(op: SimplePredOp, value: Option<&Value>, expected: &Value) 
     }
 }
 
-
 #[derive(Clone)]
 enum TypedAcc {
     Count(u64),
     Sum(crate::aggregate::NumericSum),
-    Avg { sum: crate::aggregate::NumericSum, count: u64 },
+    Avg {
+        sum: crate::aggregate::NumericSum,
+        count: u64,
+    },
     Min(Option<Value>),
     Max(Option<Value>),
 }
@@ -5263,7 +5265,12 @@ fn typed_key<'a>(value: &'a Value, scratch: &'a mut String) -> Option<&'a str> {
     }
 }
 
-fn typed_update(group: &mut TypedGroup, columns: &[Vec<Option<Value>>], indices: &[usize], row: usize) {
+fn typed_update(
+    group: &mut TypedGroup,
+    columns: &[Vec<Option<Value>>],
+    indices: &[usize],
+    row: usize,
+) {
     for (field, index) in group.fields.iter_mut().zip(indices) {
         let value = if *index == usize::MAX {
             None
@@ -5286,7 +5293,8 @@ fn typed_update(group: &mut TypedGroup, columns: &[Vec<Option<Value>>], indices:
             TypedAcc::Min(current) => {
                 if let Some(value) = value {
                     if current.as_ref().is_none_or(|old| {
-                        crate::collection::compare_values(Some(value), Some(old), false) == Ordering::Less
+                        crate::collection::compare_values(Some(value), Some(old), false)
+                            == Ordering::Less
                     }) {
                         *current = Some(value.clone());
                     }
@@ -5295,7 +5303,8 @@ fn typed_update(group: &mut TypedGroup, columns: &[Vec<Option<Value>>], indices:
             TypedAcc::Max(current) => {
                 if let Some(value) = value {
                     if current.as_ref().is_none_or(|old| {
-                        crate::collection::compare_values(Some(value), Some(old), false) == Ordering::Greater
+                        crate::collection::compare_values(Some(value), Some(old), false)
+                            == Ordering::Greater
                     }) {
                         *current = Some(value.clone());
                     }
@@ -5310,17 +5319,15 @@ fn merge_typed_group(target: &mut TypedGroup, incoming: TypedGroup) -> Result<()
         match (&mut left.acc, right.acc) {
             (TypedAcc::Count(left), TypedAcc::Count(right)) => *left = left.saturating_add(right),
             (TypedAcc::Sum(left), TypedAcc::Sum(right)) => left.merge(right),
-            (
-                TypedAcc::Avg { sum: ls, count: lc },
-                TypedAcc::Avg { sum: rs, count: rc },
-            ) => {
+            (TypedAcc::Avg { sum: ls, count: lc }, TypedAcc::Avg { sum: rs, count: rc }) => {
                 ls.merge(rs);
                 *lc = lc.saturating_add(rc);
             }
             (TypedAcc::Min(left), TypedAcc::Min(right)) => {
                 if let Some(right) = right {
                     if left.as_ref().is_none_or(|old| {
-                        crate::collection::compare_values(Some(&right), Some(old), false) == Ordering::Less
+                        crate::collection::compare_values(Some(&right), Some(old), false)
+                            == Ordering::Less
                     }) {
                         *left = Some(right);
                     }
@@ -5329,7 +5336,8 @@ fn merge_typed_group(target: &mut TypedGroup, incoming: TypedGroup) -> Result<()
             (TypedAcc::Max(left), TypedAcc::Max(right)) => {
                 if let Some(right) = right {
                     if left.as_ref().is_none_or(|old| {
-                        crate::collection::compare_values(Some(&right), Some(old), false) == Ordering::Greater
+                        crate::collection::compare_values(Some(&right), Some(old), false)
+                            == Ordering::Greater
                     }) {
                         *left = Some(right);
                     }
@@ -5448,8 +5456,7 @@ fn fast_group_typed(
             .collect::<Vec<_>>()
             .join(",")
     );
-    let use_column_cache =
-        std::env::var("NONODB_GROUP_COLUMN_CACHE").ok().as_deref() == Some("1");
+    let use_column_cache = std::env::var("NONODB_GROUP_COLUMN_CACHE").ok().as_deref() == Some("1");
     let cached = if use_column_cache {
         group_column_cache()
             .lock()
@@ -5532,9 +5539,9 @@ fn fast_group_typed(
         handles
             .into_iter()
             .map(|handle| {
-                handle.join().unwrap_or_else(|_| {
-                    Err(Error::Query("typed group worker panicked".into()))
-                })
+                handle
+                    .join()
+                    .unwrap_or_else(|_| Err(Error::Query("typed group worker panicked".into())))
             })
             .collect::<Vec<_>>()
     });
@@ -5959,8 +5966,7 @@ fn group_parallel_inner(
     }
     let snapshot = db.stat(rtxn)?.entries;
     if deleted.is_empty() && overlays.is_empty() {
-        if let Some(groups) =
-            fast_group_partial(env, name, group_spec, filter, snapshot, workers)?
+        if let Some(groups) = fast_group_partial(env, name, group_spec, filter, snapshot, workers)?
         {
             return Ok(groups);
         }
@@ -5969,53 +5975,52 @@ fn group_parallel_inner(
         None
     } else {
         (|| -> Option<HashMap<u64, std::sync::Arc<SideBucket>>> {
-        let wanted = fast_group_wanted(group_spec).ok()?;
-        let hash = projection_field_hash(&wanted);
-        let file = projection_file_path(env, hash, snapshot);
-        if file.exists() {
-            use std::io::Read as _;
-            let mut input = std::io::BufReader::new(std::fs::File::open(file).ok()?);
-            let mut map = HashMap::new();
-            loop {
-                let mut bucket = [0u8; 8];
-                match input.read_exact(&mut bucket) {
-                    Ok(()) => {}
-                    Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => break,
-                    Err(_) => return None,
-                }
-                let mut len = [0u8; 4];
-                input.read_exact(&mut len).ok()?;
-                let mut encoded = vec![0u8; u32::from_le_bytes(len) as usize];
-                input.read_exact(&mut encoded).ok()?;
-                if let Ok(side) =
-                    bincode::deserialize::<Vec<Vec<Option<SideValue>>>>(&encoded)
-                {
-                    let rows = side.first().map(Vec::len).unwrap_or(0);
-                    map.insert(u64::from_le_bytes(bucket), std::sync::Arc::new((rows, side)));
-                }
-            }
-            return Some(map);
-        }
-        env.open_database::<Bytes, Bytes>(rtxn, Some(&projection_db_name(name)))
-            .ok()?
-            .and_then(|sidecar_db| {
+            let wanted = fast_group_wanted(group_spec).ok()?;
+            let hash = projection_field_hash(&wanted);
+            let file = projection_file_path(env, hash, snapshot);
+            if file.exists() {
+                use std::io::Read as _;
+                let mut input = std::io::BufReader::new(std::fs::File::open(file).ok()?);
                 let mut map = HashMap::new();
-                for item in sidecar_db.iter(rtxn).ok()? {
-                    let (key, raw) = item.ok()?;
-                    if key.len() != 16 || key[..8] != hash.to_be_bytes() {
-                        continue;
+                loop {
+                    let mut bucket = [0u8; 8];
+                    match input.read_exact(&mut bucket) {
+                        Ok(()) => {}
+                        Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => break,
+                        Err(_) => return None,
                     }
-                    let bucket =
-                        u64::from_be_bytes(key[8..16].try_into().expect("8 bytes"));
-                    if let Ok(side) =
-                        bincode::deserialize::<Vec<Vec<Option<SideValue>>>>(raw)
+                    let mut len = [0u8; 4];
+                    input.read_exact(&mut len).ok()?;
+                    let mut encoded = vec![0u8; u32::from_le_bytes(len) as usize];
+                    input.read_exact(&mut encoded).ok()?;
+                    if let Ok(side) = bincode::deserialize::<Vec<Vec<Option<SideValue>>>>(&encoded)
                     {
                         let rows = side.first().map(Vec::len).unwrap_or(0);
-                        map.insert(bucket, std::sync::Arc::new((rows, side)));
+                        map.insert(
+                            u64::from_le_bytes(bucket),
+                            std::sync::Arc::new((rows, side)),
+                        );
                     }
                 }
-                Some(map)
-            })
+                return Some(map);
+            }
+            env.open_database::<Bytes, Bytes>(rtxn, Some(&projection_db_name(name)))
+                .ok()?
+                .and_then(|sidecar_db| {
+                    let mut map = HashMap::new();
+                    for item in sidecar_db.iter(rtxn).ok()? {
+                        let (key, raw) = item.ok()?;
+                        if key.len() != 16 || key[..8] != hash.to_be_bytes() {
+                            continue;
+                        }
+                        let bucket = u64::from_be_bytes(key[8..16].try_into().expect("8 bytes"));
+                        if let Ok(side) = bincode::deserialize::<Vec<Vec<Option<SideValue>>>>(raw) {
+                            let rows = side.first().map(Vec::len).unwrap_or(0);
+                            map.insert(bucket, std::sync::Arc::new((rows, side)));
+                        }
+                    }
+                    Some(map)
+                })
         })()
     };
     let use_sidecar = sidecar_preload.is_some();
@@ -6050,7 +6055,10 @@ fn group_parallel_inner(
             return Err(corrupt("malformed bucket key"));
         }
         let bucket = u64::from_be_bytes(key[1..9].try_into().expect("8 bytes"));
-        blocks.push(RawBlock::Bucket(bucket, if use_sidecar { &[] } else { value }));
+        blocks.push(RawBlock::Bucket(
+            bucket,
+            if use_sidecar { &[] } else { value },
+        ));
     }
 
     let has_deleted = !deleted.is_empty();
@@ -6066,14 +6074,7 @@ fn group_parallel_inner(
     if !has_deleted && !has_overlays {
         let snapshot = snapshot as u64;
         if let Some(groups) = fast_group_typed(
-            &blocks,
-            group_spec,
-            filter,
-            workers,
-            env,
-            name,
-            snapshot,
-            None,
+            &blocks, group_spec, filter, workers, env, name, snapshot, None,
         )? {
             return Ok(groups);
         }
@@ -6709,8 +6710,8 @@ pub fn build_projection(env: &Env, name: &str, wanted: &[Vec<String>]) -> Result
             continue;
         };
         let side = encode_side_columns(&columns)?;
-        let encoded = bincode::serialize(&side)
-            .map_err(|error| Error::JsonFast(error.to_string()))?;
+        let encoded =
+            bincode::serialize(&side).map_err(|error| Error::JsonFast(error.to_string()))?;
         materialized.push((bucket, encoded));
     }
     rtxn.commit()?;
@@ -6735,7 +6736,6 @@ pub fn build_projection(env: &Env, name: &str, wanted: &[Vec<String>]) -> Result
     std::fs::rename(&tmp, &path)?;
     Ok(materialized.len())
 }
-
 
 #[derive(Serialize, Deserialize)]
 enum SideAcc {
@@ -6787,9 +6787,7 @@ fn partial_to_group(partial: SidePartial, plan: &TypedPlan) -> TypedGroup {
             path: field.path.clone(),
             acc: match acc {
                 SideAcc::Count(value) => TypedAcc::Count(value),
-                SideAcc::Sum(value) => {
-                    TypedAcc::Sum(crate::aggregate::NumericSum::Float(value))
-                }
+                SideAcc::Sum(value) => TypedAcc::Sum(crate::aggregate::NumericSum::Float(value)),
                 SideAcc::Avg { sum, count } => TypedAcc::Avg {
                     sum: crate::aggregate::NumericSum::Float(sum),
                     count,
@@ -6830,6 +6828,13 @@ pub fn build_group_projection(env: &Env, name: &str, group_spec: &Value) -> Resu
             }
         })
         .collect();
+    let mut complete = true;
+    for prefix in [KEY_OPEN_ROW, KEY_OPEN_DOC, KEY_RAW_DOC] {
+        if src.prefix_iter(&rtxn, &[prefix][..])?.next().is_some() {
+            complete = false;
+            break;
+        }
+    }
     let mut materialized = Vec::new();
     for item in src.prefix_iter(&rtxn, &[KEY_BUCKET][..])? {
         let (key, raw) = item?;
@@ -6838,6 +6843,7 @@ pub fn build_group_projection(env: &Env, name: &str, group_spec: &Value) -> Resu
         }
         let bucket = u64::from_be_bytes(key[1..9].try_into().expect("8 bytes"));
         let Some((rows, columns)) = decode_bucket_columns(raw, &wanted)? else {
+            complete = false;
             continue;
         };
         let mut groups: HashMap<String, TypedGroup> = HashMap::new();
@@ -6871,11 +6877,14 @@ pub fn build_group_projection(env: &Env, name: &str, group_spec: &Value) -> Resu
             .values()
             .map(group_to_partial)
             .collect::<Result<Vec<_>>>()?;
-        let encoded = bincode::serialize(&partials)
-            .map_err(|error| Error::JsonFast(error.to_string()))?;
+        let encoded =
+            bincode::serialize(&partials).map_err(|error| Error::JsonFast(error.to_string()))?;
         materialized.push((bucket, encoded));
     }
     rtxn.commit()?;
+    if !complete {
+        return Ok(0);
+    }
     let path = projection_group_path(env, hash, snapshot);
     let tmp = path.with_extension("tmp");
     {
@@ -6931,8 +6940,7 @@ fn fast_group_partial(
         };
         let _ = name;
         for partial in partials {
-            let Some(key_text) = typed_key_side(&partial.key, &mut scratch)
-                .map(str::to_owned)
+            let Some(key_text) = typed_key_side(&partial.key, &mut scratch).map(str::to_owned)
             else {
                 continue;
             };
@@ -8934,11 +8942,7 @@ pub fn count_is_cached(rtxn: &RoTxn<'_>, env: &Env, name: &str) -> Result<bool> 
 /// a collection whose `KEY_STATS` entry is missing (for example after an
 /// offline maintenance/purge). Callers should check `cached_count` first so a
 /// normal open never pays for the scan.
-pub fn rebuild_visible_stats(
-    wtxn: &mut RwTxn<'_>,
-    env: &Env,
-    name: &str,
-) -> Result<u64> {
+pub fn rebuild_visible_stats(wtxn: &mut RwTxn<'_>, env: &Env, name: &str) -> Result<u64> {
     let db = env.create_database::<Bytes, Bytes>(wtxn, Some(&db_name(name)))?;
     let rows = visible_rows(&*wtxn, env, name)? as u64;
     write_visible_stats(&db, wtxn, rows)?;

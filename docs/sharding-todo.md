@@ -29,6 +29,15 @@ insert/update/find/aggregation na 100M nie jest zmierzona i zaakceptowana.
 
 ### P0 — wydajność (teraz)
 
+> **Status agregacji (100M sharded):** ścieżka ogólna 122.6 s została zastąpiona
+> materializowanymi partialami per bucket. Query `$group` czyta 45 MB partiali i
+> scala je w **130–159 ms** (1.3–1.6 ns/doc, 4.5 MB/shard); build partiali to
+> 277 s jednorazowo. Szczegóły i komendy: `docs/sharding-perf-baseline.md`.
+> Macierze operatorów i search: `docs/operator-matrix.md`,
+> `docs/search-matrix.md`. Ścieżka partial jest ważna tylko dla niezmienionego
+> snapshotu, pustego `$match` i grupy zgodnej z zapisanym spec.
+
+
 #### P0-A. Zapis: insert/update/delete
 
 - [ ] Zmierzyć baseline 100M i 10M: `insert_one`, `insert_many` (batch 1k/10k/50k),

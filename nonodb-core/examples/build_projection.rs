@@ -11,6 +11,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let store = Store::open_with_map_size(dir, 34 * 1024 * 1024 * 1024)?;
     let started = std::time::Instant::now();
     let buckets = nonodb_core::columnar::build_projection(store.env(), name, &fields)?;
-    println!("buckets={buckets} fields={fields:?} ms={}", started.elapsed().as_millis());
+    println!(
+        "buckets={buckets} fields={fields:?} ms={}",
+        started.elapsed().as_millis()
+    );
     Ok(())
 }

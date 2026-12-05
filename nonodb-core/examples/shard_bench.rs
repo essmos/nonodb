@@ -77,7 +77,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
         let started = Instant::now();
         docs.create_index(&spec)?;
-        println!("create_index name={} ms={:.3}", spec.name, ms(started.elapsed()));
+        println!(
+            "create_index name={} ms={:.3}",
+            spec.name,
+            ms(started.elapsed())
+        );
     }
     if !env_flag("SHARD_BENCH_SKIP_STATS") {
         let stats = docs.stats()?;
