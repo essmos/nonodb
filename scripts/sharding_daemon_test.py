@@ -142,6 +142,16 @@ def main() -> int:
                 "collection_exists",
             )
 
+            # Sharded cursors use an explicit `_id` keyset; shards have
+            # independent natural orders, so an empty cursor sort must still
+            # page in exactly ascending `_id` order.
+            coll = db.collection("docs")
+            for i in range(12):
+                coll.insert({"_id": f"cursor-{i:02d}", "g": "cursor", "n": i})
+            with coll.find_cursor({}, batch_size=3) as cursor:
+                ids = [doc["_id"] for doc in cursor]
+            assert ids == [f"cursor-{i:02d}" for i in range(12)], ids
+
             # P0 has point routing only. A filter without an exact `_id` must be
             # rejected instead of fanning out a write.
             expect_error(

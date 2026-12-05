@@ -2000,6 +2000,94 @@ fn cursor_filter(base: &Value, last_id: Option<&Value>, ascending: bool) -> Valu
     }
 }
 
+fn sharded_cursor_page(
+    store: &Store,
+    coll: &str,
+    state: &mut cursor::State,
+    fetch: usize,
+) -> Result<(Vec<Value>, bool), ApiError> {
+    let kind = state.kind.clone();
+    let (filter, projection, ascending, sort, _skip, comment, max_time_ms, hint) = match kind {
+        cursor::Kind::Find {
+            filter,
+            projection,
+            ascending,
+            sort,
+            skip,
+            comment,
+            max_time_ms,
+            hint,
+            ..
+        } => (
+            filter,
+            projection,
+            ascending,
+            sort,
+            skip,
+            comment,
+            max_time_ms,
+            hint,
+        ),
+        _ => {
+            return Err(ApiError::new(
+                "unsupported_operation",
+                "aggregation cursors are not supported for sharded collections",
+            ))
+        }
+    };
+    let collection =
+        nonodb_core::shard::ShardedCollection::open(store.env().path(), coll)
+            .map_err(ApiError::from)?;
+    let id_only = sort.is_empty() || (sort.len() == 1 && matches!(sort[0].0.as_str(), "_id" | "$natural"));
+    // Shards have independent natural orders. For a cursor to be globally
+    // resumable, force an explicit `_id` order; the filter uses the last id as
+    // a keyset token.
+    let effective_sort = if id_only {
+        vec![(
+            "_id".to_string(),
+            if ascending { 1 } else { -1 },
+        )]
+    } else {
+        sort.clone()
+    };
+    let effective_filter = if id_only {
+        cursor_filter(&filter, state.last_id.as_ref(), ascending)
+    } else {
+        filter
+    };
+    let deadline = max_time_ms
+        .filter(|ms| *ms > 0)
+        .and_then(|ms| Instant::now().checked_add(Duration::from_millis(ms)));
+    check_cursor_deadline(deadline)?;
+    let docs = collection
+        .find(&FindQuery {
+            filter: effective_filter,
+            projection: projection.clone(),
+            sort: effective_sort,
+            skip: state.skip,
+            limit: Some(fetch),
+            comment,
+            max_time_ms,
+            hint,
+        })
+        .map_err(ApiError::from)?;
+    if docs.is_empty() {
+        state.skip = 0;
+        return Ok((Vec::new(), false));
+    }
+    if id_only {
+        state.skip = 0;
+        state.last_id = docs.last().and_then(|doc| doc.get("_id").cloned());
+    } else {
+        state.skip = state.skip.saturating_add(docs.len());
+    }
+    if let Some(remaining) = &mut state.remaining {
+        *remaining = remaining.saturating_sub(docs.len());
+    }
+    let has_more = docs.len() == fetch && state.remaining.is_none_or(|remaining| remaining > 0);
+    Ok((docs, has_more))
+}
+
 fn cursor_page(
     store: &Store,
     auth: Option<&VaultAuth>,
@@ -2036,6 +2124,13 @@ fn cursor_page(
 
     let kind = state.kind.clone();
     let coll = kind.coll().to_string();
+    if store
+        .sharded_catalog(&coll)
+        .map_err(ApiError::from)?
+        .is_some()
+    {
+        return sharded_cursor_page(store, &coll, state, fetch);
+    }
     let c = read_collection(store, &coll, auth)?;
     if c.profile().is_vault() {
         return Err(ApiError {

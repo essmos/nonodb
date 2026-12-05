@@ -204,9 +204,9 @@ pub fn unsupported_for_op(op: &str) -> Option<UnsupportedSpec> {
             group: "explain",
             reason: "no_global_plan",
         },
-        "cursor_find" | "cursor_aggregate" | "get_more" | "close_cursor" => UnsupportedSpec {
+        "cursor_aggregate" => UnsupportedSpec {
             group: "cursors",
-            reason: "cursor_needs_catalog_resume_token",
+            reason: "aggregate_cursor_needs_catalog_resume_token",
         },
         "create_index" | "create_indexes" | "drop_index" | "list_indexes" | "index_status" => {
             UnsupportedSpec {
@@ -415,6 +415,8 @@ pub fn create_sharded(
     };
     Ok(json!({
         "coll": coll,
+        "created": coll,
+        "profile": "columnar",
         "sharded": true,
         "shard_count": plan.shards,
         "shard_key": plan.shard_key.as_str(),

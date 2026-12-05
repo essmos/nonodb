@@ -12053,6 +12053,19 @@ impl<'e> Collection<'e> {
                 )));
             }
         }
+        if self.profile.is_columnar() && query.limit.is_some() {
+            // A limited columnar find does not need an exact row count or a
+            // full LMDB database stat. Both were measurable millisecond-scale
+            // overheads on the hot `find_limit` path. Reserve a conservative
+            // per-document estimate instead; the real decoded batch is bounded
+            // by the limit and by the bucket decoder.
+            let requested = query.limit.unwrap_or(0) as u64;
+            let estimated = requested
+                .saturating_mul(4096)
+                .saturating_add(64 * 1024);
+            crate::memory::check_estimate("find", estimated)?;
+            return Ok(Some(crate::memory::global().reserve("find", estimated)?));
+        }
         let rtxn = self.read_txn()?;
         // Columnar `storage_stats` walks every id entry to compute exact
         // `id_bytes`. That is far too expensive for a per-find budget check on
