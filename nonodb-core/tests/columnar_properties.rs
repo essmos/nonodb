@@ -69,6 +69,9 @@ fn randomized_differential_operations_match_standard() {
             "docs",
             &nonodb_core::columnar::Settings {
                 bucket_max_docs: 7,
+                // Differential semantics drill; segment storage is covered by
+                // tests/segment_storage.rs and the 100M fixture.
+                storage: nonodb_core::columnar::Storage::Legacy,
                 ..Default::default()
             },
         )
