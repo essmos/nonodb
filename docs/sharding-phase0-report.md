@@ -100,6 +100,23 @@ stats shards=10 rows=100000000 buckets=218150 data_bytes=29571374344 \
 | point p50 / p95 | 0.458 ms / 0.496 ms (n=100) |
 | find_filter_sort | 100 rows in 184,751.213 ms |
 
+## Zatrzymany single-collection 30M (kontekst)
+
+Osobny, wcześniejszy run single-collection columnar został zatrzymany na 30M,
+bo throughput spadł z ~11k do ~1.1k docs/s; proces miał wtedy ~12 GB danych i
+nie uległ awarii. Nie ma z niego pełnego artefaktu importu/compactu, więc nie
+jest traktowany jako ukończony benchmark — służy tylko jako punkt odniesienia
+dla decyzji o shardingu:
+
+| Parametr | 30M single-collection (zatrzymany) | 100M sharded |
+|---|---:|---:|
+| Throughput w trakcie | ~11k → ~1.1k docs/s | ~5.4k docs/s średnio (10×10M) |
+| Dane na dysku | ~12 GB przy 30M | ~68 GB przy 100M |
+| Dalszy scaling | jeden writer/env | 10 niezależnych env |
+
+Wniosek: single-collection nie skaluje się liniowo przez jeden LMDB writer;
+sharding usuwa to ograniczenie kosztem scatter-gather.
+
 ## Porównanie 10M vs 100M
 
 Wcześniejsze pomiary 10M pochodzą z tego samego datasource i hosta; 100M to

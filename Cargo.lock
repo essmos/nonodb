@@ -1774,6 +1774,7 @@ dependencies = [
  "chrono-tz",
  "cypher-rs-zk",
  "flate2",
+ "fs2",
  "heed",
  "memchr",
  "memmap2",

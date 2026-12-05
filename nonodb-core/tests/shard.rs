@@ -435,3 +435,25 @@ fn sharded_open_reports_missing_corrupt_and_incomplete_catalogs() {
         "{error}"
     );
 }
+
+
+#[test]
+fn catalog_lock_blocks_a_second_writer_and_recovery_finishes_building() {
+    let root = tempfile::tempdir().unwrap();
+    let docs = ShardedCollection::create(root.path(), "docs", options(3)).unwrap();
+    let error = ShardedCollection::open(root.path(), "docs").unwrap_err();
+    assert!(error.to_string().contains("locked"), "{error}");
+    drop(docs);
+
+    let path = root.path().join("docs/catalog.json");
+    let mut catalog: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    catalog["state"] = json!("building");
+    std::fs::write(&path, serde_json::to_vec_pretty(&catalog).unwrap()).unwrap();
+
+    let report = ShardedCollection::recover(root.path(), "docs").unwrap();
+    assert!(report.repaired);
+    assert_eq!(report.shards, 3);
+    assert_eq!(report.catalog_version, 2);
+    assert_eq!(report.state, nonodb_core::shard::CatalogState::Active);
+    assert_eq!(report.health.state, nonodb_core::shard::ShardHealthState::Ok);
+}

@@ -41,7 +41,8 @@
 
 - [x] Katalog v2: wersjonowanie, walidacja spójności, metadata health.
 - [x] Integracja katalogu z `Store`/META_DB i `list_collections`.
-- [ ] Recovery/rollback, blokada przed dwoma writerami, startup reconcile.
+- [x] Recovery `building`/stale tmp, blokada `CATALOG.lock`.
+- [ ] Rollback poprzedniej wersji i startup reconcile onsite.
 - [x] `create_collection` sharded: shardy + rejestr META_DB + walidacja.
 - [x] `drop_collection` sharded: usunięcie wpisu META_DB i katalogów shardów.
 - [ ] Poprawne `find`/`count`/`find_stream` z globalnym `skip` (test + gate).
@@ -123,8 +124,10 @@
 ## W toku
 
 - [ ] Pełny 100M `shard_import` z manifestem (patrz
-      `docs/sharding-phase3-import.md`; smoke 1M i resume 3k OK, pełny run
-      przerwany po 24,77M z powodu wolnego tempa i okna crashu manifestu).
+      `docs/sharding-phase3-import.md`; smoke 1M i resume 3k OK; pełny
+      single-process run przerwany po 33,1M. Kanoniczny 100M manifest jest
+      generowany z artefaktów Phase 0 przez
+      `scripts/finalize_phase0_manifest.py`).
 - [x] Import sharda 09.
 - [x] `reencode` shardów 08–09.
 - [x] Attach wszystkich shardów jako `docs`, weryfikacja 100M i `shard_bench`.
@@ -189,11 +192,11 @@
       - `schema`, `version`, `routing_epoch`, lifecycle state,
       - atomowa publikacja (`catalog.json` + META_DB registry).
 - [ ] Zachowanie poprzedniej wersji do rollbacku.
-- [ ] Dodać recovery:
+- [x] Dodać recovery:
       - wykrywanie niekompletnego katalogu,
-      - wykrywanie brakującego sharda,
-      - tryb repair/inspect.
-- [ ] Dodać blokadę przed dwoma writerami/procesami.
+      - wykrywanie brakującego sharda (fail-closed),
+      - `recover()` kończy `building`, usuwa stale `.tmp`, raportuje health.
+- [x] Dodać blokadę przed dwoma writerami/procesami (`CATALOG.lock`, `flock`).
 - [ ] Dodać walidację spójności:
       - liczba shardów,
       - map_size,
@@ -248,8 +251,9 @@
 - [ ] Zaimplementować deferred build:
       - sekwencyjny zapis raw/open,
       - późniejsze budowanie guard/locatorów w posortowanej kolejności.
-- [ ] Zrobić crash-safe manifest z pending batch (obecnie manifest jest po
-      commicie batcha; resume po crashu może powtórzyć ostatni batch):
+- [x] Crash-safe manifest: pending batch przed commitem; resume rozróżnia
+      committed/not-committed i fail-closed przy częściowym batchu.
+- [ ] Dalsze Phase 3:
       - pending batch,
       - commit batch,
       - idempotentny retry,

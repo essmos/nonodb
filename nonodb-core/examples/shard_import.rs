@@ -89,13 +89,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("import already complete: {}", manifest_path.display());
         return Ok(());
     }
+    let id_suffix = std::env::var("IMPORT_ID_SUFFIX").unwrap_or_default();
+    if let Some(pending) = manifest.get("pending").cloned() {
+        let start = pending["start"].as_u64().unwrap_or(0) as usize;
+        let count = pending["count"].as_u64().unwrap_or(0) as usize;
+        let current = collection.count(&json!({}))?;
+        eprintln!(
+            "repairing pending batch start={start} count={count} collection_count={current}"
+        );
+        let committed = current >= start.saturating_add(count);
+        let not_committed = current == start;
+        if !committed && !not_committed {
+            return Err(format!(
+                "pending batch is partial (start={start}, count={count}, collection={current});                  refusing unsafe resume"
+            )
+            .into());
+        }
+        manifest["docs"] = json!(if committed { start + count } else { start });
+        manifest["pending"] = Value::Null;
+        std::fs::write(&manifest_path, serde_json::to_vec_pretty(&manifest)?)?;
+    }
     let already: usize = manifest["docs"].as_u64().unwrap_or(0) as usize;
 
     let started = Instant::now();
     let mut rows: Vec<Value> = Vec::with_capacity(batch);
     let mut written = 0usize;
     let mut skipped = 0usize;
-    let id_suffix = std::env::var("IMPORT_ID_SUFFIX").unwrap_or_default();
 
     'copies: for copy in 0..copies {
         let mut reader = opener(source)?;
@@ -136,10 +155,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             rows.push(doc);
             if rows.len() >= batch {
+                nonodb_core::memory::check_estimate(
+                    "shard_import_batch",
+                    (rows.len() as u64).saturating_mul(4096),
+                )?;
+                manifest["pending"] = json!({"start": written, "count": rows.len()});
+                std::fs::write(&manifest_path, serde_json::to_vec_pretty(&manifest)?)?;
                 collection.insert_many(&rows)?;
                 written += rows.len();
                 rows.clear();
                 manifest["docs"] = json!(written);
+                manifest["pending"] = Value::Null;
                 std::fs::write(&manifest_path, serde_json::to_vec_pretty(&manifest)?)?;
                 if written % 1_000_000 < batch {
                     let elapsed = started.elapsed().as_secs_f64();
@@ -155,9 +181,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     if !rows.is_empty() {
+        manifest["pending"] = json!({"start": written, "count": rows.len()});
+        std::fs::write(&manifest_path, serde_json::to_vec_pretty(&manifest)?)?;
         collection.insert_many(&rows)?;
         written += rows.len();
         manifest["docs"] = json!(written);
+        manifest["pending"] = Value::Null;
         std::fs::write(&manifest_path, serde_json::to_vec_pretty(&manifest)?)?;
     }
     if compact {

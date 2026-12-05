@@ -6,8 +6,11 @@
 //! query becomes scatter-gather.
 
 use std::collections::BTreeMap;
+use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+
+use fs2::FileExt;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -17,6 +20,7 @@ use crate::error::{Error, Result};
 use crate::{FindQuery, Store};
 
 const CATALOG_FILE: &str = "catalog.json";
+const CATALOG_LOCK: &str = "CATALOG.lock";
 const SHARD_COLLECTION: &str = "docs";
 /// Catalog schema written by this build. Schema 1 is the legacy format
 /// (absolute shard paths, no lifecycle state, no routing epoch).
@@ -495,6 +499,37 @@ impl ShardCatalog {
     }
 }
 
+/// Exclusive advisory lock preventing two processes from writing one logical
+/// catalog/shard set at the same time.
+pub struct CatalogLock {
+    file: File,
+}
+
+impl CatalogLock {
+    fn acquire(root: &Path) -> Result<Self> {
+        std::fs::create_dir_all(root)?;
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(root.join(CATALOG_LOCK))?;
+        file.try_lock_exclusive().map_err(|error| {
+            Error::Query(format!(
+                "catalog `{}` is locked by another writer: {error}",
+                root.display()
+            ))
+        })?;
+        Ok(Self { file })
+    }
+}
+
+impl Drop for CatalogLock {
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
+    }
+}
+
 /// A logical collection backed by independent columnar shards.
 pub struct ShardedCollection {
     /// Directory that owns the logical collection (the database root). Shard
@@ -503,6 +538,7 @@ pub struct ShardedCollection {
     root: PathBuf,
     catalog: ShardCatalog,
     stores: Vec<Store>,
+    _lock: CatalogLock,
 }
 
 impl std::fmt::Debug for ShardedCollection {
@@ -514,6 +550,17 @@ impl std::fmt::Debug for ShardedCollection {
             .field("shards", &self.stores.len())
             .finish()
     }
+}
+
+/// Result of opening a logical collection through the recovery path.
+#[derive(Debug, Clone, Serialize)]
+pub struct RecoveryReport {
+    pub name: String,
+    pub catalog_version: u64,
+    pub shards: usize,
+    pub state: CatalogState,
+    pub repaired: bool,
+    pub health: ShardHealth,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -543,6 +590,7 @@ impl ShardedCollection {
             )));
         }
         std::fs::create_dir_all(&root)?;
+        let lock = CatalogLock::acquire(&root)?;
         let mut shards = Vec::with_capacity(options.shards);
         let mut stores = Vec::with_capacity(options.shards);
         for id in 0..options.shards {
@@ -582,6 +630,7 @@ impl ShardedCollection {
             root,
             catalog,
             stores,
+            _lock: lock,
         })
     }
 
@@ -605,6 +654,7 @@ impl ShardedCollection {
             )));
         }
         std::fs::create_dir_all(&root)?;
+        let lock = CatalogLock::acquire(&root)?;
         let mut shards = Vec::with_capacity(shard_paths.len());
         let mut stores = Vec::with_capacity(shard_paths.len());
         for (id, path) in shard_paths.iter().enumerate() {
@@ -648,6 +698,7 @@ impl ShardedCollection {
             root,
             catalog,
             stores,
+            _lock: lock,
         })
     }
 
@@ -655,7 +706,15 @@ impl ShardedCollection {
     pub fn open(root: impl AsRef<Path>, name: &str) -> Result<Self> {
         let database_root = root.as_ref().to_path_buf();
         let root = database_root.join(name);
-        let catalog = read_catalog(&root)?;
+        let lock = CatalogLock::acquire(&root)?;
+        let mut catalog = read_catalog(&root)?;
+        if catalog.state == CatalogState::Building {
+            // A completed staging publish left the marker behind: validate the
+            // layout, flip to active and durably bump the version.
+            catalog.validate(&database_root)?;
+            catalog.state = CatalogState::Active;
+            publish_catalog(&root, &mut catalog)?;
+        }
         catalog.validate(&database_root)?;
         let mut stores = Vec::with_capacity(catalog.shards.len());
         for shard in &catalog.shards {
@@ -674,6 +733,35 @@ impl ShardedCollection {
             root,
             catalog,
             stores,
+            _lock: lock,
+        })
+    }
+
+    /// Opens a collection and repairs recoverable catalog state.
+    ///
+    /// A catalog left in `building` by a completed staging publish is validated,
+    /// switched to `active` and durably version-bumped. Stale atomic-write
+    /// temporary files are removed. Missing or failed shards still fail closed:
+    /// recovery never fabricates data.
+    pub fn recover(root: impl AsRef<Path>, name: &str) -> Result<RecoveryReport> {
+        let database_root = root.as_ref().to_path_buf();
+        let collection_root = database_root.join(name);
+        let before = read_catalog(&collection_root).ok();
+        let collection = Self::open(&database_root, name)?;
+        let repaired = before
+            .as_ref()
+            .is_some_and(|catalog| catalog.state == CatalogState::Building);
+        let temporal = collection_root.join(format!("{CATALOG_FILE}.tmp"));
+        if temporal.exists() {
+            let _ = std::fs::remove_file(&temporal);
+        }
+        Ok(RecoveryReport {
+            name: collection.name().to_string(),
+            catalog_version: collection.catalog_version(),
+            shards: collection.shard_count(),
+            state: collection.catalog.state,
+            repaired,
+            health: collection.health(),
         })
     }
 
@@ -849,6 +937,10 @@ impl ShardedCollection {
             local.skip = 0;
             local.limit = per_shard_limit;
             rows.extend(self.collection(shard)?.find(&local)?);
+            crate::memory::check_estimate(
+                "sharded_find",
+                (rows.len() as u64).saturating_mul(4096),
+            )?;
             if query.sort.is_empty() {
                 if let Some(limit) = per_shard_limit {
                     if rows.len() >= limit {
