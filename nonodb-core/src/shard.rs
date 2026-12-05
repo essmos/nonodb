@@ -1036,15 +1036,34 @@ impl ShardedCollection {
         // would be applied twice: once by every shard and once after the merge.
         let per_shard_limit = query.limit.map(|limit| query.skip.saturating_add(limit));
         if !query.sort.is_empty() {
-            let mut shard_rows = Vec::with_capacity(self.stores.len());
-            for shard in 0..self.stores.len() {
-                crate::memory::check("sharded_find_sort")?;
-                let mut local = query.clone();
-                local.skip = 0;
-                local.limit = per_shard_limit;
-                let mut rows = self.collection(shard)?.find(&local)?;
-                // Normalize every shard to the shared comparator (including the
-                // ascending `_id` tie-breaker) before the k-way merge.
+            let mut local = query.clone();
+            local.skip = 0;
+            local.limit = per_shard_limit;
+            // Each shard has its own LMDB environment and read transaction.
+            // Fan out in parallel; the coordinator only merges the bounded
+            // per-shard pages.
+            let parts = std::thread::scope(|scope| {
+                let mut handles = Vec::with_capacity(self.stores.len());
+                for store in &self.stores {
+                    let collection_name = &self.catalog.collection;
+                    let query = &local;
+                    handles.push(scope.spawn(move || -> Result<Vec<Value>> {
+                        crate::memory::check("sharded_find_sort")?;
+                        store.collection(collection_name)?.find(query)
+                    }));
+                }
+                handles
+                    .into_iter()
+                    .map(|handle| {
+                        handle.join().unwrap_or_else(|_| {
+                            Err(Error::Query("sharded find worker panicked".into()))
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            });
+            let mut shard_rows = Vec::with_capacity(parts.len());
+            for part in parts {
+                let mut rows = part?;
                 if rows.len() > 1 {
                     rows.sort_by(|left, right| {
                         crate::collection::compare_docs(left, right, &query.sort)

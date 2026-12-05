@@ -87,14 +87,16 @@ Post-index read on the 100M copy:
 
 | Operation | Result |
 |---|---:|
-| `find_limit` 100 | **35.2 ms** |
-| point p50 | 0.682 ms |
-| point p95 | 0.804 ms |
-| `find_filter_sort` 100 rows | **349.5 ms** |
-| peak RSS | **29.9 MB** |
+| `find_limit` 100 | **19.9–35.2 ms** |
+| `find_limit` 2000 | **113.2 ms** |
+| point p50 | 0.479–0.682 ms |
+| point p95 | 0.516–0.804 ms |
+| `find_filter_sort` 100 rows, sequential shards | **349.5 ms** |
+| `find_filter_sort` 100 rows, parallel shards | **72.2 ms** |
+| peak RSS, filtered read | **97.7 MB** |
 
 Compared with the pre-fix no-index result, filtered sorted find drops from
-~172 s to ~0.35 s (~490×). The remaining gap to the 10M columnar result
+~172 s to ~0.07 s (~2,400×). The remaining gap to the 10M columnar result
 (7.1 s) is more than covered; the next bottleneck is point-read/open overhead.
 
 ## 100M sharded — write baseline
