@@ -398,7 +398,7 @@ i nie obsługuje bucketów timeseries ani syntetycznych `_id`.
 - [ ] TTL/retention spójne na wszystkich shardach.
 - [ ] Brak globalnego unique jest jawnie zgłoszone w GUI/API.
 
-## Writerzy — stan obecny i docelowy
+## Appendix A — Writerzy: stan obecny i docelowy
 
 ### Obecnie
 
@@ -430,7 +430,7 @@ Różne shardy to różne `Env`, więc mogą pisać równolegle.
 - [ ] Testy: równoległość różnych shardów, serializacja tego samego sharda,
       group commit, fsync, backpressure, częściowy commit, restart, brak deadlocka.
 
-## Macierz wszystkich funkcji — czy działa i czy nie pogarsza parametrów
+## Appendix B — Macierz wszystkich funkcji: czy działa i czy nie pogarsza parametrów
 
 Dla każdej funkcji obowiązują dwa testy:
 
@@ -813,5 +813,6 @@ katalogu, liczbie shardów i stanie compactu.
 Aktualna kolejność znajduje się w sekcji **Priorytety — od najważniejszego**
 na początku pliku. Nie duplikować jej tutaj, żeby uniknąć rozjazdu.
 
-Najkrócej: **P0 Phase 0 → P0 daemon/API → P1 katalog/recovery → P1 trusted 100M
-→ P2 query/index parity → P3 operations → P4 timeseries/rebalancing.**
+Najkrócej: **wydajność wyszukiwań 100M (indeksy per shard, TopK/k-way,
+find_limit) → poprawność/API → import 100M z manifestem → backup/replikacja
+→ timeseries/rebalancing.** Import i operations są świadomie na końcu.
