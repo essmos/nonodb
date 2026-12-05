@@ -1,8 +1,21 @@
 //! Append-only column-bucket segment files (`.seg`).
 //!
-//! A segment contains a header, an entry directory and compressed bucket
-//! bodies. It is written once and only read afterwards. The reader validates
-//! every CRC it consumes; corrupted files return errors instead of panicking.
+//! A segment contains a fixed header, compressed bucket bodies, a 48-byte
+//! directory and a fixed footer. It is written once and only read afterwards.
+//! Every offset, length and checksum is validated before it is used; corrupted
+//! files return [`Error`] instead of panicking.
+//!
+//! ```text
+//! HEADER 128 B
+//! BUCKET BODIES (32 KiB blocks, optional zstd/lz4 per block)
+//! ZONE-MAP SIDECAR (16 B per bucket: min_key/max_key; kept out of the 48 B directory)
+//! DIRECTORY (48 B per bucket, sorted by bucket_id)
+//! FOOTER 64 B
+//! ```
+//!
+//! The sidecar is an implementation detail needed to preserve the optional
+//! `min_key`/`max_key` metadata while keeping directory entries at exactly
+//! 48 bytes, as required by the on-disk format.
 
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -18,11 +31,19 @@ pub const FOOTER_MAGIC: &[u8; 8] = b"NSEGEND\0";
 pub const VERSION: u16 = 1;
 pub const HEADER_LEN: usize = 128;
 pub const FOOTER_LEN: usize = 64;
-pub const DIRECTORY_ENTRY_LEN: usize = 64;
+/// Directory entries are exactly 48 bytes on disk.
+pub const DIRECTORY_ENTRY_LEN: usize = 48;
 pub const BLOCK_BYTES: usize = 32 * 1024;
+/// Per-entry optional key zone map kept in the sidecar (2 x i64).
+const ZONE_ENTRY_LEN: usize = 16;
 const MAX_BUCKETS: u32 = 1_000_000;
-const MAX_BODY_BYTES: u32 = 64 * 1024 * 1024;
 
+/// Aliases for callers that prefer the `_SIZE` suffix.
+pub const HEADER_SIZE: usize = HEADER_LEN;
+pub const FOOTER_SIZE: usize = FOOTER_LEN;
+pub const BLOCK_SIZE: usize = BLOCK_BYTES;
+
+/// Compression codec used for every block in a segment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Codec {
     None,
@@ -31,6 +52,7 @@ pub enum Codec {
 }
 
 impl Codec {
+    /// Numeric codec id stored in the header.
     pub fn id(self) -> u8 {
         match self {
             Self::None => 0,
@@ -39,6 +61,7 @@ impl Codec {
         }
     }
 
+    /// Parse a codec id from disk.
     pub fn from_id(id: u8) -> Result<Self> {
         match id {
             0 => Ok(Self::None),
@@ -49,6 +72,7 @@ impl Codec {
     }
 }
 
+/// Fixed header metadata.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SegmentHeader {
     pub coll_id: u32,
@@ -61,6 +85,7 @@ pub struct SegmentHeader {
     pub codec: Codec,
 }
 
+/// One 48-byte directory entry plus its optional zone-map sidecar fields.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BucketEntry {
     pub bucket_id: u64,
@@ -74,6 +99,7 @@ pub struct BucketEntry {
     pub crc32: u32,
 }
 
+/// Result of sealing a segment.
 #[derive(Clone, Debug)]
 pub struct SegmentInfo {
     pub path: PathBuf,
@@ -87,9 +113,43 @@ fn segment_error(message: impl Into<String>) -> Error {
 }
 
 fn crc(bytes: &[u8]) -> u32 {
-    let mut hasher = Hasher::new();
-    hasher.update(bytes);
-    hasher.finalize()
+    crc32fast::hash(bytes)
+}
+
+fn get_u16(buf: &[u8], at: usize) -> Result<u16> {
+    let end = at
+        .checked_add(2)
+        .ok_or_else(|| segment_error("offset overflow"))?;
+    let bytes = buf
+        .get(at..end)
+        .ok_or_else(|| segment_error("truncated u16"))?;
+    Ok(u16::from_le_bytes([bytes[0], bytes[1]]))
+}
+
+fn get_u32(buf: &[u8], at: usize) -> Result<u32> {
+    let end = at
+        .checked_add(4)
+        .ok_or_else(|| segment_error("offset overflow"))?;
+    let bytes = buf
+        .get(at..end)
+        .ok_or_else(|| segment_error("truncated u32"))?;
+    Ok(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+}
+
+fn get_u64(buf: &[u8], at: usize) -> Result<u64> {
+    let end = at
+        .checked_add(8)
+        .ok_or_else(|| segment_error("offset overflow"))?;
+    let bytes = buf
+        .get(at..end)
+        .ok_or_else(|| segment_error("truncated u64"))?;
+    Ok(u64::from_le_bytes([
+        bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+    ]))
+}
+
+fn get_i64(buf: &[u8], at: usize) -> Result<i64> {
+    Ok(get_u64(buf, at)? as i64)
 }
 
 fn put_u16(buf: &mut [u8], at: usize, value: u16) {
@@ -108,44 +168,11 @@ fn put_i64(buf: &mut [u8], at: usize, value: i64) {
     buf[at..at + 8].copy_from_slice(&value.to_le_bytes());
 }
 
-fn get_u16(buf: &[u8], at: usize) -> u16 {
-    u16::from_le_bytes([buf[at], buf[at + 1]])
-}
-
-fn get_u32(buf: &[u8], at: usize) -> u32 {
-    u32::from_le_bytes([buf[at], buf[at + 1], buf[at + 2], buf[at + 3]])
-}
-
-fn get_u64(buf: &[u8], at: usize) -> u64 {
-    u64::from_le_bytes([
-        buf[at],
-        buf[at + 1],
-        buf[at + 2],
-        buf[at + 3],
-        buf[at + 4],
-        buf[at + 5],
-        buf[at + 6],
-        buf[at + 7],
-    ])
-}
-
-fn get_i64(buf: &[u8], at: usize) -> i64 {
-    i64::from_le_bytes([
-        buf[at],
-        buf[at + 1],
-        buf[at + 2],
-        buf[at + 3],
-        buf[at + 4],
-        buf[at + 5],
-        buf[at + 6],
-        buf[at + 7],
-    ])
-}
-
 fn encode_header(header: &SegmentHeader) -> [u8; HEADER_LEN] {
     let mut out = [0u8; HEADER_LEN];
     out[..4].copy_from_slice(MAGIC);
     put_u16(&mut out, 4, VERSION);
+    put_u16(&mut out, 6, 0); // flags
     put_u32(&mut out, 8, header.coll_id);
     put_u32(&mut out, 12, header.shard_id);
     put_u64(&mut out, 16, header.first_bucket);
@@ -163,31 +190,34 @@ fn decode_header(buf: &[u8]) -> Result<SegmentHeader> {
     if buf.len() < HEADER_LEN {
         return Err(segment_error("truncated header"));
     }
-    if &buf[..4] != MAGIC {
+    if buf.get(..4) != Some(MAGIC) {
         return Err(segment_error("bad header magic"));
     }
-    let version = get_u16(buf, 4);
+    let version = get_u16(buf, 4)?;
     if version != VERSION {
         return Err(segment_error(format!(
             "unsupported segment version {version}"
         )));
     }
-    if get_u32(buf, 124) != crc(&buf[..124]) {
+    if get_u32(buf, 124)? != crc(&buf[..124]) {
         return Err(segment_error("header crc mismatch"));
     }
-    let bucket_count = get_u32(buf, 32);
+    let bucket_count = get_u32(buf, 32)?;
     if bucket_count > MAX_BUCKETS {
         return Err(segment_error("bucket count out of range"));
     }
     Ok(SegmentHeader {
-        coll_id: get_u32(buf, 8),
-        shard_id: get_u32(buf, 12),
-        first_bucket: get_u64(buf, 16),
-        last_bucket: get_u64(buf, 24),
+        coll_id: get_u32(buf, 8)?,
+        shard_id: get_u32(buf, 12)?,
+        first_bucket: get_u64(buf, 16)?,
+        last_bucket: get_u64(buf, 24)?,
         bucket_count,
-        row_count: get_u64(buf, 36),
-        created_unix: get_u64(buf, 44),
-        codec: Codec::from_id(buf[52])?,
+        row_count: get_u64(buf, 36)?,
+        created_unix: get_u64(buf, 44)?,
+        codec: Codec::from_id(
+            *buf.get(52)
+                .ok_or_else(|| segment_error("truncated header"))?,
+        )?,
     })
 }
 
@@ -199,9 +229,8 @@ fn encode_entry(entry: &BucketEntry) -> [u8; DIRECTORY_ENTRY_LEN] {
     put_u32(&mut out, 20, entry.rows);
     put_i64(&mut out, 24, entry.min_ts);
     put_i64(&mut out, 32, entry.max_ts);
-    put_i64(&mut out, 40, entry.min_key.unwrap_or(i64::MIN));
-    put_i64(&mut out, 48, entry.max_key.unwrap_or(i64::MAX));
-    put_u32(&mut out, 56, entry.crc32);
+    put_u32(&mut out, 40, entry.crc32);
+    // 44..48 reserved, zeroed.
     out
 }
 
@@ -210,16 +239,35 @@ fn decode_entry(buf: &[u8]) -> Result<BucketEntry> {
         return Err(segment_error("truncated directory entry"));
     }
     Ok(BucketEntry {
-        bucket_id: get_u64(buf, 0),
-        offset: get_u64(buf, 8),
-        len: get_u32(buf, 16),
-        rows: get_u32(buf, 20),
-        min_ts: get_i64(buf, 24),
-        max_ts: get_i64(buf, 32),
-        min_key: Some(get_i64(buf, 40)).filter(|value| *value != i64::MIN),
-        max_key: Some(get_i64(buf, 48)).filter(|value| *value != i64::MAX),
-        crc32: get_u32(buf, 56),
+        bucket_id: get_u64(buf, 0)?,
+        offset: get_u64(buf, 8)?,
+        len: get_u32(buf, 16)?,
+        rows: get_u32(buf, 20)?,
+        min_ts: get_i64(buf, 24)?,
+        max_ts: get_i64(buf, 32)?,
+        min_key: None,
+        max_key: None,
+        crc32: get_u32(buf, 40)?,
     })
+}
+
+fn encode_zone(entry: &BucketEntry) -> [u8; ZONE_ENTRY_LEN] {
+    let mut out = [0u8; ZONE_ENTRY_LEN];
+    put_i64(&mut out, 0, entry.min_key.unwrap_or(i64::MIN));
+    put_i64(&mut out, 8, entry.max_key.unwrap_or(i64::MAX));
+    out
+}
+
+fn decode_zone(buf: &[u8]) -> Result<(Option<i64>, Option<i64>)> {
+    if buf.len() < ZONE_ENTRY_LEN {
+        return Err(segment_error("truncated zone map entry"));
+    }
+    let min = get_i64(buf, 0)?;
+    let max = get_i64(buf, 8)?;
+    Ok((
+        Some(min).filter(|value| *value != i64::MIN),
+        Some(max).filter(|value| *value != i64::MAX),
+    ))
 }
 
 fn compress_block(codec: Codec, raw: &[u8]) -> Result<Vec<u8>> {
@@ -232,6 +280,9 @@ fn compress_block(codec: Codec, raw: &[u8]) -> Result<Vec<u8>> {
 }
 
 fn decompress_block(codec: Codec, raw_len: usize, compressed: &[u8]) -> Result<Vec<u8>> {
+    if raw_len == 0 || raw_len > BLOCK_BYTES {
+        return Err(segment_error("invalid raw block length"));
+    }
     let out = match codec {
         Codec::None => compressed.to_vec(),
         Codec::Zstd => zstd::bulk::decompress(compressed, raw_len)
@@ -246,26 +297,30 @@ fn decompress_block(codec: Codec, raw_len: usize, compressed: &[u8]) -> Result<V
 }
 
 fn encode_body(codec: Codec, encoded_body: &[u8]) -> Result<Vec<u8>> {
-    let blocks: Vec<&[u8]> = if encoded_body.is_empty() {
-        Vec::new()
-    } else {
-        encoded_body.chunks(BLOCK_BYTES).collect()
-    };
+    let blocks: Vec<&[u8]> = encoded_body.chunks(BLOCK_BYTES).collect();
+    let block_count =
+        u32::try_from(blocks.len()).map_err(|_| segment_error("too many body blocks"))?;
     let mut compressed = Vec::with_capacity(blocks.len());
+    let mut table_len = 4usize;
     for block in &blocks {
-        compressed.push(compress_block(codec, block)?);
+        let packed = compress_block(codec, block)?;
+        table_len = table_len
+            .checked_add(8 + packed.len())
+            .ok_or_else(|| segment_error("encoded body size overflow"))?;
+        compressed.push(packed);
     }
-    let mut out = Vec::new();
-    out.extend_from_slice(&(blocks.len() as u32).to_le_bytes());
+    let mut out = Vec::with_capacity(table_len);
+    out.extend_from_slice(&block_count.to_le_bytes());
     for (block, packed) in blocks.iter().zip(&compressed) {
-        out.extend_from_slice(&(packed.len() as u32).to_le_bytes());
-        out.extend_from_slice(&(block.len() as u32).to_le_bytes());
+        let packed_len =
+            u32::try_from(packed.len()).map_err(|_| segment_error("compressed block too large"))?;
+        let raw_len =
+            u32::try_from(block.len()).map_err(|_| segment_error("raw block too large"))?;
+        out.extend_from_slice(&packed_len.to_le_bytes());
+        out.extend_from_slice(&raw_len.to_le_bytes());
     }
     for packed in compressed {
         out.extend_from_slice(&packed);
-    }
-    if out.len() > MAX_BODY_BYTES as usize {
-        return Err(segment_error("encoded bucket body too large"));
     }
     Ok(out)
 }
@@ -274,7 +329,7 @@ fn decode_body(codec: Codec, body: &[u8]) -> Result<Vec<u8>> {
     if body.len() < 4 {
         return Err(segment_error("truncated bucket body"));
     }
-    let blocks = get_u32(body, 0) as usize;
+    let blocks = get_u32(body, 0)? as usize;
     let table_len = blocks
         .checked_mul(8)
         .and_then(|value| value.checked_add(4))
@@ -286,15 +341,15 @@ fn decode_body(codec: Codec, body: &[u8]) -> Result<Vec<u8>> {
     let mut out = Vec::new();
     for block in 0..blocks {
         let at = 4 + block * 8;
-        let packed_len = get_u32(body, at) as usize;
-        let raw_len = get_u32(body, at + 4) as usize;
+        let packed_len = get_u32(body, at)? as usize;
+        let raw_len = get_u32(body, at + 4)? as usize;
         let end = packed_at
             .checked_add(packed_len)
             .ok_or_else(|| segment_error("bucket block offset overflow"))?;
-        if end > body.len() {
-            return Err(segment_error("truncated compressed bucket block"));
-        }
-        out.extend_from_slice(&decompress_block(codec, raw_len, &body[packed_at..end])?);
+        let packed = body
+            .get(packed_at..end)
+            .ok_or_else(|| segment_error("truncated compressed bucket block"))?;
+        out.extend_from_slice(&decompress_block(codec, raw_len, packed)?);
         packed_at = end;
     }
     if packed_at != body.len() {
@@ -303,22 +358,28 @@ fn decode_body(codec: Codec, body: &[u8]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
+/// Append-only segment writer.
 pub struct SegmentWriter {
     file: File,
     path: PathBuf,
     header: SegmentHeader,
     entries: Vec<BucketEntry>,
+    body_crc: Hasher,
     offset: u64,
     finished: bool,
 }
 
 impl SegmentWriter {
+    /// Create a new segment. An existing file is replaced.
     pub fn create(path: &Path, mut header: SegmentHeader) -> Result<Self> {
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)?;
+            }
         }
         let mut file = OpenOptions::new()
             .create(true)
+            .read(true)
             .write(true)
             .truncate(true)
             .open(path)?;
@@ -326,18 +387,20 @@ impl SegmentWriter {
         header.row_count = 0;
         header.first_bucket = 0;
         header.last_bucket = 0;
-        let encoded = encode_header(&header);
-        file.write_all(&encoded)?;
+        file.write_all(&encode_header(&header))?;
+        file.sync_all()?;
         Ok(Self {
             file,
             path: path.to_path_buf(),
             header,
             entries: Vec::new(),
+            body_crc: Hasher::new(),
             offset: HEADER_LEN as u64,
             finished: false,
         })
     }
 
+    /// Append one encoded bucket body. Bucket ids must strictly increase.
     #[allow(clippy::too_many_arguments)]
     pub fn append(
         &mut self,
@@ -357,12 +420,13 @@ impl SegmentWriter {
                 return Err(segment_error("bucket ids must strictly increase"));
             }
         }
-        let codec = self.header.codec;
-        let body = encode_body(codec, encoded_body)?;
+        let body = encode_body(self.header.codec, encoded_body)?;
+        let len = u32::try_from(body.len())
+            .map_err(|_| segment_error("encoded bucket body too large"))?;
         let entry = BucketEntry {
             bucket_id,
             offset: self.offset,
-            len: body.len() as u32,
+            len,
             rows,
             min_ts,
             max_ts,
@@ -373,47 +437,28 @@ impl SegmentWriter {
         self.file.write_all(&body)?;
         self.offset = self
             .offset
-            .checked_add(body.len() as u64)
+            .checked_add(u64::from(len))
             .ok_or_else(|| segment_error("segment offset overflow"))?;
-        self.entries.push(entry);
-        self.header.bucket_count = self.entries.len() as u32;
-        self.header.row_count = self.header.row_count.saturating_add(rows as u64);
-        if self.entries.len() == 1 {
+        self.body_crc.update(encoded_body);
+        self.header.bucket_count = u32::try_from(self.entries.len() + 1)
+            .map_err(|_| segment_error("too many buckets in segment"))?;
+        self.header.row_count = self
+            .header
+            .row_count
+            .checked_add(u64::from(rows))
+            .ok_or_else(|| segment_error("segment row count overflow"))?;
+        if self.entries.is_empty() {
             self.header.first_bucket = bucket_id;
         }
         self.header.last_bucket = bucket_id;
+        self.entries.push(entry);
         Ok(())
     }
 
+    /// Seal the segment and return its metadata.
     pub fn finish(mut self) -> Result<SegmentInfo> {
-        if self.finished {
-            return Err(segment_error("segment already finished"));
-        }
-        self.finished = true;
-        let directory_offset = self.offset;
-        let mut directory = Vec::with_capacity(self.entries.len() * DIRECTORY_ENTRY_LEN);
-        for entry in &self.entries {
-            directory.extend_from_slice(&encode_entry(entry));
-        }
-        self.file.write_all(&directory)?;
-        let body_bytes = directory_offset.saturating_sub(HEADER_LEN as u64);
-        let mut footer = [0u8; FOOTER_LEN];
-        put_u64(&mut footer, 0, directory_offset);
-        put_u32(&mut footer, 8, directory.len() as u32);
-        // body_crc is a cheap integrity check over the whole body region. The
-        // per-bucket CRC remains authoritative for each bucket.
-        put_u32(&mut footer, 12, 0);
-        footer[16..24].copy_from_slice(FOOTER_MAGIC);
-        let footer_crc = crc(&footer[..60]);
-        put_u32(&mut footer, 60, footer_crc);
-        self.file.write_all(&footer)?;
-        self.file.flush()?;
-        self.file.sync_all()?;
-        self.file.seek(SeekFrom::Start(0))?;
-        let header = encode_header(&self.header);
-        self.file.write_all(&header)?;
-        self.file.flush()?;
-        self.file.sync_all()?;
+        self.finish_ref()?;
+        let body_bytes = self.body_bytes();
         Ok(SegmentInfo {
             path: self.path,
             header: self.header,
@@ -421,82 +466,168 @@ impl SegmentWriter {
             body_bytes,
         })
     }
+
+    /// Seal in place. Useful before checking the write-after-finish guard.
+    pub fn finish_ref(&mut self) -> Result<()> {
+        if self.finished {
+            return Err(segment_error("segment already finished"));
+        }
+        let entries_len =
+            u64::try_from(self.entries.len()).map_err(|_| segment_error("too many buckets"))?;
+        let zone_len = entries_len
+            .checked_mul(ZONE_ENTRY_LEN as u64)
+            .ok_or_else(|| segment_error("zone map size overflow"))?;
+        let directory_offset = self
+            .offset
+            .checked_add(zone_len)
+            .ok_or_else(|| segment_error("directory offset overflow"))?;
+        let directory_len = entries_len
+            .checked_mul(DIRECTORY_ENTRY_LEN as u64)
+            .and_then(|len| u32::try_from(len).ok())
+            .ok_or_else(|| segment_error("directory too large"))?;
+
+        let mut zones = Vec::with_capacity(self.entries.len() * ZONE_ENTRY_LEN);
+        let mut directory = Vec::with_capacity(self.entries.len() * DIRECTORY_ENTRY_LEN);
+        for entry in &self.entries {
+            zones.extend_from_slice(&encode_zone(entry));
+            directory.extend_from_slice(&encode_entry(entry));
+        }
+        self.file.write_all(&zones)?;
+        self.file.write_all(&directory)?;
+
+        let mut footer = [0u8; FOOTER_LEN];
+        put_u64(&mut footer, 0, directory_offset);
+        put_u32(&mut footer, 8, directory_len);
+        put_u32(&mut footer, 12, self.body_crc.clone().finalize());
+        footer[16..24].copy_from_slice(FOOTER_MAGIC);
+        // 24..60 reserved.
+        let footer_crc = crc(&footer[..60]);
+        put_u32(&mut footer, 60, footer_crc);
+        self.file.write_all(&footer)?;
+
+        // Counts are only known now; rewrite the fixed header in place.
+        self.file.seek(SeekFrom::Start(0))?;
+        self.file.write_all(&encode_header(&self.header))?;
+        self.file.flush()?;
+        self.file.sync_all()?;
+        sync_parent(&self.path)?;
+        self.finished = true;
+        Ok(())
+    }
+
+    fn body_bytes(&self) -> u64 {
+        self.entries.iter().map(|entry| u64::from(entry.len)).sum()
+    }
 }
 
+/// Read-only segment reader backed by a read-only mmap.
 pub struct SegmentReader {
     path: PathBuf,
     mmap: Mmap,
     header: SegmentHeader,
     entries: Vec<BucketEntry>,
+    body_end: usize,
+    body_crc32: u32,
 }
 
 impl SegmentReader {
+    /// Open a segment file read-only and validate its structure.
     pub fn open(path: &Path) -> Result<Self> {
         let file = File::open(path)?;
-        // SAFETY: the file is opened read-only and immutable after finish; the
-        // mapping is not truncated while the reader is alive.
-        let mmap = unsafe { Mmap::map(&file)? };
-        let header = decode_header(&mmap)?;
-        if mmap.len() < HEADER_LEN + FOOTER_LEN {
-            return Err(segment_error("file too short for footer"));
+        let len = usize::try_from(file.metadata()?.len())
+            .map_err(|_| segment_error("segment file too large to map"))?;
+        if len < HEADER_LEN + FOOTER_LEN {
+            return Err(segment_error("file too short for header and footer"));
         }
-        let footer_at = mmap.len() - FOOTER_LEN;
+        // SAFETY: the file is opened read-only; the format forbids truncation
+        // while a reader is alive, and the mapping never outlives the file.
+        let mmap = unsafe { Mmap::map(&file)? };
+        Self::from_mmap(path, mmap, len)
+    }
+
+    fn from_mmap(path: &Path, mmap: Mmap, len: usize) -> Result<Self> {
+        let header = decode_header(&mmap[..HEADER_LEN])?;
+        let footer_at = len - FOOTER_LEN;
         let footer = &mmap[footer_at..];
-        if &footer[16..24] != FOOTER_MAGIC {
+        if footer.get(16..24) != Some(FOOTER_MAGIC) {
             return Err(segment_error("bad footer magic"));
         }
-        if get_u32(footer, 60) != crc(&footer[..60]) {
+        if get_u32(footer, 60)? != crc(&footer[..60]) {
             return Err(segment_error("footer crc mismatch"));
         }
-        let directory_offset = get_u64(footer, 0);
-        let directory_len = get_u32(footer, 8) as usize;
-        if directory_offset < HEADER_LEN as u64
-            || directory_offset > footer_at as u64
-            || !directory_len.is_multiple_of(DIRECTORY_ENTRY_LEN)
-        {
-            return Err(segment_error("invalid directory bounds"));
+        let directory_offset = usize::try_from(get_u64(footer, 0)?)
+            .map_err(|_| segment_error("directory offset does not fit in usize"))?;
+        let directory_len = get_u32(footer, 8)? as usize;
+        let body_crc32 = get_u32(footer, 12)?;
+        if directory_offset < HEADER_LEN {
+            return Err(segment_error("directory overlaps header"));
+        }
+        if !directory_len.is_multiple_of(DIRECTORY_ENTRY_LEN) {
+            return Err(segment_error("directory length is not a multiple of 48"));
         }
         let directory_end = directory_offset
-            .checked_add(directory_len as u64)
+            .checked_add(directory_len)
             .ok_or_else(|| segment_error("directory offset overflow"))?;
-        if directory_end != footer_at as u64 {
+        if directory_end != footer_at {
             return Err(segment_error("directory does not end at footer"));
         }
-        let directory = &mmap[directory_offset as usize..directory_offset as usize + directory_len];
-        let mut entries = Vec::with_capacity(directory_len / DIRECTORY_ENTRY_LEN);
-        for chunk in directory.as_chunks::<DIRECTORY_ENTRY_LEN>().0 {
-            let entry = decode_entry(chunk)?;
-            if entry.offset < HEADER_LEN as u64
-                || entry.offset.saturating_add(entry.len as u64) > directory_offset
-                || entry.len > MAX_BODY_BYTES
-            {
-                return Err(segment_error("bucket body outside body region"));
-            }
-            if let Some(last) = entries.last() {
-                let last: &BucketEntry = last;
-                if entry.bucket_id <= last.bucket_id {
+        let entry_count = directory_len / DIRECTORY_ENTRY_LEN;
+        if entry_count != header.bucket_count as usize {
+            return Err(segment_error("header bucket count mismatch"));
+        }
+        let zone_len = entry_count
+            .checked_mul(ZONE_ENTRY_LEN)
+            .ok_or_else(|| segment_error("zone map size overflow"))?;
+        let zone_offset = directory_offset
+            .checked_sub(zone_len)
+            .ok_or_else(|| segment_error("zone map overlaps header"))?;
+        if zone_offset < HEADER_LEN {
+            return Err(segment_error("zone map overlaps header"));
+        }
+        let directory = &mmap[directory_offset..directory_end];
+        let zones = &mmap[zone_offset..directory_offset];
+
+        let mut entries = Vec::with_capacity(entry_count);
+        let (chunks, _) = directory.as_chunks::<DIRECTORY_ENTRY_LEN>();
+        for (index, chunk) in chunks.iter().enumerate() {
+            let mut entry = decode_entry(chunk)?;
+            let zone = &zones[index * ZONE_ENTRY_LEN..(index + 1) * ZONE_ENTRY_LEN];
+            let (min_key, max_key) = decode_zone(zone)?;
+            entry.min_key = min_key;
+            entry.max_key = max_key;
+            validate_entry(&entry, zone_offset as u64)?;
+            if let Some(previous) = entries.last() {
+                let previous: &BucketEntry = previous;
+                if entry.bucket_id <= previous.bucket_id {
                     return Err(segment_error("directory bucket ids are not increasing"));
+                }
+                let previous_end = previous.offset + u64::from(previous.len);
+                if entry.offset < previous_end {
+                    return Err(segment_error("directory body ranges overlap"));
                 }
             }
             entries.push(entry);
         }
-        if entries.len() != header.bucket_count as usize {
-            return Err(segment_error("header bucket count mismatch"));
-        }
+
         if let (Some(first), Some(last)) = (entries.first(), entries.last()) {
             if first.bucket_id != header.first_bucket || last.bucket_id != header.last_bucket {
                 return Err(segment_error("header bucket range mismatch"));
             }
+        } else if header.first_bucket != 0 || header.last_bucket != 0 {
+            return Err(segment_error("empty segment has a non-empty bucket range"));
         }
-        let rows: u64 = entries.iter().map(|entry| entry.rows as u64).sum();
+        let rows: u64 = entries.iter().map(|entry| u64::from(entry.rows)).sum();
         if rows != header.row_count {
             return Err(segment_error("header row count mismatch"));
         }
+
         Ok(Self {
             path: path.to_path_buf(),
             mmap,
             header,
             entries,
+            body_end: zone_offset,
+            body_crc32,
         })
     }
 
@@ -508,6 +639,11 @@ impl SegmentReader {
         &self.entries
     }
 
+    /// Alias for [`SegmentReader::entries`].
+    pub fn directory(&self) -> &[BucketEntry] {
+        &self.entries
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -516,10 +652,18 @@ impl SegmentReader {
         self.entries.iter()
     }
 
+    /// Iterate over `(bucket_id, Result<body>)`.
+    pub fn iter(&self) -> impl Iterator<Item = Result<(u64, Vec<u8>)>> + '_ {
+        self.entries
+            .iter()
+            .map(|entry| self.read_entry(entry).map(|body| (entry.bucket_id, body)))
+    }
+
     pub fn last_bucket(&self) -> Option<u64> {
         self.entries.last().map(|entry| entry.bucket_id)
     }
 
+    /// Read one bucket by id. The returned bytes are exactly `encoded_body`.
     pub fn read_bucket(&self, bucket_id: u64) -> Result<Option<Vec<u8>>> {
         let Ok(index) = self
             .entries
@@ -527,34 +671,81 @@ impl SegmentReader {
         else {
             return Ok(None);
         };
-        let entry = &self.entries[index];
-        let start = entry.offset as usize;
-        let end = start
-            .checked_add(entry.len as usize)
-            .ok_or_else(|| segment_error("bucket body offset overflow"))?;
-        if end > self.mmap.len() {
-            return Err(segment_error("bucket body out of file"));
-        }
-        let decoded = decode_body(self.header.codec, &self.mmap[start..end])?;
-        if crc(&decoded) != entry.crc32 {
-            return Err(segment_error("bucket body crc mismatch"));
-        }
-        Ok(Some(decoded))
+        self.read_entry(&self.entries[index]).map(Some)
     }
 
+    /// Alias for [`SegmentReader::read_bucket`].
+    pub fn get(&self, bucket_id: u64) -> Result<Option<Vec<u8>>> {
+        self.read_bucket(bucket_id)
+    }
+
+    /// Validate every bucket CRC and the footer-wide body CRC.
     pub fn verify(&self) -> Result<usize> {
+        let mut hasher = Hasher::new();
         for entry in &self.entries {
-            if self.read_bucket(entry.bucket_id)?.is_none() {
-                return Err(segment_error("directory entry missing during verify"));
-            }
+            let body = self.read_entry(entry)?;
+            hasher.update(&body);
+        }
+        if hasher.finalize() != self.body_crc32 {
+            return Err(segment_error("segment body crc mismatch"));
         }
         Ok(self.entries.len())
     }
+
+    fn read_entry(&self, entry: &BucketEntry) -> Result<Vec<u8>> {
+        let start = usize::try_from(entry.offset)
+            .map_err(|_| segment_error("bucket offset does not fit in usize"))?;
+        let end = start
+            .checked_add(entry.len as usize)
+            .ok_or_else(|| segment_error("bucket body offset overflow"))?;
+        if end > self.body_end {
+            return Err(segment_error("bucket body outside body region"));
+        }
+        let container = &self.mmap[start..end];
+        let decoded = decode_body(self.header.codec, container)?;
+        if crc(&decoded) != entry.crc32 {
+            return Err(segment_error("bucket body crc mismatch"));
+        }
+        Ok(decoded)
+    }
 }
 
+fn validate_entry(entry: &BucketEntry, body_end: u64) -> Result<()> {
+    if entry.len < 4 {
+        return Err(segment_error(
+            "bucket body is shorter than its container header",
+        ));
+    }
+    if entry.offset < HEADER_LEN as u64 {
+        return Err(segment_error("bucket body overlaps header"));
+    }
+    let end = entry
+        .offset
+        .checked_add(u64::from(entry.len))
+        .ok_or_else(|| segment_error("bucket body range overflow"))?;
+    if end > body_end {
+        return Err(segment_error("bucket body overlaps zone map"));
+    }
+    Ok(())
+}
+
+/// Read and validate only the fixed header.
 pub fn read_header(path: &Path) -> Result<SegmentHeader> {
     let mut file = File::open(path)?;
     let mut buf = [0u8; HEADER_LEN];
     file.read_exact(&mut buf)?;
     decode_header(&buf)
+}
+
+fn sync_parent(path: &Path) -> Result<()> {
+    let Some(parent) = path.parent() else {
+        return Ok(());
+    };
+    let parent = if parent.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        parent
+    };
+    File::open(parent)?.sync_all()?;
+    Ok(())
 }

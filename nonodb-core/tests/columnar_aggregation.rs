@@ -371,4 +371,12 @@ fn columnar_partial_group_projection_matches_standard() {
     let expected = sc.aggregate(&pipeline).unwrap();
     let actual = cc.aggregate(&pipeline).unwrap();
     assert_eq!(actual, expected);
+
+    // Mutations must update only the affected bucket partials; the sidecar
+    // path must not be silently invalidated for the whole collection.
+    sc.update(&json!({"_id": "a"}), &json!({"$set": {"v": 20}}), false).unwrap();
+    cc.update(&json!({"_id": "a"}), &json!({"$set": {"v": 20}}), false).unwrap();
+    sc.delete(&json!({"_id": "b"}), false).unwrap();
+    cc.delete(&json!({"_id": "b"}), false).unwrap();
+    assert_eq!(cc.aggregate(&pipeline).unwrap(), sc.aggregate(&pipeline).unwrap());
 }

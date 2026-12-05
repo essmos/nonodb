@@ -9,6 +9,7 @@
 //! The profile is intentionally independent from time-series semantics: there
 //! is no time field, no series grouping, no time-window pruning, and no rollup.
 
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Bound;
@@ -25,6 +26,7 @@ use crate::bucket_codec::{
 };
 use crate::collection::{project_document, FindQuery, UpdateOutcome};
 use crate::error::{Error, Result};
+use crate::segment::{Codec, SegmentHeader, SegmentReader, SegmentWriter};
 
 /// Metadata prefix for columnar settings.
 pub const SETTINGS_META_PREFIX: &str = "col:";
@@ -53,6 +55,7 @@ const KEY_HAS_RAW: u8 = 0x0b;
 const KEY_RAW_DOC: u8 = 0x0c;
 const KEY_HAS_DELETED: u8 = 0x0d;
 const KEY_ALL_GUARDS: u8 = 0x0e;
+const KEY_SEG: u8 = 0x0f;
 
 const DEFAULT_BUCKET_MAX_DOCS: usize = 512;
 const DEFAULT_BUCKET_MAX_BYTES: usize = 512 * 1024;
@@ -81,6 +84,45 @@ fn trusted_batch_checks(ids: &[String]) -> Vec<BatchIdCheck> {
 }
 
 /// Columnar collection settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Storage {
+    Legacy,
+    Segment,
+    SegmentLz4,
+}
+
+impl Default for Storage {
+    fn default() -> Self {
+        Self::Segment
+    }
+}
+
+impl Storage {
+    pub fn parse(raw: &str) -> Result<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "" | "legacy" => Ok(Self::Legacy),
+            "segment" | "segment-zstd" => Ok(Self::Segment),
+            "segment-lz4" | "lz4" => Ok(Self::SegmentLz4),
+            other => Err(Error::Query(format!(
+                "unknown columnar storage `{other}` (use legacy, segment, or segment-lz4)"
+            ))),
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Legacy => "legacy",
+            Self::Segment => "segment",
+            Self::SegmentLz4 => "segment-lz4",
+        }
+    }
+
+    pub fn is_segment(self) -> bool {
+        !matches!(self, Self::Legacy)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
     #[serde(default = "default_bucket_max_docs", alias = "bucketMaxDocs")]
@@ -89,6 +131,8 @@ pub struct Settings {
     pub bucket_max_bytes: usize,
     #[serde(default)]
     pub compression: Compression,
+    #[serde(default)]
+    pub storage: Storage,
 }
 
 impl Default for Settings {
@@ -97,6 +141,7 @@ impl Default for Settings {
             bucket_max_docs: DEFAULT_BUCKET_MAX_DOCS,
             bucket_max_bytes: DEFAULT_BUCKET_MAX_BYTES,
             compression: Compression::default(),
+            storage: Storage::Legacy,
         }
     }
 }
@@ -195,10 +240,10 @@ fn bucket_key(id: u64) -> Vec<u8> {
 
 /// Read-only source of sealed column buckets. The LMDB implementation is the
 /// legacy source; segment-backed sources implement the same interface.
-pub type BucketIter<'a> = Box<dyn Iterator<Item = Result<(u64, &'a [u8])>> + 'a>;
+pub type BucketIter<'a> = Box<dyn Iterator<Item = Result<(u64, Cow<'a, [u8]>)>> + 'a>;
 
 pub trait BucketSource<'a> {
-    fn get(&self, id: u64) -> Result<Option<&'a [u8]>>;
+    fn get(&self, id: u64) -> Result<Option<Cow<'a, [u8]>>>;
     fn iter(&self) -> Result<BucketIter<'a>>;
     fn last_id(&self) -> Result<Option<u64>> {
         let mut last = None;
@@ -222,8 +267,8 @@ impl<'db, 'txn> LmdbBuckets<'db, 'txn> {
 }
 
 impl<'a, 'db: 'a> BucketSource<'a> for LmdbBuckets<'db, 'a> {
-    fn get(&self, id: u64) -> Result<Option<&'a [u8]>> {
-        Ok(self.db.get(self.txn, &bucket_key(id))?)
+    fn get(&self, id: u64) -> Result<Option<Cow<'a, [u8]>>> {
+        Ok(self.db.get(self.txn, &bucket_key(id))?.map(Cow::Borrowed))
     }
 
     fn iter(&self) -> Result<BucketIter<'a>> {
@@ -235,29 +280,155 @@ impl<'a, 'db: 'a> BucketSource<'a> for LmdbBuckets<'db, 'a> {
             }
             Ok((
                 u64::from_be_bytes(key[1..9].try_into().expect("8 bytes")),
-                value,
+                Cow::Borrowed(value),
             ))
         })))
     }
 }
 
-fn bucket_source<'a>(db: &'a Database<Bytes, Bytes>, txn: &'a RoTxn<'a>) -> LmdbBuckets<'a, 'a> {
-    LmdbBuckets::new(db, txn)
+#[derive(Serialize, Deserialize)]
+struct SegmentRecord {
+    path: String,
+    first_bucket: u64,
+    last_bucket: u64,
+    row_count: u64,
+    bytes: u64,
 }
 
-fn bucket_entries<'a>(
+struct SegmentBuckets {
+    readers: Vec<SegmentReader>,
+    index: Vec<(u64, usize)>,
+}
+
+impl SegmentBuckets {
+    fn open(env: &Env, name: &str, db: &Database<Bytes, Bytes>, txn: &RoTxn<'_>) -> Result<Self> {
+        let mut readers = Vec::new();
+        let mut index = Vec::new();
+        for item in db.prefix_iter(txn, &[KEY_SEG][..])? {
+            let (_, raw) = item?;
+            let record: SegmentRecord = bincode::deserialize(raw)
+                .map_err(|error| Error::Query(format!("segment registry: {error}")))?;
+            let reader = SegmentReader::open(&env.path().join(&record.path))?;
+            let reader_index = readers.len();
+            for entry in reader.entries() {
+                index.push((entry.bucket_id, reader_index));
+            }
+            readers.push(reader);
+        }
+        index.sort_unstable_by_key(|(bucket, _)| *bucket);
+        let _ = name;
+        Ok(Self { readers, index })
+    }
+
+    fn read(&self, bucket: u64) -> Result<Option<Vec<u8>>> {
+        let Ok(position) = self
+            .index
+            .binary_search_by_key(&bucket, |(candidate, _)| *candidate)
+        else {
+            return Ok(None);
+        };
+        let (_, reader) = self.index[position];
+        self.readers[reader].read_bucket(bucket)
+    }
+
+    fn keys(&self) -> impl Iterator<Item = u64> + '_ {
+        self.index.iter().map(|(bucket, _)| *bucket)
+    }
+}
+
+struct CompositeBuckets<'db, 'txn> {
+    lmdb: LmdbBuckets<'db, 'txn>,
+    segments: SegmentBuckets,
+}
+
+impl<'db, 'txn> CompositeBuckets<'db, 'txn> {
+    fn open(
+        env: &Env,
+        name: &str,
+        db: &'db Database<Bytes, Bytes>,
+        txn: &'txn RoTxn<'txn>,
+    ) -> Result<Self> {
+        Ok(Self {
+            lmdb: LmdbBuckets::new(db, txn),
+            segments: SegmentBuckets::open(env, name, db, txn)?,
+        })
+    }
+}
+
+impl<'db, 'txn> CompositeBuckets<'db, 'txn> {
+    fn get_bucket(&self, id: u64) -> Result<Option<Cow<'_, [u8]>>> {
+        if let Some(value) = self.lmdb.get(id)? {
+            return Ok(Some(value));
+        }
+        Ok(self.segments.read(id)?.map(Cow::Owned))
+    }
+
+    fn iter_buckets(&self) -> Result<BucketIter<'_>> {
+        let mut keys: Vec<u64> = Vec::new();
+        for item in self.lmdb.iter()? {
+            keys.push(item?.0);
+        }
+        keys.extend(self.segments.keys());
+        keys.sort_unstable();
+        keys.dedup();
+        Ok(Box::new(keys.into_iter().map(move |id| {
+            let value = self
+                .get_bucket(id)?
+                .ok_or_else(|| corrupt("bucket disappeared during segment scan"))?;
+            Ok((id, value))
+        })))
+    }
+
+    fn last_bucket(&self) -> Result<Option<u64>> {
+        let mut last = self.lmdb.last_id()?;
+        if let Some(segment_last) = self.segments.index.last().map(|(id, _)| *id) {
+            last = Some(last.map_or(segment_last, |value| value.max(segment_last)));
+        }
+        Ok(last)
+    }
+}
+
+impl<'a, 'db: 'a, 'txn: 'a> BucketSource<'a> for &'a CompositeBuckets<'db, 'txn> {
+    fn get(&self, id: u64) -> Result<Option<Cow<'a, [u8]>>> {
+        self.get_bucket(id)
+    }
+
+    fn iter(&self) -> Result<BucketIter<'a>> {
+        self.iter_buckets()
+    }
+
+    fn last_id(&self) -> Result<Option<u64>> {
+        self.last_bucket()
+    }
+}
+
+fn bucket_source<'a>(
+    env: &Env,
+    name: &str,
     db: &'a Database<Bytes, Bytes>,
     txn: &'a RoTxn<'a>,
-) -> Result<Vec<(u64, &'a [u8])>> {
-    bucket_source(db, txn).iter()?.collect()
+) -> Result<CompositeBuckets<'a, 'a>> {
+    CompositeBuckets::open(env, name, db, txn)
 }
 
 fn bucket_get<'a>(
+    env: &Env,
+    name: &str,
     db: &'a Database<Bytes, Bytes>,
     txn: &'a RoTxn<'a>,
     id: u64,
-) -> Result<Option<&'a [u8]>> {
-    bucket_source(db, txn).get(id)
+) -> Result<Option<Cow<'a, [u8]>>> {
+    if let Some(value) = LmdbBuckets::new(db, txn).get(id)? {
+        return Ok(Some(value));
+    }
+    let source = bucket_source(env, name, db, txn)?;
+    Ok(source.segments.read(id)?.map(Cow::Owned))
+}
+
+fn bucket_snapshot(db: &Database<Bytes, Bytes>, txn: &RoTxn<'_>) -> Result<usize> {
+    Ok(LmdbBuckets::new(db, txn)
+        .last_id()?
+        .map_or(0, |id| id.saturating_add(1) as usize))
 }
 
 fn open_id_key(id: &str) -> Vec<u8> {
@@ -1386,6 +1557,8 @@ fn cached_bucket_rows(scope: u64, data: &[u8], bucket: u64) -> Result<std::sync:
 }
 
 fn read_doc_at(
+    env: &Env,
+    name: &str,
     scope: u64,
     txn: &RoTxn<'_>,
     db: &Database<Bytes, Bytes>,
@@ -1423,20 +1596,22 @@ fn read_doc_at(
     if let Some(rows) = cached_bucket_lookup(scope, bucket) {
         return Ok(rows.get(row as usize).cloned().flatten());
     }
-    let Some(raw) = bucket_get(db, txn, bucket)? else {
+    let Some(raw) = bucket_get(env, name, db, txn, bucket)? else {
         return Ok(None);
     };
     // A cold point read should decode only its block. Full-bucket decoding is
     // worthwhile for small buckets that will serve more reads, but a 1 KiB+
     // document bucket can be hundreds of KiB and delays the first reopen read.
     if raw.len() > 16 * 1024 {
-        return decode_bucket_row(raw, row as usize);
+        return decode_bucket_row(&raw, row as usize);
     }
-    let rows = cached_bucket_rows(scope, raw, bucket)?;
+    let rows = cached_bucket_rows(scope, &raw, bucket)?;
     Ok(rows.get(row as usize).cloned().flatten())
 }
 
 fn read_docs_selected(
+    env: &Env,
+    name: &str,
     scope: u64,
     txn: &RoTxn<'_>,
     db: &Database<Bytes, Bytes>,
@@ -1500,10 +1675,10 @@ fn read_docs_selected(
         );
     }
     for (bucket, wanted) in buckets {
-        let Some(raw) = bucket_get(db, txn, bucket)? else {
+        let Some(raw) = bucket_get(env, name, db, txn, bucket)? else {
             continue;
         };
-        let rows = cached_bucket_rows(scope, raw, bucket)?;
+        let rows = cached_bucket_rows(scope, &raw, bucket)?;
         for (locator, row) in wanted {
             if let Some(Some(doc)) = rows.get(row) {
                 docs.insert(locator, doc.clone());
@@ -1669,7 +1844,7 @@ fn remove_locator(
 
 enum RawBlock<'a> {
     Open(Locator, &'a [u8]),
-    Bucket(u64, &'a [u8]),
+    Bucket(u64, Cow<'a, [u8]>),
 }
 
 fn decode_blocks(blocks: &[RawBlock<'_>]) -> Result<Vec<(Locator, Map<String, Value>)>> {
@@ -1680,7 +1855,7 @@ fn decode_blocks(blocks: &[RawBlock<'_>]) -> Result<Vec<(Locator, Map<String, Va
                 docs.push((*locator, serde_json::from_slice(raw)?));
             }
             RawBlock::Bucket(bucket, raw) => {
-                for (row, doc) in decode_bucket(raw)?.into_iter().enumerate() {
+                for (row, doc) in decode_bucket(&raw)?.into_iter().enumerate() {
                     docs.push(((*bucket, row as u32), doc));
                 }
             }
@@ -1729,7 +1904,7 @@ where
                 }
                 Ok(())
             } else {
-                for (row, doc) in decode_bucket(raw)?.into_iter().enumerate() {
+                for (row, doc) in decode_bucket(&raw)?.into_iter().enumerate() {
                     emit((*bucket, row as u32), doc)?;
                 }
                 Ok(())
@@ -1769,7 +1944,9 @@ fn all_located(
             _ => {}
         }
     }
-    for (bucket, value) in bucket_entries(&db, txn)? {
+    let source = bucket_source(env, name, &db, txn)?;
+    for item in source.iter_buckets()? {
+        let (bucket, value) = item?;
         blocks.push(RawBlock::Bucket(bucket, value));
     }
     let mut docs = decode_blocks(&blocks)?;
@@ -1823,6 +2000,8 @@ pub fn exact_id_filter(filter: &Value) -> Option<String> {
 }
 
 fn find_located_id(
+    env: &Env,
+    name: &str,
     scope: u64,
     txn: &RoTxn<'_>,
     db: &Database<Bytes, Bytes>,
@@ -1830,7 +2009,7 @@ fn find_located_id(
 ) -> Result<Option<(Locator, Map<String, Value>)>> {
     if let Some(raw) = db.get(txn, &guard_key(id))? {
         let locator = decode_raw_locator(raw)?;
-        if let Some(row) = read_doc_at(scope, txn, db, locator)? {
+        if let Some(row) = read_doc_at(env, name, scope, txn, db, locator)? {
             if doc_id(&row)? == id {
                 return Ok(Some((locator, row)));
             }
@@ -1840,7 +2019,7 @@ fn find_located_id(
         return Ok(Some(found));
     }
     for locator in read_id_locators(txn, db, id)? {
-        let Some(row) = read_doc_at(scope, txn, db, locator)? else {
+        let Some(row) = read_doc_at(env, name, scope, txn, db, locator)? else {
             continue;
         };
         if doc_id(&row)? == id {
@@ -2029,12 +2208,14 @@ fn locate_filter_sealed(
     let Some(db) = env.open_database::<Bytes, Bytes>(rtxn, Some(&db_name(name)))? else {
         return Ok(Some(Vec::new()));
     };
-    let mut buckets: Vec<(u64, &[u8])> = Vec::new();
+    let mut buckets: Vec<(u64, Cow<'_, [u8]>)> = Vec::new();
     let mut extra_locators: Vec<Locator> = Vec::new();
-    for (bucket, value) in bucket_entries(&db, rtxn)? {
+    let source = bucket_source(env, name, &db, rtxn)?;
+    for item in source.iter_buckets()? {
+        let (bucket, value) = item?;
         if value.starts_with(WRITE_MAGIC) {
-            for row in 0..raw_bucket_rows(value)? {
-                let doc: Value = serde_json::from_slice(raw_bucket_row(value, row)?)?;
+            for row in 0..raw_bucket_rows(&value)? {
+                let doc: Value = serde_json::from_slice(raw_bucket_row(&value, row)?)?;
                 if crate::query::matcher::matches(&doc, filter) {
                     extra_locators.push((bucket, row as u32));
                 }
@@ -2094,7 +2275,7 @@ fn locate_filter_sealed(
     if workers <= 1 {
         let mut out = Vec::new();
         for (bucket, data) in buckets {
-            let Some(found) = locate_filter_bucket(data, bucket, &fields, filter)? else {
+            let Some(found) = locate_filter_bucket(&data, bucket, &fields, filter)? else {
                 return Ok(None);
             };
             out.extend(found);
@@ -2169,7 +2350,7 @@ fn matching_located_filter(
         let mut docs: Vec<Option<Map<String, Value>>> = vec![None; locators.len()];
         let mut missing: Vec<(usize, Locator)> = Vec::new();
         for (bucket, items) in grouped {
-            let Some(raw) = bucket_get(&db, rtxn, bucket)? else {
+            let Some(raw) = bucket_get(env, name, &db, rtxn, bucket)? else {
                 missing.extend(items);
                 continue;
             };
@@ -2180,17 +2361,17 @@ fn matching_located_filter(
                         continue;
                     }
                     if db.get(rtxn, &overlay_key(bucket, locator.1))?.is_some() {
-                        docs[index] = read_doc_at(scope, rtxn, &db, locator)?;
+                        docs[index] = read_doc_at(env, name, scope, rtxn, &db, locator)?;
                     } else {
                         docs[index] = Some(
-                            sonic_rs::from_slice(raw_bucket_row(raw, row)?)
+                            sonic_rs::from_slice(raw_bucket_row(&raw, row)?)
                                 .map_err(|error| Error::JsonFast(error.to_string()))?,
                         );
                     }
                 }
             } else {
                 for (index, locator) in items {
-                    docs[index] = read_doc_at(scope, rtxn, &db, locator)?;
+                    docs[index] = read_doc_at(env, name, scope, rtxn, &db, locator)?;
                 }
             }
         }
@@ -2211,7 +2392,7 @@ fn matching_located_filter(
             }
             for (index, locator) in missing {
                 if docs[index].is_none() {
-                    docs[index] = read_doc_at(scope, rtxn, &db, locator)?;
+                    docs[index] = read_doc_at(env, name, scope, rtxn, &db, locator)?;
                 }
             }
         }
@@ -2241,7 +2422,7 @@ fn matching_located_filter(
         let Some(id) = doc.get("_id").and_then(crate::id::key_from_value) else {
             continue;
         };
-        if let Some(found) = find_located_id(scope, rtxn, &db, &id)? {
+        if let Some(found) = find_located_id(env, name, scope, rtxn, &db, &id)? {
             out.push(found);
         }
     }
@@ -2485,7 +2666,7 @@ fn existing_batch_entries_txn(
                 entries.push((id.clone(), (bucket, 0)));
             } else if !all_guarded && db.get(txn, &stats_key())?.is_some() {
                 for locator in read_locators(txn, db, hash)? {
-                    if let Some(row) = read_doc_at(scope, txn, db, locator)? {
+                    if let Some(row) = read_doc_at(env, name, scope, txn, db, locator)? {
                         let existing = doc_id(&row)?;
                         if existing == *id {
                             duplicate = true;
@@ -2530,7 +2711,7 @@ fn existing_batch_entries(env: &Env, name: &str, ids: &[String]) -> Result<Vec<B
                 } else if !all_guarded && db.get(&rtxn, &stats_key())?.is_some() {
                     // Legacy sealed buckets may only have hash locators.
                     for locator in read_locators(&rtxn, &db, hash)? {
-                        if let Some(row) = read_doc_at(cache_key, &rtxn, &db, locator)? {
+                        if let Some(row) = read_doc_at(env, name, cache_key, &rtxn, &db, locator)? {
                             let existing = doc_id(&row)?;
                             if existing == *id {
                                 duplicate = true;
@@ -2588,7 +2769,7 @@ fn existing_batch_entries(env: &Env, name: &str, ids: &[String]) -> Result<Vec<B
                             entries.push((id.clone(), (bucket, 0)));
                         } else if !all_guarded && db.get(&rtxn, &stats_key())?.is_some() {
                             for locator in read_locators(&rtxn, &db, hash)? {
-                                if let Some(row) = read_doc_at(cache_key, &rtxn, &db, locator)? {
+                                if let Some(row) = read_doc_at(env, name, cache_key, &rtxn, &db, locator)? {
                                     let existing = doc_id(&row)?;
                                     if existing == *id {
                                         duplicate = true;
@@ -3114,10 +3295,311 @@ pub fn insert_batch(
     Ok(out)
 }
 
+fn segment_key(id: u64) -> Vec<u8> {
+    let mut key = Vec::with_capacity(9);
+    key.push(KEY_SEG);
+    key.extend_from_slice(&id.to_be_bytes());
+    key
+}
+
+#[derive(Default)]
+struct PendingSegment {
+    bodies: Vec<(u64, u32, Vec<u8>)>,
+    bytes: u64,
+}
+
+static SEGMENT_PENDING: std::sync::OnceLock<
+    std::sync::Mutex<HashMap<String, PendingSegment>>,
+> = std::sync::OnceLock::new();
+
+fn segment_pending() -> &'static std::sync::Mutex<HashMap<String, PendingSegment>> {
+    SEGMENT_PENDING.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
+fn segment_codec(storage: Storage) -> Codec {
+    match storage {
+        Storage::SegmentLz4 => Codec::Lz4,
+        _ => Codec::Zstd,
+    }
+}
+
+fn pending_threshold() -> (usize, u64) {
+    let buckets = std::env::var("NONODB_SEGMENT_BUCKETS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(256usize)
+        .max(1);
+    let bytes = std::env::var("NONODB_SEGMENT_BYTES")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(512u64 * 1024 * 1024)
+        .max(1);
+    (buckets, bytes)
+}
+
+fn flush_segment_pending(
+    wtxn: &mut RwTxn<'_>,
+    env: &Env,
+    name: &str,
+    db: &Database<Bytes, Bytes>,
+    force: bool,
+) -> Result<()> {
+    let key = format!("{}:{}", env.path().display(), name);
+    let pending = {
+        let mut all = segment_pending()
+            .lock()
+            .map_err(|_| Error::Query("segment pending lock poisoned".into()))?;
+        let Some(pending) = all.get(&key) else {
+            return Ok(());
+        };
+        let (buckets, bytes) = pending_threshold();
+        if !force && pending.bodies.len() < buckets && pending.bytes < bytes {
+            return Ok(());
+        }
+        all.remove(&key).unwrap_or_default()
+    };
+    if pending.bodies.is_empty() {
+        return Ok(());
+    }
+    let first = pending.bodies.first().expect("non-empty").0;
+    let last = pending.bodies.last().expect("non-empty").0;
+    let relative = format!("seg/{first:010x}-{last:010x}.seg");
+    let absolute = env.path().join(&relative);
+    let header = SegmentHeader {
+        coll_id: fnv1a64(name.as_bytes()) as u32,
+        shard_id: 0,
+        first_bucket: first,
+        last_bucket: last,
+        bucket_count: pending.bodies.len() as u32,
+        row_count: pending.bodies.iter().map(|(_, rows, _)| *rows as u64).sum(),
+        created_unix: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|value| value.as_secs())
+            .unwrap_or(0),
+        codec: segment_codec(Storage::Segment),
+    };
+    let mut writer = SegmentWriter::create(&absolute, header)?;
+    for (bucket, rows, body) in &pending.bodies {
+        writer.append(*bucket, *rows, body, 0, 0, None, None)?;
+    }
+    let info = writer.finish()?;
+    let record = SegmentRecord {
+        path: relative,
+        first_bucket: first,
+        last_bucket: last,
+        row_count: info.header.row_count,
+        bytes: info.body_bytes,
+    };
+    let encoded = bincode::serialize(&record)
+        .map_err(|error| Error::Query(format!("segment registry encode: {error}")))?;
+    db.put(&mut *wtxn, &segment_key(first), &encoded)?;
+    for (bucket, _, _) in &pending.bodies {
+        db.delete(&mut *wtxn, &bucket_key(*bucket))?;
+    }
+    Ok(())
+}
+
+fn queue_segment_bucket(
+    wtxn: &mut RwTxn<'_>,
+    env: &Env,
+    name: &str,
+    db: &Database<Bytes, Bytes>,
+    settings: &Settings,
+    bucket: u64,
+    payload: &[u8],
+    rows: u32,
+) -> Result<()> {
+    if !settings.storage.is_segment() {
+        return Ok(());
+    }
+    let key = format!("{}:{}", env.path().display(), name);
+    let should_flush = {
+        let mut all = segment_pending()
+            .lock()
+            .map_err(|_| Error::Query("segment pending lock poisoned".into()))?;
+        let pending = all.entry(key).or_default();
+        if !pending.bodies.iter().any(|(id, _, _)| *id == bucket) {
+            pending.bytes = pending.bytes.saturating_add(payload.len() as u64);
+            pending.bodies.push((bucket, rows, payload.to_vec()));
+        }
+        let (buckets, bytes) = pending_threshold();
+        pending.bodies.len() >= buckets || pending.bytes >= bytes
+    };
+    if should_flush {
+        flush_segment_pending(wtxn, env, name, db, false)?;
+    }
+    Ok(())
+}
+
+/// Moves all currently sealed LMDB buckets into segment files. The function is
+/// resumable: a rolled-back caller leaves the buckets in LMDB and only orphan
+/// segment files behind. Registry rows and KEY_BUCKET deletions are committed
+/// by the caller together with the file writes (files are fsynced first).
+pub fn migrate_to_segments(
+    wtxn: &mut RwTxn<'_>,
+    env: &Env,
+    name: &str,
+    settings: &Settings,
+) -> Result<usize> {
+    let Some(db) = env.open_database::<Bytes, Bytes>(wtxn, Some(&db_name(name)))? else {
+        return Ok(0);
+    };
+    let mut keys = Vec::new();
+    for item in db.prefix_iter(&*wtxn, &[KEY_BUCKET][..])? {
+        let (key, _) = item?;
+        keys.push(key.to_vec());
+    }
+    let mut moved = 0usize;
+    for key in keys {
+        let Some(payload) = db.get(&*wtxn, &key)?.map(|raw| raw.to_vec()) else {
+            continue;
+        };
+        let Some(bucket) = key.get(1..9).and_then(|raw| raw.try_into().ok()).map(u64::from_be_bytes) else {
+            continue;
+        };
+        let rows = bucket_row_count(&payload)? as u32;
+        queue_segment_bucket(
+            wtxn, env, name, &db, settings, bucket, &payload, rows,
+        )?;
+        moved = moved.saturating_add(1);
+    }
+    flush_segment_pending(wtxn, env, name, &db, true)?;
+    Ok(moved)
+}
+
+/// Rewrites each registered segment independently, then updates its registry
+/// entry. The old files are returned for deletion after the caller commits.
+pub fn compact_segments(
+    wtxn: &mut RwTxn<'_>,
+    env: &Env,
+    name: &str,
+    settings: &Settings,
+) -> Result<Vec<std::path::PathBuf>> {
+    let Some(db) = env.open_database::<Bytes, Bytes>(wtxn, Some(&db_name(name)))? else {
+        return Ok(Vec::new());
+    };
+    let mut records = Vec::new();
+    for item in db.prefix_iter(&*wtxn, &[KEY_SEG][..])? {
+        let (key, raw) = item?;
+        let record: SegmentRecord = bincode::deserialize(raw)
+            .map_err(|error| Error::Query(format!("segment registry: {error}")))?;
+        records.push((key.to_vec(), record));
+    }
+    let mut old_paths = Vec::new();
+    for (key, record) in records {
+        let old_path = env.path().join(&record.path);
+        let reader = SegmentReader::open(&old_path)?;
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|value| value.as_nanos())
+            .unwrap_or(0);
+        let relative = format!(
+            "seg/{:010x}-{:010x}.compact-{nonce}.seg",
+            record.first_bucket, record.last_bucket
+        );
+        let new_path = env.path().join(&relative);
+        let header = SegmentHeader {
+            coll_id: reader.header().coll_id,
+            shard_id: reader.header().shard_id,
+            first_bucket: record.first_bucket,
+            last_bucket: record.last_bucket,
+            bucket_count: reader.entries().len() as u32,
+            row_count: reader.header().row_count,
+            created_unix: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|value| value.as_secs())
+                .unwrap_or(0),
+            codec: segment_codec(settings.storage),
+        };
+        let mut writer = SegmentWriter::create(&new_path, header)?;
+        for entry in reader.entries() {
+            let body = reader
+                .read_bucket(entry.bucket_id)?
+                .ok_or_else(|| Error::Query("segment bucket disappeared during compact".into()))?;
+            writer.append(
+                entry.bucket_id,
+                entry.rows,
+                &body,
+                entry.min_ts,
+                entry.max_ts,
+                entry.min_key,
+                entry.max_key,
+            )?;
+        }
+        let info = writer.finish()?;
+        let next = SegmentRecord {
+            path: relative,
+            first_bucket: record.first_bucket,
+            last_bucket: record.last_bucket,
+            row_count: info.header.row_count,
+            bytes: info.body_bytes,
+        };
+        let encoded = bincode::serialize(&next)
+            .map_err(|error| Error::Query(format!("segment registry encode: {error}")))?;
+        db.put(&mut *wtxn, &key, &encoded)?;
+        old_paths.push(old_path);
+    }
+    Ok(old_paths)
+}
+
+pub fn verify_segments(rtxn: &RoTxn<'_>, env: &Env, name: &str) -> Result<usize> {
+    let Some(db) = env.open_database::<Bytes, Bytes>(rtxn, Some(&db_name(name)))? else {
+        return Ok(0);
+    };
+    let mut verified = 0usize;
+    for item in db.prefix_iter(rtxn, &[KEY_SEG][..])? {
+        let (_, raw) = item?;
+        let record: SegmentRecord = bincode::deserialize(raw)
+            .map_err(|error| Error::Query(format!("segment registry: {error}")))?;
+        let reader = SegmentReader::open(&env.path().join(&record.path))?;
+        verified = verified.saturating_add(reader.verify()?);
+    }
+    Ok(verified)
+}
+
+pub fn gc_segment_orphans(wtxn: &mut RwTxn<'_>, env: &Env, name: &str) -> Result<usize> {
+    let Some(db) = env.open_database::<Bytes, Bytes>(wtxn, Some(&db_name(name)))? else {
+        return Ok(0);
+    };
+    let mut missing = Vec::new();
+    let mut registered = std::collections::HashSet::new();
+    for item in db.prefix_iter(&*wtxn, &[KEY_SEG][..])? {
+        let (key, raw) = item?;
+        let record: SegmentRecord = bincode::deserialize(raw)
+            .map_err(|error| Error::Query(format!("segment registry: {error}")))?;
+        registered.insert(record.path.clone());
+        if !env.path().join(&record.path).exists() {
+            missing.push(key.to_vec());
+        }
+    }
+    let mut dropped = missing.len();
+    for key in missing {
+        db.delete(&mut *wtxn, &key)?;
+    }
+    let seg_dir = env.path().join("seg");
+    if let Ok(entries) = std::fs::read_dir(&seg_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|value| value.to_str()) != Some("seg") {
+                continue;
+            }
+            let relative = path
+                .strip_prefix(env.path())
+                .map(|value| value.to_string_lossy().replace('\\', "/"))
+                .unwrap_or_default();
+            if !registered.contains(&relative) {
+                let _ = std::fs::remove_file(&path);
+                dropped = dropped.saturating_add(1);
+            }
+        }
+    }
+    Ok(dropped)
+}
+
 fn seal_current(
     wtxn: &mut RwTxn<'_>,
-    _env: &Env,
-    _name: &str,
+    env: &Env,
+    name: &str,
     settings: &Settings,
     db: &Database<Bytes, Bytes>,
 ) -> Result<()> {
@@ -3125,7 +3607,7 @@ fn seal_current(
     let had_stats = read_visible_stats(db, &*wtxn)?.is_some();
     let (count, _) = scan_open_tail(&*wtxn, db, bucket)?;
     if count == 0 {
-        clear_cached_open_tail(_env, _name);
+        clear_cached_open_tail(env, name);
         return Ok(());
     }
     let mut direct: HashMap<u32, Map<String, Value>> = HashMap::new();
@@ -3154,6 +3636,16 @@ fn seal_current(
     }
     let payload = encode_bucket_compact(&rows, settings)?;
     db.put(&mut *wtxn, &bucket_key(bucket), &payload)?;
+    queue_segment_bucket(
+        wtxn,
+        env,
+        name,
+        db,
+        settings,
+        bucket,
+        &payload,
+        rows.len() as u32,
+    )?;
     clear_decoded_bucket_cache();
     failpoint("seal_after_bucket")?;
     for (row, doc) in rows.iter().enumerate() {
@@ -3190,7 +3682,7 @@ fn seal_current(
     if had_stats {
         add_visible(db, wtxn, direct_live)?;
     } else {
-        let rows = visible_rows(&*wtxn, _env, _name)? as u64;
+        let rows = visible_rows(&*wtxn, env, name)? as u64;
         write_visible_stats(db, wtxn, rows)?;
     }
     db.put(
@@ -3198,9 +3690,9 @@ fn seal_current(
         &pointer_key(),
         &encode_pointer(bucket + 1, 0, 0),
     )?;
-    clear_cached_open_tail(_env, _name);
+    clear_cached_open_tail(env, name);
     mark_all_guarded(db, wtxn)?;
-    mark_sealed(_env, _name);
+    mark_sealed(env, name);
     failpoint("seal_after_pointer")?;
     Ok(())
 }
@@ -3230,6 +3722,7 @@ pub fn seal_all(wtxn: &mut RwTxn<'_>, env: &Env, name: &str, settings: &Settings
         }
     }
     if buckets.is_empty() {
+        flush_segment_pending(wtxn, env, name, &db, true)?;
         return Ok(0);
     }
     let visible_before = visible_rows(&*wtxn, env, name)? as u64;
@@ -3250,6 +3743,7 @@ pub fn seal_all(wtxn: &mut RwTxn<'_>, env: &Env, name: &str, settings: &Settings
     // pre-seal count (the cached counter can lag behind direct open docs).
     write_visible_stats(&db, wtxn, visible_before)?;
     compact_overlays(wtxn, env, name, settings)?;
+    flush_segment_pending(wtxn, env, name, &db, true)?;
     Ok(sealed)
 }
 
@@ -3319,14 +3813,16 @@ impl PointBucketCache {
 }
 
 fn load_point_bucket(
+    env: &Env,
+    name: &str,
     rtxn: &RoTxn<'_>,
     db: &Database<Bytes, Bytes>,
     bucket: u64,
 ) -> Result<Option<BucketRows>> {
-    let Some(raw) = bucket_get(db, rtxn, bucket)? else {
+    let Some(raw) = bucket_get(env, name, db, rtxn, bucket)? else {
         return Ok(None);
     };
-    let mut rows: BucketRows = decode_bucket(raw)?.into_iter().map(Some).collect();
+    let mut rows: BucketRows = decode_bucket(&raw)?.into_iter().map(Some).collect();
     let mut prefix = Vec::with_capacity(9);
     prefix.push(KEY_OVERLAY);
     prefix.extend_from_slice(&bucket.to_be_bytes());
@@ -3351,6 +3847,8 @@ fn load_point_bucket(
 }
 
 fn find_located_cached(
+    env: &Env,
+    name: &str,
     scope: u64,
     rtxn: &RoTxn<'_>,
     db: &Database<Bytes, Bytes>,
@@ -3362,19 +3860,19 @@ fn find_located_cached(
         return Ok(Some(Value::Object(doc.clone())));
     }
     if !cache.buckets.contains_key(&bucket) {
-        if let Some(raw) = bucket_get(db, rtxn, bucket)? {
+        if let Some(raw) = bucket_get(env, name, db, rtxn, bucket)? {
             if raw.len() > 16 * 1024 && cache.partial.insert(bucket) {
-                let Some(doc) = read_doc_at(scope, rtxn, db, locator)? else {
+                let Some(doc) = read_doc_at(env, name, scope, rtxn, db, locator)? else {
                     return Ok(None);
                 };
                 cache.insert_row(locator, doc.clone());
                 return Ok(Some(Value::Object(doc)));
             }
         }
-        match load_point_bucket(rtxn, db, bucket)? {
+        match load_point_bucket(env, name, rtxn, db, bucket)? {
             Some(rows) => cache.insert(bucket, rows),
             None => {
-                return Ok(read_doc_at(scope, rtxn, db, locator)?.map(Value::Object));
+                return Ok(read_doc_at(env, name, scope, rtxn, db, locator)?.map(Value::Object));
             }
         }
     }
@@ -3406,7 +3904,7 @@ pub fn find_by_id_cached(
     // the open/raw/locator probe chain for the steady-state sealed case.
     if let Some(raw) = db.get(rtxn, &guard_key(id))? {
         let locator = decode_raw_locator(raw)?;
-        return find_located_cached(scope, rtxn, &db, locator, cache);
+        return find_located_cached(env, name, scope, rtxn, &db, locator, cache);
     }
     // Adaptive raw sidecars use a direct hash key and need no locator probe.
     let raw_bucket = fnv1a64(id.as_bytes()) | RAW_BUCKET_BIT;
@@ -3425,10 +3923,10 @@ pub fn find_by_id_cached(
             }
             continue;
         }
-        match load_point_bucket(rtxn, &db, bucket)? {
+        match load_point_bucket(env, name, rtxn, &db, bucket)? {
             Some(rows) => cache.insert(bucket, rows),
             None => {
-                let Some(doc) = read_doc_at(scope, rtxn, &db, locator)? else {
+                let Some(doc) = read_doc_at(env, name, scope, rtxn, &db, locator)? else {
                     continue;
                 };
                 if doc_id(&doc)? == id {
@@ -3490,7 +3988,7 @@ pub(crate) fn find_by_id_in_db(
 /// traversal or search batch can reuse one marker lookup for many ids.
 pub(crate) fn find_by_id_in_db_mode(
     rtxn: &RoTxn<'_>,
-    _env: &Env,
+    env: &Env,
     name: &str,
     db: &Database<Bytes, Bytes>,
     id: &str,
@@ -3510,7 +4008,7 @@ pub(crate) fn find_by_id_in_db_mode(
     }
     let scope = cache_scope(name);
     for locator in read_id_locators(rtxn, db, id)? {
-        let Some(row) = read_doc_at(scope, rtxn, db, locator)? else {
+        let Some(row) = read_doc_at(env, name, scope, rtxn, db, locator)? else {
             continue;
         };
         if doc_id(&row)? == id {
@@ -3561,7 +4059,7 @@ pub(crate) fn find_many_by_ids(
         .iter()
         .map(|(id, locators)| (id, locators.clone()))
         .collect();
-    let selected = read_docs_selected(scope, txn, &db, &candidate_refs)?;
+    let selected = read_docs_selected(env, name, scope, txn, &db, &candidate_refs)?;
     let mut out = std::collections::HashMap::with_capacity(ids.len());
     for (id, locators) in &candidates {
         let mut found = None;
@@ -3592,7 +4090,7 @@ pub fn replace_by_id(
 ) -> Result<()> {
     let db = env.create_database::<Bytes, Bytes>(wtxn, Some(&db_name(name)))?;
     let scope = cache_scope(name);
-    let Some((locator, _)) = find_located_id(scope, &*wtxn, &db, id)? else {
+    let Some((locator, _)) = find_located_id(env, name, scope, &*wtxn, &db, id)? else {
         return Err(Error::Query(format!("document `{id}` disappeared")));
     };
     if doc_id(doc)? != id {
@@ -3640,10 +4138,10 @@ pub(crate) fn drop_empty_bucket(
 
 /// Visits every visible document in on-disk order without materializing the
 /// whole collection. Used by streaming aggregation.
-fn decode_bucket_blocks(blocks: &[(u64, &[u8])]) -> Result<Vec<Map<String, Value>>> {
+fn decode_bucket_blocks(blocks: &[(u64, Cow<'_, [u8]>)]) -> Result<Vec<Map<String, Value>>> {
     let mut docs = Vec::new();
     for (_, raw) in blocks {
-        docs.extend(decode_bucket(raw)?);
+        docs.extend(decode_bucket(&raw)?);
     }
     Ok(docs)
 }
@@ -3657,7 +4155,8 @@ where
     };
     // Sealed-only scans can decode bucket chunks in parallel and still emit
     // them in physical order. Mutation keys fall through to the mixed path.
-    let sealed_buckets = bucket_entries(&db, rtxn)?;
+    let source = bucket_source(env, name, &db, rtxn)?;
+    let sealed_buckets: Vec<(u64, Cow<'_, [u8]>)> = source.iter_buckets()?.collect::<Result<_>>()?;
     let mut sealed_only = true;
     for item in db.iter(rtxn)? {
         let (key, _value) = item?;
@@ -3772,8 +4271,10 @@ where
             _ => {}
         }
     }
-    for (bucket, value) in bucket_entries(&db, rtxn)? {
-        for (row, doc) in decode_bucket(value)?.into_iter().enumerate() {
+    let source = bucket_source(env, name, &db, rtxn)?;
+    for item in source.iter_buckets()? {
+        let (bucket, value) = item?;
+        for (row, doc) in decode_bucket(&value)?.into_iter().enumerate() {
             let locator = (bucket, row as u32);
             if deleted.contains(&locator) {
                 continue;
@@ -3833,9 +4334,10 @@ pub(crate) fn sample_sealed_limit(
     let mut rng = rand::thread_rng();
     let mut picks: Vec<Locator> = Vec::with_capacity(size);
     let mut seen = 0usize;
-    'scan: for item in bucket_source(&db, rtxn).iter()? {
+    let source = bucket_source(env, name, &db, rtxn)?;
+    'scan: for item in source.iter_buckets()? {
         let (bucket, raw) = item?;
-        let rows = bucket_row_count(raw)?;
+        let rows = bucket_row_count(&raw)?;
         for row in 0..rows {
             if seen < size {
                 picks.push((bucket, row as u32));
@@ -3854,10 +4356,10 @@ pub(crate) fn sample_sealed_limit(
     picks.shuffle(&mut rng);
     let mut out = Vec::with_capacity(picks.len());
     for (bucket, row) in picks {
-        let Some(raw) = bucket_get(&db, rtxn, bucket)? else {
+        let Some(raw) = bucket_get(env, name, &db, rtxn, bucket)? else {
             return Err(corrupt("sampled bucket disappeared"));
         };
-        if let Some(doc) = decode_bucket_row(raw, row as usize)? {
+        if let Some(doc) = decode_bucket_row(&raw, row as usize)? {
             out.push(Value::Object(doc));
         }
     }
@@ -3881,7 +4383,8 @@ pub(crate) fn distinct_field_values(
         return Ok(Some(Vec::new()));
     };
     let mut blocks: Vec<RawBlock<'_>> = Vec::new();
-    for item in bucket_source(&db, rtxn).iter()? {
+    let source = bucket_source(env, name, &db, rtxn)?;
+    for item in source.iter_buckets()? {
         let (bucket, value) = item?;
         blocks.push(RawBlock::Bucket(bucket, value));
     }
@@ -3970,12 +4473,13 @@ where
         }
     }
     let mut matched = 0usize;
-    for item in bucket_source(&db, rtxn).iter()? {
+    let source = bucket_source(env, name, &db, rtxn)?;
+    for item in source.iter_buckets()? {
         let (_, raw) = item?;
         if raw.starts_with(WRITE_MAGIC) {
             return Ok(None);
         }
-        for doc in decode_bucket_projected(raw, &paths)? {
+        for doc in decode_bucket_projected(&raw, &paths)? {
             let value = Value::Object(doc);
             if !empty_filter && !crate::query::matcher::matches(&value, filter) {
                 continue;
@@ -4010,7 +4514,8 @@ pub fn scan_count(rtxn: &RoTxn<'_>, env: &Env, name: &str) -> Result<u64> {
         return Ok(visible_rows(rtxn, env, name)? as u64);
     }
     let mut blocks: Vec<RawBlock<'_>> = Vec::new();
-    for item in bucket_source(&db, rtxn).iter()? {
+    let source = bucket_source(env, name, &db, rtxn)?;
+    for item in source.iter_buckets()? {
         let (bucket, value) = item?;
         blocks.push(RawBlock::Bucket(bucket, value));
     }
@@ -4045,7 +4550,7 @@ pub fn scan_count(rtxn: &RoTxn<'_>, env: &Env, name: &str) -> Result<u64> {
         let mut rows = 0u64;
         for block in &blocks {
             rows += match block {
-                RawBlock::Bucket(_, raw) => decode_bucket(raw)?.len() as u64,
+                RawBlock::Bucket(_, raw) => decode_bucket(&raw)?.len() as u64,
                 RawBlock::Open(_, _) => 1,
             };
         }
@@ -4061,7 +4566,7 @@ pub fn scan_count(rtxn: &RoTxn<'_>, env: &Env, name: &str) -> Result<u64> {
                     let mut rows = 0u64;
                     for block in chunk {
                         rows += match block {
-                            RawBlock::Bucket(_, raw) => decode_bucket(raw)?.len() as u64,
+                            RawBlock::Bucket(_, raw) => decode_bucket(&raw)?.len() as u64,
                             RawBlock::Open(_, _) => 1,
                         };
                     }
@@ -4111,7 +4616,8 @@ where
         return Ok(());
     };
     let mut blocks: Vec<RawBlock<'_>> = Vec::new();
-    for item in bucket_source(&db, rtxn).iter()? {
+    let source = bucket_source(env, name, &db, rtxn)?;
+    for item in source.iter_buckets()? {
         let (bucket, value) = item?;
         blocks.push(RawBlock::Bucket(bucket, value));
     }
@@ -4148,7 +4654,7 @@ where
         for block in &blocks {
             match block {
                 RawBlock::Bucket(_, raw) => {
-                    for doc in decode_bucket(raw)? {
+                    for doc in decode_bucket(&raw)? {
                         emit(Value::Object(doc))?;
                     }
                 }
@@ -4170,7 +4676,7 @@ where
                     for block in chunk {
                         match block {
                             RawBlock::Bucket(_, raw) => {
-                                for doc in decode_bucket(raw)? {
+                                for doc in decode_bucket(&raw)? {
                                     let mut emit = emit.lock().unwrap_or_else(|e| e.into_inner());
                                     emit(Value::Object(doc))?;
                                 }
@@ -4259,7 +4765,7 @@ fn decode_backfill_item(
             let bucket = u64::from_be_bytes(key[1..9].try_into().expect("8 bytes"));
             let docs = match wanted {
                 Some(wanted) => decode_bucket_projected(value, wanted)?,
-                None => decode_bucket(value)?,
+                None => decode_bucket(&value)?,
             };
             for (row, doc) in docs.into_iter().enumerate() {
                 let locator = (bucket, row as u32);
@@ -5502,7 +6008,7 @@ fn fast_group_typed(
                 .as_ref()
                 .and_then(|cache| cache.get(bucket).cloned())
                 .or_else(|| {
-                    decode_bucket_columns(raw, &wanted)
+                    decode_bucket_columns(&raw, &wanted)
                         .ok()
                         .flatten()
                         .map(std::sync::Arc::new)
@@ -5655,7 +6161,7 @@ fn fast_group_columns(
             let RawBlock::Bucket(_, raw) = block else {
                 continue;
             };
-            let Some((rows, columns)) = decode_bucket_columns(raw, &wanted)? else {
+            let Some((rows, columns)) = decode_bucket_columns(&raw, &wanted)? else {
                 continue;
             };
             for row in 0..rows {
@@ -5987,12 +6493,11 @@ fn group_parallel_inner(
             deleted.insert(locator);
         }
     }
-    let snapshot = db.stat(rtxn)?.entries;
-    if deleted.is_empty() && overlays.is_empty() {
-        if let Some(groups) = fast_group_partial(env, name, group_spec, filter, snapshot, workers)?
-        {
-            return Ok(groups);
-        }
+    let snapshot = bucket_snapshot(&db, rtxn)?;
+    if let Some(groups) = fast_group_partial(
+        env, name, group_spec, filter, snapshot, workers, &db, rtxn, &overlays, &deleted,
+    )? {
+        return Ok(groups);
     }
     let sidecar_preload = if !deleted.is_empty() || !overlays.is_empty() {
         None
@@ -6072,11 +6577,16 @@ fn group_parallel_inner(
         let bucket = u64::from_be_bytes(key[1..9].try_into().expect("8 bytes"));
         blocks.push(RawBlock::Open((bucket, 0), value));
     }
-    for item in bucket_source(&db, rtxn).iter()? {
+    let source = bucket_source(env, name, &db, rtxn)?;
+    for item in source.iter_buckets()? {
         let (bucket, value) = item?;
         blocks.push(RawBlock::Bucket(
             bucket,
-            if use_sidecar { &[] } else { value },
+            if use_sidecar {
+                Cow::Borrowed(&[])
+            } else {
+                value
+            },
         ));
     }
 
@@ -6283,15 +6793,13 @@ fn find_parallel(rtxn: &RoTxn<'_>, env: &Env, name: &str, query: &FindQuery) -> 
                 let bucket = u64::from_be_bytes(key[1..9].try_into().expect("8 bytes"));
                 blocks.push(RawBlock::Open((bucket, 0), value));
             }
-            Some(&KEY_BUCKET) => {
-                if key.len() != 9 {
-                    return Err(corrupt("malformed bucket key"));
-                }
-                let bucket = u64::from_be_bytes(key[1..9].try_into().expect("8 bytes"));
-                blocks.push(RawBlock::Bucket(bucket, value));
-            }
             _ => {}
         }
+    }
+    let source = bucket_source(env, name, &db, rtxn)?;
+    for item in source.iter_buckets()? {
+        let (bucket, value) = item?;
+        blocks.push(RawBlock::Bucket(bucket, value));
     }
 
     let workers = crate::collection::scan_workers().min(blocks.len().max(1));
@@ -6716,11 +7224,12 @@ pub fn build_projection(env: &Env, name: &str, wanted: &[Vec<String>]) -> Result
     let Some(src) = env.open_database::<Bytes, Bytes>(&rtxn, Some(&db_name(name)))? else {
         return Ok(0);
     };
-    let snapshot = src.stat(&rtxn)?.entries;
+    let snapshot = bucket_snapshot(&src, &rtxn)?;
     let mut materialized = Vec::new();
-    for item in bucket_source(&src, &rtxn).iter()? {
+    let source = bucket_source(env, name, &src, &rtxn)?;
+    for item in source.iter_buckets()? {
         let (bucket, raw) = item?;
-        let Some((_rows, columns)) = decode_bucket_columns(raw, wanted)? else {
+        let Some((_rows, columns)) = decode_bucket_columns(&raw, wanted)? else {
             continue;
         };
         let side = encode_side_columns(&columns)?;
@@ -6827,7 +7336,7 @@ pub fn build_group_projection(env: &Env, name: &str, group_spec: &Value) -> Resu
     let Some(src) = env.open_database::<Bytes, Bytes>(&rtxn, Some(&db_name(name)))? else {
         return Ok(0);
     };
-    let snapshot = src.stat(&rtxn)?.entries;
+    let snapshot = bucket_snapshot(&src, &rtxn)?;
     let indices: Vec<usize> = plan
         .fields
         .iter()
@@ -6850,9 +7359,10 @@ pub fn build_group_projection(env: &Env, name: &str, group_spec: &Value) -> Resu
         }
     }
     let mut materialized = Vec::new();
-    for item in bucket_source(&src, &rtxn).iter()? {
+    let source = bucket_source(env, name, &src, &rtxn)?;
+    for item in source.iter_buckets()? {
         let (bucket, raw) = item?;
-        let Some((rows, columns)) = decode_bucket_columns(raw, &wanted)? else {
+        let Some((rows, columns)) = decode_bucket_columns(&raw, &wanted)? else {
             complete = false;
             continue;
         };
@@ -6911,28 +7421,10 @@ pub fn build_group_projection(env: &Env, name: &str, group_spec: &Value) -> Resu
     Ok(materialized.len())
 }
 
-fn fast_group_partial(
-    env: &Env,
-    name: &str,
-    group_spec: &Value,
-    filter: &Value,
-    snapshot: usize,
-    workers: usize,
-) -> Result<Option<Vec<Value>>> {
-    if !filter.is_null() && !filter.as_object().is_some_and(|object| object.is_empty()) {
-        return Ok(None);
-    }
-    let Some(plan) = typed_group_plan(group_spec) else {
-        return Ok(None);
-    };
-    let path = projection_group_path(env, projection_group_hash(group_spec), snapshot);
-    if !path.exists() {
-        return Ok(None);
-    }
+fn load_partial_map(path: &std::path::Path) -> Result<HashMap<u64, Vec<SidePartial>>> {
     use std::io::Read as _;
     let mut input = std::io::BufReader::new(std::fs::File::open(path)?);
-    let mut groups: HashMap<String, TypedGroup> = HashMap::new();
-    let mut scratch = String::new();
+    let mut map = HashMap::new();
     loop {
         let mut bucket = [0u8; 8];
         match input.read_exact(&mut bucket) {
@@ -6944,12 +7436,198 @@ fn fast_group_partial(
         input.read_exact(&mut len)?;
         let mut encoded = vec![0u8; u32::from_le_bytes(len) as usize];
         input.read_exact(&mut encoded)?;
-        let partials: Vec<SidePartial> = match bincode::deserialize(&encoded) {
-            Ok(partials) => partials,
-            Err(_) => continue,
+        if let Ok(partials) = bincode::deserialize::<Vec<SidePartial>>(&encoded) {
+            map.insert(u64::from_le_bytes(bucket), partials);
+        }
+    }
+    Ok(map)
+}
+
+fn write_partial_map(
+    path: &std::path::Path,
+    map: &HashMap<u64, Vec<SidePartial>>,
+) -> Result<()> {
+    use std::io::Write as _;
+    let tmp = path.with_extension("tmp");
+    let mut out = std::io::BufWriter::new(std::fs::File::create(&tmp)?);
+    let mut keys: Vec<u64> = map.keys().copied().collect();
+    keys.sort_unstable();
+    for bucket in keys {
+        let encoded = bincode::serialize(&map[&bucket])
+            .map_err(|error| Error::JsonFast(error.to_string()))?;
+        out.write_all(&bucket.to_le_bytes())?;
+        out.write_all(&(encoded.len() as u32).to_le_bytes())?;
+        out.write_all(&encoded)?;
+    }
+    out.flush()?;
+    std::fs::rename(tmp, path)?;
+    Ok(())
+}
+
+fn typed_partials_for_docs(plan: &TypedPlan, docs: Vec<Map<String, Value>>) -> Result<Vec<SidePartial>> {
+    let mut groups: HashMap<String, TypedGroup> = HashMap::new();
+    let mut scratch = String::new();
+    for doc in docs {
+        let value = Value::Object(doc);
+        let Some(key_value) = value_at(&value, &plan.id) else {
+            continue;
         };
-        let _ = name;
-        for partial in partials {
+        let Some(key_text) = typed_key(key_value, &mut scratch) else {
+            continue;
+        };
+        let entry = groups.entry(key_text.to_string()).or_insert_with(|| TypedGroup {
+            key: key_value.clone(),
+            fields: plan
+                .fields
+                .iter()
+                .map(|field| TypedField {
+                    name: field.name.clone(),
+                    path: field.path.clone(),
+                    acc: field.acc.clone(),
+                })
+                .collect(),
+        });
+        for field in &mut entry.fields {
+            let value = field
+                .path
+                .as_ref()
+                .and_then(|path| value_at(&value, path));
+            match &mut field.acc {
+                TypedAcc::Count(count) => *count = count.saturating_add(1),
+                TypedAcc::Sum(sum) => {
+                    if let Some(value) = value {
+                        sum.add(value);
+                    }
+                }
+                TypedAcc::Avg { sum, count } => {
+                    if let Some(value) = value {
+                        if crate::numeric::as_f64(value).is_some() {
+                            sum.add(value);
+                            *count = count.saturating_add(1);
+                        }
+                    }
+                }
+                TypedAcc::Min(current) => {
+                    if let Some(value) = value {
+                        if !value.is_null()
+                            && current.as_ref().is_none_or(|old| {
+                                crate::collection::compare_values(Some(value), Some(old), false)
+                                    == Ordering::Less
+                            })
+                        {
+                            *current = Some(value.clone());
+                        }
+                    }
+                }
+                TypedAcc::Max(current) => {
+                    if let Some(value) = value {
+                        if !value.is_null()
+                            && current.as_ref().is_none_or(|old| {
+                                crate::collection::compare_values(Some(value), Some(old), false)
+                                    == Ordering::Greater
+                            })
+                        {
+                            *current = Some(value.clone());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    groups.values().map(group_to_partial).collect()
+}
+
+fn all_bucket_keys(
+    env: &Env,
+    name: &str,
+    db: &Database<Bytes, Bytes>,
+    rtxn: &RoTxn<'_>,
+) -> Result<Vec<u64>> {
+    let source = bucket_source(env, name, db, rtxn)?;
+    let mut keys = Vec::new();
+    for item in source.lmdb.iter()? {
+        keys.push(item?.0);
+    }
+    keys.extend(source.segments.keys());
+    keys.sort_unstable();
+    keys.dedup();
+    Ok(keys)
+}
+
+fn fast_group_partial(
+    env: &Env,
+    name: &str,
+    group_spec: &Value,
+    filter: &Value,
+    snapshot: usize,
+    _workers: usize,
+    db: &Database<Bytes, Bytes>,
+    rtxn: &RoTxn<'_>,
+    overlays: &HashMap<Locator, Map<String, Value>>,
+    deleted: &HashSet<Locator>,
+) -> Result<Option<Vec<Value>>> {
+    if !filter.is_null() && !filter.as_object().is_some_and(|object| object.is_empty()) {
+        return Ok(None);
+    }
+    let Some(plan) = typed_group_plan(group_spec) else {
+        return Ok(None);
+    };
+    let path = projection_group_path(env, projection_group_hash(group_spec), snapshot);
+    if !path.exists() {
+        return Ok(None);
+    }
+    for prefix in [KEY_OPEN_ROW, KEY_OPEN_DOC, KEY_RAW_DOC] {
+        if db.prefix_iter(rtxn, &[prefix][..])?.next().transpose()?.is_some() {
+            return Ok(None);
+        }
+    }
+    let mut partials = load_partial_map(&path)?;
+    let keys = all_bucket_keys(env, name, db, rtxn)?;
+    let mut dirty: HashSet<u64> = HashSet::new();
+    dirty.extend(overlays.keys().map(|locator| locator.0));
+    dirty.extend(deleted.iter().map(|locator| locator.0));
+    for bucket in &keys {
+        if !partials.contains_key(bucket) {
+            dirty.insert(*bucket);
+        }
+    }
+    let mut changed = false;
+    for bucket in dirty {
+        let Some(raw) = bucket_get(env, name, db, rtxn, bucket)? else {
+            partials.remove(&bucket);
+            changed = true;
+            continue;
+        };
+        let docs = decode_bucket(&raw)?;
+        let filtered: Vec<Map<String, Value>> = docs
+            .into_iter()
+            .enumerate()
+            .filter_map(|(row, doc)| {
+                let locator = (bucket, row as u32);
+                if deleted.contains(&locator) {
+                    None
+                } else {
+                    Some(overlays.get(&locator).cloned().unwrap_or(doc))
+                }
+            })
+            .collect();
+        let next = typed_partials_for_docs(&plan, filtered)?;
+        if next.is_empty() {
+            partials.remove(&bucket);
+        } else {
+            partials.insert(bucket, next);
+        }
+        changed = true;
+    }
+    if changed {
+        write_partial_map(&path, &partials)?;
+    }
+    let mut groups: HashMap<String, TypedGroup> = HashMap::new();
+    let mut scratch = String::new();
+    let mut buckets: Vec<u64> = partials.keys().copied().collect();
+    buckets.sort_unstable();
+    for bucket in buckets {
+        for partial in partials.remove(&bucket).unwrap_or_default() {
             let Some(key_text) = typed_key_side(&partial.key, &mut scratch).map(str::to_owned)
             else {
                 continue;
@@ -6965,7 +7643,6 @@ fn fast_group_partial(
             }
         }
     }
-    let _ = workers;
     typed_group_finish(&plan, groups).map(Some)
 }
 
@@ -7138,7 +7815,8 @@ fn find_top_k_columns(
     });
     let want = query.skip.saturating_add(limit);
     let mut blocks: Vec<RawBlock<'_>> = Vec::new();
-    for item in bucket_source(&db, rtxn).iter()? {
+    let source = bucket_source(env, name, &db, rtxn)?;
+    for item in source.iter_buckets()? {
         let (bucket, value) = item?;
         blocks.push(RawBlock::Bucket(bucket, value));
     }
@@ -7148,7 +7826,7 @@ fn find_top_k_columns(
             let RawBlock::Bucket(bucket, raw) = block else {
                 continue;
             };
-            let Some((rows, columns)) = decode_bucket_columns(raw, &wanted)? else {
+            let Some((rows, columns)) = decode_bucket_columns(&raw, &wanted)? else {
                 return Ok(Vec::new());
             };
             for row in 0..rows {
@@ -7259,7 +7937,8 @@ fn find_projected_parallel(
     }
     let paths = projected_find_paths(query);
     let mut blocks: Vec<RawBlock<'_>> = Vec::new();
-    for item in bucket_source(&db, rtxn).iter()? {
+    let source = bucket_source(env, name, &db, rtxn)?;
+    for item in source.iter_buckets()? {
         let (bucket, value) = item?;
         blocks.push(RawBlock::Bucket(bucket, value));
     }
@@ -7325,7 +8004,7 @@ fn find_projected_parallel(
                             }
                         }
                     } else {
-                        for doc in decode_bucket_projected(raw, &paths)? {
+                        for doc in decode_bucket_projected(&raw, &paths)? {
                             let value = Value::Object(doc);
                             if crate::query::matcher::matches(&value, filter) {
                                 candidates.push(value);
@@ -7334,7 +8013,7 @@ fn find_projected_parallel(
                     }
                 }
                 RawBlock::Bucket(_, raw) => {
-                    for doc in decode_bucket(raw)? {
+                    for doc in decode_bucket(&raw)? {
                         let value = Value::Object(doc);
                         if crate::query::matcher::matches(&value, filter) {
                             candidates.push(value);
@@ -7482,7 +8161,8 @@ fn find_limited_sequential(
         }
         Ok(())
     };
-    for item in bucket_source(&db, rtxn).iter()? {
+    let source = bucket_source(env, name, &db, rtxn)?;
+    for item in source.iter_buckets()? {
         if done.get() {
             break;
         }
@@ -7587,7 +8267,8 @@ pub fn find_natural_limit_cached(
             docs.sort_by_key(key);
         }
     };
-    for item in bucket_source(&db, rtxn).iter()? {
+    let source = bucket_source(env, name, &db, rtxn)?;
+    for item in source.iter_buckets()? {
         let (bucket, value) = item?;
         if let Some((cached, complete)) = cache
             .buckets
@@ -7605,11 +8286,11 @@ pub fn find_natural_limit_cached(
                 continue;
             }
         }
-        let total_rows = bucket_row_count(value)?;
+        let total_rows = bucket_row_count(&value)?;
         let mut docs: Vec<Value> = if prefix_read {
-            decode_bucket_limited(value, limit.saturating_sub(out.len()))?
+            decode_bucket_limited(&value, limit.saturating_sub(out.len()))?
         } else {
-            decode_bucket(value)?
+            decode_bucket(&value)?
         }
         .into_iter()
         .map(Value::Object)
@@ -7857,7 +8538,7 @@ fn plan_update(
     let scope = cache_scope(name);
     let exact = if multi { None } else { exact_id_filter(filter) };
     let direct = match &exact {
-        Some(id) => find_located_id(scope, rtxn, &db, id)?,
+        Some(id) => find_located_id(env, name, scope, rtxn, &db, id)?,
         None => None,
     };
     let mut candidates = match direct {
@@ -8125,7 +8806,7 @@ pub(crate) fn update_ids_with_changes(
             candidates.push((id, locators));
         }
     }
-    let mut docs = read_docs_selected(scope, &*wtxn, &db, &candidates)?;
+    let mut docs = read_docs_selected(env, name, scope, &*wtxn, &db, &candidates)?;
     let mut changed = Vec::new();
     let mut matched = 0usize;
     for (id, locators) in &candidates {
@@ -8197,7 +8878,7 @@ pub(crate) fn update_id_fast(
     // Decode only the requested row instead of the whole sealed bucket.
     let owned = id.to_string();
     let candidates = [(&owned, locators.clone())];
-    let selected = read_docs_selected(scope, &*wtxn, &db, &candidates)?;
+    let selected = read_docs_selected(env, name, scope, &*wtxn, &db, &candidates)?;
     let mut found = None;
     for locator in locators {
         let Some(row) = selected.get(&locator) else {
@@ -8330,7 +9011,7 @@ pub(crate) fn delete_ids_with_docs(
                 }
             } else {
                 if let std::collections::hash_map::Entry::Vacant(entry) = buckets.entry(bucket) {
-                    if let Some(rows) = load_point_bucket(&*wtxn, &db, bucket)? {
+                    if let Some(rows) = load_point_bucket(env, name, &*wtxn, &db, bucket)? {
                         entry.insert(rows);
                     }
                 }
@@ -8430,7 +9111,7 @@ pub(crate) fn find_located_doc(
     let Some(db) = env.open_database::<Bytes, Bytes>(rtxn, Some(&db_name(name)))? else {
         return Ok(None);
     };
-    find_located_id(cache_scope(name), rtxn, &db, id)
+    find_located_id(env, name, cache_scope(name), rtxn, &db, id)
 }
 
 /// Cheap existence probe for ids that have a direct guard, open-doc or raw
@@ -8675,7 +9356,7 @@ pub(crate) fn delete_id_projected(
             continue;
         }
         if db.get(&*wtxn, &open_row_key(bucket, row))?.is_some() {
-            let Some(doc) = read_doc_at(scope, &*wtxn, &db, locator)? else {
+            let Some(doc) = read_doc_at(env, name, scope, &*wtxn, &db, locator)? else {
                 continue;
             };
             if doc_id(&doc)? == id {
@@ -8754,7 +9435,7 @@ pub(crate) fn delete_with_docs(
     let scope = cache_scope(name);
     let exact = if multi { None } else { exact_id_filter(filter) };
     let direct = match &exact {
-        Some(id) => find_located_id(scope, &*wtxn, &db, id)?,
+        Some(id) => find_located_id(env, name, scope, &*wtxn, &db, id)?,
         None => None,
     };
     let mut candidates = match direct {
@@ -8862,7 +9543,7 @@ pub fn compact_overlays(
         let Some(raw) = db.get(&*wtxn, &bucket_key(bucket))? else {
             return Err(corrupt("overlay points at a missing bucket"));
         };
-        let mut rows = decode_bucket(raw)?;
+        let mut rows = decode_bucket(&raw)?;
         let mut keys = Vec::new();
         for (row, doc) in docs {
             let slot = rows
@@ -8895,9 +9576,10 @@ fn visible_rows(rtxn: &RoTxn<'_>, env: &Env, name: &str) -> Result<usize> {
         return Ok(0);
     };
     let mut rows = 0usize;
-    for item in bucket_source(&db, rtxn).iter()? {
+    let source = bucket_source(env, name, &db, rtxn)?;
+    for item in source.iter_buckets()? {
         let (_, value) = item?;
-        rows = rows.saturating_add(bucket_rows(value)?);
+        rows = rows.saturating_add(bucket_rows(&value)?);
     }
     for item in db.prefix_iter(rtxn, &[KEY_OPEN_ROW][..])? {
         let _ = item?;
@@ -9015,16 +9697,18 @@ fn count_eq_sealed(
     let Some(db) = env.open_database::<Bytes, Bytes>(rtxn, Some(&db_name(name)))? else {
         return Ok(Some(0));
     };
-    let mut buckets: Vec<&[u8]> = Vec::new();
+    let source = bucket_source(env, name, &db, rtxn)?;
+    let mut buckets: Vec<Cow<'_, [u8]>> = Vec::new();
+    for item in source.iter_buckets()? {
+        let (_, value) = item?;
+        if value.starts_with(WRITE_MAGIC) {
+            return Ok(None);
+        }
+        buckets.push(value);
+    }
     for item in db.iter(rtxn)? {
         let (key, value) = item?;
         match key.first() {
-            Some(&KEY_BUCKET) => {
-                if value.starts_with(WRITE_MAGIC) {
-                    return Ok(None);
-                }
-                buckets.push(value);
-            }
             Some(&KEY_POINTER) => {
                 if decode_pointer(value).is_some_and(|(_, count, _)| count > 0) {
                     return Ok(None);
@@ -9042,7 +9726,7 @@ fn count_eq_sealed(
     if workers <= 1 {
         let mut total = 0;
         for bucket in buckets {
-            let Some(count) = count_eq_bucket(bucket, field, expected)? else {
+            let Some(count) = count_eq_bucket(&bucket, field, expected)? else {
                 return Ok(None);
             };
             total += count;
@@ -9062,7 +9746,7 @@ fn count_eq_sealed(
                 scope.spawn(move || -> Result<Option<usize>> {
                     let mut total = 0;
                     for bucket in chunk {
-                        let Some(count) = count_eq_bucket(bucket, field, expected)? else {
+                        let Some(count) = count_eq_bucket(&bucket, field, expected)? else {
                             return Ok(None);
                         };
                         total += count;
@@ -9219,16 +9903,18 @@ fn count_filter_sealed(
     let Some(db) = env.open_database::<Bytes, Bytes>(rtxn, Some(&db_name(name)))? else {
         return Ok(Some(0));
     };
-    let mut buckets: Vec<&[u8]> = Vec::new();
+    let source = bucket_source(env, name, &db, rtxn)?;
+    let mut buckets: Vec<Cow<'_, [u8]>> = Vec::new();
+    for item in source.iter_buckets()? {
+        let (_, value) = item?;
+        if value.starts_with(WRITE_MAGIC) {
+            return Ok(None);
+        }
+        buckets.push(value);
+    }
     for item in db.iter(rtxn)? {
         let (key, value) = item?;
         match key.first() {
-            Some(&KEY_BUCKET) => {
-                if value.starts_with(WRITE_MAGIC) {
-                    return Ok(None);
-                }
-                buckets.push(value);
-            }
             Some(&KEY_POINTER) => {
                 if decode_pointer(value).is_some_and(|(_, count, _)| count > 0) {
                     return Ok(None);
@@ -9246,7 +9932,7 @@ fn count_filter_sealed(
     if workers <= 1 {
         let mut total = 0;
         for bucket in buckets {
-            let Some(count) = count_filter_bucket(bucket, &fields, filter)? else {
+            let Some(count) = count_filter_bucket(&bucket, &fields, filter)? else {
                 return Ok(None);
             };
             total += count;
@@ -9267,7 +9953,7 @@ fn count_filter_sealed(
                 scope.spawn(move || -> Result<Option<usize>> {
                     let mut total = 0;
                     for bucket in chunk {
-                        let Some(count) = count_filter_bucket(bucket, fields, filter)? else {
+                        let Some(count) = count_filter_bucket(&bucket, fields, filter)? else {
                             return Ok(None);
                         };
                         total += count;
@@ -9443,7 +10129,7 @@ pub fn reencode_compact(
         if raw_bucket_has_large_row(raw, RAW_ROW_THRESHOLD)? {
             continue;
         }
-        let rows = decode_bucket(raw)?;
+        let rows = decode_bucket(&raw)?;
         let payload = encode_bucket_compact(&rows, settings)?;
         db.put(&mut *wtxn, &key, &payload)?;
         reencoded += 1;
@@ -9709,7 +10395,7 @@ pub fn compact(wtxn: &mut RwTxn<'_>, env: &Env, name: &str, settings: &Settings)
                 .try_into()
                 .map_err(|_| corrupt("malformed bucket key"))?,
         );
-        for (row, doc) in decode_bucket(raw)?.into_iter().enumerate() {
+        for (row, doc) in decode_bucket(&raw)?.into_iter().enumerate() {
             let locator = (source_bucket, row as u32);
             if deleted.contains(&locator) {
                 continue;

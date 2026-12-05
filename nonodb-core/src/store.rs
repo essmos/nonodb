@@ -1034,6 +1034,20 @@ impl Store {
         let Some(settings) = collection.columnar_settings_in(&wtxn)? else {
             return Ok(0);
         };
+        if settings.storage.is_segment() {
+            let old = crate::columnar::compact_segments(
+                &mut wtxn,
+                &self.env,
+                name,
+                &settings,
+            )?;
+            let rows = crate::columnar::refresh_stats(&mut wtxn, &self.env, name)? as usize;
+            wtxn.commit()?;
+            for path in old {
+                let _ = std::fs::remove_file(path);
+            }
+            return Ok(rows);
+        }
         let rows = if crate::columnar::needs_full_compact(&wtxn, &self.env, name)? {
             crate::columnar::compact(&mut wtxn, &self.env, name, &settings)?
         } else {
@@ -1056,6 +1070,36 @@ impl Store {
         let rows = crate::columnar::compact(&mut wtxn, &self.env, name, &settings)?;
         wtxn.commit()?;
         Ok(rows)
+    }
+
+    /// Migrates sealed LMDB buckets to append-only `.seg` files and switches
+    /// the collection to segment storage. Resumable at the transaction boundary.
+    pub fn migrate_columnar_to_segments(&self, name: &str) -> Result<usize> {
+        let mut wtxn = self.write_txn()?;
+        let collection = self.collection_in(&mut wtxn, name)?;
+        let Some(mut settings) = collection.columnar_settings_in(&wtxn)? else {
+            return Ok(0);
+        };
+        settings.storage = crate::columnar::Storage::Segment;
+        collection.set_columnar_settings_in(&mut wtxn, &settings)?;
+        let moved = crate::columnar::migrate_to_segments(&mut wtxn, &self.env, name, &settings)?;
+        wtxn.commit()?;
+        Ok(moved)
+    }
+
+    /// Verifies every registered segment file and its bucket CRCs.
+    pub fn verify_columnar_segments(&self, name: &str) -> Result<usize> {
+        let rtxn = self.read_txn()?;
+        crate::columnar::verify_segments(&rtxn, &self.env, name)
+    }
+
+    /// Drops registry entries whose segment file is missing. Returns the number
+    /// of dropped entries; data is not silently reconstructed.
+    pub fn gc_columnar_segments(&self, name: &str) -> Result<usize> {
+        let mut wtxn = self.write_txn()?;
+        let dropped = crate::columnar::gc_segment_orphans(&mut wtxn, &self.env, name)?;
+        wtxn.commit()?;
+        Ok(dropped)
     }
 
     /// Recomputes the columnar visible-row count cache.

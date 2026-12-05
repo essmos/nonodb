@@ -28,14 +28,30 @@ use crate::query::path;
 /// result. Override with `NONODB_AGGREGATE_MAX_DOCS`.
 pub const MAX_AGGREGATE_DOCS: usize = 100_000;
 
-/// Effective aggregation document budget. A missing, invalid, or zero value
-/// falls back to [`MAX_AGGREGATE_DOCS`].
+/// Effective aggregation document budget. `NONODB_AGGREGATE_MAX_DOCS` is an
+/// explicit override. Otherwise the budget is derived from the process
+/// MemoryBudget: roughly 256 bytes of transient state per input document,
+/// bounded below by the legacy default and never below 1.
 pub fn max_docs() -> usize {
-    std::env::var("NONODB_AGGREGATE_MAX_DOCS")
+    if let Some(value) = std::env::var("NONODB_AGGREGATE_MAX_DOCS")
         .ok()
         .and_then(|value| value.parse::<usize>().ok())
         .filter(|value| *value > 0)
-        .unwrap_or(MAX_AGGREGATE_DOCS)
+    {
+        return value;
+    }
+    let budget = crate::memory::global();
+    let used = budget.used_bytes().saturating_add(budget.reserved_bytes());
+    let available = budget.config.hard_limit().saturating_sub(used);
+    let estimated = (available / 256).max(1) as usize;
+    estimated.max(MAX_AGGREGATE_DOCS)
+}
+
+/// Explicit group-cardinality limit derived from the same budget. A group map
+/// is more expensive than the input vector, so reserve 16x the per-document
+/// estimate for it.
+pub fn max_groups() -> usize {
+    max_docs().saturating_div(16).max(1)
 }
 
 /// Terminal aggregation stages that write their result into a collection.
@@ -1236,6 +1252,7 @@ pub(crate) struct GroupBuilder {
     accumulators: Vec<(String, String, Value)>,
     groups: BTreeMap<String, GroupState>,
     vars: BTreeMap<String, Value>,
+    group_limit: usize,
 }
 
 #[derive(Default)]
@@ -1306,6 +1323,7 @@ impl GroupBuilder {
             accumulators,
             groups: BTreeMap::new(),
             vars: vars.clone(),
+            group_limit: max_groups(),
         })
     }
 
@@ -1334,7 +1352,18 @@ impl GroupBuilder {
     pub(crate) fn update(&mut self, doc: Value) -> Result<()> {
         let id = eval_expr_vars(&doc, &self.id_expr, &self.vars)?;
         let key = serde_json::to_string(&id)?;
-        let group = self.groups.entry(key).or_insert_with(|| GroupState {
+        let group_limit = self.group_limit;
+        let at_limit = self.groups.len() >= group_limit;
+        let entry = match self.groups.entry(key) {
+            std::collections::btree_map::Entry::Vacant(_entry) if at_limit =>
+            {
+                return Err(Error::Query(format!(
+                    "$group cardinality exceeds {group_limit} groups (adaptive MemoryBudget limit)"
+                )));
+            }
+            entry => entry,
+        };
+        let group = entry.or_insert_with(|| GroupState {
             id: id.clone(),
             values: self
                 .accumulators
@@ -7629,7 +7658,9 @@ mod tests {
         assert_eq!(row["median"], json!(2));
         assert_eq!(row["p50"], json!([2]));
         assert!(row["add"].as_array().is_some_and(|v| v.len() == 2));
-        assert!(row["add_unordered"].as_array().is_some_and(|v| v.len() == 2));
+        assert!(row["add_unordered"]
+            .as_array()
+            .is_some_and(|v| v.len() == 2));
         assert!(row["sd_pop"].as_f64().is_some());
         assert!(row["sd_samp"].as_f64().is_some());
         assert_eq!(row["hist"], json!([1, 2]));

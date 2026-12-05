@@ -622,6 +622,7 @@ fn run() -> Result<(), String> {
                 manifest.sha256
             );
         }
+        "seg" => seg_cmd(&args[1..])?,
         "compact" => {
             let data = PathBuf::from(
                 args.get(1)
@@ -2488,6 +2489,41 @@ fn restore_all(backup: &Path, data: &Path, force: bool, verify: bool) -> Result<
 /// copy and swaps it in, keeping a `.before-compact` copy until the swap has
 /// succeeded. The daemon must be stopped: the environment is opened read-only
 /// and the file is replaced on disk.
+
+fn seg_cmd(args: &[String]) -> Result<(), String> {
+    let action = args.first().map(String::as_str).unwrap_or("verify");
+    let data = PathBuf::from(
+        args.get(1)
+            .ok_or("usage: nonodb-cli seg <verify|gc|compact> <data-dir> <collection>")?,
+    );
+    let collection = args
+        .get(2)
+        .ok_or("usage: nonodb-cli seg <verify|gc|compact> <data-dir> <collection>")?;
+    let store = nonodb_core::Store::open(&data).map_err(|error| error.to_string())?;
+    match action {
+        "verify" => {
+            let entries = store
+                .verify_columnar_segments(collection)
+                .map_err(|error| error.to_string())?;
+            println!("segments verified: {entries} buckets");
+        }
+        "gc" => {
+            let dropped = store
+                .gc_columnar_segments(collection)
+                .map_err(|error| error.to_string())?;
+            println!("segment gc dropped: {dropped}");
+        }
+        "compact" => {
+            let rows = store
+                .compact_columnar(collection)
+                .map_err(|error| error.to_string())?;
+            println!("segment compact rows: {rows}");
+        }
+        other => return Err(format!("unknown seg action `{other}`")),
+    }
+    Ok(())
+}
+
 fn compact(data: &Path, force: bool) -> Result<(), String> {
     if !data.join("data.mdb").is_file() {
         return Err(format!("{} has no data.mdb", data.display()));
