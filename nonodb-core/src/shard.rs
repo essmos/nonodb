@@ -17,7 +17,7 @@ use serde_json::{json, Value};
 
 use crate::columnar::Settings as ColumnarSettings;
 use crate::error::{Error, Result};
-use crate::{FindQuery, Store};
+use crate::{FindQuery, IndexSpec, Store};
 
 const CATALOG_FILE: &str = "catalog.json";
 const CATALOG_LOCK: &str = "CATALOG.lock";
@@ -386,6 +386,27 @@ impl ShardCatalog {
             .all(|shard| !Path::new(&shard.path).is_absolute())
     }
 
+    /// Converts absolute shard paths that live below `root` to relative paths.
+    /// Older `attach_existing` calls could persist absolute paths, which made a
+    /// copied database keep writing to the original shard directories.
+    pub fn normalize_paths(&mut self, root: &Path) -> bool {
+        let canonical_root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        let mut changed = false;
+        for shard in &mut self.shards {
+            let path = Path::new(&shard.path);
+            if !path.is_absolute() {
+                continue;
+            }
+            let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+            let Ok(relative) = canonical.strip_prefix(&canonical_root) else {
+                continue;
+            };
+            shard.path = relative.to_string_lossy().into_owned();
+            changed = true;
+        }
+        changed
+    }
+
     /// Cheap presence probe: the shard directory must contain `data.mdb`.
     pub fn shard_present(&self, root: &Path, shard: &ShardEntry) -> bool {
         self.shard_path(root, shard).join("data.mdb").exists()
@@ -492,8 +513,11 @@ impl ShardCatalog {
 
     /// Relative path for a shard directory below the database root.
     pub fn relative_shard_path(root: &Path, path: &Path) -> String {
-        path.strip_prefix(root)
-            .unwrap_or(path)
+        let canonical_root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        let canonical_path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        canonical_path
+            .strip_prefix(&canonical_root)
+            .unwrap_or(&canonical_path)
             .to_string_lossy()
             .into_owned()
     }
@@ -708,6 +732,10 @@ impl ShardedCollection {
         let root = database_root.join(name);
         let lock = CatalogLock::acquire(&root)?;
         let mut catalog = read_catalog(&root)?;
+        if catalog.normalize_paths(&database_root) {
+            catalog.next_version();
+            publish_catalog(&root, &mut catalog)?;
+        }
         if catalog.state == CatalogState::Building {
             // A completed staging publish left the marker behind: validate the
             // layout, flip to active and durably bump the version.
@@ -922,15 +950,115 @@ impl ShardedCollection {
         Ok(total)
     }
 
+    /// Creates the same secondary index on every shard.
+    ///
+    /// The shard definitions are the source of truth. A partially present
+    /// index is rejected instead of being silently mixed with a missing one.
+    /// If a later shard fails, indexes created by this call are dropped from
+    /// the shards that already succeeded on a best-effort basis.
+    pub fn create_index(&self, spec: &IndexSpec) -> Result<()> {
+        if spec.fields.is_empty() {
+            return Err(Error::Query("index requires at least one field".into()));
+        }
+        let name = if spec.name.is_empty() {
+            spec.fields.join("+")
+        } else {
+            spec.name.clone()
+        };
+        let mut present = Vec::with_capacity(self.stores.len());
+        for shard in 0..self.stores.len() {
+            let indexes = self.collection(shard)?.list_indexes()?;
+            present.push(indexes.iter().any(|(existing, _)| existing == &name));
+        }
+        if present.iter().any(|exists| *exists) && !present.iter().all(|exists| *exists) {
+            return Err(Error::Query(format!(
+                "index `{name}` exists on only some shards; drop it before recreating it"
+            )));
+        }
+        let mut created = Vec::new();
+        for shard in 0..self.stores.len() {
+            if present[shard] {
+                continue;
+            }
+            match self
+                .collection(shard)?
+                .create_indexes(std::slice::from_ref(spec))
+            {
+                Ok(()) => created.push(shard),
+                Err(error) => {
+                    for rollback in created {
+                        if let Ok(collection) = self.collection(rollback) {
+                            let _ = collection.drop_index(&name);
+                        }
+                    }
+                    return Err(error);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Drops an index from every shard. Returns whether it existed anywhere.
+    pub fn drop_index(&self, name: &str) -> Result<bool> {
+        let mut dropped = false;
+        for shard in 0..self.stores.len() {
+            dropped |= self.collection(shard)?.drop_index(name)?;
+        }
+        Ok(dropped)
+    }
+
+    /// Lists indexes present on every shard, as `(name, unique)`.
+    pub fn list_indexes(&self) -> Result<Vec<(String, bool)>> {
+        let mut common: Option<Vec<(String, bool)>> = None;
+        for shard in 0..self.stores.len() {
+            let indexes = self.collection(shard)?.list_indexes()?;
+            common = Some(match common {
+                None => indexes,
+                Some(mut existing) => {
+                    existing.retain(|(name, unique)| {
+                        indexes
+                            .iter()
+                            .any(|(other, other_unique)| other == name && other_unique == unique)
+                    });
+                    existing
+                }
+            });
+        }
+        Ok(common.unwrap_or_default())
+    }
+
     pub fn find(&self, query: &FindQuery) -> Result<Vec<Value>> {
         if let Some(id) = direct_id(&query.filter) {
             return self.collection(self.shard_for(&id))?.find(query);
         }
-        let mut rows = Vec::new();
         // `skip` is global. Each shard must return a prefix of its own local
         // ordering, never apply the global skip itself. Otherwise the offset
         // would be applied twice: once by every shard and once after the merge.
         let per_shard_limit = query.limit.map(|limit| query.skip.saturating_add(limit));
+        if !query.sort.is_empty() {
+            let mut shard_rows = Vec::with_capacity(self.stores.len());
+            for shard in 0..self.stores.len() {
+                crate::memory::check("sharded_find_sort")?;
+                let mut local = query.clone();
+                local.skip = 0;
+                local.limit = per_shard_limit;
+                let mut rows = self.collection(shard)?.find(&local)?;
+                // Normalize every shard to the shared comparator (including the
+                // ascending `_id` tie-breaker) before the k-way merge.
+                if rows.len() > 1 {
+                    rows.sort_by(|left, right| {
+                        crate::collection::compare_docs(left, right, &query.sort)
+                    });
+                }
+                crate::memory::check_estimate(
+                    "sharded_find_sort",
+                    (rows.len() as u64).saturating_mul(256),
+                )?;
+                shard_rows.push(rows);
+            }
+            return merge_sorted_shards(shard_rows, &query.sort, query.skip, query.limit);
+        }
+        let mut rows = Vec::new();
         for shard in 0..self.stores.len() {
             crate::memory::check("sharded_find")?;
             let mut local = query.clone();
@@ -941,17 +1069,11 @@ impl ShardedCollection {
                 "sharded_find",
                 (rows.len() as u64).saturating_mul(4096),
             )?;
-            if query.sort.is_empty() {
-                if let Some(limit) = per_shard_limit {
-                    if rows.len() >= limit {
-                        break;
-                    }
+            if let Some(limit) = per_shard_limit {
+                if rows.len() >= limit {
+                    break;
                 }
             }
-        }
-        if !query.sort.is_empty() {
-            crate::memory::check_estimate("sharded_find_sort", (rows.len() as u64).saturating_mul(256))?;
-            sort_rows(&mut rows, &query.sort);
         }
         let skip = query.skip.min(rows.len());
         rows.drain(..skip);
@@ -1067,47 +1189,83 @@ fn stable_hash(value: &str) -> u64 {
     hash
 }
 
-fn sort_rows(rows: &mut [Value], sort: &[(String, i32)]) {
-    rows.sort_by(|left, right| {
-        for (field, direction) in sort {
-            let left = field_value(left, field);
-            let right = field_value(right, field);
-            let ordering = compare_values(left, right);
-            if ordering != std::cmp::Ordering::Equal {
-                return if *direction < 0 {
-                    ordering.reverse()
-                } else {
-                    ordering
-                };
+/// K-way merge of per-shard sorted pages using the shared document comparator.
+///
+/// Each shard has already been limited to `skip + limit`, so only that many
+/// candidates per shard are materialized. The heap emits the global prefix in
+/// order and the global skip is applied exactly once here.
+fn merge_sorted_shards(
+    shards: Vec<Vec<Value>>,
+    sort: &[(String, i32)],
+    skip: usize,
+    limit: Option<usize>,
+) -> Result<Vec<Value>> {
+    use std::cmp::Ordering;
+    use std::collections::BinaryHeap;
+
+    struct MergeItem<'a> {
+        doc: Value,
+        shard: usize,
+        sort: &'a [(String, i32)],
+    }
+
+    impl PartialEq for MergeItem<'_> {
+        fn eq(&self, other: &Self) -> bool {
+            self.cmp(other) == Ordering::Equal
+        }
+    }
+
+    impl Eq for MergeItem<'_> {}
+
+    impl PartialOrd for MergeItem<'_> {
+        fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+            Some(self.cmp(other))
+        }
+    }
+
+    impl Ord for MergeItem<'_> {
+        fn cmp(&self, other: &Self) -> Ordering {
+            // Reversed for a min-heap. `compare_docs` already ends with the
+            // ascending `_id` tie-breaker, and the shard id only keeps the
+            // ordering deterministic for duplicate ids.
+            crate::collection::compare_docs(&other.doc, &self.doc, self.sort)
+                .then_with(|| other.shard.cmp(&self.shard))
+        }
+    }
+
+    let output_limit = limit.unwrap_or(usize::MAX);
+    if output_limit == 0 {
+        return Ok(Vec::new());
+    }
+    let mut iterators: Vec<_> = shards.into_iter().map(Vec::into_iter).collect();
+    let mut heap = BinaryHeap::new();
+    for (shard, iterator) in iterators.iter_mut().enumerate() {
+        if let Some(doc) = iterator.next() {
+            heap.push(MergeItem { doc, shard, sort });
+        }
+    }
+    let mut seen = 0usize;
+    let mut out = Vec::with_capacity(output_limit.min(1024));
+    while let Some(item) = heap.pop() {
+        if seen >= skip {
+            out.push(item.doc);
+            if out.len() >= output_limit {
+                break;
             }
         }
-        std::cmp::Ordering::Equal
-    });
-}
-
-fn field_value<'a>(doc: &'a Value, field: &str) -> Option<&'a Value> {
-    let mut value = doc;
-    for part in field.split('.') {
-        value = value.get(part)?;
+        seen = seen.saturating_add(1);
+        if seen.is_multiple_of(4096) {
+            crate::memory::check("sharded_find_sort")?;
+        }
+        if let Some(doc) = iterators[item.shard].next() {
+            heap.push(MergeItem {
+                doc,
+                shard: item.shard,
+                sort,
+            });
+        }
     }
-    Some(value)
-}
-
-fn compare_values(left: Option<&Value>, right: Option<&Value>) -> std::cmp::Ordering {
-    match (left, right) {
-        (None, None) => std::cmp::Ordering::Equal,
-        (None, Some(_)) => std::cmp::Ordering::Less,
-        (Some(_), None) => std::cmp::Ordering::Greater,
-        (Some(left), Some(right)) => match (left, right) {
-            (Value::Number(left), Value::Number(right)) => left
-                .as_f64()
-                .partial_cmp(&right.as_f64())
-                .unwrap_or(std::cmp::Ordering::Equal),
-            (Value::String(left), Value::String(right)) => left.cmp(right),
-            (Value::Bool(left), Value::Bool(right)) => left.cmp(right),
-            _ => left.to_string().cmp(&right.to_string()),
-        },
-    }
+    Ok(out)
 }
 
 /// Persists the catalog atomically and durably: write to `catalog.json.tmp`,
@@ -1305,12 +1463,14 @@ mod tests {
         std::fs::write(dir.join(CATALOG_FILE), serde_json::to_vec(&legacy).unwrap()).unwrap();
 
         let docs = ShardedCollection::open(root.path(), "docs").unwrap();
-        assert_eq!(docs.catalog_version(), 7);
+        // Opening normalizes absolute shard paths below the database root and
+        // persists the migration, so the version is bumped above the legacy 7.
+        assert!(docs.catalog_version() > 7);
         assert_eq!(docs.catalog().schema, LEGACY_CATALOG_SCHEMA);
         assert_eq!(docs.catalog().profile, SHARDED_PROFILE);
         assert_eq!(docs.catalog().state, CatalogState::Active);
         assert_eq!(docs.catalog().routing_epoch, 1);
-        assert!(!docs.catalog().relative_paths());
+        assert!(docs.catalog().relative_paths());
         assert_eq!(docs.health().state, ShardHealthState::Ok);
         assert_eq!(docs.count(&json!({})).unwrap(), 0);
     }

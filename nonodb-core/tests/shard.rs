@@ -1,5 +1,5 @@
 use nonodb_core::shard::{ShardOptions, ShardedCollection};
-use nonodb_core::{CollectionProfile, Error, FindQuery, Store};
+use nonodb_core::{CollectionProfile, Error, FindQuery, IndexSpec, Store};
 use serde_json::{json, Value};
 
 fn options(shards: usize) -> ShardOptions {
@@ -76,6 +76,61 @@ fn sharded_point_ops_and_scatter_find() {
     assert_eq!(docs.delete(&json!({"_id": "d007"}), false).unwrap(), 1);
     assert!(docs.find_by_key("d007").unwrap().is_none());
     assert_eq!(docs.count(&json!({})).unwrap(), 29);
+}
+
+
+#[test]
+fn sharded_secondary_index_fanout_and_sorted_find() {
+    let root = tempfile::tempdir().unwrap();
+    let docs = ShardedCollection::create(root.path(), "docs", options(3)).unwrap();
+    for index in 0..60 {
+        docs.insert_one(json!({
+            "_id": format!("i{index:03}"),
+            "status": if index % 3 == 0 { "paid" } else { "other" },
+            "ts": index,
+        }))
+        .unwrap();
+    }
+    let spec = IndexSpec {
+        fields: vec!["status".into(), "ts".into()],
+        name: "by_status_ts".into(),
+        directions: vec![1, -1],
+        unique: false,
+        sparse: false,
+        partial_filter_expression: None,
+        include: Vec::new(),
+        geo: false,
+    };
+    docs.create_index(&spec).unwrap();
+    assert!(docs
+        .list_indexes()
+        .unwrap()
+        .iter()
+        .any(|(name, unique)| name == "by_status_ts" && !unique));
+
+    // The compound index covers the equality prefix (`status`) and the
+    // descending sort (`ts`), so every shard reads only its bounded prefix.
+    let rows = docs
+        .find(&FindQuery {
+            filter: json!({"status": "paid"}),
+            sort: vec![("ts".into(), -1)],
+            skip: 2,
+            limit: Some(3),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0]["ts"], 51);
+    assert_eq!(rows[1]["ts"], 48);
+    assert_eq!(rows[2]["ts"], 45);
+
+    // Recreating an identical index is a no-op on every shard.
+    docs.create_index(&spec).unwrap();
+    assert_eq!(docs.list_indexes().unwrap().len(), 1);
+
+    assert!(docs.drop_index("by_status_ts").unwrap());
+    assert!(docs.list_indexes().unwrap().is_empty());
+    assert!(!docs.drop_index("by_status_ts").unwrap());
 }
 
 #[test]

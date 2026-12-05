@@ -3297,7 +3297,13 @@ impl<'e> Collection<'e> {
             if !def.current_format() || !partial_filter_allows(&def, filter) {
                 continue;
             }
-            let Some(bounds) = bounds_for_index(&def, obj) else {
+            // A compound index may still serve a filter that only constrains
+            // its equality prefix. `bounds_for_index` requires a condition for
+            // every field, so fall back to a prefix range (`(status) -> scan
+            // all ts values` for `(status, ts)`).
+            let bounds = bounds_for_index(&def, obj)
+                .or_else(|| Self::index_prefix_bounds(&def, filter));
+            let Some(bounds) = bounds else {
                 continue;
             };
             let Some(db) = self.index_db(rtxn, &def)? else {
@@ -3879,13 +3885,19 @@ impl<'e> Collection<'e> {
         Ok(Some(ids.into_iter().collect()))
     }
 
-    /// True when the index key order already satisfies the requested sort
-    /// after the equality-prefix fields in the filter.
+    /// True when a forward scan of the index key order already satisfies the
+    /// requested sort after the equality-prefix fields in the filter.
+    ///
+    /// The stored direction of every remaining field must match the requested
+    /// sort direction. A compound `{status: 1, ts: -1}` index therefore covers
+    /// `{status: "paid"}` sorted by `ts` descending, which is the common
+    /// sharded filter+sort shape.
     fn index_covers_sort(def: &IndexDef, filter: &Value, sort: &[(String, i32)]) -> bool {
-        if sort.is_empty() || sort.iter().any(|(_, direction)| *direction < 0) {
+        if sort.is_empty() {
             return false;
         }
         let fields = def.effective_fields();
+        let directions = def.storage_directions();
         let Some(object) = filter.as_object() else {
             return false;
         };
@@ -3903,11 +3915,20 @@ impl<'e> Collection<'e> {
             prefix += 1;
         }
         let remaining = &fields[prefix..];
-        remaining.len() == sort.len()
-            && remaining
-                .iter()
-                .zip(sort.iter())
-                .all(|(field, (sort_field, _))| field == sort_field)
+        if remaining.len() != sort.len() {
+            return false;
+        }
+        remaining
+            .iter()
+            .zip(sort.iter())
+            .enumerate()
+            .all(|(offset, (field, (sort_field, order)))| {
+                if field != sort_field {
+                    return false;
+                }
+                let stored = directions.get(prefix + offset).copied().unwrap_or(1);
+                (*order >= 0) == (stored >= 0)
+            })
     }
 
     /// Builds a tight range for the equality prefix of a compound index.
@@ -3916,9 +3937,10 @@ impl<'e> Collection<'e> {
     /// the entire index even for `{status: "paid"}`.
     fn index_prefix_bounds(def: &IndexDef, filter: &Value) -> Option<index::RangeBytes> {
         let object = filter.as_object()?;
+        let directions = def.storage_directions();
         let mut prefix = Vec::new();
-        for field in def.effective_fields() {
-            let Some(value) = object.get(&field) else {
+        for (position, field) in def.effective_fields().iter().enumerate() {
+            let Some(value) = object.get(field) else {
                 break;
             };
             let equality = if value.is_object() {
@@ -3928,20 +3950,26 @@ impl<'e> Collection<'e> {
                     .and_then(|inner| inner.get("$eq"))
             } else {
                 Some(value)
-            }?;
-            let mut encoded = index::encode_value(equality)?;
-            if def.storage_directions().first().copied().unwrap_or(1) < 0 {
-                // Descending compound prefixes are uncommon; fall back to the
-                // planner rather than risk an incorrect range.
-                return None;
+            };
+            let Some(equality) = equality else {
+                break;
+            };
+            // `null` also matches a missing field. Missing fields are only
+            // indexed by non-sparse definitions, so keep the prefix range
+            // conservative and let the residual filter handle it.
+            if equality.is_null() {
+                break;
             }
-            prefix.append(&mut encoded);
+            let direction = directions.get(position).copied().unwrap_or(1);
+            let Some(encoded) = index::encode_value_direction(equality, direction) else {
+                break;
+            };
+            prefix.extend(encoded);
         }
         if prefix.is_empty() {
             return None;
         }
-        let upper = index::after_value(&prefix.clone());
-        Some((Bound::Included(prefix), Bound::Excluded(upper)))
+        Some(index::exact_prefix(&prefix))
     }
 
     fn index_plan_candidates(
@@ -12026,14 +12054,51 @@ impl<'e> Collection<'e> {
             }
         }
         let rtxn = self.read_txn()?;
-        let stats = self.storage_stats(&rtxn)?;
+        // Columnar `storage_stats` walks every id entry to compute exact
+        // `id_bytes`. That is far too expensive for a per-find budget check on
+        // a 10M-row shard (tens of seconds per call). Records come from the
+        // O(1) cached row count and bytes from LMDB database stats instead.
+        let stats = if self.profile.is_columnar() {
+            // A limited find only needs an order-of-magnitude reservation.
+            // Calling `count_in` here would scan the whole shard for a
+            // collection with raw/open/deleted rows (after a write benchmark),
+            // which is both slow and maps gigabytes of LMDB pages.
+            let records = if query.limit.is_some() {
+                0
+            } else {
+                self.count_in(&rtxn, &Value::Null)? as u64
+            };
+            let db_name = format!("{}{}", crate::columnar::DB_PREFIX, self.name);
+            let data_bytes = self
+                .env
+                .open_database::<Bytes, Bytes>(&rtxn, Some(&db_name))?
+                .map(|db| db.stat(&rtxn).map(|stat| stat_bytes(&stat)))
+                .transpose()?
+                .unwrap_or(0);
+            CollectionStorageStats {
+                records,
+                data_bytes,
+                index_bytes: 0,
+                indexes: 0,
+                id_bytes: 0,
+                logical_bytes: data_bytes,
+            }
+        } else {
+            self.storage_stats(&rtxn)?
+        };
         rtxn.commit()?;
         let requested_docs = query
             .limit
             .map(|limit| limit as u64)
             .unwrap_or(total as u64)
             .min(stats.records.max(1));
-        let average = stats.logical_bytes / stats.records.max(1);
+        let average = if stats.records > 0 {
+            stats.logical_bytes / stats.records
+        } else {
+            // Conservative per-document estimate for a limited columnar find:
+            // the exact row count is deliberately not scanned.
+            4096
+        };
         let estimated = requested_docs
             .saturating_mul(average.max(64))
             .saturating_add(64 * 1024);
