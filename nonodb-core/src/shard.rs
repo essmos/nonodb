@@ -884,6 +884,15 @@ impl ShardedCollection {
     }
 
     pub fn insert_many(&self, docs: &[Value]) -> Result<Vec<String>> {
+        // Reserve the encoded input size before cloning documents into
+        // per-shard batches. This keeps a large batch from becoming an
+        // unbounded allocation on a constrained host.
+        let estimated = docs.iter().try_fold(64u64 * 1024, |total, doc| {
+            let bytes = serde_json::to_vec(doc)?.len() as u64;
+            Ok::<u64, Error>(total.saturating_add(bytes).saturating_add(256))
+        })?;
+        let _budget = crate::memory::global().reserve("sharded_insert_many", estimated)?;
+
         let mut by_shard: BTreeMap<usize, Vec<Value>> = BTreeMap::new();
         for doc in docs {
             let mut doc = doc.clone();

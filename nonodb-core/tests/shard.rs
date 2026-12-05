@@ -80,6 +80,57 @@ fn sharded_point_ops_and_scatter_find() {
 
 
 #[test]
+fn sharded_limited_find_stays_bounded_after_deletes() {
+    let root = tempfile::tempdir().unwrap();
+    let docs = ShardedCollection::create(root.path(), "docs", options(3)).unwrap();
+    for index in 0..120 {
+        docs.insert_one(doc(&format!("b{index:03}"), index)).unwrap();
+    }
+    for index in (0..120).step_by(2) {
+        assert_eq!(
+            docs.delete(&json!({"_id": format!("b{index:03}")}), false)
+                .unwrap(),
+            1
+        );
+    }
+    assert_eq!(docs.count(&json!({})).unwrap(), 60);
+
+    // Raw/open/deleted bookkeeping disables the natural-limit cache. The
+    // bounded fallback must still stop at the limit instead of collecting all
+    // matching rows.
+    let page = docs
+        .find(&FindQuery {
+            filter: json!({}),
+            limit: Some(10),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(page.len(), 10);
+
+    // Cursor-style `_id` keyset paging with an explicit global order.
+    let first = docs
+        .find(&FindQuery {
+            filter: json!({}),
+            sort: vec![("_id".into(), 1)],
+            limit: Some(5),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(first.len(), 5);
+    let last = first.last().unwrap()["_id"].clone();
+    let second = docs
+        .find(&FindQuery {
+            filter: json!({"_id": {"$gt": last}}),
+            sort: vec![("_id".into(), 1)],
+            limit: Some(5),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(second.len(), 5);
+    assert!(second[0]["_id"].as_str() > first[4]["_id"].as_str());
+}
+
+#[test]
 fn sharded_secondary_index_fanout_and_sorted_find() {
     let root = tempfile::tempdir().unwrap();
     let docs = ShardedCollection::create(root.path(), "docs", options(3)).unwrap();

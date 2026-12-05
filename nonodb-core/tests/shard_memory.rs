@@ -18,6 +18,12 @@ fn low_memory_budget_child() {
     }
     let root = tempfile::tempdir().unwrap();
     let docs = ShardedCollection::create(root.path(), "docs", options()).unwrap();
+    let batch = vec![json!({"_id": "batch-1", "payload": "x".repeat(2048)})];
+    let write_error = docs.insert_many(&batch).unwrap_err();
+    assert!(
+        matches!(write_error, Error::ResourceExhausted { .. }),
+        "expected ResourceExhausted for insert_many, got {write_error}"
+    );
     for index in 0..300 {
         docs.insert_one(json!({"_id": format!("d{index:04}"), "payload": "x".repeat(2048)}))
             .unwrap();

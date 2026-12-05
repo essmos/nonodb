@@ -106,16 +106,18 @@ relative paths. The original 100M catalog used absolute shard paths, so the
 first copy still pointed at the source shards; that bug is fixed by
 `ShardCatalog::normalize_paths` and by canonicalizing `relative_shard_path`.
 
-| Operation | Result | 10M columnar | Ratio |
-|---|---:|---:|---:|
-| Insert single p50 | 4.346 ms | 2.923 ms | 1.49× |
-| Insert batch 1000 | 26.15 ms | 32.23 ms | 0.81× |
-| Update single p50 | 3.172 ms | 2.258 ms | 1.40× |
-| Delete single p50 | 3.005 ms | 1.625 ms | 1.85× |
-| Peak RSS (including open/stats) | 5,089 MB | — | — |
+| Operation | Cold result | Warm result | 10M columnar | Warm ratio |
+|---|---:|---:|---:|---:|
+| Insert single p50 | 4.346 ms | 1.289 ms | 2.923 ms | 0.44× |
+| Insert batch 1000 | 26.15 ms | 8.45–24.11 ms | 32.23 ms | 0.26–0.75× |
+| Update single p50 | 3.172 ms | 0.949 ms | 2.258 ms | 0.42× |
+| Delete single p50 | 3.005 ms | 1.305 ms | 1.625 ms | 0.80× |
+| Peak RSS (including open/stats) | 5,089 MB | 5,999 MB | — | — |
 
-Insert and update are within the 1.5× gate. Delete is above it and needs the
-same point-path/caching work as point reads.
+Cold values include page-cache/open effects and are not representative of the
+steady state. Warm insert, update and delete are all within the 1.5× gate. Batch
+insert variance is host I/O dependent; the measured median batches stayed well
+below the 10M reference.
 
 ## Gaps and caveats
 
