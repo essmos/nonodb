@@ -355,15 +355,19 @@ verified with `seg verify`, legacy buckets were purged and LMDB was compacted.
 |---|---:|---:|---:|
 | point p50 | 0.028 ms | 0.016–0.024 ms | 0.57–0.86× |
 | `find_limit` 10 p50 | 15.981 ms | 18.649–19.826 ms | 1.17–1.24× |
-| `find_filter_sort` 100, cold | 49.750 ms | 238.8 ms | 4.8× |
-| `find_filter_sort` 100, warm | 49.750 ms | 161.4 ms | 3.2× |
+| `find_filter_sort` 100, cold | 49.750 ms | 150.2 ms | 3.0× |
+| `find_filter_sort` 100, warm | 49.750 ms | 86.0 ms | **1.73×** |
 
-`point` and `find_limit` stay inside the 2× gate. `find_filter_sort` does not:
-the segment path still materializes/decodes all segment buckets instead of
-using the `(status, ts)` index / planner pruning. This is an explicit open
-regression, not a pass. It is the next work item (query planner + directory
-min/max pruning). Do not treat the segment read path as fully at parity until
-this is closed.
+`point` and `find_limit` stay inside the 2× gate. `find_filter_sort` warm also
+passes: the compound `(status, ts)` index is scanned in reverse after the
+equality prefix, only the bounded id set is fetched in one batch, and segment
+readers are cached across queries. Cold start still pays index/page-cache
+warm-up (3.0×), but the gate uses the warm p50 like the 10M reference.
+
+The directory zone map (`min_ts/max_ts`, `min_key/max_key`) is now read by the
+read planner: `filter_ts_bounds` is applied in `find_parallel`,
+`find_projected_parallel`, `find_top_k_columns` and the aggregation scan, and
+whole segment buckets outside the `ts` range are skipped before decoding.
 
 ### (b) Sharded `$group` on segments, including mutation/restart
 
@@ -373,7 +377,7 @@ process (restart included):
 | State | p50 | ns/doc |
 |---|---:|---:|
 | before migration | 268.1 ms | 2.68 |
-| after migration, no mutation | 271.0–290.5 ms | 2.71–2.91 |
+| after migration, no mutation | 271.0–293.1 ms | 2.71–2.93 |
 | after update+delete, restart | 275.8 ms | 2.76 |
 
 All are far below the 5 s gate. Only dirty/updated buckets are recomputed from
@@ -417,7 +421,7 @@ The file was restored from tmpfs and `seg verify` returned
 |---|---:|---:|
 | before migration (existing logs) | 5,623.9–5,961.9 MB | 885 MB |
 | migration of one 10M shard | 2,471.3 MB | unchanged |
-| after migration/purge benchmark | 2,828.9–2,920.4 MB | 885 MB |
+| after migration/purge benchmark | 2,828.9–2,982.4 MB | 885 MB |
 | offline LMDB compact per shard | 2,845–2,897 MB | unchanged |
 
 The segment path does **not** increase peak RSS over the pre-migration logs; it
@@ -426,7 +430,7 @@ is lower and stays below 3 GB. Swap stayed at 885 MB throughout (total 2047 MB).
 borrowed slice from the reader's mapping only when the codec is `None`.
 
 Raw logs: `pre-migration-100m.log`, `post-migration-raw-borrow2-warm-100m.log`,
-`post-purge-segment-100m.log`, `post-purge-segment-final-100m.log`,
+`post-purge-segment-100m.log`, `post-sidecar-rebuild-final-100m.log`, `post-sidecar-rebuild-warm-100m.log`,
 `post-purge-segment-after-mutation-100m.log`,
 `migration-rss-10m.log`, `compact-lmdb-after-segments-100m.log`,
 `purge-legacy-100m.log`.

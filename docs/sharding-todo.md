@@ -124,9 +124,10 @@ insert/update/find/aggregation na 100M nie jest zmierzona i zaakceptowana.
 - Agregacja: partiale per bucket zamiast 122,6 s; liczby wyłącznie w
   `docs/sharding-perf-baseline.md`. Po update/delete/restarcie nadal poniżej
   bramki 5 s.
-- Point/find działają na segmentach; `find_filter_sort` ma jawnie odnotowaną
-  regresję względem pomiaru przed migracją — szczegóły i następny krok w
-  baseline (query planner + pruning po min/max).
+- Point/find działają na segmentach; `find_filter_sort` warm wraca do bramki
+  ≤2× dzięki reverse index scan, batch fetch i cache readerów; liczby i
+  szczegóły w baseline. Directory `min_ts/max_ts` jest już używane do pruning
+  bucketów po zakresie `ts`; pozostaje rozszerzyć planner na kolejne kolumny.
 - Baseline i wszystkie liczby: `docs/sharding-perf-baseline.md`.
 - Kopia zapisów: `data/shard-perf-write` (po purge/compact 59 GB).
 
@@ -183,9 +184,8 @@ insert/update/find/aggregation na 100M nie jest zmierzona i zaakceptowana.
 - [ ] Import 100M z manifestem/resume w finalnej wersji.
 - [ ] Backup/restore, replikacja, maintenance per shard.
 - [ ] Rebalancing/multi-node i sharding timeseries.
-- [ ] **Następny krok:** query planner korzystający z rejestru segmentów oraz
-      pruning po `min/max` z directory (bez otwierania plików); domknąć
-      `find_filter_sort` na segmentach do progu ≤2× względem LMDB.
+- [ ] **Następny krok:** rozszerzyć query planner o pruning po `min/max`
+      z directory dla kolejnych indeksowanych kolumn (poza `ts`).
 
 ## Phase 0 — measurement spike (zakończone, referencja)
 
