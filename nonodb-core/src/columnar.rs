@@ -193,6 +193,73 @@ fn bucket_key(id: u64) -> Vec<u8> {
     key
 }
 
+/// Read-only source of sealed column buckets. The LMDB implementation is the
+/// legacy source; segment-backed sources implement the same interface.
+pub type BucketIter<'a> = Box<dyn Iterator<Item = Result<(u64, &'a [u8])>> + 'a>;
+
+pub trait BucketSource<'a> {
+    fn get(&self, id: u64) -> Result<Option<&'a [u8]>>;
+    fn iter(&self) -> Result<BucketIter<'a>>;
+    fn last_id(&self) -> Result<Option<u64>> {
+        let mut last = None;
+        for item in self.iter()? {
+            let (id, _) = item?;
+            last = Some(id);
+        }
+        Ok(last)
+    }
+}
+
+pub struct LmdbBuckets<'db, 'txn> {
+    db: &'db Database<Bytes, Bytes>,
+    txn: &'txn RoTxn<'txn>,
+}
+
+impl<'db, 'txn> LmdbBuckets<'db, 'txn> {
+    fn new(db: &'db Database<Bytes, Bytes>, txn: &'txn RoTxn<'txn>) -> Self {
+        Self { db, txn }
+    }
+}
+
+impl<'a, 'db: 'a> BucketSource<'a> for LmdbBuckets<'db, 'a> {
+    fn get(&self, id: u64) -> Result<Option<&'a [u8]>> {
+        Ok(self.db.get(self.txn, &bucket_key(id))?)
+    }
+
+    fn iter(&self) -> Result<BucketIter<'a>> {
+        let iter = self.db.prefix_iter(self.txn, &[KEY_BUCKET][..])?;
+        Ok(Box::new(iter.map(|item| {
+            let (key, value) = item?;
+            if key.len() != 9 {
+                return Err(corrupt("malformed bucket key"));
+            }
+            Ok((
+                u64::from_be_bytes(key[1..9].try_into().expect("8 bytes")),
+                value,
+            ))
+        })))
+    }
+}
+
+fn bucket_source<'a>(db: &'a Database<Bytes, Bytes>, txn: &'a RoTxn<'a>) -> LmdbBuckets<'a, 'a> {
+    LmdbBuckets::new(db, txn)
+}
+
+fn bucket_entries<'a>(
+    db: &'a Database<Bytes, Bytes>,
+    txn: &'a RoTxn<'a>,
+) -> Result<Vec<(u64, &'a [u8])>> {
+    bucket_source(db, txn).iter()?.collect()
+}
+
+fn bucket_get<'a>(
+    db: &'a Database<Bytes, Bytes>,
+    txn: &'a RoTxn<'a>,
+    id: u64,
+) -> Result<Option<&'a [u8]>> {
+    bucket_source(db, txn).get(id)
+}
+
 fn open_id_key(id: &str) -> Vec<u8> {
     let mut key = Vec::with_capacity(1 + id.len());
     key.push(KEY_OPEN_ID);
@@ -1356,7 +1423,7 @@ fn read_doc_at(
     if let Some(rows) = cached_bucket_lookup(scope, bucket) {
         return Ok(rows.get(row as usize).cloned().flatten());
     }
-    let Some(raw) = db.get(txn, &bucket_key(bucket))? else {
+    let Some(raw) = bucket_get(db, txn, bucket)? else {
         return Ok(None);
     };
     // A cold point read should decode only its block. Full-bucket decoding is
@@ -1433,7 +1500,7 @@ fn read_docs_selected(
         );
     }
     for (bucket, wanted) in buckets {
-        let Some(raw) = db.get(txn, &bucket_key(bucket))? else {
+        let Some(raw) = bucket_get(db, txn, bucket)? else {
             continue;
         };
         let rows = cached_bucket_rows(scope, raw, bucket)?;
@@ -1699,15 +1766,11 @@ fn all_located(
                 let bucket = u64::from_be_bytes(key[1..9].try_into().expect("8 bytes"));
                 blocks.push(RawBlock::Open((bucket, 0), value));
             }
-            Some(&KEY_BUCKET) => {
-                if key.len() != 9 {
-                    return Err(corrupt("malformed bucket key"));
-                }
-                let bucket = u64::from_be_bytes(key[1..9].try_into().expect("8 bytes"));
-                blocks.push(RawBlock::Bucket(bucket, value));
-            }
             _ => {}
         }
+    }
+    for (bucket, value) in bucket_entries(&db, txn)? {
+        blocks.push(RawBlock::Bucket(bucket, value));
     }
     let mut docs = decode_blocks(&blocks)?;
     docs.sort_unstable_by_key(|(locator, _)| *locator);
@@ -1968,27 +2031,21 @@ fn locate_filter_sealed(
     };
     let mut buckets: Vec<(u64, &[u8])> = Vec::new();
     let mut extra_locators: Vec<Locator> = Vec::new();
+    for (bucket, value) in bucket_entries(&db, rtxn)? {
+        if value.starts_with(WRITE_MAGIC) {
+            for row in 0..raw_bucket_rows(value)? {
+                let doc: Value = serde_json::from_slice(raw_bucket_row(value, row)?)?;
+                if crate::query::matcher::matches(&doc, filter) {
+                    extra_locators.push((bucket, row as u32));
+                }
+            }
+        } else {
+            buckets.push((bucket, value));
+        }
+    }
     for item in db.iter(rtxn)? {
         let (key, value) = item?;
         match key.first() {
-            Some(&KEY_BUCKET) => {
-                if key.len() != 9 {
-                    return Ok(None);
-                }
-                let bucket = u64::from_be_bytes(key[1..9].try_into().expect("8 bytes"));
-                if value.starts_with(WRITE_MAGIC) {
-                    // Raw staging buckets bypass the column scan but still
-                    // participate in the filter.
-                    for row in 0..raw_bucket_rows(value)? {
-                        let doc: Value = serde_json::from_slice(raw_bucket_row(value, row)?)?;
-                        if crate::query::matcher::matches(&doc, filter) {
-                            extra_locators.push((bucket, row as u32));
-                        }
-                    }
-                } else {
-                    buckets.push((bucket, value));
-                }
-            }
             Some(&KEY_POINTER) | Some(&KEY_DELETED) => {}
             Some(&KEY_OVERLAY) => {
                 if let Some(locator) = key_locator(key) {
@@ -2112,7 +2169,7 @@ fn matching_located_filter(
         let mut docs: Vec<Option<Map<String, Value>>> = vec![None; locators.len()];
         let mut missing: Vec<(usize, Locator)> = Vec::new();
         for (bucket, items) in grouped {
-            let Some(raw) = db.get(rtxn, &bucket_key(bucket))? else {
+            let Some(raw) = bucket_get(&db, rtxn, bucket)? else {
                 missing.extend(items);
                 continue;
             };
@@ -3266,7 +3323,7 @@ fn load_point_bucket(
     db: &Database<Bytes, Bytes>,
     bucket: u64,
 ) -> Result<Option<BucketRows>> {
-    let Some(raw) = db.get(rtxn, &bucket_key(bucket))? else {
+    let Some(raw) = bucket_get(db, rtxn, bucket)? else {
         return Ok(None);
     };
     let mut rows: BucketRows = decode_bucket(raw)?.into_iter().map(Some).collect();
@@ -3305,7 +3362,7 @@ fn find_located_cached(
         return Ok(Some(Value::Object(doc.clone())));
     }
     if !cache.buckets.contains_key(&bucket) {
-        if let Some(raw) = db.get(rtxn, &bucket_key(bucket))? {
+        if let Some(raw) = bucket_get(db, rtxn, bucket)? {
             if raw.len() > 16 * 1024 && cache.partial.insert(bucket) {
                 let Some(doc) = read_doc_at(scope, rtxn, db, locator)? else {
                     return Ok(None);
@@ -3600,17 +3657,11 @@ where
     };
     // Sealed-only scans can decode bucket chunks in parallel and still emit
     // them in physical order. Mutation keys fall through to the mixed path.
-    let mut sealed_buckets: Vec<(u64, &[u8])> = Vec::new();
+    let sealed_buckets = bucket_entries(&db, rtxn)?;
     let mut sealed_only = true;
     for item in db.iter(rtxn)? {
-        let (key, value) = item?;
+        let (key, _value) = item?;
         match key.first() {
-            Some(&KEY_BUCKET) if key.len() == 9 => {
-                sealed_buckets.push((
-                    u64::from_be_bytes(key[1..9].try_into().expect("8 bytes")),
-                    value,
-                ));
-            }
             Some(&KEY_POINTER) => {}
             Some(&KEY_OVERLAY) | Some(&KEY_DELETED) | Some(&KEY_OPEN_ROW) | Some(&KEY_OPEN_DOC)
             | Some(&KEY_RAW_DOC) => {
@@ -3718,21 +3769,17 @@ where
                     .unwrap_or_else(|| serde_json::from_slice(value))?;
                 emit(Value::Object(doc))?;
             }
-            Some(&KEY_BUCKET) => {
-                if key.len() != 9 {
-                    return Err(corrupt("malformed bucket key"));
-                }
-                let bucket = u64::from_be_bytes(key[1..9].try_into().expect("8 bytes"));
-                for (row, doc) in decode_bucket(value)?.into_iter().enumerate() {
-                    let locator = (bucket, row as u32);
-                    if deleted.contains(&locator) {
-                        continue;
-                    }
-                    let doc = overlays.remove(&locator).unwrap_or(doc);
-                    emit(Value::Object(doc))?;
-                }
-            }
             _ => {}
+        }
+    }
+    for (bucket, value) in bucket_entries(&db, rtxn)? {
+        for (row, doc) in decode_bucket(value)?.into_iter().enumerate() {
+            let locator = (bucket, row as u32);
+            if deleted.contains(&locator) {
+                continue;
+            }
+            let doc = overlays.remove(&locator).unwrap_or(doc);
+            emit(Value::Object(doc))?;
         }
     }
     Ok(())
@@ -3786,12 +3833,8 @@ pub(crate) fn sample_sealed_limit(
     let mut rng = rand::thread_rng();
     let mut picks: Vec<Locator> = Vec::with_capacity(size);
     let mut seen = 0usize;
-    'scan: for item in db.prefix_iter(rtxn, &[KEY_BUCKET][..])? {
-        let (key, raw) = item?;
-        if key.len() != 9 {
-            return Err(corrupt("malformed bucket key"));
-        }
-        let bucket = u64::from_be_bytes(key[1..9].try_into().expect("8 bytes"));
+    'scan: for item in bucket_source(&db, rtxn).iter()? {
+        let (bucket, raw) = item?;
         let rows = bucket_row_count(raw)?;
         for row in 0..rows {
             if seen < size {
@@ -3811,7 +3854,7 @@ pub(crate) fn sample_sealed_limit(
     picks.shuffle(&mut rng);
     let mut out = Vec::with_capacity(picks.len());
     for (bucket, row) in picks {
-        let Some(raw) = db.get(rtxn, &bucket_key(bucket))? else {
+        let Some(raw) = bucket_get(&db, rtxn, bucket)? else {
             return Err(corrupt("sampled bucket disappeared"));
         };
         if let Some(doc) = decode_bucket_row(raw, row as usize)? {
@@ -3838,15 +3881,9 @@ pub(crate) fn distinct_field_values(
         return Ok(Some(Vec::new()));
     };
     let mut blocks: Vec<RawBlock<'_>> = Vec::new();
-    for item in db.prefix_iter(rtxn, &[KEY_BUCKET][..])? {
-        let (key, value) = item?;
-        if key.len() != 9 {
-            return Err(corrupt("malformed bucket key"));
-        }
-        blocks.push(RawBlock::Bucket(
-            u64::from_be_bytes(key[1..9].try_into().expect("8 bytes")),
-            value,
-        ));
+    for item in bucket_source(&db, rtxn).iter()? {
+        let (bucket, value) = item?;
+        blocks.push(RawBlock::Bucket(bucket, value));
     }
     let collect = |chunk: &[RawBlock<'_>]| -> Result<Vec<Value>> {
         let mut seen: HashMap<String, Value> = HashMap::new();
@@ -3933,9 +3970,9 @@ where
         }
     }
     let mut matched = 0usize;
-    for item in db.prefix_iter(rtxn, &[KEY_BUCKET][..])? {
-        let (key, raw) = item?;
-        if key.len() != 9 || raw.starts_with(WRITE_MAGIC) {
+    for item in bucket_source(&db, rtxn).iter()? {
+        let (_, raw) = item?;
+        if raw.starts_with(WRITE_MAGIC) {
             return Ok(None);
         }
         for doc in decode_bucket_projected(raw, &paths)? {
@@ -3973,15 +4010,9 @@ pub fn scan_count(rtxn: &RoTxn<'_>, env: &Env, name: &str) -> Result<u64> {
         return Ok(visible_rows(rtxn, env, name)? as u64);
     }
     let mut blocks: Vec<RawBlock<'_>> = Vec::new();
-    for item in db.prefix_iter(rtxn, &[KEY_BUCKET][..])? {
-        let (key, value) = item?;
-        if key.len() != 9 {
-            return Err(corrupt("malformed bucket key"));
-        }
-        blocks.push(RawBlock::Bucket(
-            u64::from_be_bytes(key[1..9].try_into().expect("8 bytes")),
-            value,
-        ));
+    for item in bucket_source(&db, rtxn).iter()? {
+        let (bucket, value) = item?;
+        blocks.push(RawBlock::Bucket(bucket, value));
     }
     for item in db.prefix_iter(rtxn, &[KEY_OPEN_ROW][..])? {
         let (key, value) = item?;
@@ -4080,15 +4111,9 @@ where
         return Ok(());
     };
     let mut blocks: Vec<RawBlock<'_>> = Vec::new();
-    for item in db.prefix_iter(rtxn, &[KEY_BUCKET][..])? {
-        let (key, value) = item?;
-        if key.len() != 9 {
-            return Err(corrupt("malformed bucket key"));
-        }
-        blocks.push(RawBlock::Bucket(
-            u64::from_be_bytes(key[1..9].try_into().expect("8 bytes")),
-            value,
-        ));
+    for item in bucket_source(&db, rtxn).iter()? {
+        let (bucket, value) = item?;
+        blocks.push(RawBlock::Bucket(bucket, value));
     }
     for item in db.prefix_iter(rtxn, &[KEY_OPEN_ROW][..])? {
         let (key, value) = item?;
@@ -6047,12 +6072,8 @@ fn group_parallel_inner(
         let bucket = u64::from_be_bytes(key[1..9].try_into().expect("8 bytes"));
         blocks.push(RawBlock::Open((bucket, 0), value));
     }
-    for item in db.prefix_iter(rtxn, &[KEY_BUCKET][..])? {
-        let (key, value) = item?;
-        if key.len() != 9 {
-            return Err(corrupt("malformed bucket key"));
-        }
-        let bucket = u64::from_be_bytes(key[1..9].try_into().expect("8 bytes"));
+    for item in bucket_source(&db, rtxn).iter()? {
+        let (bucket, value) = item?;
         blocks.push(RawBlock::Bucket(
             bucket,
             if use_sidecar { &[] } else { value },
@@ -6697,12 +6718,8 @@ pub fn build_projection(env: &Env, name: &str, wanted: &[Vec<String>]) -> Result
     };
     let snapshot = src.stat(&rtxn)?.entries;
     let mut materialized = Vec::new();
-    for item in src.prefix_iter(&rtxn, &[KEY_BUCKET][..])? {
-        let (key, raw) = item?;
-        if key.len() != 9 {
-            return Err(corrupt("malformed bucket key"));
-        }
-        let bucket = u64::from_be_bytes(key[1..9].try_into().expect("8 bytes"));
+    for item in bucket_source(&src, &rtxn).iter()? {
+        let (bucket, raw) = item?;
         let Some((_rows, columns)) = decode_bucket_columns(raw, wanted)? else {
             continue;
         };
@@ -6833,12 +6850,8 @@ pub fn build_group_projection(env: &Env, name: &str, group_spec: &Value) -> Resu
         }
     }
     let mut materialized = Vec::new();
-    for item in src.prefix_iter(&rtxn, &[KEY_BUCKET][..])? {
-        let (key, raw) = item?;
-        if key.len() != 9 {
-            return Err(corrupt("malformed bucket key"));
-        }
-        let bucket = u64::from_be_bytes(key[1..9].try_into().expect("8 bytes"));
+    for item in bucket_source(&src, &rtxn).iter()? {
+        let (bucket, raw) = item?;
         let Some((rows, columns)) = decode_bucket_columns(raw, &wanted)? else {
             complete = false;
             continue;
@@ -7125,15 +7138,9 @@ fn find_top_k_columns(
     });
     let want = query.skip.saturating_add(limit);
     let mut blocks: Vec<RawBlock<'_>> = Vec::new();
-    for item in db.prefix_iter(rtxn, &[KEY_BUCKET][..])? {
-        let (key, value) = item?;
-        if key.len() != 9 {
-            return Err(corrupt("malformed bucket key"));
-        }
-        blocks.push(RawBlock::Bucket(
-            u64::from_be_bytes(key[1..9].try_into().expect("8 bytes")),
-            value,
-        ));
+    for item in bucket_source(&db, rtxn).iter()? {
+        let (bucket, value) = item?;
+        blocks.push(RawBlock::Bucket(bucket, value));
     }
     let process = |chunk: &[RawBlock<'_>]| -> Result<Vec<ColumnTopCandidate>> {
         let mut best: Vec<ColumnTopCandidate> = Vec::with_capacity(want.min(1024));
@@ -7252,15 +7259,9 @@ fn find_projected_parallel(
     }
     let paths = projected_find_paths(query);
     let mut blocks: Vec<RawBlock<'_>> = Vec::new();
-    for item in db.prefix_iter(rtxn, &[KEY_BUCKET][..])? {
-        let (key, value) = item?;
-        if key.len() != 9 {
-            return Err(corrupt("malformed bucket key"));
-        }
-        blocks.push(RawBlock::Bucket(
-            u64::from_be_bytes(key[1..9].try_into().expect("8 bytes")),
-            value,
-        ));
+    for item in bucket_source(&db, rtxn).iter()? {
+        let (bucket, value) = item?;
+        blocks.push(RawBlock::Bucket(bucket, value));
     }
     for item in db.prefix_iter(rtxn, &[KEY_OPEN_ROW][..])? {
         let (key, value) = item?;
@@ -7481,15 +7482,11 @@ fn find_limited_sequential(
         }
         Ok(())
     };
-    for item in db.prefix_iter(rtxn, &[KEY_BUCKET][..])? {
+    for item in bucket_source(&db, rtxn).iter()? {
         if done.get() {
             break;
         }
-        let (key, value) = item?;
-        if key.len() != 9 {
-            return Err(corrupt("malformed bucket key"));
-        }
-        let bucket = u64::from_be_bytes(key[1..9].try_into().expect("8 bytes"));
+        let (bucket, value) = item?;
         visit_block(&RawBlock::Bucket(bucket, value), None, |locator, doc| {
             emit(locator, doc)
         })?;
@@ -7590,12 +7587,8 @@ pub fn find_natural_limit_cached(
             docs.sort_by_key(key);
         }
     };
-    for item in db.prefix_iter(rtxn, &[KEY_BUCKET][..])? {
-        let (key, value) = item?;
-        if key.len() != 9 {
-            return Err(corrupt("malformed bucket key"));
-        }
-        let bucket = u64::from_be_bytes(key[1..9].try_into().expect("8 bytes"));
+    for item in bucket_source(&db, rtxn).iter()? {
+        let (bucket, value) = item?;
         if let Some((cached, complete)) = cache
             .buckets
             .iter()
@@ -8902,7 +8895,7 @@ fn visible_rows(rtxn: &RoTxn<'_>, env: &Env, name: &str) -> Result<usize> {
         return Ok(0);
     };
     let mut rows = 0usize;
-    for item in db.prefix_iter(rtxn, &[KEY_BUCKET][..])? {
+    for item in bucket_source(&db, rtxn).iter()? {
         let (_, value) = item?;
         rows = rows.saturating_add(bucket_rows(value)?);
     }

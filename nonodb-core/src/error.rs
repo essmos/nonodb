@@ -135,6 +135,14 @@ pub enum Error {
     /// A commit moved a group offset backwards or past the stream head.
     #[error("commit out of order: {0}")]
     CommitOutOfOrder(String),
+
+    /// A segment file failed structural or checksum validation.
+    #[error("segment corruption: {0}")]
+    SegmentCorrupt(String),
+
+    /// A segment write request violated the format contract.
+    #[error("segment format error: {0}")]
+    SegmentFormat(String),
 }
 
 impl Error {

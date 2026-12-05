@@ -42,6 +42,7 @@ pub mod search;
 pub mod search_all;
 pub mod search_compat;
 pub mod search_segment;
+pub mod segment;
 pub mod shard;
 pub mod sql;
 pub mod store;
