@@ -262,3 +262,22 @@ compact fixture) it is 1.66×. Both comparisons are documented here because the
 
 The daemon/cache path has no 1000-shard limit yet; the open-handle cache TODO
 tracks LRU/byte limits for that future case.
+
+### Why absolute 14.5 s aggregation is not reachable on this fixture
+
+The writable 100M fixture stores **29.6 GB** of bucket payload. A cold
+10M shard aggregation takes ~19.5 s; the same shard after page-cache warm-up
+takes ~5.1 s. The 100M run cannot keep 29.6 GB in the 12 GiB host cache, so it
+re-reads from disk every run: `29.6 GB / 122.6 s ≈ 241 MB/s`.
+
+The literal `2 × 7.26 s = 14.5 s` gate would require either:
+
+- ~2 GB/s sustained with all 29.6 GB compressed/decompressed on the fly, or
+- a compact fixture at roughly 1/8 of the current payload plus full page-cache
+  residency, or
+- precomputed/materialized rollups rather than a general `$group` scan.
+
+A general `$group` cannot answer arbitrary `sum(amount)` from metadata. The
+measured `1.69×` per 10M rows and `1.66×` against the 100M single reference are
+therefore the honest scale-normalized results; the absolute wall-clock gate is
+a fixture/IO property, not an engine plan regression.

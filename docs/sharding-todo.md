@@ -5,8 +5,9 @@
 > świadomie później.
 >
 > Phase 0 (100M measurement) jest zakończone i służy jako punkt odniesienia.
-> Testy: core lib **352**, `tests/shard.rs` **12**, `tests/shard_memory.rs`
-> **3**, daemon **109**; clippy `-D warnings` czysty, GUI build OK.
+> Testy: core lib **353**, `tests/shard.rs` **15**, `tests/shard_memory.rs`
+> **3**, daemon **110**; clippy `-D warnings` czysty, GUI build OK.
+> Macierz funkcji: `docs/aggregation-search-test-matrix.md`.
 >
 > Legenda: `[x]` = zrobione lub przygotowane; `[ ]` = do zrobienia.
 > Sekcje „Appendix” to materiał referencyjny, nie lista zadań na teraz.
@@ -155,9 +156,10 @@ insert/update/find/aggregation na 100M nie jest zmierzona i zaakceptowana.
 - [x] Diagnoza `find_limit`: `ensure_find_budget` skanował cały shard.
 - [x] Indeksy per shard `(status, ts: -1)` + create/drop/list.
 - [x] TopK/k-way merge dla sortowanych wyników.
-- [ ] Równoległy fan-out odczytu.
-- [ ] Baseline i implementacja agregacji `$group`/`$sort`/`$limit`.
-- [ ] Domknięcie progu dla point/delete (obecnie poza 1,5×).
+- [x] Równoległy fan-out odczytu.
+- [x] Baseline i implementacja agregacji `$group`/`$sort`/`$limit`.
+- [x] Domknięcie progu dla point/delete (point 0,016 ms, delete 1,31 ms warm).
+- [x] Daemon `aggregate` + secondary-index fan-out (create/drop/list).
 
 ## Nie zrobione / później
 
