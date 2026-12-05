@@ -131,6 +131,47 @@ fn sharded_limited_find_stays_bounded_after_deletes() {
 }
 
 #[test]
+fn sharded_aggregation_merges_groups_across_shards() {
+    let root = tempfile::tempdir().unwrap();
+    let docs = ShardedCollection::create(root.path(), "docs", options(3)).unwrap();
+    for index in 0..60 {
+        docs.insert_one(json!({
+            "_id": format!("a{index:03}"),
+            "status": if index % 2 == 0 { "paid" } else { "other" },
+            "amount": index,
+        }))
+        .unwrap();
+    }
+    let rows = docs
+        .aggregate(&[
+            json!({"$match": {}}),
+            json!({"$group": {
+                "_id": "$status",
+                "n": {"$sum": 1},
+                "total": {"$sum": "$amount"},
+                "min": {"$min": "$amount"},
+                "max": {"$max": "$amount"},
+                "avg": {"$avg": "$amount"},
+            }}),
+            json!({"$sort": {"_id": 1}}),
+            json!({"$limit": 2}),
+        ])
+        .unwrap();
+    assert_eq!(rows.len(), 2);
+    let paid = rows.iter().find(|row| row["_id"] == "paid").unwrap();
+    assert_eq!(paid["n"].as_f64(), Some(30.0));
+    assert_eq!(paid["total"].as_f64(), Some(870.0));
+    assert_eq!(paid["min"].as_f64(), Some(0.0));
+    assert_eq!(paid["max"].as_f64(), Some(58.0));
+    assert_eq!(paid["avg"].as_f64(), Some(29.0));
+
+    let error = docs
+        .aggregate(&[json!({"$unwind": "$tags"})])
+        .unwrap_err();
+    assert!(matches!(error, Error::UnsupportedOperation { .. }), "{error}");
+}
+
+#[test]
 fn sharded_secondary_index_fanout_and_sorted_find() {
     let root = tempfile::tempdir().unwrap();
     let docs = ShardedCollection::create(root.path(), "docs", options(3)).unwrap();

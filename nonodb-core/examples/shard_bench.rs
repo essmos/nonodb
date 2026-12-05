@@ -153,6 +153,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             rows.len(),
             ms(started.elapsed())
         );
+
+        if env_flag("SHARD_BENCH_AGG") {
+            let started = Instant::now();
+            let rows = docs.aggregate(&[
+                json!({"$match": {}}),
+                json!({"$group": {
+                    "_id": "$status",
+                    "n": {"$sum": 1},
+                    "total": {"$sum": "$amount"},
+                }}),
+                json!({"$sort": {"_id": 1}}),
+                json!({"$limit": 10}),
+            ])?;
+            println!(
+                "aggregate_group rows={} ms={:.3}",
+                rows.len(),
+                ms(started.elapsed())
+            );
+        }
     }
 
     if write {

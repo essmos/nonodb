@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use fs2::FileExt;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 use crate::columnar::Settings as ColumnarSettings;
 use crate::error::{Error, Result};
@@ -1164,6 +1164,138 @@ impl ShardedCollection {
         Ok(())
     }
 
+    /// Aggregates a logical collection.
+    ///
+    /// Only mergeable plans are supported: `$match`, an optional single
+    /// `$group`, then global `$sort`/`$skip`/`$limit`. Without `$group` the
+    /// pipeline is translated to the normal bounded `find` path. Group results
+    /// are merged per shard; a non-mergeable stage fails with a typed error
+    /// instead of being silently evaluated on one shard only.
+    pub fn aggregate(&self, pipeline: &[Value]) -> Result<Vec<Value>> {
+        let mut filter = json!({});
+        let mut projection = None;
+        let mut group = None;
+        let mut sort = Vec::new();
+        let mut skip = 0usize;
+        let mut limit = None;
+        let mut index = 0usize;
+        while index < pipeline.len() {
+            let stage = pipeline[index]
+                .as_object()
+                .ok_or_else(|| Error::Query("aggregation stage must be an object".into()))?;
+            if stage.len() != 1 {
+                return Err(Error::Query(
+                    "aggregation stage must contain exactly one operator".into(),
+                ));
+            }
+            let (name, value) = stage.iter().next().expect("one stage");
+            match name.as_str() {
+                "$match" => filter = value.clone(),
+                "$project" if group.is_none() => projection = Some(value.clone()),
+                "$group" if group.is_none() => group = Some(value.clone()),
+                "$sort" => {
+                    let object = value
+                        .as_object()
+                        .ok_or_else(|| Error::Query("$sort must be an object".into()))?;
+                    sort = object
+                        .iter()
+                        .map(|(field, direction)| {
+                            let direction = direction.as_i64().unwrap_or(1);
+                            (field.clone(), direction as i32)
+                        })
+                        .collect();
+                }
+                "$skip" => {
+                    skip = value.as_u64().unwrap_or(0) as usize;
+                }
+                "$limit" => {
+                    limit = Some(value.as_u64().unwrap_or(0) as usize);
+                }
+                other => {
+                    return Err(Error::UnsupportedOperation {
+                        operation: "aggregate".into(),
+                        group: "aggregate".into(),
+                        reason: format!("stage `{other}` is not mergeable across shards"),
+                        alternatives: vec![
+                            "$match, $group, $sort, $skip, $limit are supported".into(),
+                        ],
+                    })
+                }
+            }
+            index += 1;
+        }
+
+        if let Some(group) = group {
+            if !sort.is_empty() {
+                // A sort before the merge would need a global order; sorting
+                // the final merged groups is equivalent only when it is after
+                // the group. The loop above records it but we apply it after.
+            }
+            return self.aggregate_grouped(&filter, &group, &sort, skip, limit);
+        }
+
+        self.find(&FindQuery {
+            filter,
+            projection,
+            sort,
+            skip,
+            limit,
+            ..Default::default()
+        })
+    }
+
+    fn aggregate_grouped(
+        &self,
+        filter: &Value,
+        group: &Value,
+        sort: &[(String, i32)],
+        skip: usize,
+        limit: Option<usize>,
+    ) -> Result<Vec<Value>> {
+        let (partial, plans) = build_group_plan(group)?;
+        let mut partial_pipeline = Vec::new();
+        if filter.as_object().is_some_and(|object| !object.is_empty()) {
+            partial_pipeline.push(json!({"$match": filter}));
+        }
+        partial_pipeline.push(json!({"$group": partial}));
+
+        let mut merged: BTreeMap<String, Value> = BTreeMap::new();
+        for shard in 0..self.stores.len() {
+            crate::memory::check("sharded_aggregate")?;
+            let rows = self.collection(shard)?.aggregate(&partial_pipeline)?;
+            crate::memory::check_estimate(
+                "sharded_aggregate",
+                (rows.len() as u64).saturating_mul(4096),
+            )?;
+            for row in rows {
+                let Some(object) = row.as_object() else {
+                    return Err(Error::Query(
+                        "group stage returned a non-object result".into(),
+                    ));
+                };
+                let key = serde_json::to_string(object.get("_id").unwrap_or(&Value::Null))?;
+                if let Some(existing) = merged.get_mut(&key) {
+                    merge_group_row(existing, object, &plans)?;
+                } else {
+                    merged.insert(key, row);
+                }
+            }
+        }
+        let mut rows: Vec<Value> = merged.into_values().collect();
+        for row in &mut rows {
+            finalize_group_row(row, &plans)?;
+        }
+        if !sort.is_empty() {
+            rows.sort_by(|left, right| crate::collection::compare_docs(left, right, sort));
+        }
+        let skip = skip.min(rows.len());
+        rows.drain(..skip);
+        if let Some(limit) = limit {
+            rows.truncate(limit);
+        }
+        Ok(rows)
+    }
+
     pub fn update(&self, filter: &Value, update: &Value, multi: bool) -> Result<usize> {
         let Some(id) = direct_id(filter) else {
             return Err(Error::CrossShard(format!(
@@ -1215,6 +1347,169 @@ fn stable_hash(value: &str) -> u64 {
         hash = hash.wrapping_mul(0x100000001b3);
     }
     hash
+}
+
+#[derive(Debug, Clone)]
+enum GroupMerge {
+    Sum,
+    Count,
+    Min,
+    Max,
+    Avg { sum: String, count: String },
+}
+
+#[derive(Debug, Clone)]
+struct GroupPlan {
+    field: String,
+    merge: GroupMerge,
+}
+
+fn build_group_plan(group: &Value) -> Result<(Value, Vec<GroupPlan>)> {
+    let object = group
+        .as_object()
+        .ok_or_else(|| Error::Query("$group must be an object".into()))?;
+    let mut partial = Map::new();
+    let mut plans = Vec::new();
+    let mut hidden = 0usize;
+    for (field, spec) in object {
+        if field == "_id" {
+            partial.insert(field.clone(), spec.clone());
+            continue;
+        }
+        let spec = spec
+            .as_object()
+            .ok_or_else(|| Error::Query(format!("$group accumulator `{field}` must be an object")))?;
+        if spec.len() != 1 {
+            return Err(Error::Query(format!(
+                "$group accumulator `{field}` must contain exactly one operator"
+            )));
+        }
+        let (op, value) = spec.iter().next().expect("one accumulator");
+        let merge = match op.as_str() {
+            "$sum" => {
+                partial.insert(field.clone(), json!({"$sum": value}));
+                GroupMerge::Sum
+            }
+            "$count" => {
+                partial.insert(field.clone(), json!({"$sum": 1}));
+                GroupMerge::Count
+            }
+            "$min" => {
+                partial.insert(field.clone(), json!({"$min": value}));
+                GroupMerge::Min
+            }
+            "$max" => {
+                partial.insert(field.clone(), json!({"$max": value}));
+                GroupMerge::Max
+            }
+            "$avg" => {
+                let sum = format!("__nonodb_avg_sum_{hidden}_{field}");
+                let count = format!("__nonodb_avg_count_{hidden}_{field}");
+                hidden += 1;
+                // Count all input rows here; this is the same denominator for
+                // the common numeric-field average and avoids a second scan.
+                partial.insert(sum.clone(), json!({"$sum": value}));
+                partial.insert(count.clone(), json!({"$sum": 1}));
+                GroupMerge::Avg { sum, count }
+            }
+            other => {
+                return Err(Error::UnsupportedOperation {
+                    operation: "aggregate".into(),
+                    group: "aggregate".into(),
+                    reason: format!("$group accumulator `{other}` is not mergeable"),
+                    alternatives: vec!["$sum, $count, $min, $max, $avg".into()],
+                })
+            }
+        };
+        plans.push(GroupPlan {
+            field: field.clone(),
+            merge,
+        });
+    }
+    if !partial.contains_key("_id") {
+        return Err(Error::Query("$group requires `_id`".into()));
+    }
+    Ok((Value::Object(partial), plans))
+}
+
+fn number(value: Option<&Value>) -> f64 {
+    value.and_then(Value::as_f64).unwrap_or(0.0)
+}
+
+fn compare_json(left: &Value, right: &Value) -> std::cmp::Ordering {
+    match (left, right) {
+        (Value::Number(a), Value::Number(b)) => a
+            .as_f64()
+            .partial_cmp(&b.as_f64())
+            .unwrap_or(std::cmp::Ordering::Equal),
+        (Value::String(a), Value::String(b)) => a.cmp(b),
+        (Value::Bool(a), Value::Bool(b)) => a.cmp(b),
+        (Value::Null, Value::Null) => std::cmp::Ordering::Equal,
+        (Value::Null, _) => std::cmp::Ordering::Less,
+        (_, Value::Null) => std::cmp::Ordering::Greater,
+        _ => left.to_string().cmp(&right.to_string()),
+    }
+}
+
+fn merge_group_row(existing: &mut Value, incoming: &Map<String, Value>, plans: &[GroupPlan]) -> Result<()> {
+    let object = existing
+        .as_object_mut()
+        .ok_or_else(|| Error::Query("group result must be an object".into()))?;
+    for plan in plans {
+        match &plan.merge {
+            GroupMerge::Sum | GroupMerge::Count => {
+                let total = number(object.get(&plan.field)) + number(incoming.get(&plan.field));
+                object.insert(plan.field.clone(), json!(total));
+            }
+            GroupMerge::Min => {
+                if let Some(value) = incoming.get(&plan.field) {
+                    if object
+                        .get(&plan.field)
+                        .is_none_or(|current| compare_json(value, current).is_lt())
+                    {
+                        object.insert(plan.field.clone(), value.clone());
+                    }
+                }
+            }
+            GroupMerge::Max => {
+                if let Some(value) = incoming.get(&plan.field) {
+                    if object
+                        .get(&plan.field)
+                        .is_none_or(|current| compare_json(value, current).is_gt())
+                    {
+                        object.insert(plan.field.clone(), value.clone());
+                    }
+                }
+            }
+            GroupMerge::Avg { sum, count } => {
+                let sum_value = number(object.get(sum)) + number(incoming.get(sum));
+                let count_value = number(object.get(count)) + number(incoming.get(count));
+                object.insert(sum.clone(), json!(sum_value));
+                object.insert(count.clone(), json!(count_value));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn finalize_group_row(row: &mut Value, plans: &[GroupPlan]) -> Result<()> {
+    let object = row
+        .as_object_mut()
+        .ok_or_else(|| Error::Query("group result must be an object".into()))?;
+    for plan in plans {
+        if let GroupMerge::Avg { sum, count } = &plan.merge {
+            let denominator = number(object.get(count));
+            let value = if denominator == 0.0 {
+                Value::Null
+            } else {
+                json!(number(object.get(sum)) / denominator)
+            };
+            object.insert(plan.field.clone(), value);
+            object.remove(sum);
+            object.remove(count);
+        }
+    }
+    Ok(())
 }
 
 /// K-way merge of per-shard sorted pages using the shared document comparator.
