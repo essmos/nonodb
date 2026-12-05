@@ -299,11 +299,11 @@ Build cost and query result on the same 100M sharded fixture:
 |---|---:|---:|
 | Build projected columns, 10 shards | 150 s | 2.97 GB |
 | Build per-bucket partials, 10 shards | 277 s | 45 MB |
-| `$group` query, 3 runs, no result cache | **130–159 ms** | 4 groups |
+| `$group` query, 3 runs, no result cache | **129–140 ms** | 4 groups |
 | `$group` query, default result cache | 130 ms cold, 1.2 ms after | 4 groups |
 
-Scale-normalized query cost is **1.3–1.6 ns/doc** (100M docs), and the partial
-sidecar is read at ~300 MB/s. This is not an apples-to-apples replacement for
+Scale-normalized query cost is **1.29–1.40 ns/doc** (100M docs), and the partial
+sidecar is read at ~320 MB/s. This is not an apples-to-apples replacement for
 the 122.6 s general scan: it amortizes work into a maintenance step and is
 valid only while the pipeline, projection inputs and snapshot are unchanged.
 Any bucket mutation creates an overlay/tombstone, which disables the partial
@@ -326,4 +326,5 @@ sealed `NCB1` buckets and the exact recorded group spec. It is always hit only
 after the shard confirms there are no overlays or deleted rows, and the
 filename includes the source LMDB snapshot entry count.
 
-Raw log: `data/perf-baseline/aggregate-partial-100m-final.log`.
+Raw logs: `data/perf-baseline/aggregate-partial-100m-final.log`,
+`data/perf-baseline/aggregate-partial-100m-final2.log`.

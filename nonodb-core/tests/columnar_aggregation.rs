@@ -352,3 +352,23 @@ fn columnar_limited_sample_returns_distinct_rows() {
     let ids: std::collections::HashSet<_> = sampled.iter().map(|doc| &doc["_id"]).collect();
     assert_eq!(ids.len(), 40);
 }
+
+#[test]
+fn columnar_partial_group_projection_matches_standard() {
+    let (_sd, _cd, _ss, cs, sc, cc) = setup();
+    cs.seal_columnar("docs").unwrap();
+    let group = json!({
+        "_id": "$g",
+        "total": {"$sum": "$v"},
+        "avg": {"$avg": "$v"},
+        "n": {"$sum": 1},
+        "lo": {"$min": "$v"},
+        "hi": {"$max": "$v"},
+    });
+    let built = nonodb_core::columnar::build_group_projection(cs.env(), "docs", &group).unwrap();
+    assert!(built > 0, "partial sidecar was not written");
+    let pipeline = vec![json!({"$group": group}), json!({"$sort": {"_id": 1}})];
+    let expected = sc.aggregate(&pipeline).unwrap();
+    let actual = cc.aggregate(&pipeline).unwrap();
+    assert_eq!(actual, expected);
+}

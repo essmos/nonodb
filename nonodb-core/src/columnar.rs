@@ -5195,6 +5195,8 @@ struct TypedGroup {
     fields: Vec<TypedField>,
 }
 
+type TypedGroupMap = HashMap<String, TypedGroup>;
+
 struct TypedPlan {
     id: Vec<String>,
     fields: Vec<TypedField>,
@@ -5365,7 +5367,7 @@ fn typed_group_finish(plan: &TypedPlan, map: HashMap<String, TypedGroup>) -> Res
                         match sum.finish()? {
                             Value::Number(number) => number
                                 .as_f64()
-                                .map(|value| Value::from(value / count as f64))
+                                .map(|value| crate::aggregate::number_value(value / count as f64))
                                 .unwrap_or(Value::Null),
                             _ => Value::Null,
                         }
@@ -5405,7 +5407,6 @@ fn fast_group_typed(
     env: &Env,
     name: &str,
     snapshot: u64,
-    sidecar: Option<&HashMap<u64, std::sync::Arc<DecodedBucket>>>,
 ) -> Result<Option<Vec<Value>>> {
     if !filter.is_null() && !filter.as_object().is_some_and(|object| object.is_empty()) {
         return Ok(None);
@@ -5465,19 +5466,16 @@ fn fast_group_typed(
     } else {
         None
     };
-    let process = |chunk: &[RawBlock<'_>]| -> Result<(
-        HashMap<String, TypedGroup>,
-        HashMap<u64, std::sync::Arc<DecodedBucket>>,
-    )> {
-        let mut out: HashMap<String, TypedGroup> = HashMap::new();
-        let mut local_cache: HashMap<u64, std::sync::Arc<DecodedBucket>> = HashMap::new();
+    let process = |chunk: &[RawBlock<'_>]| -> Result<(TypedGroupMap, DecodedBucketMap)> {
+        let mut out: TypedGroupMap = HashMap::new();
+        let mut local_cache: DecodedBucketMap = HashMap::new();
         for block in chunk {
             let RawBlock::Bucket(bucket, raw) = block else {
                 continue;
             };
-            let decoded = sidecar
-                .and_then(|map| map.get(bucket).cloned())
-                .or_else(|| cached.as_ref().and_then(|cache| cache.get(bucket).cloned()))
+            let decoded = cached
+                .as_ref()
+                .and_then(|cache| cache.get(bucket).cloned())
                 .or_else(|| {
                     decode_bucket_columns(raw, &wanted)
                         .ok()
@@ -6073,9 +6071,9 @@ fn group_parallel_inner(
     };
     if !has_deleted && !has_overlays {
         let snapshot = snapshot as u64;
-        if let Some(groups) = fast_group_typed(
-            &blocks, group_spec, filter, workers, env, name, snapshot, None,
-        )? {
+        if let Some(groups) =
+            fast_group_typed(&blocks, group_spec, filter, workers, env, name, snapshot)?
+        {
             return Ok(groups);
         }
     }
@@ -6625,13 +6623,12 @@ fn encode_side_columns(columns: &[Vec<Option<Value>>]) -> Result<Vec<Vec<Option<
 
 type DecodedColumnRows = (usize, Vec<Vec<Option<Value>>>);
 type DecodedBucket = DecodedColumnRows;
-static GROUP_COLUMN_CACHE: std::sync::OnceLock<
-    std::sync::Mutex<HashMap<String, std::sync::Arc<HashMap<u64, std::sync::Arc<DecodedBucket>>>>>,
-> = std::sync::OnceLock::new();
+type DecodedBucketMap = HashMap<u64, std::sync::Arc<DecodedBucket>>;
+type GroupColumnCache = HashMap<String, std::sync::Arc<DecodedBucketMap>>;
+static GROUP_COLUMN_CACHE: std::sync::OnceLock<std::sync::Mutex<GroupColumnCache>> =
+    std::sync::OnceLock::new();
 
-fn group_column_cache() -> &'static std::sync::Mutex<
-    HashMap<String, std::sync::Arc<HashMap<u64, std::sync::Arc<DecodedBucket>>>>,
-> {
+fn group_column_cache() -> &'static std::sync::Mutex<GroupColumnCache> {
     GROUP_COLUMN_CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
 }
 

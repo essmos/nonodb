@@ -53,6 +53,18 @@ fn acc(name: &str, field: &str) -> Value {
     }
 }
 
+type MatrixRow = (
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+    usize,
+    usize,
+    f64,
+);
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().collect();
     let dir = args
@@ -88,17 +100,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let _ = coll.create_index(field, false);
     }
 
-    let mut rows: Vec<(
-        String,
-        String,
-        String,
-        String,
-        String,
-        String,
-        usize,
-        usize,
-        f64,
-    )> = Vec::new();
+    let mut rows: Vec<MatrixRow> = Vec::new();
     let mut run = |case: String,
                    card: String,
                    key_type: String,
