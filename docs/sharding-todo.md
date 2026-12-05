@@ -1,5 +1,14 @@
 # Sharding — co jeszcze zostało
 
+> **Stan po MVP (2026-12-05):** Phase 0 100M **PASS** i porównane z 10M.
+> API daemon obsługuje create/drop sharded oraz point CRUD/find/count.
+> Testy: core lib **352**, `tests/shard.rs` **11**, daemon **109**;
+> clippy `-D warnings` czysty, GUI `npm run build` OK.
+> Otwarte świadomie: pełny 100M przebieg `shard_import` z manifestem
+> (smoke 1M/3k OK), cursor/k-way merge, indeksy per shard, agregacje,
+> backup/replikacja per shard. Szczegóły w Phase 2–4 i
+> `docs/sharding-phase3-import.md`.
+
 > Plik roboczy. Stan na moment zapisu: Phase 0 **PASS**, P0 core/daemon/GUI
 > zmergowane do `experiment/ts-general` (testy + clippy zielone).
 >
