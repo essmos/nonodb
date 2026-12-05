@@ -2486,11 +2486,11 @@ fn seg_cmd(args: &[String]) -> Result<(), String> {
     let action = args.first().map(String::as_str).unwrap_or("verify");
     let data = PathBuf::from(
         args.get(1)
-            .ok_or("usage: nonodb-cli seg <verify|gc|compact> <data-dir> <collection>")?,
+            .ok_or("usage: nonodb-cli seg <verify|repair|gc|compact> <data-dir> <collection>")?,
     );
     let collection = args
         .get(2)
-        .ok_or("usage: nonodb-cli seg <verify|gc|compact> <data-dir> <collection>")?;
+        .ok_or("usage: nonodb-cli seg <verify|repair|gc|compact> <data-dir> <collection>")?;
     let store = nonodb_core::Store::open(&data).map_err(|error| error.to_string())?;
     match action {
         "verify" => {
@@ -2498,6 +2498,15 @@ fn seg_cmd(args: &[String]) -> Result<(), String> {
                 .verify_columnar_segments(collection)
                 .map_err(|error| error.to_string())?;
             println!("segments verified: {entries} buckets");
+        }
+        "repair" => {
+            let dropped = store
+                .gc_columnar_segments(collection)
+                .map_err(|error| error.to_string())?;
+            let entries = store
+                .verify_columnar_segments(collection)
+                .map_err(|error| error.to_string())?;
+            println!("segment repair dropped: {dropped}; verified: {entries} buckets");
         }
         "gc" => {
             let dropped = store

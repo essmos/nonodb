@@ -17,6 +17,7 @@
 //! `min_key`/`max_key` metadata while keeping directory entries at exactly
 //! 48 bytes, as required by the on-disk format.
 
+use std::borrow::Cow;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -297,6 +298,9 @@ fn decompress_block(codec: Codec, raw_len: usize, compressed: &[u8]) -> Result<V
 }
 
 fn encode_body(codec: Codec, encoded_body: &[u8]) -> Result<Vec<u8>> {
+    if codec == Codec::None {
+        return Ok(encoded_body.to_vec());
+    }
     let blocks: Vec<&[u8]> = encoded_body.chunks(BLOCK_BYTES).collect();
     let block_count =
         u32::try_from(blocks.len()).map_err(|_| segment_error("too many body blocks"))?;
@@ -326,6 +330,9 @@ fn encode_body(codec: Codec, encoded_body: &[u8]) -> Result<Vec<u8>> {
 }
 
 fn decode_body(codec: Codec, body: &[u8]) -> Result<Vec<u8>> {
+    if codec == Codec::None {
+        return Ok(body.to_vec());
+    }
     if body.len() < 4 {
         return Err(segment_error("truncated bucket body"));
     }
@@ -595,7 +602,7 @@ impl SegmentReader {
             let (min_key, max_key) = decode_zone(zone)?;
             entry.min_key = min_key;
             entry.max_key = max_key;
-            validate_entry(&entry, zone_offset as u64)?;
+            validate_entry(&entry, zone_offset as u64, header.codec)?;
             if let Some(previous) = entries.last() {
                 let previous: &BucketEntry = previous;
                 if entry.bucket_id <= previous.bucket_id {
@@ -665,13 +672,23 @@ impl SegmentReader {
 
     /// Read one bucket by id. The returned bytes are exactly `encoded_body`.
     pub fn read_bucket(&self, bucket_id: u64) -> Result<Option<Vec<u8>>> {
+        Ok(self
+            .read_bucket_cow(bucket_id)?
+            .map(Cow::into_owned))
+    }
+
+    /// Reads a bucket as a borrowed slice when the segment codec is `None`.
+    /// This is what keeps a segment scan close to an LMDB scan: raw bodies are
+    /// already compressed at the column-block level, so copying them into a
+    /// second buffer only adds memory bandwidth.
+    pub fn read_bucket_cow(&self, bucket_id: u64) -> Result<Option<Cow<'_, [u8]>>> {
         let Ok(index) = self
             .entries
             .binary_search_by_key(&bucket_id, |entry| entry.bucket_id)
         else {
             return Ok(None);
         };
-        self.read_entry(&self.entries[index]).map(Some)
+        self.read_entry_cow(&self.entries[index]).map(Some)
     }
 
     /// Alias for [`SegmentReader::read_bucket`].
@@ -693,6 +710,10 @@ impl SegmentReader {
     }
 
     fn read_entry(&self, entry: &BucketEntry) -> Result<Vec<u8>> {
+        Ok(self.read_entry_cow(entry)?.into_owned())
+    }
+
+    fn read_entry_cow(&self, entry: &BucketEntry) -> Result<Cow<'_, [u8]>> {
         let start = usize::try_from(entry.offset)
             .map_err(|_| segment_error("bucket offset does not fit in usize"))?;
         let end = start
@@ -702,16 +723,22 @@ impl SegmentReader {
             return Err(segment_error("bucket body outside body region"));
         }
         let container = &self.mmap[start..end];
+        if self.header.codec == Codec::None {
+            if crc(container) != entry.crc32 {
+                return Err(segment_error("bucket body crc mismatch"));
+            }
+            return Ok(Cow::Borrowed(container));
+        }
         let decoded = decode_body(self.header.codec, container)?;
         if crc(&decoded) != entry.crc32 {
             return Err(segment_error("bucket body crc mismatch"));
         }
-        Ok(decoded)
+        Ok(Cow::Owned(decoded))
     }
 }
 
-fn validate_entry(entry: &BucketEntry, body_end: u64) -> Result<()> {
-    if entry.len < 4 {
+fn validate_entry(entry: &BucketEntry, body_end: u64, codec: Codec) -> Result<()> {
+    if codec != Codec::None && entry.len < 4 {
         return Err(segment_error(
             "bucket body is shorter than its container header",
         ));

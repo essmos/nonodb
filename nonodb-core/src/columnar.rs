@@ -91,6 +91,7 @@ pub enum Storage {
     #[default]
     Segment,
     SegmentLz4,
+    SegmentRaw,
 }
 
 impl Storage {
@@ -99,8 +100,9 @@ impl Storage {
             "" | "legacy" => Ok(Self::Legacy),
             "segment" | "segment-zstd" => Ok(Self::Segment),
             "segment-lz4" | "lz4" => Ok(Self::SegmentLz4),
+            "segment-raw" | "none" => Ok(Self::SegmentRaw),
             other => Err(Error::Query(format!(
-                "unknown columnar storage `{other}` (use legacy, segment, or segment-lz4)"
+                "unknown columnar storage `{other}` (use legacy, segment, segment-lz4, or segment-raw)"
             ))),
         }
     }
@@ -110,6 +112,7 @@ impl Storage {
             Self::Legacy => "legacy",
             Self::Segment => "segment",
             Self::SegmentLz4 => "segment-lz4",
+            Self::SegmentRaw => "segment-raw",
         }
     }
 
@@ -316,6 +319,10 @@ impl SegmentBuckets {
     }
 
     fn read(&self, bucket: u64) -> Result<Option<Vec<u8>>> {
+        Ok(self.read_cow(bucket)?.map(Cow::into_owned))
+    }
+
+    fn read_cow(&self, bucket: u64) -> Result<Option<Cow<'_, [u8]>>> {
         let Ok(position) = self
             .index
             .binary_search_by_key(&bucket, |(candidate, _)| *candidate)
@@ -323,7 +330,7 @@ impl SegmentBuckets {
             return Ok(None);
         };
         let (_, reader) = self.index[position];
-        self.readers[reader].read_bucket(bucket)
+        self.readers[reader].read_bucket_cow(bucket)
     }
 
     fn keys(&self) -> impl Iterator<Item = u64> + '_ {
@@ -355,7 +362,7 @@ impl<'db, 'txn> CompositeBuckets<'db, 'txn> {
         if let Some(value) = self.lmdb.get(id)? {
             return Ok(Some(value));
         }
-        Ok(self.segments.read(id)?.map(Cow::Owned))
+        self.segments.read_cow(id)
     }
 
     fn iter_buckets(&self) -> Result<BucketIter<'_>> {
@@ -3314,6 +3321,7 @@ fn segment_pending() -> &'static std::sync::Mutex<HashMap<String, PendingSegment
 fn segment_codec(storage: Storage) -> Codec {
     match storage {
         Storage::SegmentLz4 => Codec::Lz4,
+        Storage::SegmentRaw => Codec::None,
         _ => Codec::Zstd,
     }
 }
@@ -3337,6 +3345,7 @@ fn flush_segment_pending(
     env: &Env,
     name: &str,
     db: &Database<Bytes, Bytes>,
+    settings: &Settings,
     force: bool,
 ) -> Result<()> {
     let key = format!("{}:{}", env.path().display(), name);
@@ -3371,11 +3380,20 @@ fn flush_segment_pending(
             .duration_since(std::time::UNIX_EPOCH)
             .map(|value| value.as_secs())
             .unwrap_or(0),
-        codec: segment_codec(Storage::Segment),
+        codec: segment_codec(settings.storage),
     };
     let mut writer = SegmentWriter::create(&absolute, header)?;
     for (bucket, rows, body) in &pending.bodies {
-        writer.append(*bucket, *rows, body, 0, 0, None, None)?;
+        let (min_ts, max_ts, min_key, max_key) = segment_bucket_meta(body);
+        writer.append(
+            *bucket,
+            *rows,
+            body,
+            min_ts,
+            max_ts,
+            min_key,
+            max_key,
+        )?;
     }
     let info = writer.finish()?;
     let record = SegmentRecord {
@@ -3392,6 +3410,39 @@ fn flush_segment_pending(
         db.delete(&mut *wtxn, &bucket_key(*bucket))?;
     }
     Ok(())
+}
+
+fn segment_bucket_meta(body: &[u8]) -> (i64, i64, Option<i64>, Option<i64>) {
+    let mut min_ts = i64::MAX;
+    let mut max_ts = i64::MIN;
+    let mut min_key: Option<i64> = None;
+    let mut max_key: Option<i64> = None;
+    if let Ok(docs) = decode_bucket(body) {
+        for doc in docs {
+            if let Some(ts) = doc.get("ts").and_then(Value::as_i64) {
+                min_ts = min_ts.min(ts);
+                max_ts = max_ts.max(ts);
+            }
+            if let Ok(id) = doc_id(&doc) {
+                let mut key = [0u8; 8];
+                for (slot, byte) in key.iter_mut().zip(id.as_bytes()) {
+                    *slot = *byte;
+                }
+                let key = i64::from_be_bytes(key);
+                if min_key.is_none_or(|current| key < current) {
+                    min_key = Some(key);
+                }
+                if max_key.is_none_or(|current| key > current) {
+                    max_key = Some(key);
+                }
+            }
+        }
+    }
+    if min_ts > max_ts {
+        min_ts = 0;
+        max_ts = 0;
+    }
+    (min_ts, max_ts, min_key, max_key)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3422,7 +3473,7 @@ fn queue_segment_bucket(
         pending.bodies.len() >= buckets || pending.bytes >= bytes
     };
     if should_flush {
-        flush_segment_pending(wtxn, env, name, db, false)?;
+        flush_segment_pending(wtxn, env, name, db, settings, false)?;
     }
     Ok(())
 }
@@ -3459,7 +3510,7 @@ pub fn migrate_to_segments(
         )?;
         moved = moved.saturating_add(1);
     }
-    flush_segment_pending(wtxn, env, name, &db, true)?;
+    flush_segment_pending(wtxn, env, name, &db, settings, true)?;
     Ok(moved)
 }
 
@@ -3513,14 +3564,15 @@ pub fn compact_segments(
             let body = reader
                 .read_bucket(entry.bucket_id)?
                 .ok_or_else(|| Error::Query("segment bucket disappeared during compact".into()))?;
+            let (min_ts, max_ts, min_key, max_key) = segment_bucket_meta(&body);
             writer.append(
                 entry.bucket_id,
                 entry.rows,
                 &body,
-                entry.min_ts,
-                entry.max_ts,
-                entry.min_key,
-                entry.max_key,
+                min_ts,
+                max_ts,
+                min_key,
+                max_key,
             )?;
         }
         let info = writer.finish()?;
@@ -3721,7 +3773,7 @@ pub fn seal_all(wtxn: &mut RwTxn<'_>, env: &Env, name: &str, settings: &Settings
         }
     }
     if buckets.is_empty() {
-        flush_segment_pending(wtxn, env, name, &db, true)?;
+        flush_segment_pending(wtxn, env, name, &db, settings, true)?;
         return Ok(0);
     }
     let visible_before = visible_rows(&*wtxn, env, name)? as u64;
@@ -3744,7 +3796,7 @@ pub fn seal_all(wtxn: &mut RwTxn<'_>, env: &Env, name: &str, settings: &Settings
     // Flush queued buckets before folding overlays: an immutable segment
     // keeps its overlays, while rewriting a queued LMDB bucket here would make
     // the already-queued body stale.
-    flush_segment_pending(wtxn, env, name, &db, true)?;
+    flush_segment_pending(wtxn, env, name, &db, settings, true)?;
     compact_overlays(wtxn, env, name, settings)?;
     Ok(sealed)
 }
@@ -7926,9 +7978,28 @@ fn find_projected_parallel(
     let Some(db) = env.open_database::<Bytes, Bytes>(rtxn, Some(&db_name(name)))? else {
         return Ok(Some(Vec::new()));
     };
-    if db.prefix_iter(rtxn, &[KEY_OVERLAY][..])?.next().is_some()
-        || db.prefix_iter(rtxn, &[KEY_DELETED][..])?.next().is_some()
-    {
+    let mut overlays: HashMap<Locator, Map<String, Value>> = HashMap::new();
+    let mut deleted: HashSet<Locator> = HashSet::new();
+    for item in db.prefix_iter(rtxn, &[KEY_OVERLAY][..])? {
+        let (key, value) = item?;
+        if let Some(locator) = key_locator(key) {
+            overlays.insert(locator, serde_json::from_slice(value)?);
+        }
+    }
+    for item in db.prefix_iter(rtxn, &[KEY_DELETED][..])? {
+        let (key, _) = item?;
+        if let Some(locator) = key_locator(key) {
+            deleted.insert(locator);
+        }
+    }
+    let dirty: HashSet<u64> = overlays
+        .keys()
+        .chain(deleted.iter())
+        .map(|locator| locator.0)
+        .collect();
+    if !dirty.is_empty() {
+        // The projected top-k path does not yet reproduce full-document
+        // tie/order semantics with overlays; use the general find path.
         return Ok(None);
     }
     let Some(limit) = query.limit else {
@@ -7980,43 +8051,62 @@ fn find_projected_parallel(
         let mut worst: Option<Value> = None;
         for block in chunk {
             match block {
-                RawBlock::Bucket(_, raw) if !raw.starts_with(WRITE_MAGIC) => {
-                    let quick = if all_top_level { simple_eq } else { None };
-                    if let Some((field, expected)) = quick {
-                        let threshold = simple_sort
-                            .as_ref()
-                            .map(|(field, descending)| (*field, *descending, worst.as_ref()));
-                        for doc in
-                            decode_bucket_projected_eq(raw, &paths, field, expected, threshold)?
-                        {
-                            candidates.push(Value::Object(doc));
-                        }
-                        if let Some((sort_field, _)) = simple_sort {
-                            if !candidates.is_empty() {
-                                sort_candidates_by_id(&mut candidates);
-                                top = crate::collection::top_k_docs(
-                                    top.drain(..).chain(candidates.drain(..)),
-                                    sort,
-                                    want,
-                                );
-                                worst = (top.len() >= want)
-                                    .then(|| {
-                                        top.last().and_then(|doc| doc.get(sort_field)).cloned()
-                                    })
-                                    .flatten();
+                RawBlock::Bucket(bucket, raw) if !raw.starts_with(WRITE_MAGIC) => {
+                    if dirty.contains(bucket) {
+                        for (row, doc) in decode_bucket(raw)?.into_iter().enumerate() {
+                            let locator = (*bucket, row as u32);
+                            if deleted.contains(&locator) {
+                                continue;
                             }
-                        }
-                    } else {
-                        for doc in decode_bucket_projected(raw, &paths)? {
+                            let doc = overlays.get(&locator).cloned().unwrap_or(doc);
                             let value = Value::Object(doc);
                             if crate::query::matcher::matches(&value, filter) {
                                 candidates.push(value);
                             }
                         }
+                    } else {
+                        let quick = if all_top_level { simple_eq } else { None };
+                        if let Some((field, expected)) = quick {
+                            let threshold = simple_sort
+                                .as_ref()
+                                .map(|(field, descending)| (*field, *descending, worst.as_ref()));
+                            for doc in
+                                decode_bucket_projected_eq(raw, &paths, field, expected, threshold)?
+                            {
+                                candidates.push(Value::Object(doc));
+                            }
+                            if let Some((sort_field, _)) = simple_sort {
+                                if !candidates.is_empty() {
+                                    sort_candidates_by_id(&mut candidates);
+                                    top = crate::collection::top_k_docs(
+                                        top.drain(..).chain(candidates.drain(..)),
+                                        sort,
+                                        want,
+                                    );
+                                    worst = (top.len() >= want)
+                                        .then(|| {
+                                            top.last().and_then(|doc| doc.get(sort_field)).cloned()
+                                        })
+                                        .flatten();
+                                }
+                            }
+                        } else {
+                            for doc in decode_bucket_projected(raw, &paths)? {
+                                let value = Value::Object(doc);
+                                if crate::query::matcher::matches(&value, filter) {
+                                    candidates.push(value);
+                                }
+                            }
+                        }
                     }
                 }
-                RawBlock::Bucket(_, raw) => {
-                    for doc in decode_bucket(raw)? {
+                RawBlock::Bucket(bucket, raw) => {
+                    for (row, doc) in decode_bucket(raw)?.into_iter().enumerate() {
+                        let locator = (*bucket, row as u32);
+                        if deleted.contains(&locator) {
+                            continue;
+                        }
+                        let doc = overlays.get(&locator).cloned().unwrap_or(doc);
                         let value = Value::Object(doc);
                         if crate::query::matcher::matches(&value, filter) {
                             candidates.push(value);

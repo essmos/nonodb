@@ -342,3 +342,91 @@ Raw logs: `data/perf-baseline/aggregate-segment-partial-100m.log`,
 `data/perf-baseline/aggregate-segment-partial-after-update-100m.log`,
 `data/perf-baseline/aggregate-segment-partial-after-delete-100m.log`,
 `data/perf-baseline/aggregate-segment-partial-final-100m.log`.
+
+## Segment storage on the 100M fixture (2026-12, post-migration)
+
+Fixture `data/shard-perf-write` was migrated in place with
+`Store::migrate_columnar_to_segments` (10 shards, 21815 buckets/shard), then
+verified with `seg verify`, legacy buckets were purged and LMDB was compacted.
+
+### (a) Read parity before vs after migration
+
+| Operation | Before (LMDB) | After (`.seg`) | Ratio |
+|---|---:|---:|---:|
+| point p50 | 0.028 ms | 0.016–0.024 ms | 0.57–0.86× |
+| `find_limit` 10 p50 | 15.981 ms | 18.649–19.826 ms | 1.17–1.24× |
+| `find_filter_sort` 100, cold | 49.750 ms | 238.8 ms | 4.8× |
+| `find_filter_sort` 100, warm | 49.750 ms | 161.4 ms | 3.2× |
+
+`point` and `find_limit` stay inside the 2× gate. `find_filter_sort` does not:
+the segment path still materializes/decodes all segment buckets instead of
+using the `(status, ts)` index / planner pruning. This is an explicit open
+regression, not a pass. It is the next work item (query planner + directory
+min/max pruning). Do not treat the segment read path as fully at parity until
+this is closed.
+
+### (b) Sharded `$group` on segments, including mutation/restart
+
+Same 100M pipeline (4 groups), result cache disabled, each row is a fresh
+process (restart included):
+
+| State | p50 | ns/doc |
+|---|---:|---:|
+| before migration | 268.1 ms | 2.68 |
+| after migration, no mutation | 271.0–290.5 ms | 2.71–2.91 |
+| after update+delete, restart | 275.8 ms | 2.76 |
+
+All are far below the 5 s gate. Only dirty/updated buckets are recomputed from
+the partial sidecar; the rest of the shard uses the existing per-bucket
+partials.
+
+### (c) Segment size vs LMDB
+
+| Artifact | Size |
+|---|---:|
+| 860 `.seg` files | 29,585,501,064 B = 27.55 GiB |
+| LMDB `data.mdb` before purge/compact | 67.54 GiB |
+| `shard-perf-write` before purge | 99 GB |
+| `shard-perf-write` after purge/compact | 59 GB |
+| LMDB `data.mdb` after compact | 28.01 GiB |
+| sidecars (`colproj-*`) | 3.23 GiB |
+
+Purge found **0** remaining `KEY_BUCKET` entries because migration already
+removed them logically; the 67.5 GiB LMDB file consisted of free pages plus
+ids/indexes/registry. `nonodb-cli compact` shrank each `data.mdb` (~6.9 GiB →
+~2.9 GiB). Total directory dropped 99 → 59 GB.
+
+### (d) `rm` frees space and verify catches the missing file
+
+One segment `0000000001-0000000100.compact-…seg`, size **33,712,950 B**:
+
+| Step | `df` Available bytes |
+|---|---:|
+| before `rm` | 130,905,145,344 |
+| after `rm` + `sync` | 130,939,092,992 |
+| delta | **+33,947,648 B** |
+
+`nonodb-cli seg verify data/shard-perf-write/shard-00 docs` then failed with
+`io: No such file or directory` (expected: registry names the removed file).
+The file was restored from tmpfs and `seg verify` returned
+`segments verified: 21815 buckets`.
+
+### (e) Peak RSS and swap
+
+| Phase | Peak RSS | Swap used |
+|---|---:|---:|
+| before migration (existing logs) | 5,623.9–5,961.9 MB | 885 MB |
+| migration of one 10M shard | 2,471.3 MB | unchanged |
+| after migration/purge benchmark | 2,828.9–2,920.4 MB | 885 MB |
+| offline LMDB compact per shard | 2,845–2,897 MB | unchanged |
+
+The segment path does **not** increase peak RSS over the pre-migration logs; it
+is lower and stays below 3 GB. Swap stayed at 885 MB throughout (total 2047 MB).
+`segment.rs` does not mmap on the raw path for reads used here; it returns a
+borrowed slice from the reader's mapping only when the codec is `None`.
+
+Raw logs: `pre-migration-100m.log`, `post-migration-raw-borrow2-warm-100m.log`,
+`post-purge-segment-100m.log`, `post-purge-segment-final-100m.log`,
+`post-purge-segment-after-mutation-100m.log`,
+`migration-rss-10m.log`, `compact-lmdb-after-segments-100m.log`,
+`purge-legacy-100m.log`.

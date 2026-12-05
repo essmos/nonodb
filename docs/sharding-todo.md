@@ -29,13 +29,12 @@ insert/update/find/aggregation na 100M nie jest zmierzona i zaakceptowana.
 
 ### P0 — wydajność (teraz)
 
-> **Status agregacji (100M sharded):** ścieżka ogólna 122.6 s została zastąpiona
-> materializowanymi partialami per bucket. Query `$group` czyta 45 MB partiali i
-> scala je w **130–159 ms** (1.3–1.6 ns/doc, 4.5 MB/shard); build partiali to
-> 277 s jednorazowo. Szczegóły i komendy: `docs/sharding-perf-baseline.md`.
-> Macierze operatorów i search: `docs/operator-matrix.md`,
-> `docs/search-matrix.md`. Ścieżka partial jest ważna tylko dla niezmienionego
-> snapshotu, pustego `$match` i grupy zgodnej z zapisanym spec.
+> **Status agregacji (100M sharded):** ogólny skan został zastąpiony
+> partialami per bucket; segmenty `.seg` są domyślną pamięcią zamkniętych
+> bucketów, a partiale są utrzymywane przyrostowo (tylko brudne/nowe buckety).
+> Wszystkie liczby, w tym czasy po update/delete/restarcie, znajdują się
+> wyłącznie w `docs/sharding-perf-baseline.md`. Macierze operatorów i search:
+> `docs/operator-matrix.md`, `docs/search-matrix.md`.
 
 
 #### P0-A. Zapis: insert/update/delete
@@ -115,18 +114,21 @@ insert/update/find/aggregation na 100M nie jest zmierzona i zaakceptowana.
 
 - Phase 0: **10/10 importów**, **10/10 compactów**, attach i benchmark 100M **PASS**.
 - Raport: `docs/sharding-phase0-report.md`, dane: `data/shard-phase0`.
-- Fizyczny rozmiar 100M: **68 GB** na dysku; dane logiczne po compact ~29,6 GB.
-- Priorytet: wydajność; ciężki import 100M został zatrzymany.
-- Query-opt wdrożony: `find_limit` **13,3 s → 0,93 ms p50**,
-      `find_filter_sort` z indeksem **~172 s → 53–93 ms**.
-- Persistent shard handles: point **0,016 ms**, `find_limit` **0,87–0,93 ms p50**
-      (cold max 7,4–7,9 ms; bramka na warm p50).
-- `count({})` po jednorazowej naprawie stats: **0,410 ms**.
-- Agregacja: `$group` **122,6 s** p50 = **1,69× na 10M wierszy**
-      (1,66× 100M single; wall 16,9× przez 10× danych).
-- Baseline i liczby: `docs/sharding-perf-baseline.md`.
-- Kopia zapisów: `data/shard-perf-write` (68 GB, czysta po usunięciu
-      bookkeepingów; indeks na 10 shardach).
+- Segmenty `.seg` są **wdrożone i domyślne** dla nowych kolekcji kolumnowych
+  (`storage=segment`, commit `962acd0`); rollback to `storage=legacy`.
+- Fixture 100M `data/shard-perf-write` jest po migracji i purge: 860 plików
+  `.seg`, 21815 zweryfikowanych bucketów na shard, 59 GB katalogu całości
+  (LMDB 29 GB + segmenty 27,5 GB + sidecary 3,2 GB). Wcześniej 99 GB.
+- `seg verify` przechodzi na wszystkich shardach; usunięcie jednego pliku
+  natychmiast zwalnia miejsce, a `verify` zgłasza brak pliku (dowód w baseline).
+- Agregacja: partiale per bucket zamiast 122,6 s; liczby wyłącznie w
+  `docs/sharding-perf-baseline.md`. Po update/delete/restarcie nadal poniżej
+  bramki 5 s.
+- Point/find działają na segmentach; `find_filter_sort` ma jawnie odnotowaną
+  regresję względem pomiaru przed migracją — szczegóły i następny krok w
+  baseline (query planner + pruning po min/max).
+- Baseline i wszystkie liczby: `docs/sharding-perf-baseline.md`.
+- Kopia zapisów: `data/shard-perf-write` (po purge/compact 59 GB).
 
 ## Zrobione
 
@@ -138,11 +140,8 @@ insert/update/find/aggregation na 100M nie jest zmierzona i zaakceptowana.
 - [x] Odrzucanie cross-shard writes (`Error::CrossShard`).
 - [x] `count` jako suma.
 - [x] Scatter-gather `find` z podstawowym globalnym sortem i limitem.
-- [x] `find_stream` dla niesortowanych zapytań.
-- [x] Poprawiony bug `skip + limit`: shard lokalnie nie aplikuje globalnego
-      `skip`; test przechodzi.
-- [x] Mapowanie `CrossShard` → `cross_shard`,
-      `ResourceExhausted` → `resource_exhausted`, `unsupported_operation`,
+- [x] `find_stream` dla niesortowanych zapytań; poprawiony `skip + limit`.
+- [x] Typed errors: `cross_shard`, `resource_exhausted`, `unsupported_operation`,
       `unavailable_shard`, `partial_commit`; testy przechodzą.
 - [x] Trusted bulk path (`NONODB_COLUMNAR_TRUSTED`) — pomija sprawdzanie
       duplikatów w batchu; nadal zapisuje guard/locatory.
@@ -153,33 +152,41 @@ insert/update/find/aggregation na 100M nie jest zmierzona i zaakceptowana.
       `count = 100 000 000`, `shard_bench`, raport.
 - [x] Dokumentacja: plan shardingu, kontrakt backendu, plan GUI,
       harness testowy, ten TODO.
-- [x] Raport Phase 3: `docs/sharding-phase3-import.md` (uczciwie: smoke i
-      przerwany pełny run).
-- [x] Harness `scripts/shard_parity_gate.py` (dry-run i `py_compile` OK;
-      pełny benchmark jeszcze nieuruchomiony).
-
-## W toku
-
-- [x] Baseline 100M: cold/warm `count`/`find_limit`/point/filter, zapis na
-      jednorazowej kopii (patrz `docs/sharding-perf-baseline.md`).
-- [x] Diagnoza `find_limit`: `ensure_find_budget` skanował cały shard.
+- [x] Raport Phase 3: `docs/sharding-phase3-import.md`.
+- [x] Harness `scripts/shard_parity_gate.py`.
+- [x] Baseline 100M cold/warm: `count`, `find_limit`, point, filter — liczby
+      tylko w `docs/sharding-perf-baseline.md`.
 - [x] Indeksy per shard `(status, ts: -1)` + create/drop/list.
-- [x] TopK/k-way merge dla sortowanych wyników.
-- [x] Równoległy fan-out odczytu.
-- [x] Baseline i implementacja agregacji `$group`/`$sort`/`$limit`.
-- [x] Domknięcie progu dla point/delete (point 0,016 ms, delete 1,31 ms warm).
-- [x] Daemon `aggregate` + secondary-index fan-out (create/drop/list).
+- [x] TopK/k-way merge, równoległy fan-out odczytu, indeksy w find.
+- [x] Agregacje cross-shard: mergeowalne `$match`/`$project` przed `$group`/
+      `$sort`/`$skip`/`$limit`, akumulatory sum/count/min/max/avg; inne plany
+      odrzucane typed `unsupported_operation`.
+- [x] Daemon `aggregate` + secondary-index fan-out.
+- [x] Adaptacyjny limit dokumentów/grup z `MemoryBudget` + jawny typed błąd
+      przy przekroczeniu kardynalności.
+- [x] Segmenty `.seg`: append-only format, zstd-1/lz4/raw per blok, CRC,
+      directory z min/max, `BucketSource`/`CompositeBuckets`.
+- [x] Seal przez 256 bucketów/limit, fsync przed rejestrem, sieroty i GC.
+- [x] Migrator online per shard, wznawialny, z weryfikacją checksumów.
+- [x] Kompakcja pojedynczego segmentu + `seg verify|repair|gc|compact`.
+- [x] Domyślne `storage=segment`; jawny rollback `storage=legacy`.
+- [x] Purge legacy bucketów po `seg verify` + compact LMDB; fixture zmniejszony
+      z 99 GB do 59 GB.
+- [x] Pomiar RSS/swap: segmentowa ścieżka nie zwiększa peak RSS; liczby tylko
+      w baseline.
 
 ## Nie zrobione / później
 
 - [ ] Rollback poprzedniej wersji katalogu.
 - [ ] Writery per shard z partial commit i eventami.
 - [ ] Cursor pagination i k-way merge.
-- [ ] Indeksy per shard i merge search/vector/fuzzy.
-- [ ] Agregacje cross-shard.
-- [ ] Import 100M z manifestem/resume.
+- [ ] Import 100M z manifestem/resume w finalnej wersji.
 - [ ] Backup/restore, replikacja, maintenance per shard.
-- [ ] Sharding timeseries.
+- [ ] Rebalancing/multi-node i sharding timeseries.
+- [ ] **Następny krok:** query planner korzystający z rejestru segmentów oraz
+      pruning po `min/max` z directory (bez otwierania plików); domknąć
+      `find_filter_sort` na segmentach do progu ≤2× względem LMDB.
+
 ## Phase 0 — measurement spike (zakończone, referencja)
 
 - [x] Poczekać na import shardów 06–09.

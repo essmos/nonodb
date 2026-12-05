@@ -209,8 +209,9 @@ Zrealizowane w `experiment/ts-general`:
 - `BucketSource` / `CompositeBuckets`: wszystkie odczyty `KEY_BUCKET` przechodzą
   przez wspólną abstrakcję LMDB + `.seg`; jest tylko jedna implementacja LMDB.
 - Format `.seg`: nagłówek 128 B, bloki 32 KiB (`none`/`zstd-1`/`lz4`), tablica
-  długości bloków, directory 64 B na bucket (posortowane, z `min/max`) i footer
-  64 B; CRC32 całości i per bucket. Odczyty przez mmap, `verify` wykrywa
+  długości bloków, directory 48 B na bucket (posortowane) + 16 B zone-map
+  sidecar z `min_ts/max_ts` i `min_key/max_key`, oraz footer 64 B; CRC32 całości
+  i per bucket. Odczyty przez mmap, `verify` wykrywa
   ucięcie, bit-flip i uszkodzony nagłówek/directory.
 - Seal: pending do 256 bucketów / 512 MB, plik fsyncowany **przed** zapisem
   rejestru `KEY_SEG`; rejestr używa ścieżek relatywnych, a sieroty są usuwane
@@ -229,8 +230,10 @@ Zrealizowane w `experiment/ts-general`:
   239 ms świeżo, 272–337 ms po update, 289 ms po delete, po restarcie — patrz
   `docs/sharding-perf-baseline.md`.
 
-Znane odstępstwa od pierwotnego planu: directory ma 64 B (nie 48 B) i jest
-poprzedzone 64-bajtowym footerem; `Error::SegmentCorrupt`/`SegmentFormat` są
+Znane odstępstwa od pierwotnego planu: zamiast opcjonalnych pól w 48-bajtowym
+directory jest osobny 16-bajtowy zone-map sidecar przed directory; `Codec::None`
+(bez dodatkowej kompresji już skompresowanego payloadu NCB1) jest dodatkowym
+wariantem obok zstd/lz4. `Error::SegmentCorrupt`/`SegmentFormat` są
 zdefiniowane, ale większość ścieżki zwraca `Error::Query` z czytelnym opisem.
 Testy crash-injection `kill -9` i ZFS rollback nie są wykonywane w tym
 środowisku (brak `zfs`); ich rolę pokrywają testy ucięcia/bit-flip i GC sierot.
