@@ -3,7 +3,6 @@ use serde_json::json;
 
 #[test]
 fn sharded_group_without_sidecar_is_explicit_and_then_materializes() {
-    std::env::set_var("NONODB_GROUP_SIDECAR_MIN_ROWS", "1");
     std::env::remove_var("NONODB_AGGREGATE_ALLOW_SCAN");
     let root = tempfile::tempdir().unwrap();
     let docs = ShardedCollection::create(
@@ -47,5 +46,4 @@ fn sharded_group_without_sidecar_is_explicit_and_then_materializes() {
     }
     let rows = docs.aggregate(&pipeline).unwrap();
     assert_eq!(rows.len(), 2);
-    std::env::remove_var("NONODB_GROUP_SIDECAR_MIN_ROWS");
 }

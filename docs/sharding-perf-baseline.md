@@ -327,7 +327,8 @@ registers the exact group spec and starts a background build in every shard
 (`Store::start_group_sidecar` / `ShardedCollection::start_group_sidecar`).
 While it is building, the query returns the explicit
 `group spec not materialized …` error with a retry hint; progress is visible
-through `group_sidecar_status`. A general scan is available only with the
+through `group_sidecar_status` (or the daemon `group_sidecar` operation).
+A general scan is available only with the
 explicit `NONODB_AGGREGATE_ALLOW_SCAN=1` opt-in. The spec registry is bounded
 by LRU (32) and TTL (7 days, `NONODB_GROUP_SPEC_TTL_SECS`), and once a group
 sidecar is ready the per-bucket `colproj-<hash>-<snapshot>.bin` files are

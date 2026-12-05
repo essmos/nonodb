@@ -143,6 +143,10 @@ pub enum Error {
     /// A segment write request violated the format contract.
     #[error("segment format error: {0}")]
     SegmentFormat(String),
+
+    /// A `$group` plan has no materialized sidecar yet.
+    #[error("group spec not materialized: {0}")]
+    GroupSidecarNotMaterialized(String),
 }
 
 impl Error {

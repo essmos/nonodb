@@ -373,6 +373,13 @@ pub enum Request {
     CloseCursor {
         cursor_id: u64,
     },
+    /// Starts or observes materialized `$group` sidecars for a sharded collection.
+    GroupSidecar {
+        coll: String,
+        spec: Value,
+        #[serde(default)]
+        start: bool,
+    },
     CreateIndex {
         coll: String,
         #[serde(default)]
@@ -1306,6 +1313,7 @@ impl Request {
             Self::CursorAggregate { .. } => "cursor_aggregate",
             Self::GetMore { .. } => "get_more",
             Self::CloseCursor { .. } => "close_cursor",
+            Self::GroupSidecar { .. } => "group_sidecar",
             Self::CreateIndex { .. } => "create_index",
             Self::CreateIndexes { .. } => "create_indexes",
             Self::DropIndex { .. } => "drop_index",
@@ -1430,6 +1438,7 @@ impl Request {
             | Self::CursorAggregate { .. }
             | Self::GetMore { .. }
             | Self::CloseCursor { .. }
+            | Self::GroupSidecar { start: false, .. }
             | Self::ListIndexes { .. }
             | Self::ListTextIndexes { .. }
             | Self::IndexStatus { .. }
@@ -1496,6 +1505,7 @@ impl Request {
             | Self::Count { coll, .. }
             | Self::CursorFind { coll, .. }
             | Self::CursorAggregate { coll, .. }
+            | Self::GroupSidecar { coll, .. }
             | Self::CreateIndex { coll, .. }
             | Self::CreateIndexes { coll, .. }
             | Self::DropIndex { coll, .. }
@@ -1743,6 +1753,7 @@ impl From<nonodb_core::Error> for ApiError {
             E::CommitOutOfOrder(_) => "commit_out_of_order",
             E::SegmentCorrupt(_) => "segment_corrupt",
             E::SegmentFormat(_) => "segment_format",
+            E::GroupSidecarNotMaterialized(_) => "group_sidecar_not_materialized",
         };
         let details = match &e {
             E::CrossShard(reason) => Some(serde_json::json!({

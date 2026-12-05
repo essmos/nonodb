@@ -132,6 +132,7 @@ fn sharded_limited_find_stays_bounded_after_deletes() {
 
 #[test]
 fn sharded_aggregation_merges_groups_across_shards() {
+    std::env::set_var("NONODB_AGGREGATE_ALLOW_SCAN", "1");
     let root = tempfile::tempdir().unwrap();
     let docs = ShardedCollection::create(root.path(), "docs", options(3)).unwrap();
     for index in 0..60 {

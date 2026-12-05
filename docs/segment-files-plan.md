@@ -233,7 +233,9 @@ Zrealizowane w `experiment/ts-general`:
   rejestruje spec w `group-specs/<hash>.json`, uruchamia budowę w tle
   (`Store::start_group_sidecar`) i zwraca jawny
   `Error("group spec not materialized …")` z podpowiedzią; postęp jest
-  obserwowalny przez `Store::group_sidecar_status`/`ShardedCollection`.
+  obserwowalny przez `Store::group_sidecar_status`/`ShardedCollection` oraz
+  operację daemona `group_sidecar` (`start: false` = status, `start: true` =
+  rejestracja i start budowy).
   Nie ma cichego fallbacku do skanu ogólnego; skan wymaga jawnego
   `NONODB_AGGREGATE_ALLOW_SCAN=1`. Rejestr ma LRU (32 specy) i TTL (7 dni,
   `NONODB_GROUP_SPEC_TTL_SECS`), a po gotowym sidecarze pliki

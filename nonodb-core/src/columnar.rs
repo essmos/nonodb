@@ -7421,7 +7421,21 @@ pub fn start_group_sidecar(env: &Env, name: &str, spec: &Value) -> Result<GroupS
     let name = name.to_string();
     let spec = spec.clone();
     std::thread::spawn(move || {
-        let result = build_group_projection(&env, &name, &spec);
+        let progress_env = env.clone();
+        let progress_spec = spec.clone();
+        let result = build_group_projection_with_progress(&env, &name, &spec, |done, total| {
+            let _ = write_group_status(
+                &progress_env,
+                &progress_spec,
+                hash,
+                &GroupSidecarStatus {
+                    state: "building".into(),
+                    done: done as u64,
+                    total: total as u64,
+                    error: None,
+                },
+            );
+        });
         let status = match result {
             Ok(buckets) if buckets > 0 => {
                 let _ = gc_projection_files(&env);
@@ -7665,6 +7679,15 @@ fn partial_to_group(partial: SidePartial, plan: &TypedPlan) -> TypedGroup {
 }
 
 pub fn build_group_projection(env: &Env, name: &str, group_spec: &Value) -> Result<usize> {
+    build_group_projection_with_progress(env, name, group_spec, |_, _| {})
+}
+
+pub fn build_group_projection_with_progress(
+    env: &Env,
+    name: &str,
+    group_spec: &Value,
+    mut progress: impl FnMut(usize, usize),
+) -> Result<usize> {
     let Some(plan) = typed_group_plan(group_spec) else {
         return Ok(0);
     };
@@ -7698,6 +7721,10 @@ pub fn build_group_projection(env: &Env, name: &str, group_spec: &Value) -> Resu
     }
     let mut materialized = Vec::new();
     let source = bucket_source(env, name, &src, &rtxn)?;
+    let total = source
+        .last_bucket()?
+        .map_or(0, |bucket| bucket.saturating_add(1) as usize);
+    let mut done = 0usize;
     for item in source.iter_buckets()? {
         let (bucket, raw) = item?;
         let Some((rows, columns)) = decode_bucket_columns(&raw, &wanted)? else {
@@ -7738,6 +7765,10 @@ pub fn build_group_projection(env: &Env, name: &str, group_spec: &Value) -> Resu
         let encoded =
             bincode::serialize(&partials).map_err(|error| Error::JsonFast(error.to_string()))?;
         materialized.push((bucket, encoded));
+        done += 1;
+        if done.is_multiple_of(256) {
+            progress(done, total);
+        }
     }
     rtxn.commit()?;
     if !complete {
@@ -7756,6 +7787,7 @@ pub fn build_group_projection(env: &Env, name: &str, group_spec: &Value) -> Resu
         out.flush()?;
     }
     std::fs::rename(&tmp, &path)?;
+    progress(materialized.len(), total.max(materialized.len()));
     Ok(materialized.len())
 }
 

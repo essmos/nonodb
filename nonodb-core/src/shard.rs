@@ -1314,14 +1314,6 @@ impl ShardedCollection {
             let mut missing = 0usize;
             let mut status = None;
             for collection in &self.collections {
-                let rows = collection.count(&json!({})).unwrap_or(0);
-                let min_rows: usize = std::env::var("NONODB_GROUP_SIDECAR_MIN_ROWS")
-                    .ok()
-                    .and_then(|value| value.parse().ok())
-                    .unwrap_or(1_000_000);
-                if rows < min_rows {
-                    continue;
-                }
                 if !crate::columnar::group_sidecar_ready(collection.env(), &partial) {
                     if status.is_none() {
                         status = Some(collection.store_id());
@@ -1335,8 +1327,8 @@ impl ShardedCollection {
                 }
             }
             if missing > 0 {
-                return Err(Error::Query(format!(
-                    "group spec not materialized for {missing} shard(s); background build started (first shard {}); retry when `group_sidecar_status` reports ready, or set NONODB_AGGREGATE_ALLOW_SCAN=1 for explicit general fallback",
+                return Err(Error::GroupSidecarNotMaterialized(format!(
+                    "for {missing} shard(s); background build started (first shard {}); retry when `group_sidecar_status` reports ready, or set NONODB_AGGREGATE_ALLOW_SCAN=1 for explicit general fallback",
                     status.unwrap_or(0)
                 )));
             }

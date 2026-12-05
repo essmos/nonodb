@@ -576,6 +576,25 @@ pub fn try_execute(store: &Store, req: &Request) -> Result<Option<Value>, ApiErr
             let _ = max_time_ms;
             json!({ "results": collection.aggregate(pipeline)? })
         }
+        Request::GroupSidecar { spec, start, .. } => {
+            let statuses = if *start {
+                collection.start_group_sidecar(spec)?
+            } else {
+                collection
+                    .group_sidecar_status(spec)
+                    .into_iter()
+                    .map(|status| {
+                        status.unwrap_or(nonodb_core::columnar::GroupSidecarStatus {
+                            state: "missing".into(),
+                            done: 0,
+                            total: 0,
+                            error: None,
+                        })
+                    })
+                    .collect()
+            };
+            json!({ "shards": statuses })
+        }
         Request::CreateIndex {
             field,
             fields,
@@ -763,6 +782,7 @@ mod tests {
 
     #[test]
     fn sharded_aggregate_and_indexes_are_user_facing() {
+        std::env::set_var("NONODB_AGGREGATE_ALLOW_SCAN", "1");
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path()).unwrap();
         let plan = ValidatedShardedCreate {
@@ -798,6 +818,15 @@ mod tests {
         let out = try_execute(&store, &aggregate).unwrap().unwrap();
         assert_eq!(out["results"].as_array().unwrap().len(), 2);
         assert_eq!(out["results"][0]["_id"], "other");
+
+        let sidecar: Request = serde_json::from_value(json!({
+            "op": "group_sidecar",
+            "coll": "docs",
+            "spec": {"_id": "$status", "n": {"$sum": 1}, "total": {"$sum": "$amount"}}
+        }))
+        .unwrap();
+        let out = try_execute(&store, &sidecar).unwrap().unwrap();
+        assert_eq!(out["shards"].as_array().unwrap().len(), 3);
 
         let create: Request = serde_json::from_value(json!({
             "op": "create_index",
