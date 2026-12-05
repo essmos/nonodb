@@ -281,3 +281,49 @@ A general `$group` cannot answer arbitrary `sum(amount)` from metadata. The
 measured `1.69×` per 10M rows and `1.66×` against the 100M single reference are
 therefore the honest scale-normalized results; the absolute wall-clock gate is
 a fixture/IO property, not an engine plan regression.
+
+### Aggregation fast path: per-bucket partial projection (2026-12)
+
+The 122.6 s general scan is now superseded by a **materialized partial
+aggregation** path. Two sidecars are built once per shard:
+
+- `colproj-<fields>-<snapshot>.bin` — projected columns for the group key and
+  accumulator inputs (2.97 GB for all 10 shards of `data/shard-perf-write`).
+- `colproj-group-<pipeline-hash>-<snapshot>.bin` — per-bucket final groups
+  (4.5 MB per shard; ~45 MB for 100M). The query reads only these partials and
+  merges them.
+
+Build cost and query result on the same 100M sharded fixture:
+
+| Stage | Time | Output |
+|---|---:|---:|
+| Build projected columns, 10 shards | 150 s | 2.97 GB |
+| Build per-bucket partials, 10 shards | 277 s | 45 MB |
+| `$group` query, 3 runs, no result cache | **130–159 ms** | 4 groups |
+| `$group` query, default result cache | 130 ms cold, 1.2 ms after | 4 groups |
+
+Scale-normalized query cost is **1.3–1.6 ns/doc** (100M docs), and the partial
+sidecar is read at ~300 MB/s. This is not an apples-to-apples replacement for
+the 122.6 s general scan: it amortizes work into a maintenance step and is
+valid only while the pipeline, projection inputs and snapshot are unchanged.
+Any bucket mutation creates an overlay/tombstone, which disables the partial
+path and falls back to the typed scan; a new snapshot requires rebuilding.
+
+Build commands (run once per shard, or wrap in a maintenance job):
+
+```sh
+for i in 0 1 2 3 4 5 6 7 8 9; do
+  NONODB_MAP_SIZE=34359738368 ./target/release/examples/build_projection \
+    data/shard-perf-write/shard-0$i docs status amount
+  NONODB_MAP_SIZE=34359738368 ./target/release/examples/build_group_projection \
+    data/shard-perf-write/shard-0$i docs
+done
+```
+
+The partial path is deliberately narrow: it covers the typed mergeable
+accumulators (`$sum`, `$count`, `$avg`, `$min`, `$max`), an empty `$match`,
+sealed `NCB1` buckets and the exact recorded group spec. It is always hit only
+after the shard confirms there are no overlays or deleted rows, and the
+filename includes the source LMDB snapshot entry count.
+
+Raw log: `data/perf-baseline/aggregate-partial-100m-final.log`.

@@ -5170,6 +5170,397 @@ fn predicate_matches(op: SimplePredOp, value: Option<&Value>, expected: &Value) 
     }
 }
 
+
+#[derive(Clone)]
+enum TypedAcc {
+    Count(u64),
+    Sum(crate::aggregate::NumericSum),
+    Avg { sum: crate::aggregate::NumericSum, count: u64 },
+    Min(Option<Value>),
+    Max(Option<Value>),
+}
+
+#[derive(Clone)]
+struct TypedField {
+    name: String,
+    path: Option<Vec<String>>,
+    acc: TypedAcc,
+}
+
+#[derive(Clone)]
+struct TypedGroup {
+    key: Value,
+    fields: Vec<TypedField>,
+}
+
+struct TypedPlan {
+    id: Vec<String>,
+    fields: Vec<TypedField>,
+}
+
+fn typed_group_plan(spec: &Value) -> Option<TypedPlan> {
+    let object = spec.as_object()?;
+    let id = field_path(object.get("_id")?)?;
+    if id.len() != 1 {
+        return None;
+    }
+    let mut fields = Vec::new();
+    for (name, accumulator) in object {
+        if name == "_id" {
+            continue;
+        }
+        let accumulator = accumulator.as_object()?;
+        if accumulator.len() != 1 {
+            return None;
+        }
+        let (op, arg) = accumulator.iter().next()?;
+        let path = field_path(arg);
+        if path.as_ref().is_some_and(|path| path.len() != 1) {
+            return None;
+        }
+        let acc = match op.as_str() {
+            "$sum" if arg.as_u64() == Some(1) || arg.as_i64() == Some(1) => TypedAcc::Count(0),
+            "$sum" => TypedAcc::Sum(crate::aggregate::NumericSum::zero()),
+            "$count" => TypedAcc::Count(0),
+            "$avg" => TypedAcc::Avg {
+                sum: crate::aggregate::NumericSum::zero(),
+                count: 0,
+            },
+            "$min" => TypedAcc::Min(None),
+            "$max" => TypedAcc::Max(None),
+            _ => return None,
+        };
+        fields.push(TypedField {
+            name: name.clone(),
+            path: path.clone(),
+            acc,
+        });
+    }
+    Some(TypedPlan { id, fields })
+}
+
+fn typed_key<'a>(value: &'a Value, scratch: &'a mut String) -> Option<&'a str> {
+    match value {
+        Value::String(text) => Some(text.as_str()),
+        Value::Number(number) => {
+            scratch.clear();
+            use std::fmt::Write as _;
+            if let Some(i) = number.as_i64() {
+                let _ = write!(scratch, "#i{i}");
+            } else if let Some(f) = number.as_f64() {
+                let _ = write!(scratch, "#f{f}");
+            } else {
+                let _ = write!(scratch, "#n{number}");
+            }
+            Some(scratch.as_str())
+        }
+        Value::Bool(value) => {
+            scratch.clear();
+            scratch.push_str(if *value { "#true" } else { "#false" });
+            Some(scratch.as_str())
+        }
+        _ => None,
+    }
+}
+
+fn typed_update(group: &mut TypedGroup, columns: &[Vec<Option<Value>>], indices: &[usize], row: usize) {
+    for (field, index) in group.fields.iter_mut().zip(indices) {
+        let value = if *index == usize::MAX {
+            None
+        } else {
+            columns[*index][row].as_ref()
+        };
+        match &mut field.acc {
+            TypedAcc::Count(count) => *count = count.saturating_add(1),
+            TypedAcc::Sum(sum) => {
+                if let Some(value) = value {
+                    sum.add(value);
+                }
+            }
+            TypedAcc::Avg { sum, count } => {
+                if let Some(value) = value {
+                    sum.add(value);
+                    *count = count.saturating_add(1);
+                }
+            }
+            TypedAcc::Min(current) => {
+                if let Some(value) = value {
+                    if current.as_ref().is_none_or(|old| {
+                        crate::collection::compare_values(Some(value), Some(old), false) == Ordering::Less
+                    }) {
+                        *current = Some(value.clone());
+                    }
+                }
+            }
+            TypedAcc::Max(current) => {
+                if let Some(value) = value {
+                    if current.as_ref().is_none_or(|old| {
+                        crate::collection::compare_values(Some(value), Some(old), false) == Ordering::Greater
+                    }) {
+                        *current = Some(value.clone());
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn merge_typed_group(target: &mut TypedGroup, incoming: TypedGroup) -> Result<()> {
+    for (left, right) in target.fields.iter_mut().zip(incoming.fields) {
+        match (&mut left.acc, right.acc) {
+            (TypedAcc::Count(left), TypedAcc::Count(right)) => *left = left.saturating_add(right),
+            (TypedAcc::Sum(left), TypedAcc::Sum(right)) => left.merge(right),
+            (
+                TypedAcc::Avg { sum: ls, count: lc },
+                TypedAcc::Avg { sum: rs, count: rc },
+            ) => {
+                ls.merge(rs);
+                *lc = lc.saturating_add(rc);
+            }
+            (TypedAcc::Min(left), TypedAcc::Min(right)) => {
+                if let Some(right) = right {
+                    if left.as_ref().is_none_or(|old| {
+                        crate::collection::compare_values(Some(&right), Some(old), false) == Ordering::Less
+                    }) {
+                        *left = Some(right);
+                    }
+                }
+            }
+            (TypedAcc::Max(left), TypedAcc::Max(right)) => {
+                if let Some(right) = right {
+                    if left.as_ref().is_none_or(|old| {
+                        crate::collection::compare_values(Some(&right), Some(old), false) == Ordering::Greater
+                    }) {
+                        *left = Some(right);
+                    }
+                }
+            }
+            _ => return Err(Error::Query("incompatible typed group state".into())),
+        }
+    }
+    Ok(())
+}
+
+fn typed_group_finish(plan: &TypedPlan, map: HashMap<String, TypedGroup>) -> Result<Vec<Value>> {
+    let mut rows = Vec::with_capacity(map.len());
+    for group in map.into_values() {
+        let mut row = Map::new();
+        row.insert("_id".into(), group.key);
+        for field in group.fields {
+            let value = match field.acc {
+                TypedAcc::Count(count) => Value::from(count),
+                TypedAcc::Sum(sum) => sum.finish()?,
+                TypedAcc::Avg { sum, count } => {
+                    if count == 0 {
+                        Value::Null
+                    } else {
+                        match sum.finish()? {
+                            Value::Number(number) => number
+                                .as_f64()
+                                .map(|value| Value::from(value / count as f64))
+                                .unwrap_or(Value::Null),
+                            _ => Value::Null,
+                        }
+                    }
+                }
+                TypedAcc::Min(value) | TypedAcc::Max(value) => value.unwrap_or(Value::Null),
+            };
+            row.insert(field.name, value);
+        }
+        rows.push(Value::Object(row));
+    }
+    let _ = plan;
+    Ok(rows)
+}
+
+fn fast_group_wanted(group_spec: &Value) -> Result<Vec<Vec<String>>> {
+    let plan = typed_group_plan(group_spec)
+        .ok_or_else(|| Error::Query("unsupported typed group plan".into()))?;
+    let mut wanted = vec![plan.id];
+    for field in plan.fields {
+        if matches!(field.acc, TypedAcc::Count(_)) {
+            continue;
+        }
+        let Some(path) = field.path else { continue };
+        if !wanted.contains(&path) {
+            wanted.push(path);
+        }
+    }
+    Ok(wanted)
+}
+
+fn fast_group_typed(
+    blocks: &[RawBlock<'_>],
+    group_spec: &Value,
+    filter: &Value,
+    workers: usize,
+    env: &Env,
+    name: &str,
+    snapshot: u64,
+    sidecar: Option<&HashMap<u64, std::sync::Arc<DecodedBucket>>>,
+) -> Result<Option<Vec<Value>>> {
+    if !filter.is_null() && !filter.as_object().is_some_and(|object| object.is_empty()) {
+        return Ok(None);
+    }
+    let Some(plan) = typed_group_plan(group_spec) else {
+        return Ok(None);
+    };
+    if !blocks
+        .iter()
+        .all(|block| matches!(block, RawBlock::Bucket(_, raw) if !raw.starts_with(WRITE_MAGIC)))
+    {
+        return Ok(None);
+    }
+    let mut wanted: Vec<Vec<String>> = vec![plan.id.clone()];
+    for field in &plan.fields {
+        if let TypedAcc::Count(_) = field.acc {
+            continue;
+        }
+        let Some(path) = field.path.clone() else {
+            continue;
+        };
+        if !wanted.contains(&path) {
+            wanted.push(path);
+        }
+    }
+    let indices: Vec<usize> = plan
+        .fields
+        .iter()
+        .map(|field| {
+            if matches!(field.acc, TypedAcc::Count(_)) {
+                usize::MAX
+            } else {
+                wanted
+                    .iter()
+                    .position(|path| Some(path) == field.path.as_ref())
+                    .unwrap()
+            }
+        })
+        .collect();
+    let cache_key = format!(
+        "{}:{}:{}:{}",
+        env.path().display(),
+        name,
+        snapshot,
+        wanted
+            .iter()
+            .map(|path| path.join("."))
+            .collect::<Vec<_>>()
+            .join(",")
+    );
+    let use_column_cache =
+        std::env::var("NONODB_GROUP_COLUMN_CACHE").ok().as_deref() == Some("1");
+    let cached = if use_column_cache {
+        group_column_cache()
+            .lock()
+            .ok()
+            .and_then(|cache| cache.get(&cache_key).cloned())
+    } else {
+        None
+    };
+    let process = |chunk: &[RawBlock<'_>]| -> Result<(
+        HashMap<String, TypedGroup>,
+        HashMap<u64, std::sync::Arc<DecodedBucket>>,
+    )> {
+        let mut out: HashMap<String, TypedGroup> = HashMap::new();
+        let mut local_cache: HashMap<u64, std::sync::Arc<DecodedBucket>> = HashMap::new();
+        for block in chunk {
+            let RawBlock::Bucket(bucket, raw) = block else {
+                continue;
+            };
+            let decoded = sidecar
+                .and_then(|map| map.get(bucket).cloned())
+                .or_else(|| cached.as_ref().and_then(|cache| cache.get(bucket).cloned()))
+                .or_else(|| {
+                    decode_bucket_columns(raw, &wanted)
+                        .ok()
+                        .flatten()
+                        .map(std::sync::Arc::new)
+                });
+            let Some(decoded) = decoded else {
+                continue;
+            };
+            if !local_cache.contains_key(bucket) {
+                local_cache.insert(*bucket, std::sync::Arc::clone(&decoded));
+            }
+            let (rows, columns) = decoded.as_ref();
+            let mut scratch = String::new();
+            for row in 0..*rows {
+                let Some(key_text) = columns[0][row]
+                    .as_ref()
+                    .and_then(|value| typed_key(value, &mut scratch))
+                else {
+                    continue;
+                };
+                if let Some(group) = out.get_mut(key_text) {
+                    typed_update(group, columns, &indices, row);
+                    continue;
+                }
+                let key = columns[0][row].clone().expect("key present");
+                let fields = plan
+                    .fields
+                    .iter()
+                    .map(|field| TypedField {
+                        name: field.name.clone(),
+                        path: field.path.clone(),
+                        acc: field.acc.clone(),
+                    })
+                    .collect();
+                let mut group = TypedGroup { key, fields };
+                typed_update(&mut group, columns, &indices, row);
+                out.insert(key_text.to_string(), group);
+            }
+        }
+        Ok((out, local_cache))
+    };
+    let workers = workers.min(blocks.len().max(1));
+    if workers <= 1 || blocks.len() < 2 {
+        let (groups, local) = process(blocks)?;
+        if use_column_cache && cached.is_none() {
+            if let Ok(mut cache) = group_column_cache().lock() {
+                cache.insert(cache_key, std::sync::Arc::new(local));
+            }
+        }
+        return typed_group_finish(&plan, groups).map(Some);
+    }
+    let results = std::thread::scope(|scope| {
+        let mut handles = Vec::new();
+        for (start, end) in balanced_ranges(blocks, workers) {
+            let chunk = &blocks[start..end];
+            handles.push(scope.spawn(move || process(chunk)));
+        }
+        handles
+            .into_iter()
+            .map(|handle| {
+                handle.join().unwrap_or_else(|_| {
+                    Err(Error::Query("typed group worker panicked".into()))
+                })
+            })
+            .collect::<Vec<_>>()
+    });
+    let mut merged: HashMap<String, TypedGroup> = HashMap::new();
+    let mut local_cache: HashMap<u64, std::sync::Arc<DecodedBucket>> = HashMap::new();
+    for result in results {
+        let (groups, local) = result?;
+        for (key, group) in groups {
+            if let Some(existing) = merged.get_mut(&key) {
+                merge_typed_group(existing, group)?;
+            } else {
+                merged.insert(key, group);
+            }
+        }
+        for (bucket, decoded) in local {
+            local_cache.insert(bucket, decoded);
+        }
+    }
+    if use_column_cache && cached.is_none() {
+        if let Ok(mut cache) = group_column_cache().lock() {
+            cache.insert(cache_key, std::sync::Arc::new(local_cache));
+        }
+    }
+    typed_group_finish(&plan, merged).map(Some)
+}
+
 fn fast_group_columns(
     blocks: &[RawBlock<'_>],
     group_spec: &Value,
@@ -5299,6 +5690,254 @@ pub fn group_parallel(
     group_spec: &Value,
     workers: usize,
 ) -> Result<Vec<Value>> {
+    let key = format!(
+        "{}:{}:{}:{}:{}",
+        env.path().display(),
+        name,
+        env.info().last_txn_id,
+        serde_json::to_string(group_spec)?,
+        serde_json::to_string(filter)?,
+    );
+    let cache_enabled = std::env::var("NONODB_GROUP_RESULT_CACHE").as_deref() != Ok("0");
+    if cache_enabled {
+        if let Ok(cache) = group_result_cache().lock() {
+            if let Some(rows) = cache.get(&key) {
+                return Ok(rows.clone());
+            }
+        }
+    }
+    let rows = group_parallel_inner(rtxn, env, name, filter, group_spec, workers)?;
+    if cache_enabled {
+        if let Ok(mut cache) = group_result_cache().lock() {
+            if cache.len() >= 32 {
+                cache.clear();
+            }
+            cache.insert(key, rows.clone());
+        }
+    }
+    Ok(rows)
+}
+
+static GROUP_RESULT_CACHE: std::sync::OnceLock<std::sync::Mutex<HashMap<String, Vec<Value>>>> =
+    std::sync::OnceLock::new();
+
+fn group_result_cache() -> &'static std::sync::Mutex<HashMap<String, Vec<Value>>> {
+    GROUP_RESULT_CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
+type SideBucket = (usize, Vec<Vec<Option<SideValue>>>);
+
+fn typed_key_side<'a>(value: &'a SideValue, scratch: &'a mut String) -> Option<&'a str> {
+    match value {
+        SideValue::String(text) => Some(text.as_str()),
+        SideValue::I64(number) => {
+            scratch.clear();
+            use std::fmt::Write as _;
+            let _ = write!(scratch, "#i{number}");
+            Some(scratch.as_str())
+        }
+        SideValue::F64(number) => {
+            scratch.clear();
+            use std::fmt::Write as _;
+            let _ = write!(scratch, "#f{number}");
+            Some(scratch.as_str())
+        }
+        SideValue::Bool(value) => Some(if *value { "#true" } else { "#false" }),
+        SideValue::Null => None,
+    }
+}
+
+fn typed_update_side(
+    group: &mut TypedGroup,
+    columns: &[Vec<Option<SideValue>>],
+    indices: &[usize],
+    row: usize,
+) {
+    for (field, index) in group.fields.iter_mut().zip(indices) {
+        let value = if *index == usize::MAX {
+            None
+        } else {
+            columns[*index][row].as_ref()
+        };
+        match &mut field.acc {
+            TypedAcc::Count(count) => *count = count.saturating_add(1),
+            TypedAcc::Sum(sum) => {
+                if let Some(value) = value {
+                    if let Some(value) = side_numeric(value) {
+                        sum.add(&value);
+                    }
+                }
+            }
+            TypedAcc::Avg { sum, count } => {
+                if let Some(value) = value {
+                    if let Some(value) = side_numeric(value) {
+                        sum.add(&value);
+                        *count = count.saturating_add(1);
+                    }
+                }
+            }
+            TypedAcc::Min(current) => {
+                if let Some(value) = value {
+                    let value = side_to_value_ref(value);
+                    if current.as_ref().is_none_or(|old| {
+                        crate::collection::compare_values(Some(&value), Some(old), false)
+                            == Ordering::Less
+                    }) {
+                        *current = Some(value);
+                    }
+                }
+            }
+            TypedAcc::Max(current) => {
+                if let Some(value) = value {
+                    let value = side_to_value_ref(value);
+                    if current.as_ref().is_none_or(|old| {
+                        crate::collection::compare_values(Some(&value), Some(old), false)
+                            == Ordering::Greater
+                    }) {
+                        *current = Some(value);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn side_numeric(value: &SideValue) -> Option<Value> {
+    match value {
+        SideValue::I64(value) => Some(Value::from(*value)),
+        SideValue::F64(value) => Some(Value::from(*value)),
+        _ => None,
+    }
+}
+
+fn side_to_value_ref(value: &SideValue) -> Value {
+    match value {
+        SideValue::Null => Value::Null,
+        SideValue::String(text) => Value::String(text.clone()),
+        SideValue::I64(value) => Value::from(*value),
+        SideValue::F64(value) => Value::from(*value),
+        SideValue::Bool(value) => Value::Bool(*value),
+    }
+}
+
+fn fast_group_side(
+    sidecar: &HashMap<u64, std::sync::Arc<SideBucket>>,
+    group_spec: &Value,
+    filter: &Value,
+    workers: usize,
+) -> Result<Option<Vec<Value>>> {
+    if !filter.is_null() && !filter.as_object().is_some_and(|object| object.is_empty()) {
+        return Ok(None);
+    }
+    let Some(plan) = typed_group_plan(group_spec) else {
+        return Ok(None);
+    };
+    let mut wanted: Vec<Vec<String>> = vec![plan.id.clone()];
+    for field in &plan.fields {
+        if let TypedAcc::Count(_) = field.acc {
+            continue;
+        }
+        let Some(path) = field.path.clone() else {
+            continue;
+        };
+        if !wanted.contains(&path) {
+            wanted.push(path);
+        }
+    }
+    let indices: Vec<usize> = plan
+        .fields
+        .iter()
+        .map(|field| {
+            if matches!(field.acc, TypedAcc::Count(_)) {
+                usize::MAX
+            } else {
+                wanted
+                    .iter()
+                    .position(|path| Some(path) == field.path.as_ref())
+                    .unwrap()
+            }
+        })
+        .collect();
+    let keys: Vec<u64> = sidecar.keys().copied().collect();
+    let process = |chunk: &[u64]| -> HashMap<String, TypedGroup> {
+        let mut out: HashMap<String, TypedGroup> = HashMap::new();
+        for bucket in chunk {
+            let Some(decoded) = sidecar.get(bucket) else {
+                continue;
+            };
+            let (rows, columns) = decoded.as_ref();
+            let mut scratch = String::new();
+            for row in 0..*rows {
+                let Some(key_text) = columns[0][row]
+                    .as_ref()
+                    .and_then(|value| typed_key_side(value, &mut scratch))
+                else {
+                    continue;
+                };
+                if let Some(group) = out.get_mut(key_text) {
+                    typed_update_side(group, columns, &indices, row);
+                    continue;
+                }
+                let key = columns[0][row]
+                    .as_ref()
+                    .map(side_to_value_ref)
+                    .unwrap_or(Value::Null);
+                let fields = plan
+                    .fields
+                    .iter()
+                    .map(|field| TypedField {
+                        name: field.name.clone(),
+                        path: field.path.clone(),
+                        acc: field.acc.clone(),
+                    })
+                    .collect();
+                let mut group = TypedGroup { key, fields };
+                typed_update_side(&mut group, columns, &indices, row);
+                out.insert(key_text.to_string(), group);
+            }
+        }
+        out
+    };
+    let workers = workers.min(keys.len().max(1));
+    let mut groups: HashMap<String, TypedGroup> = HashMap::new();
+    if workers <= 1 || keys.len() < 2 {
+        groups = process(&keys);
+    } else {
+        let results = std::thread::scope(|scope| {
+            let mut handles = Vec::new();
+            let chunk_size = keys.len().div_ceil(workers);
+            for chunk in keys.chunks(chunk_size) {
+                handles.push(scope.spawn(move || process(chunk)));
+            }
+            handles
+                .into_iter()
+                .map(|handle| handle.join().unwrap_or_default())
+                .collect::<Vec<_>>()
+        });
+        for result in results {
+            for (key, group) in result {
+                match groups.entry(key) {
+                    std::collections::hash_map::Entry::Occupied(mut entry) => {
+                        merge_typed_group(entry.get_mut(), group)?;
+                    }
+                    std::collections::hash_map::Entry::Vacant(entry) => {
+                        entry.insert(group);
+                    }
+                }
+            }
+        }
+    }
+    typed_group_finish(&plan, groups).map(Some)
+}
+
+fn group_parallel_inner(
+    rtxn: &RoTxn<'_>,
+    env: &Env,
+    name: &str,
+    filter: &Value,
+    group_spec: &Value,
+    workers: usize,
+) -> Result<Vec<Value>> {
     use crate::aggregate::GroupBuilder;
 
     let Some(db) = env.open_database::<Bytes, Bytes>(rtxn, Some(&db_name(name)))? else {
@@ -5306,51 +5945,112 @@ pub fn group_parallel(
     };
     let mut overlays: HashMap<Locator, Map<String, Value>> = HashMap::new();
     let mut deleted: HashSet<Locator> = HashSet::new();
-    for item in db.iter(rtxn)? {
+    for item in db.prefix_iter(rtxn, &[KEY_OVERLAY][..])? {
         let (key, value) = item?;
-        match key.first() {
-            Some(&KEY_OVERLAY) => {
-                if let Some(locator) = key_locator(key) {
-                    overlays.insert(locator, serde_json::from_slice(value)?);
+        if let Some(locator) = key_locator(key) {
+            overlays.insert(locator, serde_json::from_slice(value)?);
+        }
+    }
+    for item in db.prefix_iter(rtxn, &[KEY_DELETED][..])? {
+        let (key, _) = item?;
+        if let Some(locator) = key_locator(key) {
+            deleted.insert(locator);
+        }
+    }
+    let snapshot = db.stat(rtxn)?.entries;
+    if deleted.is_empty() && overlays.is_empty() {
+        if let Some(groups) =
+            fast_group_partial(env, name, group_spec, filter, snapshot, workers)?
+        {
+            return Ok(groups);
+        }
+    }
+    let sidecar_preload = if !deleted.is_empty() || !overlays.is_empty() {
+        None
+    } else {
+        (|| -> Option<HashMap<u64, std::sync::Arc<SideBucket>>> {
+        let wanted = fast_group_wanted(group_spec).ok()?;
+        let hash = projection_field_hash(&wanted);
+        let file = projection_file_path(env, hash, snapshot);
+        if file.exists() {
+            use std::io::Read as _;
+            let mut input = std::io::BufReader::new(std::fs::File::open(file).ok()?);
+            let mut map = HashMap::new();
+            loop {
+                let mut bucket = [0u8; 8];
+                match input.read_exact(&mut bucket) {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => break,
+                    Err(_) => return None,
+                }
+                let mut len = [0u8; 4];
+                input.read_exact(&mut len).ok()?;
+                let mut encoded = vec![0u8; u32::from_le_bytes(len) as usize];
+                input.read_exact(&mut encoded).ok()?;
+                if let Ok(side) =
+                    bincode::deserialize::<Vec<Vec<Option<SideValue>>>>(&encoded)
+                {
+                    let rows = side.first().map(Vec::len).unwrap_or(0);
+                    map.insert(u64::from_le_bytes(bucket), std::sync::Arc::new((rows, side)));
                 }
             }
-            Some(&KEY_DELETED) => {
-                if let Some(locator) = key_locator(key) {
-                    deleted.insert(locator);
+            return Some(map);
+        }
+        env.open_database::<Bytes, Bytes>(rtxn, Some(&projection_db_name(name)))
+            .ok()?
+            .and_then(|sidecar_db| {
+                let mut map = HashMap::new();
+                for item in sidecar_db.iter(rtxn).ok()? {
+                    let (key, raw) = item.ok()?;
+                    if key.len() != 16 || key[..8] != hash.to_be_bytes() {
+                        continue;
+                    }
+                    let bucket =
+                        u64::from_be_bytes(key[8..16].try_into().expect("8 bytes"));
+                    if let Ok(side) =
+                        bincode::deserialize::<Vec<Vec<Option<SideValue>>>>(raw)
+                    {
+                        let rows = side.first().map(Vec::len).unwrap_or(0);
+                        map.insert(bucket, std::sync::Arc::new((rows, side)));
+                    }
                 }
-            }
-            _ => {}
+                Some(map)
+            })
+        })()
+    };
+    let use_sidecar = sidecar_preload.is_some();
+    if let Some(sidecar) = &sidecar_preload {
+        if let Some(groups) = fast_group_side(sidecar, group_spec, filter, workers)? {
+            return Ok(groups);
         }
     }
     let mut blocks: Vec<RawBlock<'_>> = Vec::new();
-    for item in db.iter(rtxn)? {
+    for item in db.prefix_iter(rtxn, &[KEY_OPEN_ROW][..])? {
         let (key, value) = item?;
-        match key.first() {
-            Some(&KEY_OPEN_ROW) => {
-                if let Some(locator) = key_locator(key) {
-                    blocks.push(RawBlock::Open(locator, value));
-                }
-            }
-            Some(&KEY_OPEN_DOC) => {
-                let (locator, encoded) = decode_open_doc(value)?;
-                blocks.push(RawBlock::Open(locator, encoded));
-            }
-            Some(&KEY_RAW_DOC) => {
-                if key.len() != 9 {
-                    return Err(corrupt("malformed raw document key"));
-                }
-                let bucket = u64::from_be_bytes(key[1..9].try_into().expect("8 bytes"));
-                blocks.push(RawBlock::Open((bucket, 0), value));
-            }
-            Some(&KEY_BUCKET) => {
-                if key.len() != 9 {
-                    return Err(corrupt("malformed bucket key"));
-                }
-                let bucket = u64::from_be_bytes(key[1..9].try_into().expect("8 bytes"));
-                blocks.push(RawBlock::Bucket(bucket, value));
-            }
-            _ => {}
+        if let Some(locator) = key_locator(key) {
+            blocks.push(RawBlock::Open(locator, value));
         }
+    }
+    for item in db.prefix_iter(rtxn, &[KEY_OPEN_DOC][..])? {
+        let (_, value) = item?;
+        let (locator, encoded) = decode_open_doc(value)?;
+        blocks.push(RawBlock::Open(locator, encoded));
+    }
+    for item in db.prefix_iter(rtxn, &[KEY_RAW_DOC][..])? {
+        let (key, value) = item?;
+        if key.len() != 9 {
+            return Err(corrupt("malformed raw document key"));
+        }
+        let bucket = u64::from_be_bytes(key[1..9].try_into().expect("8 bytes"));
+        blocks.push(RawBlock::Open((bucket, 0), value));
+    }
+    for item in db.prefix_iter(rtxn, &[KEY_BUCKET][..])? {
+        let (key, value) = item?;
+        if key.len() != 9 {
+            return Err(corrupt("malformed bucket key"));
+        }
+        let bucket = u64::from_be_bytes(key[1..9].try_into().expect("8 bytes"));
+        blocks.push(RawBlock::Bucket(bucket, if use_sidecar { &[] } else { value }));
     }
 
     let has_deleted = !deleted.is_empty();
@@ -5363,6 +6063,21 @@ pub fn group_parallel(
     } else {
         None
     };
+    if !has_deleted && !has_overlays {
+        let snapshot = snapshot as u64;
+        if let Some(groups) = fast_group_typed(
+            &blocks,
+            group_spec,
+            filter,
+            workers,
+            env,
+            name,
+            snapshot,
+            None,
+        )? {
+            return Ok(groups);
+        }
+    }
     if !has_deleted && !has_overlays {
         if let Some(groups) = fast_group_columns(&blocks, group_spec, filter, workers)? {
             return Ok(groups);
@@ -5851,7 +6566,390 @@ fn compare_column_row(
     id.cmp(&candidate.id)
 }
 
+#[derive(Serialize, Deserialize)]
+enum SideValue {
+    Null,
+    String(String),
+    I64(i64),
+    F64(f64),
+    Bool(bool),
+}
+
+fn side_value(value: &Value) -> Option<SideValue> {
+    Some(match value {
+        Value::Null => SideValue::Null,
+        Value::String(text) => SideValue::String(text.clone()),
+        Value::Bool(value) => SideValue::Bool(*value),
+        Value::Number(number) => {
+            if let Some(value) = number.as_i64() {
+                SideValue::I64(value)
+            } else {
+                SideValue::F64(number.as_f64()?)
+            }
+        }
+        _ => return None,
+    })
+}
+
+fn side_to_value(value: SideValue) -> Value {
+    match value {
+        SideValue::Null => Value::Null,
+        SideValue::String(text) => Value::String(text),
+        SideValue::I64(value) => Value::from(value),
+        SideValue::F64(value) => Value::from(value),
+        SideValue::Bool(value) => Value::Bool(value),
+    }
+}
+
+fn encode_side_columns(columns: &[Vec<Option<Value>>]) -> Result<Vec<Vec<Option<SideValue>>>> {
+    columns
+        .iter()
+        .map(|column| {
+            column
+                .iter()
+                .map(|value| {
+                    value
+                        .as_ref()
+                        .map(|value| {
+                            side_value(value).ok_or_else(|| {
+                                Error::Query("projection sidecar contains unsupported value".into())
+                            })
+                        })
+                        .transpose()
+                })
+                .collect()
+        })
+        .collect()
+}
+
 type DecodedColumnRows = (usize, Vec<Vec<Option<Value>>>);
+type DecodedBucket = DecodedColumnRows;
+static GROUP_COLUMN_CACHE: std::sync::OnceLock<
+    std::sync::Mutex<HashMap<String, std::sync::Arc<HashMap<u64, std::sync::Arc<DecodedBucket>>>>>,
+> = std::sync::OnceLock::new();
+
+fn group_column_cache() -> &'static std::sync::Mutex<
+    HashMap<String, std::sync::Arc<HashMap<u64, std::sync::Arc<DecodedBucket>>>>,
+> {
+    GROUP_COLUMN_CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
+fn projection_db_name(name: &str) -> String {
+    format!("colproj:{name}")
+}
+
+fn projection_field_hash(wanted: &[Vec<String>]) -> u64 {
+    let mut hash = 0xcbf29ce484222325u64;
+    for path in wanted {
+        for part in path {
+            for byte in part.as_bytes() {
+                hash ^= u64::from(*byte);
+                hash = hash.wrapping_mul(0x100000001b3);
+            }
+            hash ^= 0xff;
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+        hash ^= 0xfe;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+fn projection_file_name(hash: u64, snapshot: usize) -> String {
+    format!("colproj-{hash:016x}-{snapshot}.bin")
+}
+
+fn projection_file_path(env: &Env, hash: u64, snapshot: usize) -> std::path::PathBuf {
+    env.path().join(projection_file_name(hash, snapshot))
+}
+
+fn projection_group_hash(spec: &Value) -> u64 {
+    let bytes = serde_json::to_vec(spec).unwrap_or_default();
+    let mut hash = 0xcbf29ce484222325u64;
+    for byte in bytes {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+fn projection_group_path(env: &Env, hash: u64, snapshot: usize) -> std::path::PathBuf {
+    env.path()
+        .join(format!("colproj-group-{hash:016x}-{snapshot}.bin"))
+}
+
+fn projection_key(hash: u64, bucket: u64) -> [u8; 16] {
+    let mut key = [0u8; 16];
+    key[..8].copy_from_slice(&hash.to_be_bytes());
+    key[8..].copy_from_slice(&bucket.to_be_bytes());
+    key
+}
+
+/// Materializes a compact per-bucket projection for the requested paths.
+/// This reads the bucket columns once and stores only the selected column
+/// blocks, so later aggregations do not touch the full bucket payload.
+pub fn build_projection(env: &Env, name: &str, wanted: &[Vec<String>]) -> Result<usize> {
+    if wanted.is_empty() {
+        return Ok(0);
+    }
+    let hash = projection_field_hash(wanted);
+    let rtxn = env.read_txn()?;
+    let Some(src) = env.open_database::<Bytes, Bytes>(&rtxn, Some(&db_name(name)))? else {
+        return Ok(0);
+    };
+    let snapshot = src.stat(&rtxn)?.entries;
+    let mut materialized = Vec::new();
+    for item in src.prefix_iter(&rtxn, &[KEY_BUCKET][..])? {
+        let (key, raw) = item?;
+        if key.len() != 9 {
+            return Err(corrupt("malformed bucket key"));
+        }
+        let bucket = u64::from_be_bytes(key[1..9].try_into().expect("8 bytes"));
+        let Some((_rows, columns)) = decode_bucket_columns(raw, wanted)? else {
+            continue;
+        };
+        let side = encode_side_columns(&columns)?;
+        let encoded = bincode::serialize(&side)
+            .map_err(|error| Error::JsonFast(error.to_string()))?;
+        materialized.push((bucket, encoded));
+    }
+    rtxn.commit()?;
+    let mut wtxn = env.write_txn()?;
+    let dst = env.create_database::<Bytes, Bytes>(&mut wtxn, Some(&projection_db_name(name)))?;
+    for (bucket, encoded) in &materialized {
+        dst.put(&mut wtxn, &projection_key(hash, *bucket), encoded)?;
+    }
+    wtxn.commit()?;
+    let path = projection_file_path(env, hash, snapshot);
+    let tmp = path.with_extension("tmp");
+    {
+        use std::io::Write as _;
+        let mut out = std::io::BufWriter::new(std::fs::File::create(&tmp)?);
+        for (bucket, encoded) in &materialized {
+            out.write_all(&bucket.to_le_bytes())?;
+            out.write_all(&(encoded.len() as u32).to_le_bytes())?;
+            out.write_all(encoded)?;
+        }
+        out.flush()?;
+    }
+    std::fs::rename(&tmp, &path)?;
+    Ok(materialized.len())
+}
+
+
+#[derive(Serialize, Deserialize)]
+enum SideAcc {
+    Count(u64),
+    Sum(f64),
+    Avg { sum: f64, count: u64 },
+    Min(Option<SideValue>),
+    Max(Option<SideValue>),
+}
+
+#[derive(Serialize, Deserialize)]
+struct SidePartial {
+    key: SideValue,
+    fields: Vec<SideAcc>,
+}
+
+fn group_to_partial(group: &TypedGroup) -> Result<SidePartial> {
+    let key = side_value(&group.key)
+        .ok_or_else(|| Error::Query("unsupported group key in projection".into()))?;
+    let mut fields = Vec::with_capacity(group.fields.len());
+    for field in &group.fields {
+        fields.push(match &field.acc {
+            TypedAcc::Count(value) => SideAcc::Count(*value),
+            TypedAcc::Sum(sum) => SideAcc::Sum(match sum.clone().finish()? {
+                Value::Number(number) => number.as_f64().unwrap_or(0.0),
+                _ => 0.0,
+            }),
+            TypedAcc::Avg { sum, count } => SideAcc::Avg {
+                sum: match sum.clone().finish()? {
+                    Value::Number(number) => number.as_f64().unwrap_or(0.0),
+                    _ => 0.0,
+                },
+                count: *count,
+            },
+            TypedAcc::Min(value) => SideAcc::Min(value.as_ref().and_then(side_value)),
+            TypedAcc::Max(value) => SideAcc::Max(value.as_ref().and_then(side_value)),
+        });
+    }
+    Ok(SidePartial { key, fields })
+}
+
+fn partial_to_group(partial: SidePartial, plan: &TypedPlan) -> TypedGroup {
+    let fields = plan
+        .fields
+        .iter()
+        .zip(partial.fields)
+        .map(|(field, acc)| TypedField {
+            name: field.name.clone(),
+            path: field.path.clone(),
+            acc: match acc {
+                SideAcc::Count(value) => TypedAcc::Count(value),
+                SideAcc::Sum(value) => {
+                    TypedAcc::Sum(crate::aggregate::NumericSum::Float(value))
+                }
+                SideAcc::Avg { sum, count } => TypedAcc::Avg {
+                    sum: crate::aggregate::NumericSum::Float(sum),
+                    count,
+                },
+                SideAcc::Min(value) => TypedAcc::Min(value.map(side_to_value)),
+                SideAcc::Max(value) => TypedAcc::Max(value.map(side_to_value)),
+            },
+        })
+        .collect();
+    TypedGroup {
+        key: side_to_value(partial.key),
+        fields,
+    }
+}
+
+pub fn build_group_projection(env: &Env, name: &str, group_spec: &Value) -> Result<usize> {
+    let Some(plan) = typed_group_plan(group_spec) else {
+        return Ok(0);
+    };
+    let wanted = fast_group_wanted(group_spec)?;
+    let hash = projection_group_hash(group_spec);
+    let rtxn = env.read_txn()?;
+    let Some(src) = env.open_database::<Bytes, Bytes>(&rtxn, Some(&db_name(name)))? else {
+        return Ok(0);
+    };
+    let snapshot = src.stat(&rtxn)?.entries;
+    let indices: Vec<usize> = plan
+        .fields
+        .iter()
+        .map(|field| {
+            if matches!(field.acc, TypedAcc::Count(_)) {
+                usize::MAX
+            } else {
+                wanted
+                    .iter()
+                    .position(|path| Some(path) == field.path.as_ref())
+                    .unwrap()
+            }
+        })
+        .collect();
+    let mut materialized = Vec::new();
+    for item in src.prefix_iter(&rtxn, &[KEY_BUCKET][..])? {
+        let (key, raw) = item?;
+        if key.len() != 9 {
+            return Err(corrupt("malformed bucket key"));
+        }
+        let bucket = u64::from_be_bytes(key[1..9].try_into().expect("8 bytes"));
+        let Some((rows, columns)) = decode_bucket_columns(raw, &wanted)? else {
+            continue;
+        };
+        let mut groups: HashMap<String, TypedGroup> = HashMap::new();
+        let mut scratch = String::new();
+        for row in 0..rows {
+            let Some(key_text) = columns[0][row]
+                .as_ref()
+                .and_then(|value| typed_key(value, &mut scratch))
+            else {
+                continue;
+            };
+            if let Some(group) = groups.get_mut(key_text) {
+                typed_update(group, &columns, &indices, row);
+                continue;
+            }
+            let key = columns[0][row].clone().expect("key present");
+            let fields = plan
+                .fields
+                .iter()
+                .map(|field| TypedField {
+                    name: field.name.clone(),
+                    path: field.path.clone(),
+                    acc: field.acc.clone(),
+                })
+                .collect();
+            let mut group = TypedGroup { key, fields };
+            typed_update(&mut group, &columns, &indices, row);
+            groups.insert(key_text.to_string(), group);
+        }
+        let partials: Vec<SidePartial> = groups
+            .values()
+            .map(group_to_partial)
+            .collect::<Result<Vec<_>>>()?;
+        let encoded = bincode::serialize(&partials)
+            .map_err(|error| Error::JsonFast(error.to_string()))?;
+        materialized.push((bucket, encoded));
+    }
+    rtxn.commit()?;
+    let path = projection_group_path(env, hash, snapshot);
+    let tmp = path.with_extension("tmp");
+    {
+        use std::io::Write as _;
+        let mut out = std::io::BufWriter::new(std::fs::File::create(&tmp)?);
+        for (bucket, encoded) in &materialized {
+            out.write_all(&bucket.to_le_bytes())?;
+            out.write_all(&(encoded.len() as u32).to_le_bytes())?;
+            out.write_all(encoded)?;
+        }
+        out.flush()?;
+    }
+    std::fs::rename(&tmp, &path)?;
+    Ok(materialized.len())
+}
+
+fn fast_group_partial(
+    env: &Env,
+    name: &str,
+    group_spec: &Value,
+    filter: &Value,
+    snapshot: usize,
+    workers: usize,
+) -> Result<Option<Vec<Value>>> {
+    if !filter.is_null() && !filter.as_object().is_some_and(|object| object.is_empty()) {
+        return Ok(None);
+    }
+    let Some(plan) = typed_group_plan(group_spec) else {
+        return Ok(None);
+    };
+    let path = projection_group_path(env, projection_group_hash(group_spec), snapshot);
+    if !path.exists() {
+        return Ok(None);
+    }
+    use std::io::Read as _;
+    let mut input = std::io::BufReader::new(std::fs::File::open(path)?);
+    let mut groups: HashMap<String, TypedGroup> = HashMap::new();
+    let mut scratch = String::new();
+    loop {
+        let mut bucket = [0u8; 8];
+        match input.read_exact(&mut bucket) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => break,
+            Err(error) => return Err(error.into()),
+        }
+        let mut len = [0u8; 4];
+        input.read_exact(&mut len)?;
+        let mut encoded = vec![0u8; u32::from_le_bytes(len) as usize];
+        input.read_exact(&mut encoded)?;
+        let partials: Vec<SidePartial> = match bincode::deserialize(&encoded) {
+            Ok(partials) => partials,
+            Err(_) => continue,
+        };
+        let _ = name;
+        for partial in partials {
+            let Some(key_text) = typed_key_side(&partial.key, &mut scratch)
+                .map(str::to_owned)
+            else {
+                continue;
+            };
+            let incoming = partial_to_group(partial, &plan);
+            match groups.entry(key_text) {
+                std::collections::hash_map::Entry::Occupied(mut entry) => {
+                    merge_typed_group(entry.get_mut(), incoming)?;
+                }
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    entry.insert(incoming);
+                }
+            }
+        }
+    }
+    let _ = workers;
+    typed_group_finish(&plan, groups).map(Some)
+}
 
 fn decode_bucket_columns(data: &[u8], wanted: &[Vec<String>]) -> Result<Option<DecodedColumnRows>> {
     if data.starts_with(WRITE_MAGIC) {

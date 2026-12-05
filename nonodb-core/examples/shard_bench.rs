@@ -177,6 +177,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .unwrap_or(3);
             let mut samples = Vec::with_capacity(runs);
             let mut groups = 0;
+            let total_docs = docs.count(&json!({})).unwrap_or(0).max(1);
             for _ in 0..runs {
                 let started = Instant::now();
                 let rows = docs.aggregate(&[
@@ -193,13 +194,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 samples.push(started.elapsed());
             }
             samples.sort_unstable();
+            let p50 = ms(samples[samples.len() / 2]);
             println!(
-                "aggregate_group rows={} ms={:.3} p50={:.3} min={:.3} max={:.3} runs={}",
+                "aggregate_group rows={} docs={} ms={:.3} p50={:.3} min={:.3} max={:.3} ns_doc={:.3} runs={}",
                 groups,
-                ms(samples[samples.len() / 2]),
-                ms(samples[samples.len() / 2]),
+                total_docs,
+                p50,
+                p50,
                 ms(samples[0]),
                 ms(samples[samples.len() - 1]),
+                p50 * 1_000_000.0 / total_docs as f64,
                 runs
             );
         }
