@@ -12105,13 +12105,9 @@ impl<'e> Collection<'e> {
             .map(|limit| limit as u64)
             .unwrap_or(total as u64)
             .min(stats.records.max(1));
-        let average = if stats.records > 0 {
-            stats.logical_bytes / stats.records
-        } else {
-            // Conservative per-document estimate for a limited columnar find:
-            // the exact row count is deliberately not scanned.
-            4096
-        };
+        // Conservative per-document estimate for a limited columnar find:
+        // the exact row count is deliberately not scanned.
+        let average = stats.logical_bytes.checked_div(stats.records).unwrap_or(4096);
         let estimated = requested_docs
             .saturating_mul(average.max(64))
             .saturating_add(64 * 1024);

@@ -985,8 +985,8 @@ impl ShardedCollection {
             )));
         }
         let mut created = Vec::new();
-        for shard in 0..self.stores.len() {
-            if present[shard] {
+        for (shard, exists) in present.iter().enumerate() {
+            if *exists {
                 continue;
             }
             match self
