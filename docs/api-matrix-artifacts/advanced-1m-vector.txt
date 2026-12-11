@@ -1,6 +1,0 @@
-3 runs, 1M synthetic docs, vector index only (ADV_ONLY=vector), final code.
-Median create ratio 1.674/1.735/2.151 -> 1.735x; median query ratio ~0.90x; rows 10/10.
-Run 1: create 2.151x, query 0.924x
-Run 2: create 1.674x, query 0.896x
-Run 3: create 1.735x, query 0.806x
-Raw: advanced-1m-vector-run1.txt, run2.txt, run3.txt

@@ -1,6 +1,0 @@
-standard done
-columnar done
-
-| op | std ms | col ms | ratio | rows |
-|---|---:|---:|---:|---:|
-| aggregate_limit_warm | 0.466 | 0.182 | 0.391 | 100/100 |

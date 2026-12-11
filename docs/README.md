@@ -22,11 +22,8 @@ quick-start instructions, and a feature overview.
 | [Dates and time zones](dates.md) | Application developers | BSON-compatible dates, RFC 3339 input, filtering, indexes, sorting, timezone semantics |
 | [Time-series collections](timeseries.md) | Application developers, evaluators | `profile: "timeseries"`, per-series/window buckets, columnar codecs, aggregation, retention, indexes, SQL, replication, limits |
 | [Columnar collections](columnar.md) | Application developers, evaluators | `profile: "columnar"`, general-purpose buckets, settings, API parity, indexes, TTL, backup, migration, downgrade |
+| [Sharding design contract](sharding-backend-contract.md) | Maintainers, advanced users | Logical sharded columnar collections: catalog, routing, staging/publish, writer model, errors, and unsupported surface |
 | [Time-series benchmark vs TimescaleDB](timescale-benchmark.md) | Evaluators, maintainers | Dataset, methodology, results, caveats, and reproduction for NonoDB and TimescaleDB |
-| [Columnar collections plan](columnar-collections-plan.md) | Maintainers, evaluators | Proposed general-purpose bucket-columnar profile, architecture, phases, benchmark plan, and risks |
-| [Columnar collections acceptance](columnar-collections-acceptance.md) | Maintainers, reviewers | Mandatory semantic, operational, and performance parity gates for the columnar profile |
-| [Columnar Phase 0 report](columnar-phase-0-report.md) | Maintainers, reviewers | Feasibility benchmark, id-map/update/point-read measurements, and Phase 1 decisions |
-| [Columnar performance evidence](columnar-performance.md) | Maintainers, reviewers | Canonical standard-vs-columnar release gates, retention/compaction, and pathological fallbacks |
 | [Numbers and decimals](numerics.md) | Application developers | Exact numeric comparison, Decimal128, arithmetic, NaN/Infinity, index compatibility, long text limits |
 | [BSON scalar types](bson-types.md) | Application developers | `$numberInt`/`$numberLong`, `$type`, binary/UUID, ObjectId, Timestamp, MinKey/MaxKey, index compatibility |
 | [Clients](clients.md) | Application developers | Python, Rust, Node.js and Go: install, connection, CRUD, batches, indexes, search, aggregation |
@@ -44,7 +41,6 @@ quick-start instructions, and a feature overview.
 | [Graph benchmark](graph-benchmark.md) | Evaluators, maintainers | NonoDB vs Neo4j Community: dataset, methodology, results, caveats, reproduction |
 | [Read-only Cypher](cypher.md) | Application developers, evaluators | Cypher API, supported clauses, GDS procedures, limits, pinned TCK baseline |
 | [Streams and consumer groups](streams.md) | Application developers | Server-side offsets, consumer groups, range leases, redelivery, dead letters, offset retention, long-poll `watch`, NDJSON/SSE streams, and client examples |
-| [Streams design notes](streams-groups-plan.md) | Maintainers | Historical design notes for consumer groups, leases, and offset-based retention |
 | [Use cases](use-cases/README.md) | Application developers, architects | Task-oriented patterns built from the primitives, with guarantees, limits and checklists |
 | [Financial ledger and payment processing](use-cases/financial-ledger.md) | Application developers, architects | Double-entry ledger, atomic transfers, ordering of execution, idempotent handlers, dead letters, retention, reconciliation |
 | [Replacing Redis Streams](use-cases/replacing-redis-streams.md) | Application developers, architects | Concept mapping from `XADD`/`XREADGROUP`/`XACK`, semantics that change your consumer code, migration plan, checklist |

@@ -131,13 +131,14 @@ with a read-only query, including graph fixtures (`having executed`), named
 graphs (`the binary-tree-1 graph`), parameters, `MATCH`/`OPTIONAL MATCH`, and
 pattern/path queries. Expected-error scenarios, `Scenario Outline` expansion,
 write queries, custom `test.*` procedures, and unsupported fixture syntax are
-excluded; each excluded scenario and its reason are listed in the committed
-[`tck-report.json`](tck-report.json), not silently skipped.
+excluded; each excluded scenario and its reason are reported by the harness,
+not silently skipped.
 
 Current baseline: **859 / 874 pass (98.28%)**, with **0 known wrong-result
-mismatches** and **15 explicit unsupported cases**. Unsupported syntax returns
-`invalid_query`, never a silent success. Each unsupported scenario and reason is
-listed in `tck-report.json`.
+mismatches** and **15 explicit unsupported cases**, pinned in
+[`tck-baseline.json`](tck-baseline.json). Unsupported syntax returns
+`invalid_query`, never a silent success. The harness report lists each
+unsupported scenario and its reason.
 
 The remaining unsupported cases are deliberate safety/scope limits and parser
 edge cases: nesting above 16 levels, long chained comparisons, parameterised

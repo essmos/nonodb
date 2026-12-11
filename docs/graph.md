@@ -437,12 +437,6 @@ collection. That permission deliberately covers the graph metadata and derived
 adjacency stored on the edge collection; the edge collection is not separately
 granted.
 
-## Analytics benchmark
-
-The reproducible 100k/500k/1M-node benchmark, raw JSON, and methodology live in
-[`graph-analytics-benchmark.md`](graph-analytics-benchmark.md) and
-[`graph-analytics-benchmark.json`](graph-analytics-benchmark.json).
-
 ## Background analytics jobs
 
 Long algorithms should run as background jobs instead of holding an HTTP

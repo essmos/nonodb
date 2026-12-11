@@ -1,6 +1,0 @@
-standard done
-columnar done
-
-| op | std ms | col ms | ratio | rows |
-|---|---:|---:|---:|---:|
-| lookup_id_100 | 0.341 | 0.287 | 0.843 | 100/100 |

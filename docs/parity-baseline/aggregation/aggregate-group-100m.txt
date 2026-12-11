@@ -1,6 +1,0 @@
-standard done
-columnar done
-
-| op | std ms | col ms | ratio | rows |
-|---|---:|---:|---:|---:|
-| aggregate_group_10k | 50.676 | 17.954 | 0.354 | 1/1 |

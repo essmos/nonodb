@@ -1,7 +1,0 @@
-# 100M index query
-
-Separate-process spot check against the indexed 100M fixtures.
-
-| op | std ms | col ms | ratio | rows |
-|---|---:|---:|---:|---:|
-| index_query | 0.401 | 0.401 | 0.999 | 100/100 |

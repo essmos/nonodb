@@ -846,7 +846,6 @@ documentation.
 | [Branching a database](docs/branching.md) | Offline CoW clone for CI, snapshot sources, verification, limits |
 | [Benchmarks](docs/benchmarks.md) | Test environment, throughput, latency, large data sets, RAM, reproducibility |
 | [Graph benchmark](docs/graph-benchmark.md) | NonoDB vs Neo4j Community graph ingest/traversal methodology and results |
-| [Graph analytics benchmark](docs/graph-analytics-benchmark.md) | Reproducible 100k/500k/1M-node analytics timings, memory, and method |
 | [Development](docs/development.md) | Repository layout, tests, linting, benchmark scripts, contribution notes |
 | [Contributing](CONTRIBUTING.md) | Setup, required checks, code guidelines, pull requests |
 | [Security policy](SECURITY.md) | Supported versions, private vulnerability reporting, scope |

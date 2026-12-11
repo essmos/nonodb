@@ -46,6 +46,7 @@ All `columnar` settings are optional. The defaults are 512 rows per bucket,
 | `bucket_max_docs` | Row limit before the open bucket is sealed. |
 | `bucket_max_bytes` | Byte soft limit for the open bucket. |
 | `compression` | `fast`, `balanced`, or `max` column codecs. |
+| `storage` | `segment` (default, zstd blocks), `segment-lz4`, `segment-raw`, or `legacy` for bucket payloads in LMDB. |
 
 Settings can be changed on a live collection. New writes use the new limits;
 existing sealed buckets remain readable and are re-encoded by compaction.
@@ -108,6 +109,38 @@ frame-of-reference, boolean bitmap, raw, and deflate paths selected per column.
 Columnar indexes without `include` store the id once in a compact key trailer
 instead of duplicating it in the index value.
 
+### Segment storage
+
+New columnar collections default to `storage: "segment"`: sealed buckets live
+in immutable `.seg` files, while open buckets, the id map, indexes, and the
+segment registry stay in LMDB. `legacy` keeps sealed bucket payloads in LMDB;
+existing collections keep their setting, and migration to segments is an
+online, resumable per-collection operation.
+
+A `.seg` file has a 128-byte header, a bucket directory sorted by `bucket_id`,
+bucket bodies encoded by the same `bucket_codec`, and a footer. Buckets are
+split into 32 KiB blocks (`none`, `zstd-1`, or `lz4`) with CRC32 per bucket and
+per file; a 16-byte zone map stores per-bucket `min_ts`/`max_ts` and indexed key
+bounds for pruning. Reads mmap hot files or use `pread` for cold data, and no
+file is rewritten in place. Seal writes and fsyncs the data before committing
+the LMDB registry, so a crash can leave an orphan file but never a registry
+entry without its bucket; `seg gc` removes unreferenced files.
+
+Operators can verify, repair, collect garbage, or compact one collection while
+the daemon is stopped:
+
+```bash
+nonodb-cli seg verify /var/lib/nonodb events
+nonodb-cli seg repair /var/lib/nonodb events
+nonodb-cli seg gc     /var/lib/nonodb events
+nonodb-cli seg compact /var/lib/nonodb events
+```
+
+`verify` checks sizes, row counts, and CRCs; `repair` drops invalid registry
+entries and re-verifies; `compact` rewrites visible rows and removes retired
+segments. Deleting a retired segment file outside an active snapshot returns
+its disk space immediately.
+
 ## Documents and API parity
 
 Columnar collections expose the same operations as `standard`:
@@ -161,9 +194,10 @@ as standard writes.
 
 ## Backup, compaction, and replication
 
-Backups use the normal online backup command. The copied database is compacted
-so sealed buckets and overlays are consistent; reopening the backup preserves
-all visible documents, ids, indexes, TTL metadata, and history.
+Backups use the normal online backup command. The copy includes `.seg` files
+and the segment registry as well as the LMDB environment; sealed buckets and
+overlays are consistent, and reopening the backup preserves all visible
+documents, ids, indexes, TTL metadata, and history.
 
 Use compaction after large update/delete batches:
 
@@ -315,10 +349,10 @@ cargo build --release -p nonodb-core --example columnar_bench
 NONODB_AGGREGATE_MAX_DOCS=200000 ./target/release/examples/columnar_bench
 ```
 
-Measured evidence, including storage with indexes, batch insert, point reads,
-updates, scans, aggregation, and compaction reclaim, is recorded in
-[columnar performance evidence](columnar-performance.md). Large nested/array/text
-documents are covered separately in [large JSON documents](columnar-large-json.md). The write path uses
+Storage with indexes, batch insert, point reads, updates, scans, aggregation,
+and compaction reclaim are covered by the benchmark commands above and by
+[Benchmarks](benchmarks.md). Large nested/array/text documents are covered
+separately in [large JSON documents](columnar-large-json.md). The write path uses
 row-oriented staging buckets and parallel serialization; scans and
 order-independent `$group` stages decode document-count-balanced chunks in
 parallel.

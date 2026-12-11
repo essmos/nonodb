@@ -1,6 +1,0 @@
-standard done
-columnar done
-
-| op | std ms | col ms | ratio | rows |
-|---|---:|---:|---:|---:|
-| count_status | 145156.581 | 22532.021 | 0.155 | 25000000/25000000 |

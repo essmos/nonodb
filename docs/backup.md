@@ -7,8 +7,26 @@ authorization state.
 
 ## What a backup contains
 
-A backup is scoped to one database or to a whole instance. A
-`nonodb-cli backup` produces one database backup:
+A backup is scoped to one database, a whole data root, or a whole instance.
+`nonodb-cli backup ROOT OUT` walks a mixed root and produces one tree:
+
+```text
+manifest.json                  tree with kind, counts, SHA-256 and catalog versions
+app/data.mdb                   one consistent copy per single-store environment
+lookup/catalog.json            rewritten with portable relative shard paths
+lookup/CATALOG.lock
+lookup/shard-0000/data.mdb     one consistent copy per shard
+lookup/shard-0000/seg/         segment sidecars
+lookup/shard-0000/colproj-*.bin
+```
+
+Each manifest entry records `kind` (`single` or `sharded`), document counts for
+the environment and for every shard, SHA-256 per environment and per shard, and
+`catalog_version` for sharded entries. `lock.mdb` and `.node/` are skipped whole
+and named under `manifest.internal`; they are never copied partially.
+
+If the source path is directly a single database directory containing
+`data.mdb`, the legacy one-database layout is still written:
 
 ```text
 data.mdb       consistent, compacted LMDB environment for one database
@@ -47,11 +65,15 @@ snapshots.
 
 | Task | Command |
 |---|---|
-| Online backup of one database | `nonodb-cli --db app1 backup ROOT OUT` |
+| Online backup of a whole data root | `nonodb-cli backup ROOT OUT` |
+| Online backup of one database (legacy) | `nonodb-cli --db app1 backup DATABASE_DIR OUT` |
 | Online backup of all databases | `nonodb-cli backup-all ROOT OUT` |
 | Inspect a database backup | `nonodb-cli inspect BACKUP` |
 | Verify one database backup | `nonodb-cli verify-backup BACKUP` |
 | Deep-check one database directory | `nonodb-cli --db app1 verify ROOT` |
+| Back up to one zstd archive | `nonodb-cli backup ROOT OUT.zst --compression zstd` |
+| Restore a whole data root | `nonodb-cli restore IMAGE ROOT` |
+| Restore a subset of a whole root | `nonodb-cli restore IMAGE ROOT --only app,lookup` |
 | Restore one database | `nonodb-cli --db app1 restore BACKUP ROOT --force` |
 | Restore and verify one database | `nonodb-cli --db app1 restore BACKUP ROOT --force --verify` |
 | Restore all databases | `nonodb-cli restore-all BACKUP ROOT --force --verify` |
@@ -69,19 +91,21 @@ daemon to be stopped; `backup`, `inspect`, and `verify` are read-only.
 
 ## Online backup
 
-`nonodb-cli backup` opens one database read-only and writes a compacted copy.
-It is safe while the daemon is running:
+`nonodb-cli backup` opens every single-store environment and every shard
+read-only and writes consistent compacted copies. It is safe while the daemon
+serves reads:
 
 ```bash
 TS=$(date -u +%Y%m%dT%H%M%SZ)
-nonodb-cli --db app1 backup /var/lib/nonodb "/var/backups/nonodb/$TS/app1"
+nonodb-cli backup /var/lib/nonodb "/var/backups/nonodb/$TS"
 ```
 
 Typical output:
 
 ```text
-backup: /var/lib/nonodb/app1 -> /var/backups/nonodb/20261109T120000Z/app1/data.mdb
-manifest: /var/backups/nonodb/20261109T120000Z/app1/manifest.json (sha256 ...)
+single: app (3 collections, 9 documents)
+sharded: lookup (catalog v1, 10 shards, 25 documents)
+backup: 2 entries, 34 documents -> /var/backups/nonodb/20261109T120000Z/manifest.json
 ```
 
 To protect every database, use the instance command:
@@ -119,6 +143,46 @@ recipient as `data.mdb`; restic encrypts the whole repository.
 
 Do not run an external `backup` or `inspect` process at the same time as an
 online `resize_map` operation. Finish the resize first.
+
+## Single-file archives and filters
+
+`backup ROOT OUT --compression zstd` writes one `NOARCH01` archive instead of a
+directory tree. The archive contains a zstd stream of path records followed by a
+JSON footer report with archive size, uncompressed bytes, compression ratio, and
+backup/archive wall times; a copy is written to `OUT.report.json`.
+
+```bash
+nonodb-cli backup /var/lib/nonodb /var/backups/nonodb/root.zst --compression zstd
+nonodb-cli backup /var/lib/nonodb /var/backups/nonodb/app.zst --compression zstd --db app --collection users
+nonodb-cli restore /var/backups/nonodb/app.zst /var/lib/nonodb --db app --collection users
+```
+
+`--db NAME` selects a root entry (a single database or a sharded collection);
+`--collection NAME` selects a collection inside a single database or the
+logical collection of a sharded entry. Filters apply to both backup and
+restore. A non-archived backup writes `backup-report.json` next to
+`manifest.json`. Backup prints one progress line per shard. Restore reads the
+archive twice: the first pass validates every manifest size and SHA-256 before
+touching the target, and the second pass stages and swaps the selected entries,
+so the source tree and a full extracted image are not needed.
+
+## Restoring a whole data root
+
+`nonodb-cli restore IMAGE ROOT` detects the `nonodb-root-backup` manifest and
+restores single-store environments, sharded catalogs, every shard, and the
+sidecars named in the manifest. It validates every size and SHA-256 before
+writing anything, stages all selected entries under the target, and swaps them
+in only after the complete copy succeeds. If a shard, `.seg`, or sidecar is
+missing or has a wrong hash, the command exits non-zero with a typed
+`missing_artifact`, `size_mismatch`, or `hash_mismatch` error naming the entry
+and shard; the target is untouched.
+
+`--only app,lookup` restores a subset. Restoring the same image twice is
+idempotent: the second run prints `0 changed files` and does not rewrite the
+data. If an existing entry differs, `--force` is required. `catalog.json` and
+`CATALOG.lock` are restored together, so `ShardedCollection::open` works without
+a repair pass. Whole-root restore does not accept `--to` or `--wal`; use the
+single-database restore for PITR.
 
 ## Disclaimer
 

@@ -1,6 +1,0 @@
-standard done
-columnar done
-
-| op | std ms | col ms | ratio | rows |
-|---|---:|---:|---:|---:|
-| find_one_warm | 0.009 | 0.008 | 0.870 | 1/1 |

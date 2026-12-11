@@ -198,6 +198,7 @@ client timeout with `NONODB_TIMEOUT` or the `timeout=` argument.
 | [`delete`](#delete) | Delete documents |
 | [`count`](#count) | Count matching documents |
 | [`aggregate`](#aggregate) | Read-only aggregation pipeline |
+| [`group_sidecar`](#group_sidecar) | Inspect or start `$group` sidecar materialization |
 | [`sql`](#sql) | SQL `SELECT`, `INSERT`, `UPDATE`, or `DELETE` over one collection |
 | [`explain_sql`](#explain_sql) | Show the plan for a SQL `SELECT` |
 | [`create_index`](#create_index) | Create a secondary index |
@@ -993,6 +994,30 @@ Optimizations:
 A terminal `$out` or `$merge` stage turns the request into a write. Such a
 request is routed through the single writer, requires `write:<target>`, and may
 include `durability` (`full`, `relaxed`, or `unsafe`).
+
+For sharded and non-sharded segment-backed collections, a `$group` without a
+materialized sidecar returns `group_sidecar_not_materialized` and starts a
+background build; retry after `group_sidecar` reports `ready`, or opt into a
+general scan with `NONODB_AGGREGATE_ALLOW_SCAN=1`. Filtered `$match` + `$group`
+plans, collections with open/unsealed buckets, and pipelines with a prefix
+stage before `$group` other than `$match` (for example `$sort`/`$unwind`)
+return the same typed error, because the unfiltered/sealed sidecar cannot serve
+them. Stages after `$group` remain supported.
+
+## group_sidecar
+
+```json
+{"op": "group_sidecar", "coll": "orders", "spec": {"_id": "$tenant", "n": {"$sum": 1}}, "start": true}
+```
+
+Sidecars are collection-scoped: two collections with the same pipeline in one
+store have separate files/status. `start: true` registers the spec and starts a
+background build; `start: false`
+only reads progress. The response contains one status per shard (`state` is
+`building`, `ready`, `error`, or `missing`, with `done`/`total` progress). A
+ready sidecar is reused across restarts and updated incrementally for touched
+or newly sealed buckets. Starting a build requires `write:<collection>`; status
+requires `read:<collection>`.
 
 Response:
 

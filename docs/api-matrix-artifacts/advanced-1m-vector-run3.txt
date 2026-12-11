@@ -1,3 +1,0 @@
-| index | std create ms | col create ms | create ratio | std query ms | col query ms | query ratio | rows std/col | notes |
-|---|---:|---:|---:|---:|---:|---:|---:|---|
-| vector | 1457.520 | 2528.249 | 1.735 | 123.776 | 99.731 | 0.806 | 10/10 |  |

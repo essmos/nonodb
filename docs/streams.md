@@ -15,7 +15,7 @@ outbox producer. Group mode tails by `_seq` and is described in
 > **Streams:** server-side offsets, consumer groups, and in-flight range leases
 > are implemented (see [consumer groups](#consumer-groups-and-durable-offsets)).
 > Offset-driven retention is implemented; byte-based retention (`max_bytes`) is
-> still planned. Details in the [streams groups plan](streams-groups-plan.md).
+> still planned.
 
 The normal mode tails existing documents by `_id`. It is **not** an automatic
 change stream for arbitrary collections; updates and deletes are not emitted.

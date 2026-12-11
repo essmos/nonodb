@@ -1,6 +1,0 @@
-standard done
-columnar done
-
-| op | std ms | col ms | ratio | rows |
-|---|---:|---:|---:|---:|
-| find_filter | 67058.976 | 17760.246 | 0.265 | 100/100 |

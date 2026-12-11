@@ -513,32 +513,39 @@ not copied. See
 
 ## backup
 
-Create a consistent, compacted copy of one database. In the multi-database
-layout the source is `./data/<database>/` (or legacy `./data/`):
+Back up a whole data root in one command. A mixed root can contain both
+single-store databases (`<root>/<database>/data.mdb`) and sharded collections
+(`<root>/<name>/catalog.json` plus `shard-*` directories):
 
 ```bash
-nonodb-cli --db app1 backup ./data ./backup
+nonodb-cli backup /var/lib/nonodb "/var/backups/nonodb/$(date -u +%Y%m%dT%H%M%SZ)"
 ```
 
 ```text
-backup: ./data/app1 -> ./backup/data.mdb
-manifest: ./backup/manifest.json (sha256 ...)
+single: app (3 collections, 9 documents)
+sharded: lookup (catalog v1, 10 shards, 25 documents)
+backup: 2 entries, 34 documents -> /var/backups/nonodb/.../manifest.json
 ```
 
-- The source is opened read-only.
-- The copy can be made while the daemon is running.
-- `CompactionOption::Enabled` omits free pages, so the backup is usually smaller
-  than the live `data.mdb`.
-- The output directory is created if needed.
-- The selected database's `data.mdb` is copied. `lock.mdb` is not part of the
-  backup.
-- Search sidecars (`search/`, `vector-ann/`) are copied by default; use
-  `--without-search-sidecars` to omit them.
-- The copy is synced to disk before the command exits.
-- `manifest.json` records the source, timestamp, file size, and SHA-256.
+- Every directory with `data.mdb` is copied with one consistent
+  `Env::copy_to_file`; all collections inside that environment are included.
+- Every directory with `catalog.json` copies the catalog, `CATALOG.lock`, every
+  recorded shard with its own consistent copy, `seg/`, and `colproj-*.bin`
+  sidecars. Search sidecars (`search/`, `vector-ann/`) are copied by default;
+  use `--without-search-sidecars` to omit them.
+- `manifest.json` is one tree: each entry has `kind` (`single` or `sharded`),
+  per-environment and per-shard document counts, SHA-256 values, and a sharded
+  entry also records `catalog_version` and its shard list.
+- Internal entries `lock.mdb` and `.node/` are skipped whole and named in
+  `manifest.internal`; they are never copied partially.
+- `CATALOG.lock` bytes are copied for layout fidelity, but the lock state is
+  not restored.
+- The source is opened read-only, so a backup can run while the daemon serves
+  reads. Restore/compression of the whole-root image are separate goals.
 
-The resulting directory is a one-database backup, not an instance root. To
-inspect and verify it directly:
+If the argument is directly a single database directory containing `data.mdb`,
+the legacy one-database backup format is still produced (`data.mdb` +
+`manifest.json`). To inspect and verify a direct single-database backup:
 
 ```bash
 nonodb-cli inspect ./backup

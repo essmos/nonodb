@@ -46,8 +46,7 @@ The 1–256 KiB runs use 128 documents and 128 single inserts; the 900 KiB run
 uses 48 documents because the shared host does not have enough free RAM for the
 standard profile's full 128-document matrix. `insert batch` is one
 `insert_many_txn` call per 8-document chunk; `insert single p50` is the median of
-individual `insert_one` calls. Raw runs and `median.tsv` are in
-`docs/parity-baseline/fast-write/`.
+individual `insert_one` calls.
 
 | metric | 1 KiB | 64 KiB | 256 KiB | 900 KiB |
 |---|---:|---:|---:|---:|
