@@ -40,6 +40,10 @@ deliberate limitations are documented in [docs/roadmap.md](docs/roadmap.md).
 
 ## P2 — follow-ups after v0.38.0
 
+- [ ] Add a streaming HTTP/NDJSON `find` response so large, sorted result sets
+      do not need a full in-memory `Vec`; the current guard fails closed with
+      `resource_exhausted` above the process memory budget.
+
 - [ ] Add an optional `upsert_many` for callers that want server-side
       match-or-insert without first creating a compound unique index.
 - [ ] Extend the stream watch warning to the continuous `/v1/watch` ready frame

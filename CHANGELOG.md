@@ -2,6 +2,18 @@
 
 Full release notes: https://github.com/essmos/nonodb/releases
 
+## Unreleased
+
+### Find memory safety
+
+- **Bounded `find` memory.** `find` now estimates the result set against the
+  process memory budget and returns `resource_exhausted` (HTTP 422) instead of
+  letting a large read end in an OOM kill. Unbounded finds are capped by
+  `NONODB_FIND_MAX_DOCS` (default 100000). Time-series bucket scans check memory
+  pressure while they decode and sort.
+- **Capabilities and docs.** `/v1/capabilities` exposes `limits.find_docs`, and
+  the new `NONODB_MEMORY_*` / `NONODB_FIND_MAX_DOCS` settings are documented.
+
 ## v0.38.0 - 2026-12-03
 
 Encryption is consolidated into a single field-level `vault` profile, and

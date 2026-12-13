@@ -55,6 +55,12 @@ secrets.
 | `NONODB_INDEX_TIMEOUT` | `3600` | Server-side timeout in seconds for index/text/fuzzy/vector builds |
 | `NONODB_AGGREGATE_MAX_DOCS` | `100000` | Maximum intermediate aggregation result size |
 | `NONODB_QUERY_MAX_BYTES` | `67108864` (64 MiB) | Maximum aggregation group-state memory; values above 1 GiB are clamped |
+| `NONODB_FIND_MAX_DOCS` | `100000` | Maximum documents an unbounded `find` may materialize |
+| `NONODB_MEMORY_LIMIT_MB` | 85% of cgroup/host RAM | Process memory budget used by `find`; accepts bytes with `NONODB_MEMORY_LIMIT_BYTES` |
+| `NONODB_MEMORY_SOFT_RATIO` | `0.75` | Soft pressure threshold as a fraction of the memory budget |
+| `NONODB_MEMORY_HARD_RATIO` | `0.90` | Hard threshold; read operations return `resource_exhausted` above it |
+| `NONODB_MEMORY_WATCHDOG_MS` | `250` | Memory pressure sampling interval |
+| `NONODB_MEMORY_DISABLE` | unset | Disable the process memory budget and pressure checks |
 | `NONODB_SCAN_WORKERS` | min(CPUs, 16) | Workers for parallel full scans/sorts; capped at 256 |
 | `NONODB_BACKFILL_WORKERS` | min(CPUs, 16) | Workers for index/text/fuzzy/vector backfill parsing; capped at 256 |
 | `NONODB_AGGREGATE_WORKERS` | min(CPUs, 16) | Workers for parallel order-independent `$group`; capped at 256 |
@@ -957,7 +963,11 @@ restart drops process RSS to a few MB; the OS may keep pages cached.
 - Keep hot indexed queries and small collections in memory naturally via page
   cache.
 - Avoid unbounded full scans on large collections in latency-sensitive paths;
-  use `find_cursor`/`aggregate_cursor` for large result sets.
+  use `find_cursor`/`aggregate_cursor` for large result sets. An unbounded
+  `find` is capped by `NONODB_FIND_MAX_DOCS`, and explicit large reads are
+  checked against `NONODB_MEMORY_LIMIT_MB`/the cgroup budget. A query over the
+  hard budget returns `resource_exhausted` (HTTP 422) without taking down the
+  daemon.
 - Deep `skip` on a sorted full scan is intentionally single-threaded.
 - Parallel full sorts are used only when `skip + limit <= 50,000`.
 - Parallel index backfill uses up to 16 worker threads. Chunks are bounded by

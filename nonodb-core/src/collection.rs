@@ -52,6 +52,19 @@ const MAX_DB_SLOTS: u32 = crate::store::MAX_DBS - 64;
 /// Maximum number of indexed `_id`s used to prefilter a text search.
 const SEARCH_FILTER_CANDIDATE_LIMIT: usize = 10_000_000;
 
+/// Default maximum number of documents that an unbounded `find` may
+/// materialize. Override with `NONODB_FIND_MAX_DOCS`.
+pub const MAX_FIND_DOCS: usize = 100_000;
+
+/// Effective budget for an unbounded `find`.
+pub fn max_find_docs() -> usize {
+    std::env::var("NONODB_FIND_MAX_DOCS")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .filter(|value| *value > 0)
+        .unwrap_or(MAX_FIND_DOCS)
+}
+
 /// Durable manifest for one segment-backed text index.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct SegmentManifest {
@@ -9074,7 +9087,37 @@ impl<'e> Collection<'e> {
         Ok(docs)
     }
 
+    fn ensure_find_budget(&self, query: &FindQuery) -> Result<Option<crate::memory::Reservation>> {
+        let total = if query.limit.is_none() {
+            let total = self.count(&Value::Object(Map::new()))?;
+            let budget = max_find_docs();
+            if total > budget {
+                return Err(Error::ResourceExhausted(format!(
+                    "find: unbounded query would materialize {total} documents (budget {budget}); set limit or narrow the query"
+                )));
+            }
+            total
+        } else {
+            0
+        };
+        let rtxn = self.read_txn()?;
+        let stats = self.storage_stats(&rtxn)?;
+        rtxn.commit()?;
+        let requested_docs = query
+            .limit
+            .map(|limit| limit as u64)
+            .unwrap_or(total as u64)
+            .min(stats.records.max(1));
+        let average = (stats.data_bytes / stats.records.max(1)).max(1024);
+        let estimated = requested_docs
+            .saturating_mul(average)
+            .saturating_add(64 * 1024);
+        crate::memory::check_estimate("find", estimated)?;
+        Ok(Some(crate::memory::global().reserve("find", estimated)?))
+    }
+
     pub fn find(&self, query: &FindQuery) -> Result<Vec<Value>> {
+        let _budget = self.ensure_find_budget(query)?;
         if self.profile.is_timeseries() {
             let rtxn = self.read_txn()?;
             let out = self.find_timeseries_in(&rtxn, query)?;
@@ -9141,6 +9184,7 @@ impl<'e> Collection<'e> {
     /// scans. Filtered scans still parse for matching, but reuse the original
     /// bytes for output instead of serializing the parsed value again.
     pub fn find_raw(&self, query: &FindQuery) -> Result<Option<Vec<Vec<u8>>>> {
+        let _budget = self.ensure_find_budget(query)?;
         let normalized = normalized_find_query(query)?;
         let query = normalized.as_ref();
         crate::query::validate::validate_filter(&query.filter)?;
@@ -9192,6 +9236,9 @@ impl<'e> Collection<'e> {
         let mut out = Vec::new();
         for item in self.db.iter(&rtxn)? {
             check_find_deadline(deadline)?;
+            if out.len() % 256 == 0 {
+                crate::memory::check("find")?;
+            }
             let (_key, bytes) = item?;
             if !match_all {
                 let Some(doc) = parse_prefiltered(bytes, raw_prefilter)? else {
