@@ -162,6 +162,12 @@ pub fn capabilities() -> Value {
                 "query",
                 "group and sort state above this returns resource_exhausted (HTTP 422); reduce groups, project fewer fields, or split the query"
             ),
+            "find_docs": limit(
+                nonodb_core::collection::max_find_docs() as u64,
+                "documents",
+                "query",
+                "an unbounded find materializes at most this many documents; set limit, narrow the filter, or page by a range"
+            ),
             "search_results": limit(
                 1000,
                 "documents",
@@ -224,6 +230,7 @@ mod tests {
             .as_str()
             .is_some_and(|hint| hint.contains("$match")));
         assert!(value["limits"]["query_max_bytes"]["value"].is_number());
+        assert!(value["limits"]["find_docs"]["value"].is_number());
         assert_eq!(value["features"]["aggregation"]["convert"], true);
         assert_eq!(value["features"]["graph"]["vector_seed"], true);
         assert!(value.get("token").is_none());

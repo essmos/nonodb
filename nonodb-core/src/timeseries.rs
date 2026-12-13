@@ -3253,6 +3253,7 @@ pub fn find_with_ids(
             while index < locators.len() {
                 let window = locators[index].window;
                 while index < locators.len() && locators[index].window == window {
+                    crate::memory::check("find")?;
                     let loc = locators[index];
                     let mut docs = docs_for_bucket_locator(
                         rtxn,
@@ -3268,6 +3269,7 @@ pub fn find_with_ids(
                     });
                     docs.sort_by(|a, b| compare_docs(a, b, &query.sort));
                     out.extend(docs);
+                    crate::memory::check("find")?;
                     index += 1;
                 }
                 if out.len() >= scan_need {
@@ -3288,6 +3290,7 @@ pub fn find_with_ids(
     if candidates.is_none() {
         if let Some(locators) = lookup_indexed_buckets(rtxn, env, name, &query.filter, settings)? {
             for loc in locators {
+                crate::memory::check("find")?;
                 for doc in docs_for_bucket_locator(rtxn, &db, loc, settings, low, high, None)? {
                     if expired(settings, &doc, now) || !matcher::matches(&doc, &query.filter) {
                         continue;
@@ -3329,6 +3332,7 @@ pub fn find_with_ids(
         }
         let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
         'candidates: for ((hash, salt, window, serial), seqs) in by_bucket {
+            crate::memory::check("find")?;
             if out.len() >= need {
                 break;
             }
@@ -3429,6 +3433,7 @@ pub fn find_with_ids(
             }
             match key.first() {
                 Some(&KEY_BUCKET) => {
+                    crate::memory::check("find")?;
                     if let Some(expected) = meta_hash {
                         if key_parts(key).map(|parts| parts.0) != Some(expected) {
                             continue;

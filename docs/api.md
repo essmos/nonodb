@@ -389,7 +389,7 @@ Fields:
 | `projection` | none | Include or exclude projection; dotted paths are supported |
 | `sort` | none | Array of `[field, direction]`; `1` ascending, `-1` descending |
 | `skip` | `0` | Number of matching documents to skip |
-| `limit` | none | Maximum number of results; unlimited when omitted |
+| `limit` | none | Maximum number of results; unbounded reads are capped by `NONODB_FIND_MAX_DOCS` |
 | `comment` | none | Optional application comment; echoed by `explain` |
 | `max_time_ms` | none | Server-side execution budget in milliseconds; `0` or omitted means no limit |
 | `hint` | none | Force an index by name or key object, or use `{"$natural": 1}` for a collection scan |
@@ -399,6 +399,11 @@ Behavior:
 - `max_time_ms` is enforced during collection/index scans, including parallel
   scans, sorted scans, and `$near` candidates. When the budget expires, the
   request fails with error code `timeout`.
+- `find` estimates the result set against the process memory budget. A query
+  that would exceed the hard budget fails with `resource_exhausted` (HTTP 422)
+  instead of risking an OOM kill. Omit `limit` only for bounded result sets; an
+  unbounded `find` is capped by `NONODB_FIND_MAX_DOCS` (default 100000). Split
+  large reads by a range or use a cursor.
 - `hint` accepts `"index_name"` (the logical name, for example `"age"` or
   `"group+age"`) or a key object such as `{"age": 1, "name": -1}`. The hinted
   index must exist and be usable for the filter; otherwise the request fails
@@ -3506,7 +3511,9 @@ additive.
     "aggregate_docs": {"value": 100000, "unit": "documents", "scope": "query",
                        "hint": "aggregate scans this many documents at most; narrow with $match/$limit or use cursor_aggregate"},
     "query_max_bytes": {"value": 67108864, "unit": "bytes", "scope": "query",
-                        "hint": "group and sort state above this returns resource_exhausted (HTTP 422); reduce groups, project fewer fields, or split the query"}
+                        "hint": "group and sort state above this returns resource_exhausted (HTTP 422); reduce groups, project fewer fields, or split the query"},
+    "find_docs": {"value": 100000, "unit": "documents", "scope": "query",
+                  "hint": "an unbounded find materializes at most this many documents; set limit, narrow the filter, or page by a range"}
   }
 }
 ```
