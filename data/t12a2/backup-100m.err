@@ -1,0 +1,2 @@
+sharded: docs (catalog v1, 10 shards, 100000045 documents)
+backup: 1 succeeded, 0 failed, 100000045 documents -> data/t12a2/image-100m/manifest.json

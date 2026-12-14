@@ -1,0 +1,86 @@
+{
+  "NonoDBDown": {
+    "original_for": "1m",
+    "drill_for": "5s"
+  },
+  "NonoDBHighErrorRate": {
+    "original_for": "5m",
+    "drill_for": "5s"
+  },
+  "NonoDBWriterQueueBacklog": {
+    "original_for": "5m",
+    "drill_for": "5s"
+  },
+  "NonoDBWriterSaturated": {
+    "original_for": "5m",
+    "drill_for": "5s"
+  },
+  "NonoDBDiskUsageHigh": {
+    "original_for": "10m",
+    "drill_for": "5s"
+  },
+  "NonoDBDiskUsageCritical": {
+    "original_for": "5m",
+    "drill_for": "5s"
+  },
+  "NonoDBSnapshotStale": {
+    "original_for": "5m",
+    "drill_for": "5s"
+  },
+  "NonoDBSnapshotFailing": {
+    "original_for": "1m",
+    "drill_for": "5s"
+  },
+  "NonoDBAuthFailures": {
+    "original_for": "5m",
+    "drill_for": "5s"
+  },
+  "NonoDBAuthLockout": {
+    "original_for": "1m",
+    "drill_for": "5s"
+  },
+  "NonoDBCollectionErrors": {
+    "original_for": "5m",
+    "drill_for": "5s"
+  },
+  "NonoDBShardOffline": {
+    "original_for": "30s",
+    "drill_for": "5s"
+  },
+  "NonoDBShardDiskHigh": {
+    "original_for": "10m",
+    "drill_for": "5s"
+  },
+  "NonoDBShardMapUsedHigh": {
+    "original_for": "10m",
+    "drill_for": "5s"
+  },
+  "NonoDBShardSkewHigh": {
+    "original_for": "15m",
+    "drill_for": "5s"
+  },
+  "NonoDBShardEpochMismatch": {
+    "original_for": "1m",
+    "drill_for": "5s"
+  },
+  "NonoDBReplicationLagHigh": {
+    "original_for": "5m",
+    "drill_for": "5s"
+  },
+  "NonoDBReplicationTransportErrors": {
+    "original_for": "2m",
+    "drill_for": "5s"
+  },
+  "NonoDBReplicationApplyErrors": {
+    "original_for": "1m",
+    "drill_for": "5s"
+  },
+  "NonoDBReplicationAckStale": {
+    "original_for": "2m",
+    "drill_for": "5s"
+  },
+  "NonoDBCertificateExpiring": {
+    "original_for": "1h",
+    "drill_for": "5s"
+  }
+}

@@ -1,0 +1,33 @@
+measuring 1m at /home/docker/nono-ts-general/data/comparable-1m
+  point_read x200 x3
+  find_limit x50 x3
+  find_filter_sort x30 x3
+  count x200 x3
+  aggregate_group x30 x3
+  lookup x30 x3
+  explain_lookup x50 x3
+  index_status x100 x3
+  metrics x100 x3
+  columnar x100 x3
+  describe x100 x3
+  ttl x100 x3
+  history x100 x3
+  list_indexes x100 x3
+measuring 100m at /home/docker/nono-ts-general/data/coverage-work/restored-100m
+Traceback (most recent call last):
+  File "/home/docker/nono-ts-general/scripts/coverage/measure_tier_a.py", line 184, in <module>
+    raise SystemExit(main())
+                     ~~~~^^
+  File "/home/docker/nono-ts-general/scripts/coverage/measure_tier_a.py", line 163, in main
+    data["sizes"][size] = run_size(size, root, args.runs)
+                          ~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/docker/nono-ts-general/scripts/coverage/measure_tier_a.py", line 116, in run_size
+    count = db.exec({"op": "count", "coll": "docs", "filter": {}})["count"]
+            ~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/docker/nono-ts-general/client/nonodb.py", line 504, in exec
+    result = self._exec_uncached(payload, op, headers, timeout)
+  File "/home/docker/nono-ts-general/client/nonodb.py", line 582, in _exec_uncached
+    raise NonoDBError(
+    ...<3 lines>...
+    )
+nonodb.NonoDBError: invalid_query: invalid query: catalog `/home/docker/nono-ts-general/data/coverage-work/restored-100m/default/docs` is locked by another writer: Resource temporarily unavailable (os error 11)

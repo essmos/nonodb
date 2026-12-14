@@ -1,0 +1,4 @@
+fixture: built /home/docker/nono-ts-general/data/t19c/rebuild-fixture rows=500 single=500 sharded=500 inserts=1000
+fixture: built inserts=1000
+functional: 183/214 pass; pending/fail=31
+evidence: data/t19c/rebuild-fixture-3.json

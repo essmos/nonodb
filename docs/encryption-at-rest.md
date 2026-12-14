@@ -40,6 +40,39 @@ Disable core dumps for the daemon (`LimitCORE=0` in systemd) and disable swap or
 encrypt it. Keep the daemon's Unix socket and TCP listener protected with normal
 filesystem permissions and [authentication](auth.md).
 
+## Verify the host before every start
+
+Do not take the placement on trust. Two checks enforce the checklist below:
+
+```bash
+# On the host, as root: writes the attestation the daemon consumes, exits 0/1/3.
+sudo python3 scripts/volume_lifecycle_check.py \
+    --data /var/lib/nonodb --backup-staging /var/lib/nonodb/.backup-staging \
+    --key /etc/nonodb/volume.key --docker-volume nonodb-data \
+    --attestation-out /var/lib/nonodb/.volume-attestation.json
+
+NONODB_VOLUME_POLICY=require                # refuse the start on any fault (exit 78)
+NONODB_VOLUME_ATTESTATION=/var/lib/nonodb/.volume-attestation.json
+```
+
+The host check resolves the backing device of the data root, the backup staging
+directory, swap (zram / dm-crypt / file / container view) and, when named, the
+Docker volume, and refuses to report `PASS` for anything the kernel view cannot
+prove: ZFS without `zfs get`, an overlay or tmpfs mount, a swap file, a container
+`none virtual` row are `NOT_RUN`, which the guard treats as a refusal. The
+startup guard runs before any directory is created, so a refused start leaves no
+LMDB file and no half-decrypted store, and it names the cause (a typed
+`volume_*` code plus the device or path).
+
+Key paths are checked the same way: `NONODB_VOLUME_KEY_FILE`,
+`NONODB_BACKUP_IDENTITY_FILE`, `NONODB_BACKUP_KEY_DIR`, `NONODB_VAULT_KEY_DIR`,
+`NONODB_TLS_KEY_FILE`, `NONODB_TLS_KEY` and `RESTIC_PASSWORD_FILE` are refused
+when they resolve under the data root.
+
+Full procedure, exit codes, fault codes and the recorded evidence (including the
+drills that are still `NOT_RUN`) are on
+[Volume and key lifecycle](volume-lifecycle.md).
+
 ## LUKS on Linux
 
 LUKS encrypts a block device or partition. The filesystem and NonoDB are
@@ -173,27 +206,45 @@ A practical key policy:
 
 ## Vault boundaries
 
-Vault collections encrypt declared fields with a per-tenant key. The stored
-envelope keeps `_id`, the clear tenant field, other declared clear fields, field
-names inside `_enc.fields`, and `kid` in plaintext so tenant isolation, routing,
-and indexes work. Index structures, collection metadata, TTL metadata, and
-query access patterns are outside the encrypted payload. Vault is not
-end-to-end encryption: the daemon receives the plaintext and the raw key in
-memory while serving a request.
+Vault collections encrypt individual fields with a per-tenant key. The stored
+document keeps `_id`, the declared tenant field, the fields the policy marks
+`encrypted: false`, and the `kid` in plaintext so the primary key, tenant
+isolation, and clear-field indexes keep working; each encrypted field lives in
+its own `_enc.fields.<name>` entry. Collection metadata, TTL metadata, index
+definitions, and query access patterns are outside the encrypted payload. Vault
+is not end-to-end encryption: the daemon receives the plaintext and the raw key
+in memory while serving a request.
 
 Vault also has operational limits:
 
-- range queries, sorting, regex, full-text, fuzzy, and vector search are not
-  supported over encrypted fields;
-- encrypted fields support equality only when `search: "equality"` is declared;
-- `bidx` leaks equality patterns and frequency;
-- key rotation is per tenant and requires the previous key; the daemon does not
-  keep a keyring of retired keys.
+- encrypted fields support equality only, and only with `search: "equality"`
+  (`bidx`); range, sort, `$exists`, regex, full-text, fuzzy, and vector queries
+  on them are rejected. Clear fields keep normal indexes and sorting;
+- aggregation runs with the request tenant injected, but `$lookup`,
+  `$graphLookup`, `$unionWith`, `$out`, `$merge`, `$facet`, `$expr`, and
+  `$group` over encrypted fields are rejected;
+- `batch` and `write_batch` are rejected for vault collections;
+- insertion-based TTL works (the sweeper deletes ciphertext without decrypting);
+  date-field TTL is not supported;
+- key rotation is the online `rotate_vault_key` call: the current tenant's
+  documents are re-encrypted and their `bidx` rebuilt in one transaction, with
+  the old and new key sent as an `old,new` header pair. The daemon keeps no
+  keyring of retired keys, so rotate each tenant separately.
 
 Back up tenant keys separately from the database. A vault backup without the
-tenant key still contains clear fields, ciphertext, and `kid`, but not readable
-encrypted values. Losing the key means losing those encrypted values. See
-[Vault collections](vault.md).
+tenant key still contains `_id`, `tenant_id`, and `kid`, but not readable
+document bodies. Losing the key means losing those bodies. See
+[Vault collections](vault.md#backup-restore-replication-and-pitr).
+
+Operational notes:
+
+- `bidx` leaks equality patterns and frequency to anyone who can read the
+  ciphertext alongside the index; treat it as a deterministic fingerprint, not
+  as encryption.
+- key rotation is per tenant and requires the previous key; the daemon keeps no
+  keyring of retired keys, so rotate each tenant separately.
+- a vault backup still contains clear fields, ciphertext, and `kid` but not
+  readable encrypted values; back tenant keys up separately.
 
 For data that must be unreadable to the daemon itself, use client-side
 encryption and store the resulting ciphertext as an ordinary field. NonoDB can
@@ -202,11 +253,16 @@ then index and search only the fields you deliberately leave in clear.
 ## Checklist
 
 - [ ] The data directory, Docker volume, swap, and backup staging are on
-      encrypted storage.
-- [ ] The volume unlocks before the daemon starts, and an unlock failure is
-      monitored.
+      encrypted storage — proven by `scripts/volume_lifecycle_check.py` on the
+      host (`overall=PASS`), not by reading config. See
+      [Volume and key lifecycle](volume-lifecycle.md).
+- [ ] The volume unlocks before the daemon starts (`crypttab`/`RequiresMountsFor`)
+      and an unlock failure stops the start: `NONODB_VOLUME_POLICY=require` exits
+      `78` with `data_root_unmounted`, `volume_not_unlocked` or
+      `volume_attestation_*`, and creates no store.
 - [ ] Volume keys are stored outside the encrypted data volume and have an
-      escrow or recovery path.
+      escrow or recovery path; a `NONODB_*KEY*` path under `data/` is refused at
+      startup (`key_inside_data_volume`).
 - [ ] Backups use age or restic encryption, with keys stored separately from the
       backup destination.
 - [ ] Vault tenant keys are backed up separately and key recovery is tested.

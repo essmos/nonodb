@@ -1,0 +1,169 @@
+{
+  "task": "T13a",
+  "version": 1,
+  "scope": "remote replica on the old VPS (10.0.0.10), daemon per-shard HTTP pull through an SSH tunnel",
+  "remote_host": {
+    "target": "ubuntu@10.0.0.10",
+    "hostname": "vps-b7d3a1b2",
+    "kernel": "Linux 6.14.0-37-generic",
+    "cpu_count": 8,
+    "mem_total_kb": 24026244,
+    "disk_avail_bytes_before": 69326004224,
+    "ssh_key_used": "id_migrate (the CT100 id_ed25519 is not authorised on the VPS)",
+    "transport": "ssh -R 127.0.0.1:17978:127.0.0.1:17878 (primary API) + -L 127.0.0.1:27878:127.0.0.1:7878 (replica API)"
+  },
+  "primary": {
+    "root": "data/t13a/primary",
+    "documents": 20100000,
+    "shards": 10,
+    "note": "20,000,000 base fixture + 100,000 tail documents from the local T13a drill; per-shard replication log was pruned to head 10050 by the local ACK/prune phase"
+  },
+  "bootstrap_transfer": {
+    "snapshot_requests": 10,
+    "snapshot_http_200": 10,
+    "snapshot_first": "2026-12-13T01:45:38Z",
+    "snapshot_last": "2026-12-13T01:46:29Z",
+    "catalog_http_200": 106,
+    "ack_http_200": 1167,
+    "replica_du_bytes": 2102155150,
+    "elapsed_seconds_approx": 51,
+    "note": "one consistent LMDB snapshot per shard (210 MB each) plus sidecars; all ten applied on the replica with the source cursor"
+  },
+  "replica_offline_snapshot": {
+    "total_rows": 20100000,
+    "shards": [
+      {
+        "shard": 0,
+        "primary_rows": 2010284,
+        "replica_rows": 2010284,
+        "primary_id_sha256": "2d4091ae0515d6acf0b7539f47e918adb2303e14a99da49f61f5abb6b336530f",
+        "replica_id_sha256": "2d4091ae0515d6acf0b7539f47e918adb2303e14a99da49f61f5abb6b336530f",
+        "equal": true
+      },
+      {
+        "shard": 1,
+        "primary_rows": 2010285,
+        "replica_rows": 2010285,
+        "primary_id_sha256": "7d3fa877725a4aacc97fdf9ae11bffc6ef356bff7f9b2fc22d68e2eee367291e",
+        "replica_id_sha256": "7d3fa877725a4aacc97fdf9ae11bffc6ef356bff7f9b2fc22d68e2eee367291e",
+        "equal": true
+      },
+      {
+        "shard": 2,
+        "primary_rows": 2010750,
+        "replica_rows": 2010750,
+        "primary_id_sha256": "fdcaf9d815927589924f342facdabb703f132c455f4385aa3b1c60ae3afd0987",
+        "replica_id_sha256": "fdcaf9d815927589924f342facdabb703f132c455f4385aa3b1c60ae3afd0987",
+        "equal": true
+      },
+      {
+        "shard": 3,
+        "primary_rows": 2010750,
+        "replica_rows": 2010750,
+        "primary_id_sha256": "006fc653585508df36695384a1f4bbb665e03d2fd61cbd82f171d085218861f2",
+        "replica_id_sha256": "006fc653585508df36695384a1f4bbb665e03d2fd61cbd82f171d085218861f2",
+        "equal": true
+      },
+      {
+        "shard": 4,
+        "primary_rows": 2009642,
+        "replica_rows": 2009642,
+        "primary_id_sha256": "eb7d4cfd8eeee21441aa560af05cd9450e1fe473316b55bbaad50ed1aef542aa",
+        "replica_id_sha256": "eb7d4cfd8eeee21441aa560af05cd9450e1fe473316b55bbaad50ed1aef542aa",
+        "equal": true
+      },
+      {
+        "shard": 5,
+        "primary_rows": 2009642,
+        "replica_rows": 2009642,
+        "primary_id_sha256": "939978a1ec0bacd8cc100ebdd220e7673531e42ecdbdf82890a3b157b34973ae",
+        "replica_id_sha256": "939978a1ec0bacd8cc100ebdd220e7673531e42ecdbdf82890a3b157b34973ae",
+        "equal": true
+      },
+      {
+        "shard": 6,
+        "primary_rows": 2009814,
+        "replica_rows": 2009814,
+        "primary_id_sha256": "db6c1c969084eb76f131d65d2875ed2fbf3f30167a81bd0d5075f7ffafe8e893",
+        "replica_id_sha256": "db6c1c969084eb76f131d65d2875ed2fbf3f30167a81bd0d5075f7ffafe8e893",
+        "equal": true
+      },
+      {
+        "shard": 7,
+        "primary_rows": 2009813,
+        "replica_rows": 2009813,
+        "primary_id_sha256": "dfc56c6982ee7134a05b863b5ac7b8a9f7823c32e288e8c959b10af2a8832bbf",
+        "replica_id_sha256": "dfc56c6982ee7134a05b863b5ac7b8a9f7823c32e288e8c959b10af2a8832bbf",
+        "equal": true
+      },
+      {
+        "shard": 8,
+        "primary_rows": 2009510,
+        "replica_rows": 2009510,
+        "primary_id_sha256": "0e5611763408323312ebb595eb11dfd90f353759cbee79bd591abebc3884a5c3",
+        "replica_id_sha256": "0e5611763408323312ebb595eb11dfd90f353759cbee79bd591abebc3884a5c3",
+        "equal": true
+      },
+      {
+        "shard": 9,
+        "primary_rows": 2009510,
+        "replica_rows": 2009510,
+        "primary_id_sha256": "a4921ecde607e06aa371c52e5769d4b7a2bcc21b52d56d3ce0ddbbf5553a3f57",
+        "replica_id_sha256": "a4921ecde607e06aa371c52e5769d4b7a2bcc21b52d56d3ce0ddbbf5553a3f57",
+        "equal": true
+      }
+    ],
+    "diverged_shards": 0,
+    "equal": true,
+    "primary_total_rows": 20100000,
+    "replica_total_rows": 20100000
+  },
+  "live_status": {
+    "result": "NOT_RUN",
+    "reason": "the primary daemon process exited abruptly at 2026-12-13T01:49:04Z, after every snapshot request had returned 200 and while serving ACK writes; the log has no shutdown/panic line and the container cannot read the kernel OOM log (dmesg: Operation not permitted), so the exact cause is NOT_ESTABLISHED. The replica-side data was verified offline instead.",
+    "observed_before_exit": "replica status showed shards present with head 10050 and applied 10050 for origin node-a in the offline snapshot; the first attempt additionally showed that setting NONODB_REPLICATION_ORIGIN=node-b on a replica makes /v1/replication/status read applied for node-b (0) instead of the applied source origin (node-a), so `sharded.caught_up` stayed false even though all data was applied."
+  },
+  "incremental_over_network": {
+    "result": "NOT_RUN",
+    "reason": "needs a live primary daemon after the bootstrap; the primary exited before the post-bootstrap write phase"
+  },
+  "bugs_found": [
+    {
+      "id": "t13a-remote-catalog-path",
+      "where": "nonodb-daemon/src/replication_api.rs::shard_catalog",
+      "symptom": "the replica bootstrap sends collection_root from the shard listing (?path=docs) and received HTTP 400 unknown_shard, so a remote sharded replica could never install the catalog before its data",
+      "fix": "accept the documented collection root as well as the legacy shard-relative path",
+      "evidence": "attempt 1 primary log 400 on shards/catalog; after the fix all 106 catalog requests returned 200"
+    },
+    {
+      "id": "t13a-remote-pairing-token",
+      "where": "daemon pairing/restart path",
+      "symptom": "after the join-controlled restart the replica's pull requests were rejected with 401 invalid or unknown token; the manual source configuration (NONODB_REPLICATION_SOURCE/TOKEN) worked",
+      "status": "OBSERVED, NOT FIXED (out of this worker's scope); remote drill used the manual source path"
+    },
+    {
+      "id": "t13a-prune-acks",
+      "where": "nonodb-core/src/shard_replication.rs::plan_shard_prune",
+      "symptom": "on a real primary the local applied cursor is 0, so min(applied, ack) made the ACK prune watermark 0 and pruned nothing",
+      "fix": "safe point = replica ACK capped by source head",
+      "evidence": "local 20M drill run 1: watermark 0/pruned 0; run 2: watermark 10050/pruned 100500"
+    },
+    {
+      "id": "t13a-checksum-budget",
+      "where": "nonodb-core/src/shard_replication.rs::sorted_id_checksum",
+      "symptom": "unbounded find refused 2,000,276 documents per shard with the 100 000 materialisation budget, so the acceptance checksum could not run at 20M (PITR verify has the same helper)",
+      "fix": "stream ids through find_stream",
+      "evidence": "build snapshot of 20M rows and per-shard checksums completed; regression test >100k/shard PASS"
+    }
+  ],
+  "verdict": {
+    "remote_host_available": true,
+    "bootstrap_transfer_complete": true,
+    "remote_replica_total_rows": 20100000,
+    "diverged_shards": 0,
+    "equal": true,
+    "live_status": "NOT_RUN",
+    "incremental_over_network": "NOT_RUN",
+    "note": "the remote replica is byte- and checksum-equal per shard to the primary; the live-lag/incremental legs are NOT_RUN for the primary-daemon exit stated above"
+  }
+}

@@ -50,7 +50,15 @@ secrets.
 | `NONODB_WRITER_WINDOW_MAX_US` | `5000` | Maximum adaptive group-commit window |
 | `NONODB_WRITER_WINDOW_IDLE_US` | `100` | Fast-path window when no other writes are queued |
 | `NONODB_SOCK` | `/run/nonodb.sock` | Unix socket path |
-| `NONODB_MAP_SIZE` | `1GiB` | LMDB address-space limit; accepts `4GiB`, `2048MiB`, bytes |
+| `NONODB_MAP_SIZE` | `1GiB` | LMDB address-space limit per environment; accepts `4GiB`, `2048MiB`, bytes |
+| `NONODB_MAP_HEADROOM_PERCENT` | `80` | Per-shard map usage at which `map_info` and `nonodb_shard_map_headroom_warning` report the shard |
+| `NONODB_AUTO_SHARD_GROW` | `1` | Automatic one-shard-at-a-time growth; `0` disables |
+| `NONODB_AUTO_SHARD_TARGET_BYTES` | `8589934592` | Logical target bytes per shard (8 GiB) |
+| `NONODB_AUTO_SHARD_GROW_PERCENT` | `70` | Grow at this percentage of `TARGET_BYTES`, not of the LMDB map |
+| `NONODB_AUTO_SHARD_MIN_BYTES` | `1073741824` | Never grow a collection below this total size (1 GiB) |
+| `NONODB_AUTO_SHARD_COOLDOWN_SECS` | `3600` | Minimum seconds between grows of one collection (1 hour) |
+| `NONODB_AUTO_SHARD_MAX_COUNT` | `16` | Hard shard cap; also clamped by `NONODB_SHARD_MAX_COUNT` |
+| `NONODB_AUTO_SHARD_INTERVAL_SECS` | `60` | Maintenance check interval |
 | `NONODB_REQUEST_TIMEOUT` | `30` | Server-side request timeout in seconds for normal operations |
 | `NONODB_INDEX_TIMEOUT` | `3600` | Server-side timeout in seconds for index/text/fuzzy/vector builds |
 | `NONODB_AGGREGATE_MAX_DOCS` | `100000` | Maximum intermediate aggregation result size |
@@ -156,7 +164,11 @@ secrets.
 | `NONODB_REPLICATION_CA_FILE` | unset | CA bundle for source TLS verification |
 | `NONODB_REPLICATION_CERT_FILE` | unset | Client certificate for source mTLS |
 | `NONODB_REPLICATION_KEY_FILE` | unset | Client private key for source mTLS |
-| `NONODB_BACKUP_IDENTITY_FILE` | — | age identity file used by encrypted restore |
+| `NONODB_BACKUP_IDENTITY_FILE` | — | age identity file used by encrypted restore; refused at startup when it is under the data root |
+| `NONODB_VOLUME_POLICY` | `warn` | Volume/key lifecycle guard: `require` refuses the start (exit `78`) on any fault, `warn` logs the faults, `off` skips. See [Volume and key lifecycle](volume-lifecycle.md) |
+| `NONODB_VOLUME_ATTESTATION` | — | Attestation written by `scripts/volume_lifecycle_check.py`; when set it is required evidence (schema, data root, freshness, unlock state, per-target PASS) |
+| `NONODB_VOLUME_ATTESTATION_MAX_AGE_SECS` | `86400` | Maximum attestation age before the start is refused (`volume_attestation_stale`) |
+| `NONODB_VOLUME_KEY_FILE` | — | Volume key path; refused when it resolves under the data root (`key_inside_data_volume`) |
 | `NONODB_REBUILD_MISSING_SEARCH` | `0` | Rebuild missing text/fuzzy segment files and vector ANN sidecars for all databases at startup |
 | `NONODB_REBUILD_SEARCH_STATS` | auto | Missing exact BM25 statistics are filled automatically at startup; `force` recomputes every index, `0` disables the automatic fill |
 | `NONODB_REBUILD_SEARCH_STATS_COLLECTIONS` | unset | Comma-separated collections for the statistics scan |
@@ -322,18 +334,42 @@ using one collection scan instead of one scan per index. The build still runs
 through the single writer, so inserts and updates wait until its transaction
 commits.
 
+Sharded logical collections follow the same policy, with the logical
+collection as the unit. A successful sharded read is recorded at dispatch,
+before the response is returned; previously the early sharded guard returned
+read results before the single-store `record` call, so real sharded read
+shapes never became candidates. Only successful read requests are recorded:
+failed, unsupported and write requests are not, and sharded vault requests
+stay excluded by the vault guard. Readiness uses the total document count
+across every shard (`ShardedCollection::count`) and the per-shard index
+intersection, never a root environment that does not exist for a sharded name.
+Creation and eviction use the catalog-authoritative fan-out
+(`ShardedCollection::create_index` / `drop_index`): the index is created or
+dropped on **every** shard and the catalog `indexes` metadata is republished.
+A partial shard failure keeps its typed error and is retried on a later tick;
+if the rollback of copies created by the failed call itself fails, that rollback
+failure is reported and retried, so check the typed error rather than assuming
+an all-or-nothing index. Only non-unique secondary indexes are created. Sharded
+vault collections are never auto-indexed.
+
 The daemon maintenance worker drives automatic index creation and eviction.
 Automatic indexes are tracked in `auto-index.json` in each database directory
-(for example `NONODB_DATA/default/auto-index.json`). They are
+(for example `NONODB_DATA/default/auto-index.json`). Each entry records whether
+the tracked index is sharded, so eviction after a restart uses the fan-out path
+instead of a local collection. They are
 dropped after `NONODB_AUTO_INDEX_TTL` seconds without demand, but only when
 they are at least `NONODB_AUTO_INDEX_MIN_AGE` old. Manual indexes are never
 dropped automatically. The state file stores timestamps and index definitions,
-not document values.
+not document values. Version 1 state files load unchanged; the missing sharded
+flag defaults to `false`.
 
-Time-series collections are eligible for automatic secondary indexes too,
-except `vault` collections. Auto-index creates only ordinary non-unique
-secondary indexes: it does not create text, fuzzy, vector, geo, unique, sparse,
-partial, or covering indexes. The internal time-series bucket locator indexes
+Time-series collections are eligible for automatic secondary indexes too, and a
+`vault` collection is mapped through its encryption policy: a clear field gets
+an ordinary index, an encrypted field can only get its `bidx` equality index,
+and a request for an encrypted field with no equality index is refused by the
+policy rather than indexed as plaintext. Auto-index creates only ordinary
+non-unique secondary indexes: it does not create text, fuzzy, vector, geo,
+unique, sparse, partial, or covering indexes. The internal time-series bucket locator indexes
 are managed separately and are unaffected. There is no CLI or GUI switch for
 auto-index; configure it with the daemon environment variables above.
 
@@ -777,6 +813,78 @@ For one database, use `nonodb-cli --db app1 backup ...` and
 `auth.json` and the audit log are not part of a database backup; protect them
 separately.
 
+### Single-shard recovery
+
+A destroyed or corrupt shard never requires a full collection restore. The
+daemon keeps serving healthy shards, and every operation routed to the broken
+shard fails closed with a typed `unavailable_shard` naming the shard (HTTP
+`503`); a scatter that needs every shard fails typed instead of returning a
+silent partial page. `/readyz` names the shard in
+`sharded.failing_shards[]`, and `list_collections` reports
+`health.state: degraded` with `shards_missing`.
+
+Recover only that shard from its own backup:
+
+```bash
+systemctl stop nonodb
+# `BACKUP` is the copied `shard-NNNN/` directory (or its `data.mdb`) for that
+# one shard, from that shard's own per-shard backup.
+nonodb-cli shard-restore /var/lib/nonodb/default docs 1 "$BACKUP" --json
+systemctl start nonodb
+curl -fsS http://127.0.0.1:7878/readyz
+```
+
+`shard-restore` takes the catalog lock, so the daemon must be stopped. It
+verifies the backup before touching the target (it must open read-only, and
+every `_id` must route to the named shard), replaces only that shard's
+`data.mdb`, copies that shard's `seg/`/`colproj-*` sidecars when the backup has
+them, verifies the restored file's document count and key-range SHA-256, and
+puts the previous file back if verification fails. It clears a catalog
+`failed` state for that shard and bumps the catalog version once; no other
+shard is written, so the other shards' files and mtimes stay unchanged. A
+missing backup is a typed `missing_shard_backup`; a backup of another shard is
+a typed `shard_key_mismatch` and leaves the live shard untouched.
+
+If the daemon is restarted before the shard is restored, the collection
+refuses to open with `missing shard <id>` until `shard-restore` completes; this
+is why the recovery order is stop, restore, start. To inspect the layout
+without changing anything, use `nonodb-cli shard-repair <data-root>
+<collection> --json`.
+
+### Rolling back a bad catalog change
+
+A wrong shard count, write profile or index definition is metadata, so it does
+not need a full restore. The daemon keeps the last 8 stable catalog snapshots
+below `<collection>/catalog-history/` with their SHA-256 and the operation that
+produced them:
+
+```bash
+systemctl stop nonodb
+nonodb-cli catalog-history   /var/lib/nonodb/default docs --json
+nonodb-cli catalog-rollback  /var/lib/nonodb/default docs --version 12 --json
+systemctl start nonodb
+```
+
+`--version` defaults to one step back. The command takes the catalog lock (so
+it refuses typed `catalog_open` while the daemon runs), verifies the snapshot
+checksum, its collection definitions and every shard directory before it
+writes, and republishes the restored topology under a **new** catalog version
+so the `META_DB` registry never goes backwards. It writes `catalog.json` and
+the history files only — `shard_files_written` is always `0`, so no shard
+`data.mdb` and no document is touched. Refusals name the reason:
+`catalog_version_unknown`, `catalog_snapshot_corrupt`,
+`catalog_version_incompatible` (missing or unreadable shard, profile mismatch,
+not-active snapshot, not older than current).
+
+A rollback is metadata, not time travel over data: shard directories added by
+`shard-add` are reported as `orphan_shards` and left in place (move their
+documents back with `nonodb-cli shard-rollback` first if the catalog rollback
+is meant to undo an add), and shard-local index structures created after the
+snapshot stay on disk until `drop_index` removes them. An orphan `shard-NNNN`
+directory also makes the next `shard-add` refuse (`cannot add shard N: ...
+already exists; run shard-repair`), so remove it manually once you have
+confirmed it holds no documents.
+
 ## Host firewall (nftables)
 
 The **Network** tab and `GET /v1/network` can generate a dedicated nftables
@@ -889,6 +997,48 @@ Useful signals:
 | `nonodb_replication_apply_errors_total` | Replica apply and divergence errors |
 | `nonodb_replication_pruned_total` / `nonodb_replication_retention_runs_total` | Log retention activity |
 
+### Sharded events and webhook workers
+
+A sharded write commits its change event in the same shard LMDB
+transaction as the document. The daemon then drains staged events into the
+logical `_events` collection. Drains run:
+
+- after a sharded `insert`/`insert_many`/`update`/`delete`/`find_and_modify`
+  request is acknowledged;
+- after a sharded SQL write;
+- after a sharded TTL sweep deleted at least one document;
+- before a `_events` poll or `watch` needs to observe them; and
+- once per webhook-worker pass (250 ms), so webhook rules see them promptly.
+
+The drain is at-least-once and idempotent by event `_id`: an event already in
+`_events` is skipped, so a crash between the root commit and the shard
+acknowledgement is repaired rather than duplicated. Staged events live in each
+shard's own `_events` collection until then. There is no cross-shard data+event
+transaction; a multi-shard fan-out keeps its typed `partial_commit`.
+
+The webhook worker is a single thread per daemon and runs only on the writable
+node (`replicator::writable()`). It drains sharded events, evaluates filters and
+`count`/`sum`/`avg` thresholds, writes `_webhook_deliveries`, and performs HTTP
+delivery with HMAC, exponential backoff, dead-letter and manual
+`retry_webhook_delivery`. During an automatic grow, writes can receive the
+retryable `409 catalog_busy`; events committed before the grow are not lost, and
+new-shard events are staged once the grow publishes the new catalog.
+
+What to watch:
+
+- `collection_events_emitted_total` / `collection_events_suppressed_total` still
+  reflect the writer's per-shard event counters.
+- `watch_events_total`, `watch_timeouts_total`, `watch_truncated_total` cover
+  sharded `_events` consumers exactly as single-store ones.
+- `list_webhook_deliveries` shows `pending`, `retry`, `delivered` and `dead`
+  rows; a rising `dead` count for one rule is an endpoint problem, not a writer
+  problem.
+- A log line `sharded event drain skipped` names a collection whose shard could
+  not be read. `_events` lag is the symptom; restore or repair that shard.
+- No dedicated drain-lag metric exists yet; compare the newest event `_id` per
+  `payload.coll` with the newest document write, and alert on delivery rows that
+  stay `pending`/`retry` beyond the configured `max_attempts` window.
+
 The health endpoint is public and cheap:
 
 ```bash
@@ -928,15 +1078,70 @@ file itself only shrinks through a compacting backup/restore. Do not run an
 external `backup` or `inspect` process at the same time as an online resize;
 retry administrative file commands after it completes.
 
+`map_size` is **per environment**, not per collection. A sharded collection has
+one environment per shard, so the risk is one shard filling before the others:
+`map_info` reports `map_size`, `used_bytes` and `used_ratio` for every shard, and
+lists a shard at or above `NONODB_MAP_HEADROOM_PERCENT` (default `80`) in
+`warnings`. `resize_map` grows the root and every shard and persists the new
+floor per collection; a shard already larger keeps its size, and the other
+shards keep serving during the call. A write that still reaches a shard's map
+fails with `storage_full` (HTTP `507`) naming the collection, shard and
+`reason: map_full` instead of a generic `storage` error.
+
+### Automatic shard growth
+
+New ordinary collections start as columnar sharded catalogs with one shard. The
+maintenance loop adds one shard when a shard reaches 70% of
+`NONODB_AUTO_SHARD_TARGET_BYTES` (default 5.6 GiB of an 8 GiB target) and the
+collection's total logical bytes are at least `NONODB_AUTO_SHARD_MIN_BYTES`
+(default 1 GiB). It never adds more than one shard per check, waits
+`NONODB_AUTO_SHARD_COOLDOWN_SECS` (default 3600) between grows of the same
+collection, and stops permanently at `NONODB_AUTO_SHARD_MAX_COUNT`
+(default 16). The map size is only the hard ceiling; the growth threshold is
+always a percentage of `TARGET_BYTES`.
+
+The daemon writes and reads the same durable reshard journal as
+`nonodb-cli shard-add`. A failed grow is logged, counted, and retried with
+exponential backoff; a restart resumes the journal before any new decision.
+Writes to that collection get a retryable typed `catalog_busy` while in-flight
+writers drain. Reads keep the old topology during the copy phase and return
+`catalog_busy` during the short delete phase before the atomic publish; other
+collections are unaffected.
+
+Metrics (JSON and Prometheus):
+
+- `auto_shard_grow_attempts_total` / `nonodb_auto_shard_grow_attempts_total`
+- `auto_shard_grow_success_total` / `nonodb_auto_shard_grow_success_total`
+- `auto_shard_grow_failures_total` / `nonodb_auto_shard_grow_failures_total`
+- `auto_shard_grow_skipped_total` / `nonodb_auto_shard_grow_skipped_total`
+- `auto_shard_grow_capped_total` / `nonodb_auto_shard_grow_capped_total`
+- `auto_shard_grow_ns_total` / `nonodb_auto_shard_grow_ns_total`
+- `auto_shard_resume_attempts_total` / `nonodb_auto_shard_resume_attempts_total`
+- `auto_shard_resume_success_total` / `nonodb_auto_shard_resume_success_total`
+
+Alert on `auto_shard_grow_failures_total` increasing, on
+`auto_shard_grow_capped_total` increasing (the collection is at the shard cap
+and needs manual capacity work), and on repeated `catalog_busy` from one
+collection. Manual fallback when growth cannot proceed:
+`nonodb-cli shard-add <data-root> <collection>` (daemon stopped),
+`shard-resume`, or `shard-rollback`. Automatic growth does not rebalance
+existing shard skew or move data between hosts.
+
 ### Named databases
 
 Collections and the fixed metadata/history/TTL databases consume named LMDB
 sub-databases. Secondary index and vector resources share a reusable slot pool:
 dropping one returns its slot, and later resources reuse it. Text and fuzzy
-indexes use segment sidecars and metadata instead of a slot. The environment is
-opened with `MAX_DBS=1024`, leaving 960 slots for index/vector resources.
-Resources from older releases may still hold legacy named databases; a
-compacting backup/restore reclaims them.
+indexes use segment sidecars and metadata instead of a slot. Every environment
+is opened with `MAX_DBS=1024`, leaving 960 slots for index/vector resources.
+
+The 1024 limit is **per environment**, and a sharded collection owns one
+environment per shard. The effective slot budget is therefore
+`1024 x shards` for one sharded collection, and it multiplies again by the
+number of open databases. Slot exhaustion in one shard returns `storage_full`
+with `reason: dbs_full` naming that collection and shard; it never panics or
+silently drops an index. Resources from older releases may still hold legacy
+named databases; a compacting backup/restore reclaims them.
 
 ### Memory
 

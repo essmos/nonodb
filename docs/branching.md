@@ -84,6 +84,106 @@ The human-readable output prints the warning on stderr. The result is correct,
 but not instant. `--verify` adds a deep LMDB/index check; it does not change the
 copy method.
 
+## Branching a sharded database
+
+A sharded database is not one `data.mdb`. It owns a catalog, an advisory
+catalog lock, one directory per shard and `seg/`/`colproj-*` sidecars:
+
+```text
+/var/lib/nonodb/
+├── app1/                      # source database
+│   ├── data.mdb               # main store, when the database has one
+│   ├── docs/
+│   │   ├── catalog.json
+│   │   ├── CATALOG.lock
+│   │   ├── shard-0000/
+│   │   │   ├── data.mdb
+│   │   │   ├── seg/
+│   │   │   ├── search/
+│   │   │   └── vector-ann/
+│   │   └── shard-0001/
+│   └── ...
+└── app1-ci/                   # branch
+    ├── data.mdb
+    └── docs/
+        ├── catalog.json       # shard paths rewritten to app1-ci
+        ├── CATALOG.lock
+        └── shard-0000/ ...
+```
+
+```bash
+nonodb-cli --db app1 branch app1-ci --data /var/lib/nonodb --verify
+```
+
+The sharded path copies the catalog, `CATALOG.lock`, the main store (if any),
+every shard directory and every sidecar. Each shard is copied separately and
+each file uses reflink when the filesystem supports it, so a CoW branch grows
+only by the blocks the branch changes. `method` is `reflink` only when every
+copied file was reflinked; one fallback reports `copy` plus the warning.
+
+`--no-sidecars` also skips `search/` and `vector-ann/` inside each shard.
+`seg/` and `colproj-*` are part of the columnar data, not derived sidecars, so
+they are always copied; a branch made with `--no-sidecars` must be rebuilt with
+`NONODB_REBUILD_MISSING_SEARCH=1` before text, fuzzy or vector queries.
+
+The branch catalog is rewritten before publishing: a source shard recorded as
+`app1/docs/shard-0000` becomes `app1-ci/docs/shard-0000`. This is what keeps a
+branch from writing into the source. The source is never opened for writing and
+its files are not modified.
+
+`--verify` on a sharded source compares every shard's document count and the
+sha256 of its `data.mdb` and `catalog.json` metadata. A missing shard, an
+unreadable shard or a hash mismatch refuses the branch with a typed error
+(`missing_shard`, `corrupt_shard`, `branch_verify_mismatch`) and the target is
+not published. The clone is staged in a hidden `.branch-*` directory and
+renamed into place only after verification, so a branch never appears in
+`branch --list`, catalog discovery or `databases list` while incomplete.
+
+```json
+{
+  "target": "app1-ci",
+  "sharded": true,
+  "method": "reflink",
+  "shards_total": 2,
+  "shards": [
+    {"id": 0, "path": "app1-ci/docs/shard-0000", "method": "reflink", "bytes": 49152},
+    {"id": 1, "path": "app1-ci/docs/shard-0001", "method": "reflink", "bytes": 49152}
+  ],
+  "verification": {
+    "sharded": true,
+    "shards_total": 2,
+    "mismatches": [],
+    "shards": [
+      {"id": 0, "documents": 6, "sha256": "…", "source_sha256": "…", "ok": true},
+      {"id": 1, "documents": 6, "sha256": "…", "source_sha256": "…", "ok": true}
+    ]
+  },
+  "source_unchanged": true
+}
+```
+
+Writes in the branch are invisible in the source and vice versa because the
+branch owns separate environments and a catalog whose shard paths point inside
+the branch. Branching a sharded source is offline, exactly like the single-store
+path. `--from-snapshot` accepts a sharded snapshot directory that has
+`catalog.json` at its root; a whole-root snapshot with a manifest is installed
+with `shard-replication restore`, not branched.
+
+### Listing and dropping branches
+
+A published branch carries a `.branch.json` marker with its source and creation
+time. Use it to list and remove disposable CI branches without guessing which
+directories are databases:
+
+```bash
+nonodb-cli branch --list --data /var/lib/nonodb --json
+nonodb-cli branch --drop app1-ci --data /var/lib/nonodb --json
+```
+
+`--drop` refuses a directory that has no marker unless `--force` is given. It
+deletes only the branch directory; the source database and its shards are
+untouched.
+
 ## Options and safety
 
 | Option | Meaning |
@@ -138,3 +238,8 @@ merge/rebase between branches; use a new branch for each isolated test run.
   choices; ext4 and some overlay filesystems usually fall back to a full copy.
 - A branch has no merge/diff/rebase support and is not registered in a cluster
   automatically. The daemon discovers it as a normal database directory.
+- A sharded branch copies the catalog and every shard at one offline point in
+  time. Do not branch while a shard writer is running; use a T13b sharded
+  snapshot and restore it into a root, or stop the daemon first.
+- `--verify` reads and hashes every shard `data.mdb`. It is a correctness check,
+  not a free operation on a multi-gigabyte shard set.

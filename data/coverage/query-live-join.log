@@ -1,0 +1,5 @@
+count fa 2
+lookup fa 2
+count fa again 2
+lookup fb first 2
+count fb after 2

@@ -1,0 +1,2006 @@
+{
+ "goal": "T36 Table A",
+ "fixture": "same 1,000,000 docs imported into single-collection standard and columnar stores",
+ "runs": {
+  "cold": 1,
+  "warm": 3
+ },
+ "profiles": {
+  "standard": {
+   "profile": "standard",
+   "collection_count": 1000000,
+   "rows": {
+    "$match": {
+     "cold_ms": 2453.092,
+     "warm_ms": [
+      1575.604,
+      1625.843,
+      1274.596
+     ],
+     "warm_median_ms": 1575.604,
+     "documents_examined": 666666,
+     "result_rows": 1,
+     "request": [
+      {
+       "$match": {
+        "status": "active"
+       }
+      },
+      {
+       "$count": "n"
+      }
+     ],
+     "result_sha256": "c2dc1a57b038bde1b0d55fb9f10f06f618bc0f137f1920ea818b2880d6262673"
+    },
+    "$project": {
+     "cold_ms": 4518.064,
+     "warm_ms": [
+      3140.723,
+      2925.457,
+      2908.835
+     ],
+     "warm_median_ms": 2925.457,
+     "documents_examined": 1000,
+     "result_rows": 1000,
+     "request": [
+      {
+       "$project": {
+        "_id": 1,
+        "status": 1
+       }
+      },
+      {
+       "$limit": 1000
+      }
+     ],
+     "result_sha256": "3cd0ca19ff521d980a9f504a576d59328d70c53660cc8ff5fe6b427fd361f86a"
+    },
+    "$addFields": {
+     "cold_ms": 3124.834,
+     "warm_ms": [
+      3332.275,
+      3850.457,
+      3372.3
+     ],
+     "warm_median_ms": 3372.3,
+     "documents_examined": 1000,
+     "result_rows": 1000,
+     "request": [
+      {
+       "$addFields": {
+        "x": {
+         "$add": [
+          "$n",
+          1
+         ]
+        }
+       }
+      },
+      {
+       "$limit": 1000
+      }
+     ],
+     "result_sha256": "039b1f21788580e9f2766f233b0fa6f16d87fef339c354dd9ec7d2527f3d2c12"
+    },
+    "$set": {
+     "cold_ms": 3364.598,
+     "warm_ms": [
+      3458.379,
+      3209.256,
+      3226.682
+     ],
+     "warm_median_ms": 3226.682,
+     "documents_examined": 1000,
+     "result_rows": 1000,
+     "request": [
+      {
+       "$set": {
+        "x": {
+         "$toUpper": [
+          "$status"
+         ]
+        }
+       }
+      },
+      {
+       "$limit": 1000
+      }
+     ],
+     "result_sha256": "f15e5d636130e3db3ee7e0b4a21fedb75a18e6245fba0273f004766bd4b837ef"
+    },
+    "$unset": {
+     "cold_ms": 2746.885,
+     "warm_ms": [
+      2729.326,
+      2707.065,
+      2908.759
+     ],
+     "warm_median_ms": 2729.326,
+     "documents_examined": 1000,
+     "result_rows": 1000,
+     "request": [
+      {
+       "$unset": [
+        "blob"
+       ]
+      },
+      {
+       "$limit": 1000
+      }
+     ],
+     "result_sha256": "7d1bfb095766f59ba73d4b15c41ca6f5ae92fc6335f7e6a945e4ce3a80e91d61"
+    },
+    "$group": {
+     "cold_ms": 317.357,
+     "warm_ms": [
+      304.446,
+      317.782,
+      306.081
+     ],
+     "warm_median_ms": 306.081,
+     "documents_examined": 1000000,
+     "result_rows": 2,
+     "request": [
+      {
+       "$group": {
+        "_id": "$status",
+        "n": {
+         "$sum": 1
+        },
+        "total": {
+         "$sum": "$amount"
+        }
+       }
+      },
+      {
+       "$sort": {
+        "_id": 1
+       }
+      }
+     ],
+     "result_sha256": "7d07cc88ad3285187045d95a1d85c4633858258ff7bbe717325e79d0ffcb2c05"
+    },
+    "$sort": {
+     "cold_ms": 1442.476,
+     "warm_ms": [
+      1604.563,
+      1470.86,
+      1501.922
+     ],
+     "warm_median_ms": 1501.922,
+     "documents_examined": 1000000,
+     "result_rows": 100,
+     "request": [
+      {
+       "$sort": {
+        "n": 1,
+        "_id": 1
+       }
+      },
+      {
+       "$limit": 100
+      }
+     ],
+     "result_sha256": "aaae7dc5f98aea4befec7afd72c1ae2014a1398714d97d91901ce62713dce695"
+    },
+    "$skip": {
+     "cold_ms": 2.287,
+     "warm_ms": [
+      2.057,
+      1.795,
+      1.515
+     ],
+     "warm_median_ms": 1.795,
+     "documents_examined": 1000000,
+     "result_rows": 100,
+     "request": [
+      {
+       "$sort": {
+        "_id": 1
+       }
+      },
+      {
+       "$skip": 100
+      },
+      {
+       "$limit": 100
+      }
+     ],
+     "result_sha256": "79ca7ae72e95a7fea407f46758fb5e9363712d81faa4ece61e96ccc1eeee8ee1"
+    },
+    "$limit": {
+     "cold_ms": 1.509,
+     "warm_ms": [
+      1.635,
+      1.681,
+      1.59
+     ],
+     "warm_median_ms": 1.635,
+     "documents_examined": 100,
+     "result_rows": 100,
+     "request": [
+      {
+       "$limit": 100
+      }
+     ],
+     "result_sha256": "aaae7dc5f98aea4befec7afd72c1ae2014a1398714d97d91901ce62713dce695"
+    },
+    "$count": {
+     "cold_ms": 0.996,
+     "warm_ms": [
+      0.685,
+      0.854,
+      0.799
+     ],
+     "warm_median_ms": 0.799,
+     "documents_examined": 1000000,
+     "result_rows": 1,
+     "request": [
+      {
+       "$count": "n"
+      }
+     ],
+     "result_sha256": "36456b6cbfca2c06432352a9a2a10ad47b718c18b120e46fda53226dc71aa8f5"
+    },
+    "$facet": {
+     "cold_ms": 7271.415,
+     "warm_ms": [
+      6592.395,
+      6740.584,
+      6836.55
+     ],
+     "warm_median_ms": 6740.584,
+     "documents_examined": 1000000,
+     "result_rows": 1,
+     "request": [
+      {
+       "$facet": {
+        "by_status": [
+         {
+          "$group": {
+           "_id": "$status",
+           "n": {
+            "$sum": 1
+           }
+          }
+         }
+        ],
+        "top": [
+         {
+          "$sort": {
+           "n": -1
+          }
+         },
+         {
+          "$limit": 5
+         }
+        ]
+       }
+      }
+     ],
+     "result_sha256": "3e44d023c87fdea1607d6cd57705676bcd39393b2cb07ec5535a49b8188afb4c"
+    },
+    "$bucket": {
+     "cold_ms": 4390.205,
+     "warm_ms": [
+      4368.043,
+      4829.07,
+      4519.051
+     ],
+     "warm_median_ms": 4519.051,
+     "documents_examined": 1000000,
+     "result_rows": 5,
+     "request": [
+      {
+       "$bucket": {
+        "groupBy": "$n",
+        "boundaries": [
+         0,
+         25,
+         50,
+         75,
+         100
+        ],
+        "default": "other",
+        "output": {
+         "n": {
+          "$sum": 1
+         }
+        }
+       }
+      }
+     ],
+     "result_sha256": "c421a8e2a657d7e373deb9270d9e1de4dc16df1f476f0f6423bf599887feb9c8"
+    },
+    "$bucketAuto": {
+     "cold_ms": 4508.364,
+     "warm_ms": [
+      4928.21,
+      4450.292,
+      4632.863
+     ],
+     "warm_median_ms": 4632.863,
+     "documents_examined": 1000000,
+     "result_rows": 4,
+     "request": [
+      {
+       "$bucketAuto": {
+        "groupBy": "$n",
+        "buckets": 4,
+        "output": {
+         "n": {
+          "$sum": 1
+         }
+        }
+       }
+      }
+     ],
+     "result_sha256": "417b91889065aa1ed2271b7ab6568c97e3a75c2b9f02542149782697ae60034d"
+    },
+    "$sortByCount": {
+     "cold_ms": 3282.451,
+     "warm_ms": [
+      3434.23,
+      3425.195,
+      3958.898
+     ],
+     "warm_median_ms": 3434.23,
+     "documents_examined": 1000000,
+     "result_rows": 2,
+     "request": [
+      {
+       "$sortByCount": "$status"
+      }
+     ],
+     "result_sha256": "990b322c8f89f0560b49a8a7e904493b0e85f7668ecbeca664162188f8f76b88"
+    },
+    "$setWindowFields": {
+     "cold_ms": 3527.042,
+     "warm_ms": [
+      4817.536,
+      3918.012,
+      3364.863
+     ],
+     "warm_median_ms": 3918.012,
+     "documents_examined": 1000000,
+     "result_rows": 1000,
+     "request": [
+      {
+       "$setWindowFields": {
+        "partitionBy": "$status",
+        "sortBy": {
+         "_id": 1
+        },
+        "output": {
+         "row": {
+          "$documentNumber": {}
+         }
+        }
+       }
+      },
+      {
+       "$limit": 1000
+      }
+     ],
+     "result_sha256": "6922e2641c90f5a03207a2cbaefc8432d27bde06076c99dfdd405c03f03e8984"
+    },
+    "$densify": {
+     "cold_ms": 2268.662,
+     "warm_ms": [
+      1752.054,
+      1672.534,
+      1901.833
+     ],
+     "warm_median_ms": 1752.054,
+     "documents_examined": 21,
+     "result_rows": 21,
+     "request": [
+      {
+       "$match": {
+        "n": {
+         "$gte": 0,
+         "$lte": 20
+        }
+       }
+      },
+      {
+       "$sort": {
+        "n": 1
+       }
+      },
+      {
+       "$densify": {
+        "field": "n",
+        "range": {
+         "step": 1,
+         "bounds": [
+          0,
+          20
+         ]
+        }
+       }
+      },
+      {
+       "$fill": {
+        "output": {
+         "status": {
+          "value": "unknown"
+         }
+        }
+       }
+      },
+      {
+       "$limit": 5000
+      }
+     ],
+     "result_sha256": "65cf952a724c22f7434dd8a4b4a6f417a0d2332cd41de009b26096bfd3db5a6b"
+    },
+    "$fill": {
+     "cold_ms": 2240.285,
+     "warm_ms": [
+      1694.624,
+      1661.096,
+      2059.532
+     ],
+     "warm_median_ms": 1694.624,
+     "documents_examined": 21,
+     "result_rows": 21,
+     "request": [
+      {
+       "$match": {
+        "n": {
+         "$gte": 0,
+         "$lte": 20
+        }
+       }
+      },
+      {
+       "$sort": {
+        "n": 1
+       }
+      },
+      {
+       "$fill": {
+        "output": {
+         "status": {
+          "value": "unknown"
+         }
+        }
+       }
+      },
+      {
+       "$limit": 5000
+      }
+     ],
+     "result_sha256": "65cf952a724c22f7434dd8a4b4a6f417a0d2332cd41de009b26096bfd3db5a6b"
+    },
+    "$timeBucketGapfill": {
+     "cold_ms": 2276.23,
+     "warm_ms": [
+      1760.503,
+      1733.555,
+      1716.539
+     ],
+     "warm_median_ms": 1733.555,
+     "documents_examined": 6,
+     "result_rows": 6,
+     "request": [
+      {
+       "$match": {
+        "n": {
+         "$gte": 0,
+         "$lt": 6
+        }
+       }
+      },
+      {
+       "$addFields": {
+        "ts": {
+         "$toDate": {
+          "$add": [
+           1700000000000,
+           {
+            "$multiply": [
+             "$n",
+             60000
+            ]
+           }
+          ]
+         }
+        }
+       }
+      },
+      {
+       "$timeBucketGapfill": {
+        "field": "ts",
+        "unit": "minute",
+        "bounds": [
+         {
+          "$date": {
+           "$numberLong": "1700000000000"
+          }
+         },
+         {
+          "$date": {
+           "$numberLong": "1700000300000"
+          }
+         }
+        ],
+        "output": {
+         "n": {
+          "method": "linear"
+         }
+        }
+       }
+      }
+     ],
+     "result_sha256": "ab0600a5baf74f5d036a36216b8f56722eab8ab5c732fa9a44cdf4a53e24cc59"
+    },
+    "$sample": {
+     "cold_ms": 28.386,
+     "warm_ms": [
+      24.87,
+      28.12,
+      24.809
+     ],
+     "warm_median_ms": 24.87,
+     "documents_examined": 10000,
+     "result_rows": 5,
+     "request": [
+      {
+       "$limit": 10000
+      },
+      {
+       "$sample": {
+        "size": 5
+       }
+      }
+     ],
+     "result_sha256": "e0d31285e52983f10f58b82a00cc11373a9ce2f1cd65d5911fd57375599dd431"
+    },
+    "$unwind": {
+     "cold_ms": 58.874,
+     "warm_ms": [
+      58.712,
+      61.39,
+      64.581
+     ],
+     "warm_median_ms": 61.39,
+     "documents_examined": 10000,
+     "result_rows": 2,
+     "request": [
+      {
+       "$limit": 10000
+      },
+      {
+       "$addFields": {
+        "arr": [
+         1,
+         2
+        ]
+       }
+      },
+      {
+       "$unwind": "$arr"
+      },
+      {
+       "$group": {
+        "_id": "$arr",
+        "n": {
+         "$sum": 1
+        }
+       }
+      }
+     ],
+     "result_sha256": "6ed9aa19d06b2d41ed413440d7025ca221d9d8c3a0ace1cfecc83e0df17222c3"
+    },
+    "$replaceRoot": {
+     "cold_ms": 3110.47,
+     "warm_ms": [
+      3174.567,
+      3142.391,
+      3055.228
+     ],
+     "warm_median_ms": 3142.391,
+     "documents_examined": 10000,
+     "result_rows": 10000,
+     "request": [
+      {
+       "$replaceRoot": {
+        "newRoot": {
+         "id": "$_id",
+         "status": "$status"
+        }
+       }
+      },
+      {
+       "$limit": 10000
+      }
+     ],
+     "result_sha256": "1f072e91e96396d9b998abc0784ab86ceac06b1e1b3e63bdd4728be91c134465"
+    },
+    "$replaceWith": {
+     "cold_ms": 2890.204,
+     "warm_ms": [
+      3529.612,
+      3072.216,
+      3142.904
+     ],
+     "warm_median_ms": 3142.904,
+     "documents_examined": 10000,
+     "result_rows": 10000,
+     "request": [
+      {
+       "$replaceWith": {
+        "id": "$_id",
+        "status": "$status"
+       }
+      },
+      {
+       "$limit": 10000
+      }
+     ],
+     "result_sha256": "1f072e91e96396d9b998abc0784ab86ceac06b1e1b3e63bdd4728be91c134465"
+    }
+   }
+  },
+  "columnar": {
+   "profile": "columnar",
+   "collection_count": 1000000,
+   "rows": {
+    "$match": {
+     "cold_ms": 468.857,
+     "warm_ms": [
+      80.894,
+      86.852,
+      100.082
+     ],
+     "warm_median_ms": 86.852,
+     "documents_examined": 666666,
+     "result_rows": 1,
+     "request": [
+      {
+       "$match": {
+        "status": "active"
+       }
+      },
+      {
+       "$count": "n"
+      }
+     ],
+     "result_sha256": "c2dc1a57b038bde1b0d55fb9f10f06f618bc0f137f1920ea818b2880d6262673"
+    },
+    "$project": {
+     "cold_ms": 7001.634,
+     "warm_ms": [
+      5821.475,
+      4553.868,
+      4357.779
+     ],
+     "warm_median_ms": 4553.868,
+     "documents_examined": 1000,
+     "result_rows": 1000,
+     "request": [
+      {
+       "$project": {
+        "_id": 1,
+        "status": 1
+       }
+      },
+      {
+       "$limit": 1000
+      }
+     ],
+     "result_sha256": "3cd0ca19ff521d980a9f504a576d59328d70c53660cc8ff5fe6b427fd361f86a"
+    },
+    "$addFields": {
+     "cold_ms": 6875.974,
+     "warm_ms": [
+      6563.597,
+      6563.34,
+      6645.714
+     ],
+     "warm_median_ms": 6563.597,
+     "documents_examined": 1000,
+     "result_rows": 1000,
+     "request": [
+      {
+       "$addFields": {
+        "x": {
+         "$add": [
+          "$n",
+          1
+         ]
+        }
+       }
+      },
+      {
+       "$limit": 1000
+      }
+     ],
+     "result_sha256": "039b1f21788580e9f2766f233b0fa6f16d87fef339c354dd9ec7d2527f3d2c12"
+    },
+    "$set": {
+     "cold_ms": 5953.143,
+     "warm_ms": [
+      6063.941,
+      8344.579,
+      5805.78
+     ],
+     "warm_median_ms": 6063.941,
+     "documents_examined": 1000,
+     "result_rows": 1000,
+     "request": [
+      {
+       "$set": {
+        "x": {
+         "$toUpper": [
+          "$status"
+         ]
+        }
+       }
+      },
+      {
+       "$limit": 1000
+      }
+     ],
+     "result_sha256": "f15e5d636130e3db3ee7e0b4a21fedb75a18e6245fba0273f004766bd4b837ef"
+    },
+    "$unset": {
+     "cold_ms": 5483.767,
+     "warm_ms": [
+      5208.047,
+      5534.833,
+      5824.015
+     ],
+     "warm_median_ms": 5534.833,
+     "documents_examined": 1000,
+     "result_rows": 1000,
+     "request": [
+      {
+       "$unset": [
+        "blob"
+       ]
+      },
+      {
+       "$limit": 1000
+      }
+     ],
+     "result_sha256": "7d1bfb095766f59ba73d4b15c41ca6f5ae92fc6335f7e6a945e4ce3a80e91d61"
+    },
+    "$group": {
+     "cold_ms": 102.88,
+     "warm_ms": [
+      1.33,
+      0.989,
+      1.03
+     ],
+     "warm_median_ms": 1.03,
+     "documents_examined": 1000000,
+     "result_rows": 2,
+     "request": [
+      {
+       "$group": {
+        "_id": "$status",
+        "n": {
+         "$sum": 1
+        },
+        "total": {
+         "$sum": "$amount"
+        }
+       }
+      },
+      {
+       "$sort": {
+        "_id": 1
+       }
+      }
+     ],
+     "result_sha256": "7d07cc88ad3285187045d95a1d85c4633858258ff7bbe717325e79d0ffcb2c05"
+    },
+    "$sort": {
+     "cold_ms": 180.767,
+     "warm_ms": [
+      167.91,
+      172.678,
+      173.553
+     ],
+     "warm_median_ms": 172.678,
+     "documents_examined": 1000000,
+     "result_rows": 100,
+     "request": [
+      {
+       "$sort": {
+        "n": 1,
+        "_id": 1
+       }
+      },
+      {
+       "$limit": 100
+      }
+     ],
+     "result_sha256": "aaae7dc5f98aea4befec7afd72c1ae2014a1398714d97d91901ce62713dce695"
+    },
+    "$skip": {
+     "cold_ms": 162.732,
+     "warm_ms": [
+      171.0,
+      163.687,
+      172.064
+     ],
+     "warm_median_ms": 171.0,
+     "documents_examined": 1000000,
+     "result_rows": 100,
+     "request": [
+      {
+       "$sort": {
+        "_id": 1
+       }
+      },
+      {
+       "$skip": 100
+      },
+      {
+       "$limit": 100
+      }
+     ],
+     "result_sha256": "79ca7ae72e95a7fea407f46758fb5e9363712d81faa4ece61e96ccc1eeee8ee1"
+    },
+    "$limit": {
+     "cold_ms": 2.607,
+     "warm_ms": [
+      2.345,
+      3.014,
+      3.478
+     ],
+     "warm_median_ms": 3.014,
+     "documents_examined": 100,
+     "result_rows": 100,
+     "request": [
+      {
+       "$limit": 100
+      }
+     ],
+     "result_sha256": "aaae7dc5f98aea4befec7afd72c1ae2014a1398714d97d91901ce62713dce695"
+    },
+    "$count": {
+     "cold_ms": 1.357,
+     "warm_ms": [
+      1.173,
+      1.072,
+      0.985
+     ],
+     "warm_median_ms": 1.072,
+     "documents_examined": 1000000,
+     "result_rows": 1,
+     "request": [
+      {
+       "$count": "n"
+      }
+     ],
+     "result_sha256": "36456b6cbfca2c06432352a9a2a10ad47b718c18b120e46fda53226dc71aa8f5"
+    },
+    "$facet": {
+     "cold_ms": 357.545,
+     "warm_ms": [
+      257.386,
+      267.721,
+      278.702
+     ],
+     "warm_median_ms": 267.721,
+     "documents_examined": 1000000,
+     "result_rows": 1,
+     "request": [
+      {
+       "$facet": {
+        "by_status": [
+         {
+          "$group": {
+           "_id": "$status",
+           "n": {
+            "$sum": 1
+           }
+          }
+         }
+        ],
+        "top": [
+         {
+          "$sort": {
+           "n": -1
+          }
+         },
+         {
+          "$limit": 5
+         }
+        ]
+       }
+      }
+     ],
+     "result_sha256": "329f3aa7683ca2ff45e66129d59755381ec82ab70f0d8a5cab7f48112ed8eb8b"
+    },
+    "$bucket": {
+     "cold_ms": 1097.615,
+     "warm_ms": [
+      1.471,
+      1.12,
+      0.97
+     ],
+     "warm_median_ms": 1.12,
+     "documents_examined": 1000000,
+     "result_rows": 5,
+     "request": [
+      {
+       "$bucket": {
+        "groupBy": "$n",
+        "boundaries": [
+         0,
+         25,
+         50,
+         75,
+         100
+        ],
+        "default": "other",
+        "output": {
+         "n": {
+          "$sum": 1
+         }
+        }
+       }
+      }
+     ],
+     "result_sha256": "c421a8e2a657d7e373deb9270d9e1de4dc16df1f476f0f6423bf599887feb9c8"
+    },
+    "$bucketAuto": {
+     "cold_ms": 5938.662,
+     "warm_ms": [
+      6037.878,
+      6482.3,
+      7016.15
+     ],
+     "warm_median_ms": 6482.3,
+     "documents_examined": 1000000,
+     "result_rows": 4,
+     "request": [
+      {
+       "$bucketAuto": {
+        "groupBy": "$n",
+        "buckets": 4,
+        "output": {
+         "n": {
+          "$sum": 1
+         }
+        }
+       }
+      }
+     ],
+     "result_sha256": "417b91889065aa1ed2271b7ab6568c97e3a75c2b9f02542149782697ae60034d"
+    },
+    "$sortByCount": {
+     "cold_ms": 5484.745,
+     "warm_ms": [
+      5069.602,
+      5245.251,
+      4746.732
+     ],
+     "warm_median_ms": 5069.602,
+     "documents_examined": 1000000,
+     "result_rows": 2,
+     "request": [
+      {
+       "$sortByCount": "$status"
+      }
+     ],
+     "result_sha256": "990b322c8f89f0560b49a8a7e904493b0e85f7668ecbeca664162188f8f76b88"
+    },
+    "$setWindowFields": {
+     "cold_ms": 6479.685,
+     "warm_ms": [
+      6647.544,
+      6141.932,
+      6337.598
+     ],
+     "warm_median_ms": 6337.598,
+     "documents_examined": 1000000,
+     "result_rows": 1000,
+     "request": [
+      {
+       "$setWindowFields": {
+        "partitionBy": "$status",
+        "sortBy": {
+         "_id": 1
+        },
+        "output": {
+         "row": {
+          "$documentNumber": {}
+         }
+        }
+       }
+      },
+      {
+       "$limit": 1000
+      }
+     ],
+     "result_sha256": "6922e2641c90f5a03207a2cbaefc8432d27bde06076c99dfdd405c03f03e8984"
+    },
+    "$densify": {
+     "cold_ms": 3316.312,
+     "warm_ms": [
+      3975.678,
+      3656.499,
+      4619.617
+     ],
+     "warm_median_ms": 3975.678,
+     "documents_examined": 21,
+     "result_rows": 21,
+     "request": [
+      {
+       "$match": {
+        "n": {
+         "$gte": 0,
+         "$lte": 20
+        }
+       }
+      },
+      {
+       "$sort": {
+        "n": 1
+       }
+      },
+      {
+       "$densify": {
+        "field": "n",
+        "range": {
+         "step": 1,
+         "bounds": [
+          0,
+          20
+         ]
+        }
+       }
+      },
+      {
+       "$fill": {
+        "output": {
+         "status": {
+          "value": "unknown"
+         }
+        }
+       }
+      },
+      {
+       "$limit": 5000
+      }
+     ],
+     "result_sha256": "65cf952a724c22f7434dd8a4b4a6f417a0d2332cd41de009b26096bfd3db5a6b"
+    },
+    "$fill": {
+     "cold_ms": 3829.75,
+     "warm_ms": [
+      3272.96,
+      3379.483,
+      3318.686
+     ],
+     "warm_median_ms": 3318.686,
+     "documents_examined": 21,
+     "result_rows": 21,
+     "request": [
+      {
+       "$match": {
+        "n": {
+         "$gte": 0,
+         "$lte": 20
+        }
+       }
+      },
+      {
+       "$sort": {
+        "n": 1
+       }
+      },
+      {
+       "$fill": {
+        "output": {
+         "status": {
+          "value": "unknown"
+         }
+        }
+       }
+      },
+      {
+       "$limit": 5000
+      }
+     ],
+     "result_sha256": "65cf952a724c22f7434dd8a4b4a6f417a0d2332cd41de009b26096bfd3db5a6b"
+    },
+    "$timeBucketGapfill": {
+     "cold_ms": 3904.936,
+     "warm_ms": [
+      3182.81,
+      3439.03,
+      3347.099
+     ],
+     "warm_median_ms": 3347.099,
+     "documents_examined": 6,
+     "result_rows": 6,
+     "request": [
+      {
+       "$match": {
+        "n": {
+         "$gte": 0,
+         "$lt": 6
+        }
+       }
+      },
+      {
+       "$addFields": {
+        "ts": {
+         "$toDate": {
+          "$add": [
+           1700000000000,
+           {
+            "$multiply": [
+             "$n",
+             60000
+            ]
+           }
+          ]
+         }
+        }
+       }
+      },
+      {
+       "$timeBucketGapfill": {
+        "field": "ts",
+        "unit": "minute",
+        "bounds": [
+         {
+          "$date": {
+           "$numberLong": "1700000000000"
+          }
+         },
+         {
+          "$date": {
+           "$numberLong": "1700000300000"
+          }
+         }
+        ],
+        "output": {
+         "n": {
+          "method": "linear"
+         }
+        }
+       }
+      }
+     ],
+     "result_sha256": "ab0600a5baf74f5d036a36216b8f56722eab8ab5c732fa9a44cdf4a53e24cc59"
+    },
+    "$sample": {
+     "cold_ms": 2.615,
+     "warm_ms": [
+      2.076,
+      1.982,
+      2.003
+     ],
+     "warm_median_ms": 2.003,
+     "documents_examined": 10000,
+     "result_rows": 5,
+     "request": [
+      {
+       "$limit": 10000
+      },
+      {
+       "$sample": {
+        "size": 5
+       }
+      }
+     ],
+     "result_sha256": "c2471bd0991923dca8368d0352e7304ed4d880419c107f00c160bb987e71e717"
+    },
+    "$unwind": {
+     "cold_ms": 116.135,
+     "warm_ms": [
+      117.827,
+      91.388,
+      87.694
+     ],
+     "warm_median_ms": 91.388,
+     "documents_examined": 10000,
+     "result_rows": 2,
+     "request": [
+      {
+       "$limit": 10000
+      },
+      {
+       "$addFields": {
+        "arr": [
+         1,
+         2
+        ]
+       }
+      },
+      {
+       "$unwind": "$arr"
+      },
+      {
+       "$group": {
+        "_id": "$arr",
+        "n": {
+         "$sum": 1
+        }
+       }
+      }
+     ],
+     "result_sha256": "6ed9aa19d06b2d41ed413440d7025ca221d9d8c3a0ace1cfecc83e0df17222c3"
+    },
+    "$replaceRoot": {
+     "cold_ms": 6081.867,
+     "warm_ms": [
+      6344.694,
+      5789.415,
+      6606.074
+     ],
+     "warm_median_ms": 6344.694,
+     "documents_examined": 10000,
+     "result_rows": 10000,
+     "request": [
+      {
+       "$replaceRoot": {
+        "newRoot": {
+         "id": "$_id",
+         "status": "$status"
+        }
+       }
+      },
+      {
+       "$limit": 10000
+      }
+     ],
+     "result_sha256": "1f072e91e96396d9b998abc0784ab86ceac06b1e1b3e63bdd4728be91c134465"
+    },
+    "$replaceWith": {
+     "cold_ms": 7968.59,
+     "warm_ms": [
+      5612.078,
+      5897.459,
+      5768.887
+     ],
+     "warm_median_ms": 5768.887,
+     "documents_examined": 10000,
+     "result_rows": 10000,
+     "request": [
+      {
+       "$replaceWith": {
+        "id": "$_id",
+        "status": "$status"
+       }
+      },
+      {
+       "$limit": 10000
+      }
+     ],
+     "result_sha256": "1f072e91e96396d9b998abc0784ab86ceac06b1e1b3e63bdd4728be91c134465"
+    }
+   }
+  }
+ },
+ "cases": [
+  "$match",
+  "$project",
+  "$addFields",
+  "$set",
+  "$unset",
+  "$group",
+  "$sort",
+  "$skip",
+  "$limit",
+  "$count",
+  "$facet",
+  "$bucket",
+  "$bucketAuto",
+  "$sortByCount",
+  "$setWindowFields",
+  "$densify",
+  "$fill",
+  "$timeBucketGapfill",
+  "$sample",
+  "$unwind",
+  "$replaceRoot",
+  "$replaceWith"
+ ],
+ "rows": [
+  {
+   "stage": "$match",
+   "standard_ms": 2453.092,
+   "columnar_ms": 468.857,
+   "documents_examined_standard": 1000000,
+   "documents_examined_columnar": 1000000,
+   "result_rows_standard": 1,
+   "result_rows_columnar": 1,
+   "cold_ms": {
+    "standard": 2453.092,
+    "columnar": 468.857
+   },
+   "warm_ms": {
+    "standard": [
+     1575.604,
+     1625.843,
+     1274.596
+    ],
+    "columnar": [
+     80.894,
+     86.852,
+     100.082
+    ]
+   },
+   "ratio_columnar_over_standard": 0.191,
+   "threshold_ms": null,
+   "verdict": "PASS",
+   "reason": "gate A ratio 0.191 vs 1.50",
+   "documents_examined_method": "full single-collection scan"
+  },
+  {
+   "stage": "$project",
+   "standard_ms": 4518.064,
+   "columnar_ms": 7001.634,
+   "documents_examined_standard": 1000000,
+   "documents_examined_columnar": 1000000,
+   "result_rows_standard": 1000,
+   "result_rows_columnar": 1000,
+   "cold_ms": {
+    "standard": 4518.064,
+    "columnar": 7001.634
+   },
+   "warm_ms": {
+    "standard": [
+     3140.723,
+     2925.457,
+     2908.835
+    ],
+    "columnar": [
+     5821.475,
+     4553.868,
+     4357.779
+    ]
+   },
+   "ratio_columnar_over_standard": 1.55,
+   "threshold_ms": null,
+   "verdict": "FAIL",
+   "reason": "gate A ratio 1.550 vs 1.50",
+   "documents_examined_method": "full single-collection scan"
+  },
+  {
+   "stage": "$addFields",
+   "standard_ms": 3124.834,
+   "columnar_ms": 6875.974,
+   "documents_examined_standard": 1000000,
+   "documents_examined_columnar": 1000000,
+   "result_rows_standard": 1000,
+   "result_rows_columnar": 1000,
+   "cold_ms": {
+    "standard": 3124.834,
+    "columnar": 6875.974
+   },
+   "warm_ms": {
+    "standard": [
+     3332.275,
+     3850.457,
+     3372.3
+    ],
+    "columnar": [
+     6563.597,
+     6563.34,
+     6645.714
+    ]
+   },
+   "ratio_columnar_over_standard": 2.2,
+   "threshold_ms": null,
+   "verdict": "FAIL",
+   "reason": "gate A ratio 2.200 vs 1.50",
+   "documents_examined_method": "full single-collection scan"
+  },
+  {
+   "stage": "$set",
+   "standard_ms": 3364.598,
+   "columnar_ms": 5953.143,
+   "documents_examined_standard": 1000000,
+   "documents_examined_columnar": 1000000,
+   "result_rows_standard": 1000,
+   "result_rows_columnar": 1000,
+   "cold_ms": {
+    "standard": 3364.598,
+    "columnar": 5953.143
+   },
+   "warm_ms": {
+    "standard": [
+     3458.379,
+     3209.256,
+     3226.682
+    ],
+    "columnar": [
+     6063.941,
+     8344.579,
+     5805.78
+    ]
+   },
+   "ratio_columnar_over_standard": 1.769,
+   "threshold_ms": null,
+   "verdict": "FAIL",
+   "reason": "gate A ratio 1.769 vs 1.50",
+   "documents_examined_method": "full single-collection scan"
+  },
+  {
+   "stage": "$unset",
+   "standard_ms": 2746.885,
+   "columnar_ms": 5483.767,
+   "documents_examined_standard": 1000000,
+   "documents_examined_columnar": 1000000,
+   "result_rows_standard": 1000,
+   "result_rows_columnar": 1000,
+   "cold_ms": {
+    "standard": 2746.885,
+    "columnar": 5483.767
+   },
+   "warm_ms": {
+    "standard": [
+     2729.326,
+     2707.065,
+     2908.759
+    ],
+    "columnar": [
+     5208.047,
+     5534.833,
+     5824.015
+    ]
+   },
+   "ratio_columnar_over_standard": 1.996,
+   "threshold_ms": null,
+   "verdict": "FAIL",
+   "reason": "gate A ratio 1.996 vs 1.50",
+   "documents_examined_method": "full single-collection scan"
+  },
+  {
+   "stage": "$group",
+   "standard_ms": 317.357,
+   "columnar_ms": 102.88,
+   "documents_examined_standard": 1000000,
+   "documents_examined_columnar": 1000000,
+   "result_rows_standard": 2,
+   "result_rows_columnar": 2,
+   "cold_ms": {
+    "standard": 317.357,
+    "columnar": 102.88
+   },
+   "warm_ms": {
+    "standard": [
+     304.446,
+     317.782,
+     306.081
+    ],
+    "columnar": [
+     1.33,
+     0.989,
+     1.03
+    ]
+   },
+   "ratio_columnar_over_standard": 0.324,
+   "threshold_ms": null,
+   "verdict": "PASS",
+   "reason": "gate A ratio 0.324 vs 1.50",
+   "documents_examined_method": "full single-collection scan"
+  },
+  {
+   "stage": "$sort",
+   "standard_ms": 1442.476,
+   "columnar_ms": 180.767,
+   "documents_examined_standard": 1000000,
+   "documents_examined_columnar": 1000000,
+   "result_rows_standard": 100,
+   "result_rows_columnar": 100,
+   "cold_ms": {
+    "standard": 1442.476,
+    "columnar": 180.767
+   },
+   "warm_ms": {
+    "standard": [
+     1604.563,
+     1470.86,
+     1501.922
+    ],
+    "columnar": [
+     167.91,
+     172.678,
+     173.553
+    ]
+   },
+   "ratio_columnar_over_standard": 0.125,
+   "threshold_ms": null,
+   "verdict": "PASS",
+   "reason": "gate A ratio 0.125 vs 1.50",
+   "documents_examined_method": "full single-collection scan"
+  },
+  {
+   "stage": "$skip",
+   "standard_ms": 2.287,
+   "columnar_ms": 162.732,
+   "documents_examined_standard": 1000000,
+   "documents_examined_columnar": 1000000,
+   "result_rows_standard": 100,
+   "result_rows_columnar": 100,
+   "cold_ms": {
+    "standard": 2.287,
+    "columnar": 162.732
+   },
+   "warm_ms": {
+    "standard": [
+     2.057,
+     1.795,
+     1.515
+    ],
+    "columnar": [
+     171.0,
+     163.687,
+     172.064
+    ]
+   },
+   "ratio_columnar_over_standard": null,
+   "budget_ms": 2715.671989,
+   "threshold_ms": 20,
+   "verdict": "PASS",
+   "reason": "threshold row: standard 2.287 ms vs budget 2715.671989 ms",
+   "documents_examined_method": "full single-collection scan"
+  },
+  {
+   "stage": "$limit",
+   "standard_ms": 1.509,
+   "columnar_ms": 2.607,
+   "documents_examined_standard": 100,
+   "documents_examined_columnar": 100,
+   "result_rows_standard": 100,
+   "result_rows_columnar": 100,
+   "cold_ms": {
+    "standard": 1.509,
+    "columnar": 2.607
+   },
+   "warm_ms": {
+    "standard": [
+     1.635,
+     1.681,
+     1.59
+    ],
+    "columnar": [
+     2.345,
+     3.014,
+     3.478
+    ]
+   },
+   "ratio_columnar_over_standard": null,
+   "budget_ms": 0.502357,
+   "threshold_ms": 20,
+   "verdict": "FAIL",
+   "reason": "threshold row: standard 1.509 ms vs budget 0.502357 ms",
+   "documents_examined_method": "lead $limit"
+  },
+  {
+   "stage": "$count",
+   "standard_ms": 0.996,
+   "columnar_ms": 1.357,
+   "documents_examined_standard": 1000000,
+   "documents_examined_columnar": 1000000,
+   "result_rows_standard": 1,
+   "result_rows_columnar": 1,
+   "cold_ms": {
+    "standard": 0.996,
+    "columnar": 1.357
+   },
+   "warm_ms": {
+    "standard": [
+     0.685,
+     0.854,
+     0.799
+    ],
+    "columnar": [
+     1.173,
+     1.072,
+     0.985
+    ]
+   },
+   "ratio_columnar_over_standard": null,
+   "budget_ms": 2715.443485,
+   "threshold_ms": 20,
+   "verdict": "PASS",
+   "reason": "threshold row: standard 0.996 ms vs budget 2715.443485 ms",
+   "documents_examined_method": "full single-collection scan"
+  },
+  {
+   "stage": "$facet",
+   "standard_ms": 7271.415,
+   "columnar_ms": 357.545,
+   "documents_examined_standard": 1000000,
+   "documents_examined_columnar": 1000000,
+   "result_rows_standard": 1,
+   "result_rows_columnar": 1,
+   "cold_ms": {
+    "standard": 7271.415,
+    "columnar": 357.545
+   },
+   "warm_ms": {
+    "standard": [
+     6592.395,
+     6740.584,
+     6836.55
+    ],
+    "columnar": [
+     257.386,
+     267.721,
+     278.702
+    ]
+   },
+   "ratio_columnar_over_standard": 0.049,
+   "threshold_ms": null,
+   "verdict": "PASS",
+   "reason": "gate A ratio 0.049 vs 1.50",
+   "documents_examined_method": "full single-collection scan"
+  },
+  {
+   "stage": "$bucket",
+   "standard_ms": 4390.205,
+   "columnar_ms": 1097.615,
+   "documents_examined_standard": 1000000,
+   "documents_examined_columnar": 1000000,
+   "result_rows_standard": 5,
+   "result_rows_columnar": 5,
+   "cold_ms": {
+    "standard": 4390.205,
+    "columnar": 1097.615
+   },
+   "warm_ms": {
+    "standard": [
+     4368.043,
+     4829.07,
+     4519.051
+    ],
+    "columnar": [
+     1.471,
+     1.12,
+     0.97
+    ]
+   },
+   "ratio_columnar_over_standard": 0.25,
+   "threshold_ms": null,
+   "verdict": "PASS",
+   "reason": "gate A ratio 0.250 vs 1.50",
+   "documents_examined_method": "full single-collection scan"
+  },
+  {
+   "stage": "$bucketAuto",
+   "standard_ms": 4508.364,
+   "columnar_ms": 5938.662,
+   "documents_examined_standard": 1000000,
+   "documents_examined_columnar": 1000000,
+   "result_rows_standard": 4,
+   "result_rows_columnar": 4,
+   "cold_ms": {
+    "standard": 4508.364,
+    "columnar": 5938.662
+   },
+   "warm_ms": {
+    "standard": [
+     4928.21,
+     4450.292,
+     4632.863
+    ],
+    "columnar": [
+     6037.878,
+     6482.3,
+     7016.15
+    ]
+   },
+   "ratio_columnar_over_standard": 1.317,
+   "threshold_ms": null,
+   "verdict": "PASS",
+   "reason": "gate A ratio 1.317 vs 1.50",
+   "documents_examined_method": "full single-collection scan"
+  },
+  {
+   "stage": "$sortByCount",
+   "standard_ms": 3282.451,
+   "columnar_ms": 5484.745,
+   "documents_examined_standard": 1000000,
+   "documents_examined_columnar": 1000000,
+   "result_rows_standard": 2,
+   "result_rows_columnar": 2,
+   "cold_ms": {
+    "standard": 3282.451,
+    "columnar": 5484.745
+   },
+   "warm_ms": {
+    "standard": [
+     3434.23,
+     3425.195,
+     3958.898
+    ],
+    "columnar": [
+     5069.602,
+     5245.251,
+     4746.732
+    ]
+   },
+   "ratio_columnar_over_standard": 1.671,
+   "threshold_ms": null,
+   "verdict": "FAIL",
+   "reason": "gate A ratio 1.671 vs 1.50",
+   "documents_examined_method": "full single-collection scan"
+  },
+  {
+   "stage": "$setWindowFields",
+   "standard_ms": 3527.042,
+   "columnar_ms": 6479.685,
+   "documents_examined_standard": 1000000,
+   "documents_examined_columnar": 1000000,
+   "result_rows_standard": 1000,
+   "result_rows_columnar": 1000,
+   "cold_ms": {
+    "standard": 3527.042,
+    "columnar": 6479.685
+   },
+   "warm_ms": {
+    "standard": [
+     4817.536,
+     3918.012,
+     3364.863
+    ],
+    "columnar": [
+     6647.544,
+     6141.932,
+     6337.598
+    ]
+   },
+   "ratio_columnar_over_standard": 1.837,
+   "threshold_ms": null,
+   "verdict": "FAIL",
+   "reason": "gate A ratio 1.837 vs 1.50",
+   "documents_examined_method": "full single-collection scan"
+  },
+  {
+   "stage": "$densify",
+   "standard_ms": 2268.662,
+   "columnar_ms": 3316.312,
+   "documents_examined_standard": 1000000,
+   "documents_examined_columnar": 1000000,
+   "result_rows_standard": 21,
+   "result_rows_columnar": 21,
+   "cold_ms": {
+    "standard": 2268.662,
+    "columnar": 3316.312
+   },
+   "warm_ms": {
+    "standard": [
+     1752.054,
+     1672.534,
+     1901.833
+    ],
+    "columnar": [
+     3975.678,
+     3656.499,
+     4619.617
+    ]
+   },
+   "ratio_columnar_over_standard": 1.462,
+   "threshold_ms": null,
+   "verdict": "PASS",
+   "reason": "gate A ratio 1.462 vs 1.50",
+   "documents_examined_method": "full single-collection scan"
+  },
+  {
+   "stage": "$fill",
+   "standard_ms": 2240.285,
+   "columnar_ms": 3829.75,
+   "documents_examined_standard": 1000000,
+   "documents_examined_columnar": 1000000,
+   "result_rows_standard": 21,
+   "result_rows_columnar": 21,
+   "cold_ms": {
+    "standard": 2240.285,
+    "columnar": 3829.75
+   },
+   "warm_ms": {
+    "standard": [
+     1694.624,
+     1661.096,
+     2059.532
+    ],
+    "columnar": [
+     3272.96,
+     3379.483,
+     3318.686
+    ]
+   },
+   "ratio_columnar_over_standard": 1.709,
+   "threshold_ms": null,
+   "verdict": "FAIL",
+   "reason": "gate A ratio 1.709 vs 1.50",
+   "documents_examined_method": "full single-collection scan"
+  },
+  {
+   "stage": "$timeBucketGapfill",
+   "standard_ms": 2276.23,
+   "columnar_ms": 3904.936,
+   "documents_examined_standard": 1000000,
+   "documents_examined_columnar": 1000000,
+   "result_rows_standard": 6,
+   "result_rows_columnar": 6,
+   "cold_ms": {
+    "standard": 2276.23,
+    "columnar": 3904.936
+   },
+   "warm_ms": {
+    "standard": [
+     1760.503,
+     1733.555,
+     1716.539
+    ],
+    "columnar": [
+     3182.81,
+     3439.03,
+     3347.099
+    ]
+   },
+   "ratio_columnar_over_standard": 1.716,
+   "threshold_ms": null,
+   "verdict": "FAIL",
+   "reason": "gate A ratio 1.716 vs 1.50",
+   "documents_examined_method": "full single-collection scan"
+  },
+  {
+   "stage": "$sample",
+   "standard_ms": 28.386,
+   "columnar_ms": 2.615,
+   "documents_examined_standard": 10000,
+   "documents_examined_columnar": 10000,
+   "result_rows_standard": 5,
+   "result_rows_columnar": 5,
+   "cold_ms": {
+    "standard": 28.386,
+    "columnar": 2.615
+   },
+   "warm_ms": {
+    "standard": [
+     24.87,
+     28.12,
+     24.809
+    ],
+    "columnar": [
+     2.076,
+     1.982,
+     2.003
+    ]
+   },
+   "ratio_columnar_over_standard": 0.092,
+   "threshold_ms": null,
+   "verdict": "PASS",
+   "reason": "gate A ratio 0.092 vs 1.50",
+   "documents_examined_method": "lead $limit"
+  },
+  {
+   "stage": "$unwind",
+   "standard_ms": 58.874,
+   "columnar_ms": 116.135,
+   "documents_examined_standard": 10000,
+   "documents_examined_columnar": 10000,
+   "result_rows_standard": 2,
+   "result_rows_columnar": 2,
+   "cold_ms": {
+    "standard": 58.874,
+    "columnar": 116.135
+   },
+   "warm_ms": {
+    "standard": [
+     58.712,
+     61.39,
+     64.581
+    ],
+    "columnar": [
+     117.827,
+     91.388,
+     87.694
+    ]
+   },
+   "ratio_columnar_over_standard": 1.973,
+   "threshold_ms": null,
+   "verdict": "FAIL",
+   "reason": "gate A ratio 1.973 vs 1.50",
+   "documents_examined_method": "lead $limit"
+  },
+  {
+   "stage": "$replaceRoot",
+   "standard_ms": 3110.47,
+   "columnar_ms": 6081.867,
+   "documents_examined_standard": 10000,
+   "documents_examined_columnar": 10000,
+   "result_rows_standard": 10000,
+   "result_rows_columnar": 10000,
+   "cold_ms": {
+    "standard": 3110.47,
+    "columnar": 6081.867
+   },
+   "warm_ms": {
+    "standard": [
+     3174.567,
+     3142.391,
+     3055.228
+    ],
+    "columnar": [
+     6344.694,
+     5789.415,
+     6606.074
+    ]
+   },
+   "ratio_columnar_over_standard": 1.955,
+   "threshold_ms": null,
+   "verdict": "FAIL",
+   "reason": "gate A ratio 1.955 vs 1.50",
+   "documents_examined_method": "lead $limit"
+  },
+  {
+   "stage": "$replaceWith",
+   "standard_ms": 2890.204,
+   "columnar_ms": 7968.59,
+   "documents_examined_standard": 10000,
+   "documents_examined_columnar": 10000,
+   "result_rows_standard": 10000,
+   "result_rows_columnar": 10000,
+   "cold_ms": {
+    "standard": 2890.204,
+    "columnar": 7968.59
+   },
+   "warm_ms": {
+    "standard": [
+     3529.612,
+     3072.216,
+     3142.904
+    ],
+    "columnar": [
+     5612.078,
+     5897.459,
+     5768.887
+    ]
+   },
+   "ratio_columnar_over_standard": 2.757,
+   "threshold_ms": null,
+   "verdict": "FAIL",
+   "reason": "gate A ratio 2.757 vs 1.50",
+   "documents_examined_method": "lead $limit"
+  }
+ ],
+ "summary": {
+  "total": 22,
+  "pass": 10,
+  "fail": 12,
+  "not_run": 0
+ },
+ "gate_a": "ratio <= 1.50 for standard_ms >= 20; under 20 ms threshold rows use the stated budget",
+ "bytes_per_document": {
+  "standard": 242.024,
+  "columnar": 116.961,
+  "method": "logical_bytes / 1,000,000 from import output"
+ },
+ "standard_wins": [
+  "$project",
+  "$addFields",
+  "$set",
+  "$unset",
+  "$skip",
+  "$limit",
+  "$count",
+  "$bucketAuto",
+  "$sortByCount",
+  "$setWindowFields",
+  "$densify",
+  "$fill",
+  "$timeBucketGapfill",
+  "$unwind",
+  "$replaceRoot",
+  "$replaceWith"
+ ],
+ "examined_note": "Single-collection pipelines without a leading limit are charged the full 1,000,000 documents; leading-limit stages are charged their limit. The daemon does not expose a per-query examined counter, so this is a conservative logical count, not a matched-row count."
+}

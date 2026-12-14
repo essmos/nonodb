@@ -1,0 +1,28 @@
+{
+  "shards": 10,
+  "harness": "scripts/cypher_tck.py (binds nodes -> edges with set_graph)",
+  "tck_sharded": "NOT_RUN",
+  "reason": "the graph engine is store-backed: a logical sharded collection has no root-store Collection for set_graph/cypher, so the TCK graph fixture cannot be bound and every Cypher query is rejected",
+  "rows": [
+    {
+      "probe": "set_graph(sharded nodes + sharded edges)",
+      "outcome": "typed_error",
+      "detail": "invalid_query: invalid query: graph edge collection `edges_005838` does not exist"
+    },
+    {
+      "probe": "set_graph(sharded nodes + single-store edges)",
+      "outcome": "silent_success",
+      "detail": "set_graph returned {\"directed\": true, \"edge_collection\": \"plain_edges_005838\", \"from_field\": \"from\", \"generation\": 0, \"label_field\": \"label\", \"node_collection\": \"plain_nodes_005838\", \"to_field\": \"to\", \"valid_from_field\": \"\", \"valid_to_field\": \"\", \"weight_field\": \"weight\"}"
+    },
+    {
+      "probe": "cypher on the bound sharded collection",
+      "outcome": "typed_error",
+      "detail": "invalid_query: invalid query: graph is not configured for this collection"
+    },
+    {
+      "probe": "control: cypher on a single-store collection",
+      "outcome": "ok",
+      "detail": "{\"columns\": [\"c\"], \"row_count\": 1, \"rows\": [{\"c\": 1}], \"truncated\": false}"
+    }
+  ]
+}

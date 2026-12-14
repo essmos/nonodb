@@ -1,0 +1,13 @@
+   Compiling nonodb-daemon v0.35.0 (/home/docker/nono-ts-general/nonodb-daemon)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 5.96s
+warning: the following packages contain code that will be rejected by a future version of Rust: proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+     Running unittests src/main.rs (target/debug/build/nonodb-daemon/89d1e54a2000be34/out/nonodb_daemon-89d1e54a2000be34)
+
+running 3 tests
+test sharding::sharded_cursor_tests::sharded_cursor_shard_failure_returns_error_without_partial_rows ... ok
+test sharding::sharded_cursor_tests::sharded_cursor_aggregate_pages_document_stages_and_close_is_idempotent ... ok
+test sharding::sharded_cursor_tests::sharded_cursor_find_pages_without_dup_or_gap_and_resume_token ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 120 filtered out; finished in 2.27s
+

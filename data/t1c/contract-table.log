@@ -1,0 +1,6 @@
+point_p50              0.005 /      0.016 ms    3.200x FAIL
+point_p95              0.006 /      0.020 ms    3.333x FAIL
+find_limit             3.099 /     83.757 ms   27.027x FAIL
+find_filter_sort       5.251 /     76.403 ms   14.550x FAIL
+count                  0.063 /      0.102 ms    1.619x PASS
+write_1k             189.150 /    256.610 ms    1.357x PASS

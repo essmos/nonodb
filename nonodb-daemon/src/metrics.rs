@@ -21,6 +21,17 @@ pub static AUTO_INDEX_CREATED: AtomicU64 = AtomicU64::new(0);
 pub static AUTO_INDEX_DROPPED: AtomicU64 = AtomicU64::new(0);
 pub static AUTO_INDEX_BUILD_NS: AtomicU64 = AtomicU64::new(0);
 pub static AUTO_INDEX_BUILD_ERRORS: AtomicU64 = AtomicU64::new(0);
+
+// Automatic shard growth decisions. Counters are monotonic; the current shard
+// count is already exported per collection by the shard metrics.
+pub static AUTO_SHARD_GROW_ATTEMPTS: AtomicU64 = AtomicU64::new(0);
+pub static AUTO_SHARD_GROW_SUCCESS: AtomicU64 = AtomicU64::new(0);
+pub static AUTO_SHARD_GROW_FAILURES: AtomicU64 = AtomicU64::new(0);
+pub static AUTO_SHARD_GROW_SKIPPED: AtomicU64 = AtomicU64::new(0);
+pub static AUTO_SHARD_GROW_CAPPED: AtomicU64 = AtomicU64::new(0);
+pub static AUTO_SHARD_GROW_NS: AtomicU64 = AtomicU64::new(0);
+pub static AUTO_SHARD_RESUME_ATTEMPTS: AtomicU64 = AtomicU64::new(0);
+pub static AUTO_SHARD_RESUME_SUCCESS: AtomicU64 = AtomicU64::new(0);
 /// Outbox watch/stream counters.
 pub static WATCH_STREAMS: AtomicU64 = AtomicU64::new(0);
 pub static WATCH_ACTIVE: AtomicU64 = AtomicU64::new(0);
@@ -747,6 +758,16 @@ pub fn snapshot() -> Value {
     let (event_emitted, event_suppressed) = nonodb_core::events::stats();
     let latency = latency_json();
     let lookup_latency = lookup_latency_json();
+    let memory = nonodb_core::memory::global();
+    let memory_json = json!({
+        "disabled": memory.config.disabled,
+        "pressure": memory.pressure(),
+        "used_bytes": memory.used_bytes(),
+        "reserved_bytes": memory.reserved_bytes(),
+        "limit_bytes": memory.config.limit_bytes,
+        "soft_limit_bytes": memory.config.soft_limit(),
+        "hard_limit_bytes": memory.config.hard_limit(),
+    });
     json!({
         "requests_total": REQUESTS.load(Relaxed),
         "errors_total": ERRORS.load(Relaxed),
@@ -759,6 +780,14 @@ pub fn snapshot() -> Value {
         "auto_index_dropped_total": AUTO_INDEX_DROPPED.load(Relaxed),
         "auto_index_build_ns_total": AUTO_INDEX_BUILD_NS.load(Relaxed),
         "auto_index_build_errors_total": AUTO_INDEX_BUILD_ERRORS.load(Relaxed),
+        "auto_shard_grow_attempts_total": AUTO_SHARD_GROW_ATTEMPTS.load(Relaxed),
+        "auto_shard_grow_success_total": AUTO_SHARD_GROW_SUCCESS.load(Relaxed),
+        "auto_shard_grow_failures_total": AUTO_SHARD_GROW_FAILURES.load(Relaxed),
+        "auto_shard_grow_skipped_total": AUTO_SHARD_GROW_SKIPPED.load(Relaxed),
+        "auto_shard_grow_capped_total": AUTO_SHARD_GROW_CAPPED.load(Relaxed),
+        "auto_shard_grow_ns_total": AUTO_SHARD_GROW_NS.load(Relaxed),
+        "auto_shard_resume_attempts_total": AUTO_SHARD_RESUME_ATTEMPTS.load(Relaxed),
+        "auto_shard_resume_success_total": AUTO_SHARD_RESUME_SUCCESS.load(Relaxed),
         "watch_streams_total": WATCH_STREAMS.load(Relaxed),
         "watch_active": WATCH_ACTIVE.load(Relaxed),
         "watch_events_total": WATCH_EVENTS.load(Relaxed),
@@ -853,6 +882,7 @@ pub fn snapshot() -> Value {
         "certificates": certificates_json(),
         "disk": disk_json(),
         "index_builds": nonodb_core::progress::snapshot(),
+        "memory": memory_json,
         "avg_batch_size": write_ops as f64 / batches as f64,
         "avg_commit_us": commit_ns as f64 / batches as f64 / 1000.0,
     })
@@ -1097,6 +1127,282 @@ pub fn append_replication_metrics(
 /// One `(database, stream, group, committed, head, lag, inflight, dead)` row.
 /// One consumer group's stream state as gathered for the metrics endpoint.
 #[derive(Debug, Clone)]
+/// One physical shard row for Prometheus output. Gathered by the HTTP handler
+/// from each database runtime so two databases with same-named collections
+/// never share a series.
+pub struct ShardMetricRow {
+    pub database: String,
+    pub collection: String,
+    pub shard: u64,
+    pub catalog_version: u64,
+    pub routing_epoch: u64,
+    pub map_size: u64,
+    pub map_used_ratio: f64,
+    /// 1 when this shard is above the documented map-headroom ratio.
+    pub map_headroom_warning: bool,
+    pub disk_used_ratio: f64,
+    pub stale: bool,
+    pub rows: u64,
+    pub buckets: u64,
+    pub data_bytes: u64,
+    pub id_bytes: u64,
+    pub open_bytes: u64,
+    pub sealed_bytes: u64,
+    pub indexes: u64,
+    pub requests: u64,
+    pub errors: u64,
+    pub slow: u64,
+    pub duration_ns: u64,
+}
+
+/// One readiness row per catalog shard, including shards that cannot be
+/// opened (they still need a `nonodb_shard_ready{...} 0` series).
+pub struct ShardReadinessRow {
+    pub database: String,
+    pub collection: String,
+    pub shard: u64,
+    pub ready: bool,
+    pub writable: Option<bool>,
+}
+
+/// Collection-level row skew, computed from the same per-shard document
+/// counts the GUI shows (`max_rows / avg_rows`).
+pub struct ShardSkewRow {
+    pub database: String,
+    pub collection: String,
+    pub catalog_version: u64,
+    pub routing_epoch: u64,
+    pub max_rows: u64,
+    pub avg_rows: f64,
+    pub skew_ratio: f64,
+}
+
+/// Appends per-logical-collection/per-physical-shard metrics. Every series has
+/// `database`, `collection` and `shard` labels.
+pub fn append_shard_metrics(out: &mut String, rows: &[ShardMetricRow]) {
+    if rows.is_empty() {
+        return;
+    }
+    for (metric, help) in [
+        (
+            "nonodb_shard_catalog_version",
+            "Published shard catalog version.",
+        ),
+        (
+            "nonodb_shard_routing_epoch",
+            "Catalog routing epoch used for this shard's routing map.",
+        ),
+        (
+            "nonodb_shard_map_size_bytes",
+            "Live LMDB map size of one physical shard environment.",
+        ),
+        (
+            "nonodb_shard_map_used_ratio",
+            "LMDB high-water bytes divided by this shard's own map size.",
+        ),
+        (
+            "nonodb_shard_map_headroom_warning",
+            "1 when one physical shard is above the documented map headroom ratio.",
+        ),
+        (
+            "nonodb_shard_disk_used_ratio",
+            "Filesystem used ratio of the data volume carrying the shard.",
+        ),
+        (
+            "nonodb_shard_stale",
+            "1 when the cached routing map is older than catalog.json.",
+        ),
+        ("nonodb_shard_rows", "Rows stored in one physical shard."),
+        (
+            "nonodb_shard_buckets",
+            "Columnar buckets in one physical shard.",
+        ),
+        (
+            "nonodb_shard_data_bytes",
+            "Data bytes in one physical shard.",
+        ),
+        (
+            "nonodb_shard_id_bytes",
+            "Primary-key bytes in one physical shard.",
+        ),
+        (
+            "nonodb_shard_open_bytes",
+            "Open segment bytes in one physical shard.",
+        ),
+        (
+            "nonodb_shard_sealed_bytes",
+            "Sealed segment bytes in one physical shard.",
+        ),
+        (
+            "nonodb_shard_indexes",
+            "Indexes recorded on one physical shard.",
+        ),
+        (
+            "nonodb_shard_requests_total",
+            "Routed requests executed on one shard.",
+        ),
+        (
+            "nonodb_shard_errors_total",
+            "Failed routed requests on one shard.",
+        ),
+        (
+            "nonodb_shard_slow_queries_total",
+            "Routed requests above the slow threshold.",
+        ),
+        (
+            "nonodb_shard_duration_ns_total",
+            "Total routed request time on one shard.",
+        ),
+    ] {
+        prom_header(
+            out,
+            metric,
+            if metric.ends_with("_total") {
+                "counter"
+            } else {
+                "gauge"
+            },
+            help,
+        );
+        for row in rows {
+            let value = match metric {
+                "nonodb_shard_catalog_version" => row.catalog_version,
+                "nonodb_shard_routing_epoch" => row.routing_epoch,
+                "nonodb_shard_map_size_bytes" => row.map_size,
+                "nonodb_shard_map_used_ratio" => 0,
+                "nonodb_shard_map_headroom_warning" => 0,
+                "nonodb_shard_disk_used_ratio" => 0,
+                "nonodb_shard_stale" => 0,
+                "nonodb_shard_rows" => row.rows,
+                "nonodb_shard_buckets" => row.buckets,
+                "nonodb_shard_data_bytes" => row.data_bytes,
+                "nonodb_shard_id_bytes" => row.id_bytes,
+                "nonodb_shard_open_bytes" => row.open_bytes,
+                "nonodb_shard_sealed_bytes" => row.sealed_bytes,
+                "nonodb_shard_indexes" => row.indexes,
+                "nonodb_shard_requests_total" => row.requests,
+                "nonodb_shard_errors_total" => row.errors,
+                "nonodb_shard_slow_queries_total" => row.slow,
+                "nonodb_shard_duration_ns_total" => row.duration_ns,
+                _ => 0,
+            };
+            let shard = row.shard.to_string();
+            let value = match metric {
+                "nonodb_shard_map_used_ratio" => Value::from(row.map_used_ratio),
+                "nonodb_shard_map_headroom_warning" => {
+                    Value::from(u8::from(row.map_headroom_warning))
+                }
+                "nonodb_shard_disk_used_ratio" => Value::from(row.disk_used_ratio),
+                "nonodb_shard_stale" => Value::from(u8::from(row.stale)),
+                _ => Value::from(value),
+            };
+            prom_sample(
+                out,
+                metric,
+                &[
+                    ("database", &row.database),
+                    ("collection", &row.collection),
+                    ("shard", &shard),
+                ],
+                &value,
+            );
+        }
+    }
+}
+
+/// Appends readiness gauges for every catalog shard.  These are separate from
+/// the storage series because a missing/corrupt shard still has no storage row
+/// and must still be alertable (`nonodb_shard_ready == 0`).
+pub fn append_shard_readiness_metrics(out: &mut String, rows: &[ShardReadinessRow]) {
+    if rows.is_empty() {
+        return;
+    }
+    prom_header(
+        out,
+        "nonodb_shard_ready",
+        "gauge",
+        "1 when the shard opens a real read transaction.",
+    );
+    for row in rows {
+        let shard = row.shard.to_string();
+        prom_sample(
+            out,
+            "nonodb_shard_ready",
+            &[
+                ("database", &row.database),
+                ("collection", &row.collection),
+                ("shard", &shard),
+            ],
+            &Value::from(u8::from(row.ready)),
+        );
+    }
+    if rows.iter().any(|row| row.writable.is_some()) {
+        prom_header(
+            out,
+            "nonodb_shard_writable",
+            "gauge",
+            "1 when the shard opens a write transaction (aborted).",
+        );
+        for row in rows.iter().filter(|row| row.writable.is_some()) {
+            let shard = row.shard.to_string();
+            prom_sample(
+                out,
+                "nonodb_shard_writable",
+                &[
+                    ("database", &row.database),
+                    ("collection", &row.collection),
+                    ("shard", &shard),
+                ],
+                &Value::from(u8::from(row.writable == Some(true))),
+            );
+        }
+    }
+}
+
+/// Appends collection-level skew gauges.  Cardinality is bounded by the number
+/// of sharded collections, not by the shard count.
+pub fn append_shard_skew_metrics(out: &mut String, rows: &[ShardSkewRow]) {
+    if rows.is_empty() {
+        return;
+    }
+    for (metric, help) in [
+        (
+            "nonodb_shard_row_skew_ratio",
+            "Max shard rows divided by average shard rows.",
+        ),
+        ("nonodb_shard_row_max", "Largest per-shard document count."),
+        ("nonodb_shard_row_avg", "Average per-shard document count."),
+        (
+            "nonodb_collection_routing_epoch",
+            "Published routing epoch of the logical collection.",
+        ),
+    ] {
+        prom_header(out, metric, "gauge", help);
+        for row in rows {
+            let value = match metric {
+                "nonodb_shard_row_skew_ratio" => Value::from(row.skew_ratio),
+                "nonodb_shard_row_max" => Value::from(row.max_rows),
+                "nonodb_shard_row_avg" => Value::from(row.avg_rows),
+                "nonodb_collection_routing_epoch" => Value::from(row.routing_epoch),
+                _ => Value::from(0),
+            };
+            prom_sample(
+                out,
+                metric,
+                &[("database", &row.database), ("collection", &row.collection)],
+                &value,
+            );
+            let _ = row.catalog_version;
+        }
+    }
+}
+
+/// Read-only filesystem used ratio for the data mount, shared by every shard
+/// on that volume.  Kept public so the Prometheus handler can label it.
+pub fn data_disk_used_ratio() -> f64 {
+    disk_json()["data"]["used_ratio"].as_f64().unwrap_or(0.0)
+}
+
 pub struct StreamMetricRow {
     pub database: String,
     pub stream: String,
@@ -1292,6 +1598,46 @@ pub fn prometheus() -> String {
             "nonodb_auto_index_build_errors_total",
             "auto_index_build_errors_total",
             "Failed automatic index builds.",
+        ),
+        (
+            "nonodb_auto_shard_grow_attempts_total",
+            "auto_shard_grow_attempts_total",
+            "Automatic shard grows started.",
+        ),
+        (
+            "nonodb_auto_shard_grow_success_total",
+            "auto_shard_grow_success_total",
+            "Automatic shard grows that published a new catalog.",
+        ),
+        (
+            "nonodb_auto_shard_grow_failures_total",
+            "auto_shard_grow_failures_total",
+            "Automatic shard grows that failed and left a resumable journal.",
+        ),
+        (
+            "nonodb_auto_shard_grow_skipped_total",
+            "auto_shard_grow_skipped_total",
+            "Collections evaluated and left below the growth threshold.",
+        ),
+        (
+            "nonodb_auto_shard_grow_capped_total",
+            "auto_shard_grow_capped_total",
+            "Collections already at the configured maximum shard count.",
+        ),
+        (
+            "nonodb_auto_shard_grow_ns_total",
+            "auto_shard_grow_ns_total",
+            "Time spent in automatic shard grows.",
+        ),
+        (
+            "nonodb_auto_shard_resume_attempts_total",
+            "auto_shard_resume_attempts_total",
+            "Interrupted automatic shard grows resumed.",
+        ),
+        (
+            "nonodb_auto_shard_resume_success_total",
+            "auto_shard_resume_success_total",
+            "Interrupted automatic shard grows completed.",
         ),
         (
             "nonodb_watch_streams_total",
@@ -1732,10 +2078,38 @@ pub fn prometheus() -> String {
             "avg_commit_us",
             "Average commit time in microseconds.",
         ),
+        (
+            "nonodb_memory_pressure",
+            "memory_pressure",
+            "Memory pressure level: 0 normal, 1 soft, 2 hard.",
+        ),
+        (
+            "nonodb_memory_used_bytes",
+            "memory_used_bytes",
+            "Anonymous RSS attributed to the process memory budget.",
+        ),
+        (
+            "nonodb_memory_reserved_bytes",
+            "memory_reserved_bytes",
+            "Bytes reserved by in-flight operations.",
+        ),
+        (
+            "nonodb_memory_limit_bytes",
+            "memory_limit_bytes",
+            "Configured memory budget.",
+        ),
     ];
     for (name, key, help) in GAUGES {
         prom_header(&mut out, name, "gauge", help);
-        prom_sample(&mut out, name, &[], &snapshot[key]);
+        let value = if key.starts_with("memory_") {
+            snapshot["memory"]
+                .get(key)
+                .cloned()
+                .unwrap_or(Value::from(0))
+        } else {
+            snapshot[key].clone()
+        };
+        prom_sample(&mut out, name, &[], &value);
     }
 
     if let Some(rows) = snapshot["certificates"].as_array() {
@@ -2260,6 +2634,120 @@ mod tests {
         assert!(text.contains(&format!("collection=\"{collection}\"")));
         assert!(text.contains("nonodb_snapshot_success_total{database=\""));
         assert!(text.contains("nonodb_snapshot_age_seconds{database=\""));
+        assert!(text.contains("# TYPE nonodb_memory_pressure gauge"));
+        assert!(text.contains("# TYPE nonodb_memory_used_bytes gauge"));
+        assert!(text.contains("nonodb_memory_limit_bytes "));
+        let snapshot = snapshot();
+        assert!(snapshot["memory"]["pressure"].is_number());
+        assert!(snapshot["memory"]["hard_limit_bytes"].as_u64().unwrap() > 0);
+    }
+
+    #[test]
+    fn shard_metrics_are_keyed_by_database_collection_and_shard() {
+        let mut out = String::new();
+        append_shard_metrics(
+            &mut out,
+            &[ShardMetricRow {
+                database: "alpha".into(),
+                collection: "docs".into(),
+                shard: 2,
+                catalog_version: 7,
+                routing_epoch: 3,
+                map_size: 64 * 1024 * 1024,
+                map_used_ratio: 0.25,
+                map_headroom_warning: false,
+                disk_used_ratio: 0.5,
+                stale: false,
+                rows: 11,
+                buckets: 3,
+                data_bytes: 4096,
+                id_bytes: 128,
+                open_bytes: 1024,
+                sealed_bytes: 3072,
+                indexes: 2,
+                requests: 5,
+                errors: 1,
+                slow: 1,
+                duration_ns: 900,
+            }],
+        );
+        assert!(out
+            .contains("nonodb_shard_rows{database=\"alpha\",collection=\"docs\",shard=\"2\"} 11"));
+        assert!(out.contains(
+            "nonodb_shard_requests_total{database=\"alpha\",collection=\"docs\",shard=\"2\"} 5"
+        ));
+        assert!(out.contains(
+            "nonodb_shard_slow_queries_total{database=\"alpha\",collection=\"docs\",shard=\"2\"} 1"
+        ));
+        assert!(out.contains("# TYPE nonodb_shard_rows gauge"));
+        assert!(out.contains("# TYPE nonodb_shard_requests_total counter"));
+        assert!(out.contains(
+            "nonodb_shard_routing_epoch{database=\"alpha\",collection=\"docs\",shard=\"2\"} 3"
+        ));
+        assert!(out.contains(
+            "nonodb_shard_map_used_ratio{database=\"alpha\",collection=\"docs\",shard=\"2\"} 0.25"
+        ));
+        assert!(out
+            .contains("nonodb_shard_stale{database=\"alpha\",collection=\"docs\",shard=\"2\"} 0"));
+    }
+
+    #[test]
+    fn shard_readiness_and_skew_metrics_name_failures_and_bound_cardinality() {
+        let mut out = String::new();
+        let rows: Vec<ShardMetricRow> = (0..64)
+            .map(|shard| ShardMetricRow {
+                database: "alpha".into(),
+                collection: "docs".into(),
+                shard,
+                catalog_version: 4,
+                routing_epoch: 2,
+                map_size: 64 * 1024 * 1024,
+                map_used_ratio: 0.1,
+                map_headroom_warning: false,
+                disk_used_ratio: 0.4,
+                stale: false,
+                rows: 10 + shard,
+                buckets: 1,
+                data_bytes: 4096,
+                id_bytes: 128,
+                open_bytes: 0,
+                sealed_bytes: 4096,
+                indexes: 0,
+                requests: 0,
+                errors: 0,
+                slow: 0,
+                duration_ns: 0,
+            })
+            .collect();
+        let started = std::time::Instant::now();
+        append_shard_metrics(&mut out, &rows);
+        append_shard_skew_metrics(
+            &mut out,
+            &[ShardSkewRow {
+                database: "alpha".into(),
+                collection: "docs".into(),
+                catalog_version: 4,
+                routing_epoch: 2,
+                max_rows: 73,
+                avg_rows: 41.5,
+                skew_ratio: 73.0 / 41.5,
+            }],
+        );
+        append_shard_readiness_metrics(
+            &mut out,
+            &[ShardReadinessRow {
+                database: "alpha".into(),
+                collection: "docs".into(),
+                shard: 1,
+                ready: false,
+                writable: None,
+            }],
+        );
+        assert_eq!(out.matches("nonodb_shard_rows{").count(), 64);
+        assert!(out
+            .contains("nonodb_shard_ready{database=\"alpha\",collection=\"docs\",shard=\"1\"} 0"));
+        assert!(out.contains("nonodb_shard_row_skew_ratio{database=\"alpha\",collection=\"docs\"}"));
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
     }
 
     #[test]

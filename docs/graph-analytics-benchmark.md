@@ -1,8 +1,9 @@
 # Graph analytics benchmark
 
 Deterministic benchmark for the background/paged analytics work. Raw data and
-environment metadata are in
-[`graph-analytics-benchmark.json`](graph-analytics-benchmark.json).
+environment metadata are written by the harness to
+`docs/graph-analytics-benchmark.json` when the benchmark is reproduced; that
+artifact is not committed, so the tables below are the recorded results.
 
 ## Method
 

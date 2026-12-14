@@ -1,0 +1,26 @@
+{
+  "artifact": "data/coverage/replication/cursor-100m.json",
+  "build_commit": "4f390e3dadbc28e1a4d881c7474d575d671a165f",
+  "daemon_sha256": "053ec7cae9cb4f6a53afa8e9ae6138f0ae9559d1dbe36a0e09d663b20afc4106",
+  "root": "data/coverage-work/tier-a-100m",
+  "query": {
+    "op": "find_cursor",
+    "coll": "docs",
+    "filter": {
+      "_id": {
+        "$in": "500 sampled ids"
+      }
+    },
+    "batch_size": 100,
+    "limit": 500
+  },
+  "query_sha256": "b0300c376aa7e6a910170f3baf53e7457f6ceb42b69d2bc3f00247d8164ed427",
+  "cursor_ms": 105.837,
+  "runs_ms": [
+    123.691,
+    99.869,
+    105.837
+  ],
+  "drained": 500,
+  "timestamp_utc": "2026-12-09T07:27:56Z"
+}

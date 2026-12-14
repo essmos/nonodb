@@ -5,7 +5,10 @@
   "description": "Describes NDJSON files to import into nonodb collections.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["version", "collections"],
+  "required": [
+    "version",
+    "collections"
+  ],
   "properties": {
     "version": {
       "const": 1
@@ -21,13 +24,24 @@
       "items": {
         "$ref": "#/$defs/collection"
       }
+    },
+    "on_error": {
+      "enum": [
+        "stop",
+        "continue"
+      ],
+      "default": "stop",
+      "description": "What to do with a bad record: stop at that line, or record it and keep importing."
     }
   },
   "$defs": {
     "collection": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["name", "file"],
+      "required": [
+        "name",
+        "file"
+      ],
       "properties": {
         "name": {
           "type": "string",
@@ -40,7 +54,10 @@
           "description": "NDJSON file, relative to the manifest directory or absolute."
         },
         "ttl_seconds": {
-          "type": ["integer", "null"],
+          "type": [
+            "integer",
+            "null"
+          ],
           "minimum": 1,
           "description": "Optional collection default TTL for new documents."
         },
@@ -49,13 +66,81 @@
           "items": {
             "$ref": "#/$defs/index"
           }
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Expected number of documents; matches --dry-run --update-manifest output."
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-fA-F]{64}$",
+          "description": "Expected sha256-sum-v1 content checksum of the NDJSON file."
+        },
+        "sharded": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "shards"
+          ],
+          "description": "Import into a logical sharded collection. Documents are routed by _id on the target.",
+          "properties": {
+            "shards": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Number of physical shards."
+            },
+            "shard_key": {
+              "enum": [
+                "hash",
+                "suffix"
+              ],
+              "default": "hash"
+            },
+            "map_size": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Per-shard LMDB map size in bytes."
+            }
+          }
+        },
+        "timeseries": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "timeField"
+          ],
+          "description": "Create a native time-series collection; with `sharded`, metaField is required and becomes the shard key.",
+          "properties": {
+            "timeField": {
+              "type": "string",
+              "minLength": 1
+            },
+            "metaField": {
+              "type": "string",
+              "minLength": 1
+            },
+            "granularity": {
+              "enum": [
+                "seconds",
+                "minutes",
+                "hours"
+              ]
+            },
+            "expireAfterSeconds": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
         }
       }
     },
     "index": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["fields"],
+      "required": [
+        "fields"
+      ],
       "properties": {
         "fields": {
           "type": "array",
@@ -76,6 +161,26 @@
             "minLength": 1
           },
           "description": "Covering-index fields copied into the index."
+        },
+        "sparse": {
+          "type": "boolean",
+          "default": false
+        },
+        "partial_filter_expression": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "text": {
+          "type": "boolean",
+          "default": false,
+          "description": "Single-field text index."
+        },
+        "geo": {
+          "type": "boolean",
+          "default": false,
+          "description": "Single-field 2dsphere index."
         }
       }
     }

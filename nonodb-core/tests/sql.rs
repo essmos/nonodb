@@ -150,6 +150,15 @@ fn collection_name_can_be_extracted_for_authz() {
         "users"
     );
     assert!(sql::collection_name("not sql").is_err());
+    assert_eq!(
+        sql::referenced_collections("SELECT u.name FROM users u JOIN teams t ON u.team = t._id")
+            .unwrap(),
+        vec!["users".to_string(), "teams".to_string()]
+    );
+    assert_eq!(
+        sql::referenced_collections("SELECT * FROM users").unwrap(),
+        vec!["users".to_string()]
+    );
 }
 
 #[test]
@@ -617,4 +626,75 @@ fn returning_projects_inserted_updated_and_deleted_rows() {
     assert!(err.to_string().contains("aggregate"), "{err}");
     let err = sql::PreparedSql::parse("UPDATE users SET age = 1 RETURNING *, name").unwrap_err();
     assert!(err.to_string().contains("only item"), "{err}");
+}
+
+#[test]
+fn join_inner_left_filters_grouping_and_explain() {
+    let (_dir, store) = fixture();
+    let users = store.collection("users").unwrap();
+    let teams = store
+        .create_collection("teams", nonodb_core::CollectionProfile::Standard)
+        .unwrap();
+    for doc in [
+        json!({"_id": "core", "budget": 100}),
+        json!({"_id": "kernel", "budget": 50}),
+        json!({"_id": "extra", "budget": 200}),
+    ] {
+        teams.insert_one(doc).unwrap();
+    }
+
+    let rows = sql::execute(
+        &users,
+        "SELECT u.name AS name, t.budget AS budget FROM users AS u JOIN teams AS t ON u.team = t._id WHERE t.budget >= 100 ORDER BY name",
+        &[],
+    )
+    .unwrap();
+    assert_eq!(
+        rows,
+        vec![
+            json!({"name": "Ada", "budget": 100}),
+            json!({"name": "Grace", "budget": 100}),
+            json!({"name": "Noor", "budget": 100}),
+        ]
+    );
+
+    let grouped = sql::execute(
+        &users,
+        "SELECT t.budget AS budget, COUNT(*) AS n FROM users u JOIN teams t ON u.team = t._id GROUP BY t.budget ORDER BY budget",
+        &[],
+    )
+    .unwrap();
+    assert_eq!(
+        grouped,
+        vec![
+            json!({"budget": 50, "n": 2}),
+            json!({"budget": 100, "n": 3})
+        ]
+    );
+
+    let left = sql::execute(
+        &users,
+        "SELECT u._id AS id, t.budget AS budget FROM users u LEFT JOIN teams t ON u.team = t._id ORDER BY id",
+        &[],
+    )
+    .unwrap();
+    assert_eq!(left.len(), 5);
+    assert_eq!(left[0]["budget"], json!(100));
+
+    let plan = sql::PreparedSql::parse(
+        "SELECT u.name AS name, t.budget AS budget FROM users u JOIN teams t ON u.team = t._id",
+    )
+    .unwrap()
+    .explain(&users, &[])
+    .unwrap();
+    assert_eq!(plan["access_path"], "aggregation_join");
+    assert_eq!(plan["join"]["type"], "lookup");
+    assert_eq!(plan["join"]["kind"], "inner");
+    assert_eq!(plan["join"]["local_field"], "team");
+    assert_eq!(plan["join"]["foreign_field"], "_id");
+    assert!(plan["pipeline"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|stage| stage.get("$lookup").is_some()));
 }

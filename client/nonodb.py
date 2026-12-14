@@ -197,6 +197,9 @@ class Cursor:
         self._batch_size = batch_size
         result = db.exec(payload)
         self.cursor_id: int = result["cursor_id"]
+        # Opaque resume token minted by the daemon. It is identical for a single
+        # store and a sharded collection; clients only pass it back to `get_more`.
+        self.resume_token: str | None = result.get("resume_token")
         self._docs: list[dict[str, Any]] = result["docs"]
         self._has_more: bool = bool(result["has_more"])
         self._closed = False
@@ -235,6 +238,7 @@ class Cursor:
         if self._batch_size is not None:
             payload["batch_size"] = self._batch_size
         result = self._db.exec(payload)
+        self.resume_token = result.get("resume_token") or self.resume_token
         self._docs = result["docs"]
         self._has_more = bool(result["has_more"])
         if not self._docs and self._has_more:
@@ -263,6 +267,37 @@ class NonoDBError(Exception):
         # Set for `read_only`: the primary/write endpoint advertised by the
         # replica. Callers can use it for their own routing or display.
         self.write_url = write_url
+
+    @property
+    def is_unsupported(self) -> bool:
+        """True for the daemon's typed sharded refusal (`unsupported_operation`).
+
+        Every client surfaces the same code, so callers can branch on the
+        operation being unsupported in sharded mode instead of matching text.
+        """
+        return self.code in {"unsupported_operation", "cross_shard"}
+
+
+#: Values that name the daemon's columnar storage instead of a feature. They
+#: are accepted for compatibility but never sent as a `profile`.
+_STORAGE_PROFILES = frozenset({"", "standard", "columnar"})
+
+
+def _collection_feature_profile(profile: str | None) -> str | None:
+    """Maps a requested `profile` to the feature profile sent on the wire.
+
+    Storage type is an implementation detail: `standard` and `columnar` both
+    mean the daemon's columnar default and are dropped. Feature profiles
+    (`vault`, `timeseries`) and any future profile pass through.
+    """
+    if profile is None:
+        return None
+    value = profile.strip().lower()
+    if value in _STORAGE_PROFILES:
+        return None
+    if value == "time-series":
+        return "timeseries"
+    return value
 
 
 class IndexBuild:
@@ -609,6 +644,47 @@ class NonoDB:
     def collections(self) -> list[str]:
         return self.exec({"op": "list_collections"})["collections"]
 
+    def list_collections(self) -> dict[str, Any]:
+        """Returns the full `list_collections` result, including `collection_info`."""
+        return self.exec({"op": "list_collections"})
+
+    def collection_info(self, name: str) -> dict[str, Any] | None:
+        """Returns one `collection_info` entry (profile, `sharded`, shard count)."""
+        result = self.list_collections()
+        for entry in result.get("collection_info", []):
+            if entry.get("name") == name:
+                return entry
+        return None
+
+    def sharded_info(self, name: str) -> dict[str, Any]:
+        """Returns the sharding metadata of one collection.
+
+        Shape is identical for a single store (`{"sharded": False}`) and a
+        sharded collection (`sharded`, `shard_count`, `shard_key`,
+        `catalog_version`, `routing_epoch`, `health`). Raises `KeyError` when the
+        collection does not exist.
+        """
+        info = self.collection_info(name)
+        if info is None:
+            raise KeyError(f"collection `{name}` does not exist")
+        keys = (
+            "sharded",
+            "shard_count",
+            "shard_key",
+            "catalog_version",
+            "routing_epoch",
+            "health",
+        )
+        return {key: info[key] for key in keys if key in info}
+
+    def sharding_capability(self, coll: str, operation: str) -> dict[str, Any]:
+        """Ask the daemon whether one operation is supported on a sharded
+        collection. Raises `NonoDBError` with `unsupported_operation` when it is
+        not, so the typed refusal matches the one a real call returns."""
+        return self.exec(
+            {"op": "sharding_capability", "coll": coll, "operation": operation}
+        )
+
     def sql(
         self,
         query: str,
@@ -661,24 +737,42 @@ class NonoDB:
     def create_collection(
         self,
         name: str,
-        profile: str = "standard",
+        profile: str | None = None,
         ttl_seconds: int | None = None,
         ttl_purge_history: bool | None = None,
         timeseries: dict[str, Any] | None = None,
         encryption: dict[str, Any] | None = None,
+        columnar: dict[str, Any] | None = None,
+        sharded: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """Creates a collection explicitly. Use `profile="vault"` for encrypted storage.
+        """Creates a collection explicitly.
+
+        New collections are columnar; the storage engine is not something
+        callers choose. No storage profile is sent by default, so the daemon
+        creates its columnar collection.
+
+        `profile` exists only for feature profiles: `"vault"` for encrypted
+        storage and `"timeseries"` for time buckets. The legacy `"standard"`
+        and `"columnar"` values are accepted for old code but send no profile,
+        so a new standard collection is never created.
 
         `ttl_seconds` sets a default document TTL; individual documents can
-        override it with a `_ttl` field. For `profile="timeseries"`, pass the
-        required `timeField` and optional `metaField`, `granularity`, and
-        `expireAfterSeconds` in `timeseries`.
+        override it with a `_ttl` field. For time-series, pass the required
+        `timeField` and optional `metaField`, `granularity`, and
+        `expireAfterSeconds` in `timeseries`; the `timeseries` profile is
+        inferred. `columnar` settings (`bucket_max_docs`, `bucket_max_bytes`,
+        `compression`) tune the default collection's buckets.
+
+        Pass `sharded={"shards": N, "shard_key": "hash"}` to create a logical
+        sharded collection. A native time-series sharded collection needs both
+        `timeseries` (with `metaField`) and `sharded`.
         """
-        req: dict[str, Any] = {
-            "op": "create_collection",
-            "coll": name,
-            "profile": profile,
-        }
+        resolved = _collection_feature_profile(profile)
+        if resolved is None and timeseries is not None:
+            resolved = "timeseries"
+        req: dict[str, Any] = {"op": "create_collection", "coll": name}
+        if resolved is not None:
+            req["profile"] = resolved
         if ttl_seconds is not None:
             req["ttl_seconds"] = ttl_seconds
         if ttl_purge_history is not None:
@@ -687,7 +781,54 @@ class NonoDB:
             req["timeseries"] = timeseries
         if encryption is not None:
             req["encryption"] = encryption
+        if columnar is not None:
+            req["columnar"] = columnar
+        if sharded is not None:
+            req["sharded"] = sharded
         return self.exec(req)
+
+    def create_sharded_collection(
+        self,
+        name: str,
+        *,
+        shards: int = 10,
+        shard_key: Union[str, dict[str, Any]] = "hash",
+        map_size: int | None = None,
+        profile: str | None = None,
+        columnar: dict[str, Any] | None = None,
+        timeseries: dict[str, Any] | None = None,
+        ttl_seconds: int | None = None,
+    ) -> dict[str, Any]:
+        """Creates a logical sharded collection.
+
+        Sharding is an explicit, optional scale-out mode, not a storage profile
+        users pick: no profile is sent unless `timeseries` settings need one.
+        The daemon routes each `_id` to one shard, so clients keep writing to
+        the same single endpoint and need no per-shard primary map.
+        """
+        if profile is None:
+            profile = "timeseries" if timeseries is not None else None
+        sharded: dict[str, Any] = {"shards": shards, "shard_key": shard_key}
+        if map_size is not None:
+            sharded["map_size"] = map_size
+        return self.create_collection(
+            name,
+            profile=profile,
+            ttl_seconds=ttl_seconds,
+            timeseries=timeseries,
+            columnar=columnar,
+            sharded=sharded,
+        )
+
+    def get_collection_columnar(self, name: str) -> dict[str, Any]:
+        """Returns columnar settings and bucket statistics for a collection."""
+        return self.exec({"op": "get_collection_columnar", "coll": name})
+
+    def set_collection_columnar(self, name: str, settings: dict[str, Any]) -> dict[str, Any]:
+        """Replaces columnar bucket/compression settings."""
+        return self.exec(
+            {"op": "set_collection_columnar", "coll": name, "settings": settings}
+        )
 
     def set_collection_ttl(
         self,
@@ -848,13 +989,18 @@ class NonoDB:
         *,
         filter: Optional[dict[str, Any]] = None,
         count: Optional[dict[str, Any]] = None,
+        aggregate: Optional[list[dict[str, Any]]] = None,
         ops: Optional[list[str]] = None,
         once: bool = False,
+        cooldown_seconds: int = 0,
         event_type: Optional[str] = None,
         lease_seconds: int = 600,
     ) -> dict[str, Any]:
         """Creates/replaces a conditional subscription on a collection.
 
+        The daemon stores only the logical rule and enables the collection
+        outbox; a separate subscription worker evaluates ``filter``, ``count``
+        and the read-only ``aggregate`` pipeline outside the write transaction.
         The client must renew the lease before it expires; the default is
         10 minutes. Use `renew_subscription` from a keepalive task.
         """
@@ -869,6 +1015,10 @@ class NonoDB:
         }
         if count is not None:
             payload["count"] = count
+        if aggregate is not None:
+            payload["aggregate"] = list(aggregate)
+        if cooldown_seconds:
+            payload["cooldown_seconds"] = int(cooldown_seconds)
         if event_type is not None:
             payload["event_type"] = event_type
         return self.exec(payload)
@@ -988,7 +1138,15 @@ class Collection:
         docs: Iterable[dict[str, Any]],
         *,
         durability: Optional[str] = None,
+        request_id: Optional[str] = None,
     ) -> list[str]:
+        """Inserts many documents.
+
+        `request_id` makes a sharded batch idempotent: retrying the same id with
+        the same documents returns the committed ids instead of duplicating
+        rows, even after a partial commit. The single-store path ignores it
+        because its insert is atomic.
+        """
         payload: dict[str, Any] = {
             "op": "insert_many",
             "coll": self.name,
@@ -996,6 +1154,8 @@ class Collection:
         }
         if durability is not None:
             payload["durability"] = durability
+        if request_id is not None:
+            payload["request_id"] = request_id
         return self._db.exec(payload)["inserted_ids"]
 
     def update(
@@ -1172,6 +1332,19 @@ class Collection:
         `field` or `fields`, optional `unique`, `sparse`, `include`,
         `partial_filter_expression`, and `geo` for a single-field GeoJSON point
         index.
+
+        The call is idempotent: an index whose stored definition is identical is
+        reported as `unchanged` by :meth:`create_indexes_report` and its postings
+        are not rebuilt. This method returns only the names that were built.
+        """
+        return self.create_indexes_report(indexes)["created"]
+
+    def create_indexes_report(self, indexes: list[dict[str, Any]]) -> dict[str, Any]:
+        """Creates indexes and reports `{"created": [...], "unchanged": [...]}`.
+
+        `unchanged` means the index already existed with the same definition, so
+        the call did not scan the collection. That is what makes
+        `--create-indexes` safe to run from every worker on start-up.
         """
         result = self._db.exec(
             {
@@ -1180,7 +1353,13 @@ class Collection:
                 "indexes": indexes,
             }
         )
-        return result["created"]
+        if isinstance(result, list):
+            # Older daemons returned a bare list of built names.
+            return {"created": result, "unchanged": []}
+        return {
+            "created": list(result.get("created", [])),
+            "unchanged": list(result.get("unchanged", [])),
+        }
 
     def reindex(self) -> dict[str, Any]:
         """Rebuilds every secondary, text, fuzzy, and vector index.

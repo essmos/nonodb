@@ -68,6 +68,18 @@ fn expiry_key(at: u64, coll: &str, id: &str) -> Vec<u8> {
     out
 }
 
+pub(crate) fn collection_has_entries(
+    db: &Database<Bytes, Bytes>,
+    txn: &RoTxn<'_>,
+    coll: &str,
+) -> Result<bool> {
+    let mut prefix = Vec::with_capacity(1 + 2 + coll.len());
+    prefix.push(ID_PREFIX);
+    prefix.extend_from_slice(&(coll.len() as u16).to_be_bytes());
+    prefix.extend_from_slice(coll.as_bytes());
+    Ok(db.prefix_iter(txn, &prefix)?.next().transpose()?.is_some())
+}
+
 pub(crate) fn parse_expiry_key(raw: &[u8]) -> Option<(u64, &str, &str)> {
     if raw.len() < 1 + 8 + 2 + 4 || raw[0] != EXPIRY_PREFIX {
         return None;
@@ -279,6 +291,19 @@ pub(crate) fn set_entry(
             at.to_be_bytes().as_slice(),
         )?;
     }
+    Ok(())
+}
+
+/// Removes known TTL entries without reading the id index again.
+pub(crate) fn remove_known_entry(
+    db: &Database<Bytes, Bytes>,
+    wtxn: &mut RwTxn<'_>,
+    coll: &str,
+    id: &str,
+    at: u64,
+) -> Result<()> {
+    db.delete(&mut *wtxn, expiry_key(at, coll, id).as_slice())?;
+    db.delete(&mut *wtxn, id_key(coll, id).as_slice())?;
     Ok(())
 }
 

@@ -1,0 +1,4 @@
+find_limit_10 rows=10 ms=0.320 p50=0.320 min=0.303 max=2.981 runs=5
+point p50=0.029ms p95=19.572ms n=10
+find_filter_sort rows=100 ms=461.402
+aggregate_group rows=1 docs=1000000 ms=1.574 p50=1.574 min=1.544 max=46.217 ns_doc=1.574 runs=3

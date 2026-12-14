@@ -1,0 +1,60 @@
+{
+  "archive_size_bytes": 23399,
+  "archive_verify": {
+    "bytes": 502877,
+    "documents": 2000,
+    "files": 14,
+    "shard_hashes_checked": 10,
+    "shards": 10,
+    "status": "ok"
+  },
+  "archive_wall_seconds": 0.26573097,
+  "backup_wall_seconds": 0.053450048,
+  "budget": {
+    "archive_size_bytes": 23399,
+    "archive_size_ok": true,
+    "max_archive_bytes": null,
+    "max_seconds": null,
+    "total_wall_seconds": 0.319181018,
+    "uncompressed_bytes": 502877,
+    "wall_ok": true,
+    "within_budget": true
+  },
+  "collections": [
+    "docs"
+  ],
+  "compression": "zstd",
+  "compression_level": 19,
+  "compression_ratio": "21.491389",
+  "created_at_ms": 1797127967097,
+  "documents": 2000,
+  "entries": 1,
+  "entries_succeeded": 1,
+  "failed_entries": 0,
+  "files": 14,
+  "kind": "nonodb-root-backup-report",
+  "shard_hashes": {
+    "default/docs/shard-0000/data.mdb": "692e9d82a5c758113b5d1467e8a6b07386ef486b6756d073c12279e2cab5d9d9",
+    "default/docs/shard-0001/data.mdb": "3256dcc12e704bfc2a6d66b7a82450b6a75cf8ae6195677e65fd05816364ce80",
+    "default/docs/shard-0002/data.mdb": "02e4ff353c1637a067eabfe6daacf47aac0c40573304ac79cbc31bbc11c199fa",
+    "default/docs/shard-0003/data.mdb": "bd97d3a8a99457b85f126de580d9879fdb3501ec8d53122b4fded563d7f37fa3",
+    "default/docs/shard-0004/data.mdb": "9f12c29f182d5de62734f482f6f9c46c5a10a34f92f642e8a0fce8df2359b2a6",
+    "default/docs/shard-0005/data.mdb": "1a0885461c4acb71c6922299e461d89da6a970ce11108a70d66ff2e77d4f094e",
+    "default/docs/shard-0006/data.mdb": "11554d1413ed06a7b4f9c569e40aea2dbf638e69e2f6c1b527a3b05436f9ba69",
+    "default/docs/shard-0007/data.mdb": "ed8b03d93cb19bf3ee519eaed9692933979c991ee5a7000755dd3c40086e9f5a",
+    "default/docs/shard-0008/data.mdb": "020b1e22b252d197c24e8d26c58977d85db3970edd76a9a2c697a0e3159268bf",
+    "default/docs/shard-0009/data.mdb": "f12665b5b83f09093dad795ff099d666713dbddb2831c6f3c7a670d42bd8255d"
+  },
+  "shards": 10,
+  "source": "/home/docker/nono-ts-general/data/t12b/s3/source-root/default",
+  "total_wall_seconds": 0.319181018,
+  "uncompressed_bytes": 502877,
+  "verification": {
+    "collections": 1,
+    "database": "default",
+    "documents": 2000,
+    "shards": 10,
+    "status": "ok"
+  },
+  "version": 1
+}

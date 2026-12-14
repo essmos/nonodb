@@ -1,0 +1,137 @@
+{
+  "epoch": 1,
+  "fencing": {
+    "fenced_at_ms": 1796742593188,
+    "method": "peer_token_rotation",
+    "peer_token_sha256": "4c50620f4dc62a34e230c849132def510680a1c807f4f97e915f38c860000398"
+  },
+  "max_lag": 0,
+  "node_id": "replica",
+  "origin": "node-a",
+  "promoted": true,
+  "role": "primary",
+  "shards": [
+    {
+      "applied": 0,
+      "collection": "docs",
+      "database": "default",
+      "epoch": 0,
+      "head": 0,
+      "lag": 0,
+      "origin": "node-a",
+      "relative": "shard-00",
+      "replica_present": true,
+      "shard": 0
+    },
+    {
+      "applied": 0,
+      "collection": "docs",
+      "database": "default",
+      "epoch": 0,
+      "head": 0,
+      "lag": 0,
+      "origin": "node-a",
+      "relative": "shard-01",
+      "replica_present": true,
+      "shard": 1
+    },
+    {
+      "applied": 0,
+      "collection": "docs",
+      "database": "default",
+      "epoch": 0,
+      "head": 0,
+      "lag": 0,
+      "origin": "node-a",
+      "relative": "shard-02",
+      "replica_present": true,
+      "shard": 2
+    },
+    {
+      "applied": 0,
+      "collection": "docs",
+      "database": "default",
+      "epoch": 0,
+      "head": 0,
+      "lag": 0,
+      "origin": "node-a",
+      "relative": "shard-03",
+      "replica_present": true,
+      "shard": 3
+    },
+    {
+      "applied": 0,
+      "collection": "docs",
+      "database": "default",
+      "epoch": 0,
+      "head": 0,
+      "lag": 0,
+      "origin": "node-a",
+      "relative": "shard-04",
+      "replica_present": true,
+      "shard": 4
+    },
+    {
+      "applied": 0,
+      "collection": "docs",
+      "database": "default",
+      "epoch": 0,
+      "head": 0,
+      "lag": 0,
+      "origin": "node-a",
+      "relative": "shard-05",
+      "replica_present": true,
+      "shard": 5
+    },
+    {
+      "applied": 0,
+      "collection": "docs",
+      "database": "default",
+      "epoch": 0,
+      "head": 0,
+      "lag": 0,
+      "origin": "node-a",
+      "relative": "shard-06",
+      "replica_present": true,
+      "shard": 6
+    },
+    {
+      "applied": 0,
+      "collection": "docs",
+      "database": "default",
+      "epoch": 0,
+      "head": 0,
+      "lag": 0,
+      "origin": "node-a",
+      "relative": "shard-07",
+      "replica_present": true,
+      "shard": 7
+    },
+    {
+      "applied": 0,
+      "collection": "docs",
+      "database": "default",
+      "epoch": 0,
+      "head": 0,
+      "lag": 0,
+      "origin": "node-a",
+      "relative": "shard-08",
+      "replica_present": true,
+      "shard": 8
+    },
+    {
+      "applied": 0,
+      "collection": "docs",
+      "database": "default",
+      "epoch": 0,
+      "head": 0,
+      "lag": 0,
+      "origin": "node-a",
+      "relative": "shard-09",
+      "replica_present": true,
+      "shard": 9
+    }
+  ],
+  "watermark": 0,
+  "wall_ms": 22.172089898958802
+}

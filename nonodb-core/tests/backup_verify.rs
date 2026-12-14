@@ -199,3 +199,98 @@ fn manifest_hash_mismatch_is_detected() {
     let err = verify_backup(backup.path()).unwrap_err().to_string();
     assert!(err.contains("checksum mismatch"), "{err}");
 }
+
+/// A database that owns a nested sharded collection registers it in its META
+/// registry. Capture and deep verification must treat that name as a sharded
+/// collection (its own `sharded` entry), not as a plain LMDB database of this
+/// environment: resolving it as a plain collection would either try to create
+/// it on a read-only copy (`lmdb: Permission denied`) or report a false
+/// `collection ... is registered but missing`.
+#[test]
+fn nested_sharded_database_capture_and_verify_skip_registered_shards() {
+    use nonodb_core::backup_tree::image_for_database_with;
+    use nonodb_core::shard::{ShardOptions, ShardedCollection};
+
+    let data = tempdir().unwrap();
+    let out = tempdir().unwrap();
+    let store = Store::open_with_map_size(data.path(), 16 * 1024 * 1024).unwrap();
+    let docs = ShardedCollection::create(
+        data.path(),
+        "docs",
+        ShardOptions {
+            shards: 3,
+            map_size: 16 * 1024 * 1024,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    for i in 0..30 {
+        docs.insert_one(json!({"_id": format!("d-{i:03}"), "n": i}))
+            .unwrap();
+    }
+    store.register_sharded("docs", docs.catalog()).unwrap();
+    store
+        .collection("users")
+        .unwrap()
+        .insert_one(json!({"_id": "u1"}))
+        .unwrap();
+
+    // Capture through the already-open handles, exactly like the daemon's
+    // scheduled sharded job. A second read-only open of the source env is
+    // refused by heed, so the copier must reuse the handles it owns.
+    let database_root = std::fs::canonicalize(data.path()).unwrap();
+    let copier = |from: &std::path::Path, to: &std::path::Path| -> Result<(), String> {
+        let from_abs = std::fs::canonicalize(from).map_err(|e| e.to_string())?;
+        if from_abs == database_root {
+            let file = store
+                .copy_to_file(to, CompactionOption::Enabled)
+                .map_err(|e| e.to_string())?;
+            return file.sync_all().map_err(|e| e.to_string());
+        }
+        for shard in 0..3 {
+            let path = docs.shard_dir(shard).ok_or("missing shard dir")?;
+            if std::fs::canonicalize(&path).map_err(|e| e.to_string())? == from_abs {
+                return docs.copy_shard_to(shard, to).map_err(|e| e.to_string());
+            }
+        }
+        Err(format!("env_not_open path={}", from.display()))
+    };
+    let manifest =
+        image_for_database_with(data.path(), out.path(), "default", false, Some(&copier)).unwrap();
+    let entry = &manifest["entries"][0];
+    let local = entry["collections"].as_array().unwrap();
+    assert_eq!(
+        local.len(),
+        1,
+        "the sharded registry name is not a local collection"
+    );
+    assert_eq!(local[0]["name"], "users");
+    assert_eq!(local[0]["documents"], 1);
+    assert_eq!(entry["documents"], 31, "local + sharded documents");
+    let sharded = entry["sharded"].as_array().unwrap();
+    assert_eq!(sharded.len(), 1);
+    assert_eq!(sharded[0]["documents"], 30);
+    assert_eq!(sharded[0]["shards"].as_array().unwrap().len(), 3);
+
+    let closing = store.env().clone().prepare_for_closing();
+    drop(docs);
+    drop(store);
+    closing.wait();
+
+    // The staged root still carries the sharded registry entry; verification
+    // must merge the catalog from disk instead of reporting it missing.
+    let staged = out.path().join("default");
+    let report = verify_data_dir(&staged).unwrap();
+    assert_eq!(report.collections["users"].documents, 1);
+    assert!(report.sharded.contains_key("docs"));
+    assert_eq!(report.documents, 31);
+
+    // Skipping the registry name must not hide a registered sharded collection
+    // whose catalog is actually gone.
+    std::fs::remove_file(staged.join("docs/catalog.json")).unwrap();
+    let error = verify_data_dir(&staged).unwrap_err().to_string();
+    assert!(
+        error.contains("registered as sharded but its catalog.json is missing"),
+        "unexpected error: {error}"
+    );
+}

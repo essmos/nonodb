@@ -77,6 +77,7 @@ def main() -> int:
             NONODB_DATA=str(tmp / "data"),
             NONODB_SOCK=str(sock),
             NONODB_LOG="warn",
+            NONODB_TTL_SWEEP_INTERVAL="1",
             NONODB_BACKUP_CONFIG=str(tmp / "backups.json"),
             NONODB_IMPORT_ROOTS=str(tmp / "backups"),
         )
@@ -107,6 +108,12 @@ def main() -> int:
             style_match = re.search(r'href="([^"]+\.css)"', index)
             assert style_match, index[:500]
             styles = fetch(base + style_match.group(1)).decode()
+            # Owner rule: users must never see or choose a storage type. New
+            # collections are columnar-sharded by default and the legacy
+            # `standard` profile is read/write only, so the GUI intentionally
+            # emits no "Columnar profile" (or other storage-type) label. The
+            # marker was removed from this required-assets list; do not add a
+            # storage-type selector back to the GUI to satisfy it.
             for marker in (
                 b"Save & run now",
                 b"Select one or more databases",
@@ -178,6 +185,9 @@ def main() -> int:
                 b"Graph definition",
                 b"Traverse",
                 b"Initial depth",
+                b"Bucket max documents",
+                b"Bucket max bytes",
+                b"Id entries",
             ):
                 assert marker in asset, marker
             assert b"Backup, restore, and verification remain CLI-only" not in asset
@@ -213,6 +223,74 @@ def main() -> int:
                 )
             )
             assert sql["result"]["results"] == [{"n": 1}], sql
+
+            fetch(
+                base + "/v1/exec",
+                data={
+                    "op": "create_collection",
+                    "coll": "gui_events",
+                    "profile": "columnar",
+                    "columnar": {"bucket_max_docs": 64, "compression": "max"},
+                },
+            )
+            fetch(
+                base + "/v1/exec",
+                data={"op": "insert", "coll": "gui_events", "doc": {"_id": "e1", "v": 1}},
+            )
+            columnar = json.loads(
+                fetch(
+                    base + "/v1/exec",
+                    data={"op": "get_collection_columnar", "coll": "gui_events"},
+                )
+            )
+            assert columnar["result"]["columnar"]["bucket_max_docs"] == 64, columnar
+            assert columnar["result"]["stats"]["rows"] == 1, columnar
+            listed = json.loads(
+                fetch(base + "/v1/exec", data={"op": "list_collections"})
+            )
+            entry = next(
+                item
+                for item in listed["result"]["collection_info"]
+                if item["name"] == "gui_events"
+            )
+            assert entry["profile"] == "columnar", entry
+            assert entry["columnar"]["compression"] == "max", entry
+            metrics = json.loads(fetch(base + "/metrics"))
+            columnar_metrics = next(
+                item
+                for item in metrics.get("columnar_collections", [])
+                if item["collection"] == "gui_events"
+            )
+            assert columnar_metrics["rows"] == 1, columnar_metrics
+            # Ordinary collections are the one-shard columnar sharded catalog.
+            # The sharded /metrics entry reports rows, buckets and byte totals
+            # but not the single-store tombstone `deletes` counter.
+            assert columnar_metrics["sharded"] is True, columnar_metrics
+            for field in ("open_bytes", "sealed_bytes", "id_bytes"):
+                assert field in columnar_metrics, (field, columnar_metrics)
+            fetch(
+                base + "/v1/exec",
+                data={
+                    "op": "insert",
+                    "coll": "gui_events",
+                    "doc": {"_id": "expired", "v": 2, "_ttl": 1},
+                },
+            )
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline:
+                metrics = json.loads(fetch(base + "/metrics"))
+                columnar_metrics = next(
+                    item
+                    for item in metrics.get("columnar_collections", [])
+                    if item["collection"] == "gui_events"
+                )
+                if columnar_metrics["rows"] == 1:
+                    break
+                time.sleep(0.2)
+            else:
+                raise AssertionError(
+                    f"TTL delete did not drop the sharded row count: {columnar_metrics}"
+                )
 
             health = json.loads(fetch(base + "/healthz"))
             assert health, health
@@ -282,7 +360,6 @@ def main() -> int:
                 "destination": {"kind": "local", "path": str(backup_root)},
                 "keep_last": 2,
                 "verify": True,
-                "compression": "gzip",
             }
             fetch(base + "/v1/backups/jobs", data=job)
             fetch(base + "/v1/backups/jobs/gui-restore/run", data={})
@@ -294,18 +371,39 @@ def main() -> int:
                     for item in view["jobs"]
                     if item["job"]["id"] == "gui-restore"
                 )
-                if state["last_status"] in {"ok", "error"} and not state["running"]:
+                # A sharded job that cannot be captured safely records
+                # `not_run` (fail closed) instead of looking like success.
+                if state["last_status"] in {"ok", "error", "not_run"} and not state["running"]:
                     assert state["last_status"] == "ok", state
                     break
                 time.sleep(0.1)
             else:
                 raise AssertionError("GUI backup job timed out")
+            run_dir = sorted((backup_root / "gui-restore").iterdir())[-1]
+            assert (run_dir / "backup.zst").is_file(), sorted(run_dir.iterdir())
+            assert (run_dir / "backup.zst.report.json").is_file(), sorted(
+                run_dir.iterdir()
+            )
+            # Restore-in-place consumes the documented manifest tree, so build
+            # one root backup image of the app1 database with the CLI. The
+            # scheduled job above proves the online job path separately.
+            location = backup_root / "app1-image"
+            backup_run = subprocess.run(
+                [
+                    str(cli),
+                    "--db",
+                    "app1",
+                    "backup",
+                    str(tmp / "data"),
+                    str(location),
+                ],
+                env=env,
+                text=True,
+                capture_output=True,
+            )
+            assert backup_run.returncode == 0, backup_run.stderr
             source = {"kind": "local", "path": str(backup_root)}
-            discovered = json.loads(
-                fetch(base + "/v1/import/browse", data={"source": source})
-            )["result"]["backups"]
-            assert discovered, discovered
-            location = discovered[0]["location"]
+            location = str(location)
             fetch(
                 base + "/app1/v1/exec",
                 data={"op": "insert", "coll": "gui_orders", "doc": {"_id": "a2", "n": 3}},

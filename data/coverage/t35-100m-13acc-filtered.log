@@ -1,0 +1,11 @@
+[2m2026-12-11T14:00:38.303781Z[0m [32m INFO[0m [2mnonodb_daemon[0m[2m:[0m nonodb daemon listening [3mversion[0m[2m=[0m"0.35.0" [3mdata[0m[2m=[0m/home/docker/nono-ts-general/data/coverage-work/tier-a-100m [3msock[0m[2m=[0m/home/docker/nono-ts-general/data/coverage-work/t35-100m-13acc.sock [3mmongo[0m[2m=[0m""
+[2m2026-12-11T14:00:38.304147Z[0m [32m INFO[0m [2mnonodb_daemon::control_plane[0m[2m:[0m cluster control-plane snapshot published [3mrevision[0m[2m=[0m1796997638302 [3mdatabases[0m[2m=[0m0
+[2m2026-12-11T14:00:38.470149Z[0m [32m INFO[0m [2mnonodb_daemon[0m[2m:[0m http request [3mhttp.method[0m[2m=[0mPOST [3mhttp.path[0m[2m=[0m/v1/exec [3mhttp.status[0m[2m=[0m200 [3mduration_ms[0m[2m=[0m33.893775
+[2m2026-12-11T14:00:45.872572Z[0m [32m INFO[0m [2mnonodb_daemon[0m[2m:[0m http request [3mhttp.method[0m[2m=[0mPOST [3mhttp.path[0m[2m=[0m/v1/exec [3mhttp.status[0m[2m=[0m200 [3mduration_ms[0m[2m=[0m7400.757706
+[2m2026-12-11T14:00:45.874059Z[0m [32m INFO[0m [2mnonodb_daemon[0m[2m:[0m shutdown signal received; draining
+[2m2026-12-11T14:00:45.874127Z[0m [32m INFO[0m [2mnonodb_daemon::control_plane[0m[2m:[0m control-plane loop stopped
+[2m2026-12-11T14:00:45.874137Z[0m [32m INFO[0m [2mnonodb_daemon::replicator[0m[2m:[0m replication pull loop stopped
+[2m2026-12-11T14:00:45.874165Z[0m [32m INFO[0m [2mnonodb_daemon::stream_retention[0m[2m:[0m stream retention loop stopped
+[2m2026-12-11T14:00:45.874302Z[0m [32m INFO[0m [2mnonodb_daemon[0m[2m:[0m connections drained [3mlistener[0m[2m=[0m"uds" [3melapsed_ms[0m[2m=[0m0
+[2m2026-12-11T14:00:45.984485Z[0m [32m INFO[0m [2mnonodb_daemon[0m[2m:[0m writer drained [3melapsed_ms[0m[2m=[0m110
+[2m2026-12-11T14:00:45.984609Z[0m [32m INFO[0m [2mnonodb_daemon[0m[2m:[0m nonodb daemon stopped

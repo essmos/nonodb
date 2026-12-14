@@ -1,0 +1,37 @@
+{
+  "artifact": "data/coverage/classification-reconciliation.json",
+  "raw_headline": 245,
+  "honest_headline": 245,
+  "moved_pass_to_fail": 0,
+  "moved_ratio_to_suite": 14,
+  "old_pass_rows_with_fail_verdict": [
+    "s01-003",
+    "s12-011",
+    "s12-012",
+    "s17-002",
+    "s17-004",
+    "s17-007",
+    "s17-010",
+    "s17-011",
+    "s17-012",
+    "s17-013"
+  ],
+  "current_pass_rows_with_fail_verdict": [],
+  "moved_ratio_ids": [
+    "s12-011",
+    "s12-012",
+    "s17-001",
+    "s17-002",
+    "s17-003",
+    "s17-004",
+    "s17-005",
+    "s17-006",
+    "s17-007",
+    "s17-008",
+    "s17-010",
+    "s17-011",
+    "s17-012",
+    "s17-013"
+  ],
+  "method": "old row-timings from 6fe532e compared with current; suite rows now ratio null and verdict from suite status; s01-003 was re-measured as an indexed _id find and is a real 1.084x operation pass"
+}

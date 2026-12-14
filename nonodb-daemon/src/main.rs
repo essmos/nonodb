@@ -7,6 +7,8 @@
 //! `NONODB_SOCK` i `NONODB_DATA`).
 
 mod analytics;
+#[cfg(test)]
+mod appendix_b_parity;
 mod audit;
 mod auth;
 mod auth_api;
@@ -27,6 +29,7 @@ mod live;
 mod login_guard;
 mod maintenance;
 mod metrics;
+mod mongo_shadow;
 mod mongo_wire;
 mod network;
 mod network_api;
@@ -42,9 +45,11 @@ mod retention;
 mod revocation;
 mod s3_import;
 mod server_info;
+mod sharding;
 mod stream_health;
 mod stream_retention;
 mod sync;
+mod volume;
 mod wal;
 mod webhooks;
 mod writer;
@@ -58,11 +63,12 @@ use std::time::{Duration, Instant};
 
 use axum::{
     body::{Body, Bytes},
-    extract::{DefaultBodyLimit, OriginalUri, State},
+    extract::{DefaultBodyLimit, OriginalUri, Request as AxumRequest, State},
     http::{
         header::{ACCEPT, CACHE_CONTROL, CONTENT_TYPE},
         HeaderMap, HeaderValue, StatusCode, Uri,
     },
+    middleware::Next,
     response::{IntoResponse, Response},
     routing::{delete, get, patch, post, put},
     Extension, Json, Router,
@@ -76,7 +82,7 @@ use serde_json::{json, value::RawValue, Value};
 use nonodb_core::heed::RoTxn;
 use nonodb_core::{
     aggregate, project_document, vault, CollectionProfile, FindQuery, Store, VaultKey,
-    DEFAULT_FUZZY_DISTANCE, PAGE_SIZE,
+    DEFAULT_FUZZY_DISTANCE,
 };
 use protocol::{ApiError, ApiResponse, Durability, LookupBy, Request, VaultAuth, WriteReq};
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -192,6 +198,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         tracing::warn!("restart requested; exiting with status 75");
         std::process::exit(75);
     }
+    if let Err(error) = &result {
+        // T16a: a refused volume/key lifecycle start must be distinguishable
+        // from a crash, and must name the cause. Nothing has been created at
+        // this point, so the store is never half-decrypted.
+        if let Some(refusal) = error.downcast_ref::<volume::StartupRefusal>() {
+            eprintln!("nonodb-daemon: {refusal}");
+            std::process::exit(volume::EXIT_VOLUME_REFUSED);
+        }
+    }
     result
 }
 
@@ -219,6 +234,12 @@ async fn run_async() -> Result<(), Box<dyn std::error::Error>> {
             tracing::info!(profile, "deployment profile active");
         }
     }
+
+    // T16a: volume and key lifecycle must be verified before anything touches
+    // the data root. `NONODB_VOLUME_POLICY=require` refuses the start (exit 78)
+    // and names the cause; the default `warn` logs the same faults.
+    volume::enforce_before_startup()
+        .map_err(|refusal| -> Box<dyn std::error::Error> { Box::new(refusal) })?;
 
     let data = PathBuf::from(std::env::var("NONODB_DATA").unwrap_or_else(|_| "./data".into()));
     node_state::open(&data)?;
@@ -295,6 +316,12 @@ async fn run_async() -> Result<(), Box<dyn std::error::Error>> {
                 .map_err(|e| -> Box<dyn std::error::Error> { e.message.into() })?;
             let store = runtime.store.clone();
             for name in store.collections()? {
+                // A sharded logical collection has no LMDB sub-database of its
+                // own here; `store.collection()` would create an empty phantom
+                // standard collection that outlives a later `drop`.
+                if store.is_sharded(&name)? {
+                    continue;
+                }
                 let collection = store.collection(&name)?;
                 let rebuilt = collection.rebuild_missing_search_sidecars()?;
                 if rebuilt > 0 {
@@ -335,6 +362,9 @@ async fn run_async() -> Result<(), Box<dyn std::error::Error>> {
             let store = runtime.store.clone();
             for name in store.collections()? {
                 if !only.is_empty() && !only.iter().any(|wanted| wanted == &name) {
+                    continue;
+                }
+                if store.is_sharded(&name)? {
                     continue;
                 }
                 let collection = store.collection(&name)?;
@@ -378,6 +408,9 @@ async fn run_async() -> Result<(), Box<dyn std::error::Error>> {
         let store = default.store.clone();
         for name in store.collections()? {
             if !only.is_empty() && !only.iter().any(|wanted| wanted == &name) {
+                continue;
+            }
+            if store.is_sharded(&name)? {
                 continue;
             }
             let collection = store.collection(&name)?;
@@ -523,6 +556,30 @@ async fn run_async() -> Result<(), Box<dyn std::error::Error>> {
             "/v1/replication/prune",
             post(replication_api::prune_default),
         )
+        .route(
+            "/v1/replication/shards",
+            get(replication_api::shards_default),
+        )
+        .route(
+            "/v1/replication/shards/changes",
+            get(replication_api::shard_changes_default),
+        )
+        .route(
+            "/v1/replication/shards/catalog",
+            get(replication_api::shard_catalog_default),
+        )
+        .route(
+            "/v1/replication/shards/snapshot",
+            get(replication_api::shard_snapshot_default),
+        )
+        .route(
+            "/v1/replication/shards/sidecars",
+            get(replication_api::shard_sidecars_default),
+        )
+        .route(
+            "/v1/replication/shards/sidecar",
+            get(replication_api::shard_sidecar_default),
+        )
         .route("/v1/replication/ack", post(replication_api::ack_default))
         .route("/v1/replication/acks", get(replication_api::acks_default))
         .route(
@@ -574,6 +631,30 @@ async fn run_async() -> Result<(), Box<dyn std::error::Error>> {
             "/:database/v1/replication/prune",
             post(replication_api::prune),
         )
+        .route(
+            "/:database/v1/replication/shards",
+            get(replication_api::shards),
+        )
+        .route(
+            "/:database/v1/replication/shards/changes",
+            get(replication_api::shard_changes),
+        )
+        .route(
+            "/:database/v1/replication/shards/catalog",
+            get(replication_api::shard_catalog),
+        )
+        .route(
+            "/:database/v1/replication/shards/snapshot",
+            get(replication_api::shard_snapshot),
+        )
+        .route(
+            "/:database/v1/replication/shards/sidecars",
+            get(replication_api::shard_sidecars),
+        )
+        .route(
+            "/:database/v1/replication/shards/sidecar",
+            get(replication_api::shard_sidecar),
+        )
         .route("/:database/v1/replication/ack", post(replication_api::ack))
         .route("/:database/v1/replication/acks", get(replication_api::acks))
         .route(
@@ -585,6 +666,10 @@ async fn run_async() -> Result<(), Box<dyn std::error::Error>> {
         .route("/:database/v1/exec", post(exec))
         .route("/:database/v1/watch", post(watch_stream))
         .route("/:database/v1/capabilities", get(capabilities))
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            sharded_http_guard,
+        ))
         .layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES))
         .layer(axum::middleware::from_fn(http_access_log))
         .layer(axum::middleware::from_fn_with_state(
@@ -1396,6 +1481,14 @@ async fn health() -> Json<Value> {
 }
 
 /// Public capability contract used by clients and migration tooling.
+async fn sharded_http_guard(
+    State(_state): State<AppState>,
+    req: AxumRequest,
+    next: Next,
+) -> Response {
+    next.run(req).await
+}
+
 async fn capabilities() -> Json<Value> {
     Json(server_info::capabilities())
 }
@@ -1447,7 +1540,23 @@ async fn ready(State(state): State<AppState>) -> (StatusCode, Json<Value>) {
         Ok(Err(err)) => (false, Some(err)),
         Err(err) => (false, Some(format!("readiness task failed: {err}"))),
     };
-    let ok = writer_ok && storage_ok;
+    let root = state.databases.root().to_path_buf();
+    let sharded =
+        tokio::task::spawn_blocking(move || crate::sharding::sharded_readiness(&root, false)).await;
+    let sharded = sharded.ok().and_then(Result::ok).unwrap_or_default();
+    let failing_shards = shard_readiness_failures(&sharded);
+    let missing_shards: usize = sharded
+        .iter()
+        .flat_map(|collection| collection.shards.iter())
+        .filter(|shard| !shard.present)
+        .count();
+    let failed_shards: usize = sharded
+        .iter()
+        .flat_map(|collection| collection.shards.iter())
+        .filter(|shard| shard.present && !shard.readable)
+        .count();
+    let sharded_ok = sharded.iter().all(|collection| collection.ready);
+    let ok = writer_ok && storage_ok && sharded_ok;
     let status = if ok {
         StatusCode::OK
     } else {
@@ -1463,6 +1572,17 @@ async fn ready(State(state): State<AppState>) -> (StatusCode, Json<Value>) {
                 "lease_valid": lease_valid,
                 "storage": storage_ok,
                 "storage_error": storage_error,
+                "sharded": sharded_ok,
+                "sharded_missing": missing_shards,
+                "sharded_failed": failed_shards,
+            },
+            "sharded": {
+                "enabled": !sharded.is_empty(),
+                "degraded": !sharded_ok,
+                "missing_shards": missing_shards,
+                "failed_shards": failed_shards,
+                "failing_shards": failing_shards,
+                "collections": sharded,
             },
             "replication": {
                 "role": role,
@@ -1471,6 +1591,34 @@ async fn ready(State(state): State<AppState>) -> (StatusCode, Json<Value>) {
             }
         })),
     )
+}
+
+/// Flattens per-shard readiness into stable `database/collection#shard`
+/// entries so a 503 body names the exact shard an operator must inspect.
+fn shard_readiness_failures(
+    collections: &[nonodb_core::shard_replication::ShardedCollectionReadiness],
+) -> Vec<Value> {
+    let mut out = Vec::new();
+    for collection in collections {
+        for shard in &collection.shards {
+            let writable_failed = shard.writable == Some(false);
+            if shard.readable && !writable_failed {
+                continue;
+            }
+            out.push(json!({
+                "database": collection.database,
+                "collection": collection.collection,
+                "shard": shard.shard,
+                "name": format!("{}/{}#{}", collection.database, collection.collection, shard.shard),
+                "path": shard.path,
+                "present": shard.present,
+                "readable": shard.readable,
+                "writable": shard.writable,
+                "error": shard.error,
+            }));
+        }
+    }
+    out
 }
 
 async fn write_location(
@@ -1526,7 +1674,19 @@ async fn ready_write(State(state): State<AppState>) -> axum::response::Response 
     use axum::response::IntoResponse;
     let writable = replicator::writable();
     let write_url = replicator::write_url(state.databases.root()).unwrap_or(None);
-    let status = if writable {
+    let root = state.databases.root().to_path_buf();
+    let sharded = if writable {
+        let readiness =
+            tokio::task::spawn_blocking(move || crate::sharding::sharded_readiness(&root, true))
+                .await;
+        readiness.ok().and_then(Result::ok).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let failing_shards = shard_readiness_failures(&sharded);
+    let sharded_writable = sharded.iter().all(|collection| collection.writable);
+    let ok = writable && sharded_writable;
+    let status = if ok {
         StatusCode::OK
     } else {
         StatusCode::SERVICE_UNAVAILABLE
@@ -1534,10 +1694,13 @@ async fn ready_write(State(state): State<AppState>) -> axum::response::Response 
     let mut response = (
         status,
         Json(json!({
-            "ok": writable,
+            "ok": ok,
             "role": replicator::role(),
             "epoch": replicator::epoch(),
             "write_url": write_url,
+            "sharded_writable": sharded_writable,
+            "failing_shards": failing_shards,
+            "sharded": sharded,
         })),
     )
         .into_response();
@@ -1608,7 +1771,56 @@ async fn metrics_handler(
     if let Some(auth) = &state.auth {
         auth.refresh_blocked_clients();
     }
-    (StatusCode::OK, Json(metrics::snapshot()))
+    let mut snapshot = metrics::snapshot();
+    let mut columnar = Vec::new();
+    for name in state.store.collections().unwrap_or_default() {
+        if state
+            .store
+            .sharded_names()
+            .unwrap_or_default()
+            .contains(&name)
+        {
+            continue;
+        }
+        if let Ok(Some(stats)) = state.store.columnar_stats(&name) {
+            columnar.push(json!({
+                "collection": name,
+                "rows": stats.rows,
+                "buckets": stats.buckets,
+                "open_buckets": stats.open_buckets,
+                "sealed_buckets": stats.sealed_buckets,
+                "id_entries": stats.id_entries,
+                "deletes": stats.deletes,
+                "data_bytes": stats.data_bytes,
+                "open_bytes": stats.open_bytes,
+                "sealed_bytes": stats.sealed_bytes,
+                "id_bytes": stats.id_bytes,
+            }));
+        }
+    }
+    for name in state.store.sharded_names().unwrap_or_default() {
+        if let Ok(collection) =
+            crate::sharding::cached_sharded_read(state.store.env().path(), &name)
+        {
+            if let Ok(stats) = collection.stats() {
+                columnar.push(json!({
+                    "collection": name,
+                    "sharded": true,
+                    "shards": stats.shards,
+                    "rows": stats.rows,
+                    "buckets": stats.buckets,
+                    "data_bytes": stats.data_bytes,
+                    "open_bytes": stats.open_bytes,
+                    "sealed_bytes": stats.sealed_bytes,
+                    "id_bytes": stats.id_bytes,
+                }));
+            }
+        }
+    }
+    if let Some(object) = snapshot.as_object_mut() {
+        object.insert("columnar_collections".into(), Value::Array(columnar));
+    }
+    (StatusCode::OK, Json(snapshot))
 }
 
 async fn prometheus_handler(
@@ -1669,6 +1881,9 @@ async fn prometheus_handler(
     let mut applied = Vec::new();
     let mut acks = Vec::new();
     let mut stream_rows: Vec<metrics::StreamMetricRow> = Vec::new();
+    let mut shard_rows: Vec<metrics::ShardMetricRow> = Vec::new();
+    let mut shard_skew_rows: Vec<metrics::ShardSkewRow> = Vec::new();
+    let mut shard_readiness_rows: Vec<metrics::ShardReadinessRow> = Vec::new();
     let origin = writer::replication_origin();
     for name in state.databases.names().await {
         if let Ok(runtime) = state.databases.get(&name).await {
@@ -1733,10 +1948,111 @@ async fn prometheus_handler(
                     }
                 }
             }
+            let disk_used_ratio = metrics::data_disk_used_ratio();
+            for collection_name in runtime.store.sharded_names().unwrap_or_default() {
+                let Ok(collection) = crate::sharding::cached_sharded_for_metrics(
+                    runtime.store.env().path(),
+                    &collection_name,
+                ) else {
+                    continue;
+                };
+                let requests = collection.metrics_snapshot();
+                let Some(request_rows) = requests["shards"].as_array() else {
+                    continue;
+                };
+                let Ok(shards) = collection.observe() else {
+                    continue;
+                };
+                let disk_catalog = crate::sharding::authoritative_catalog(
+                    runtime.store.env().path(),
+                    &collection_name,
+                );
+                let stale = disk_catalog.as_ref().is_some_and(|disk| {
+                    collection.catalog_version() != disk.version
+                        || collection.catalog().routing_epoch != disk.routing_epoch
+                        || collection.shard_count() != disk.shards.len()
+                });
+                let routing_epoch = collection.catalog().routing_epoch;
+                let authoritative_routing_epoch = disk_catalog
+                    .as_ref()
+                    .map(|disk| disk.routing_epoch)
+                    .unwrap_or(routing_epoch);
+                let mut max_rows = 0u64;
+                let mut total_rows = 0u64;
+                for (shard, counters) in shards.iter().zip(request_rows.iter()) {
+                    // Map size is per environment: report the shard's live map,
+                    // not the catalog value, so one shard that filled first is
+                    // visible even when the others still have room.
+                    let map_size = shard.map_size;
+                    let map_used_ratio = shard.map_used_ratio;
+                    max_rows = max_rows.max(shard.rows);
+                    total_rows = total_rows.saturating_add(shard.rows);
+                    shard_rows.push(metrics::ShardMetricRow {
+                        database: name.clone(),
+                        collection: collection_name.clone(),
+                        shard: shard.shard as u64,
+                        catalog_version: collection.catalog_version(),
+                        routing_epoch,
+                        map_size,
+                        map_used_ratio,
+                        map_headroom_warning: shard.map_headroom_warning,
+                        disk_used_ratio,
+                        stale,
+                        rows: shard.rows,
+                        buckets: shard.buckets,
+                        data_bytes: shard.data_bytes,
+                        id_bytes: shard.id_bytes,
+                        open_bytes: shard.open_bytes,
+                        sealed_bytes: shard.sealed_bytes,
+                        indexes: shard.indexes.len() as u64,
+                        requests: counters["requests_total"].as_u64().unwrap_or(0),
+                        errors: counters["errors_total"].as_u64().unwrap_or(0),
+                        slow: counters["slow_queries_total"].as_u64().unwrap_or(0),
+                        duration_ns: counters["duration_ns_total"].as_u64().unwrap_or(0),
+                    });
+                }
+                let avg_rows = if shards.is_empty() {
+                    0.0
+                } else {
+                    total_rows as f64 / shards.len() as f64
+                };
+                let skew_ratio = if avg_rows == 0.0 {
+                    0.0
+                } else {
+                    max_rows as f64 / avg_rows
+                };
+                shard_skew_rows.push(metrics::ShardSkewRow {
+                    database: name.clone(),
+                    collection: collection_name.clone(),
+                    catalog_version: collection.catalog_version(),
+                    routing_epoch: authoritative_routing_epoch,
+                    max_rows,
+                    avg_rows,
+                    skew_ratio,
+                });
+            }
+            if let Ok(collections) =
+                crate::sharding::sharded_readiness(runtime.store.env().path(), false)
+            {
+                for collection in collections {
+                    for shard in collection.shards {
+                        shard_readiness_rows.push(metrics::ShardReadinessRow {
+                            database: name.clone(),
+                            collection: collection.collection.clone(),
+                            shard: shard.shard as u64,
+                            ready: shard.readable,
+                            writable: shard.writable,
+                        });
+                    }
+                }
+            }
         }
     }
     let role = replicator::role();
     let mut body = metrics::prometheus();
+    metrics::append_shard_metrics(&mut body, &shard_rows);
+    metrics::append_shard_readiness_metrics(&mut body, &shard_readiness_rows);
+    metrics::append_shard_skew_metrics(&mut body, &shard_skew_rows);
     metrics::append_stream_metrics(&mut body, &stream_rows);
     metrics::append_replication_metrics(
         &mut body,
@@ -1748,6 +2064,33 @@ async fn prometheus_handler(
         &applied,
         &acks,
     );
+    for name in state.store.collections().unwrap_or_default() {
+        if state
+            .store
+            .sharded_names()
+            .unwrap_or_default()
+            .contains(&name)
+        {
+            continue;
+        }
+        if let Ok(Some(stats)) = state.store.columnar_stats(&name) {
+            let fields = [
+                ("nonodb_columnar_rows", stats.rows),
+                ("nonodb_columnar_buckets", stats.buckets),
+                ("nonodb_columnar_open_buckets", stats.open_buckets),
+                ("nonodb_columnar_sealed_buckets", stats.sealed_buckets),
+                ("nonodb_columnar_id_entries", stats.id_entries),
+                ("nonodb_columnar_deletes", stats.deletes),
+                ("nonodb_columnar_data_bytes", stats.data_bytes),
+                ("nonodb_columnar_open_bytes", stats.open_bytes),
+                ("nonodb_columnar_sealed_bytes", stats.sealed_bytes),
+                ("nonodb_columnar_id_bytes", stats.id_bytes),
+            ];
+            for (metric, value) in fields {
+                body.push_str(&format!("{metric}{{collection=\"{name}\"}} {value}\n"));
+            }
+        }
+    }
     (
         [(
             CONTENT_TYPE,
@@ -1859,6 +2202,7 @@ fn header_value(headers: &HeaderMap, name: &str) -> Result<Option<String>, ApiEr
             .map_err(|_| ApiError {
                 code: "invalid_vault_key".into(),
                 message: format!("header `{name}` is not valid UTF-8"),
+                details: None,
             }),
     }
 }
@@ -1874,6 +2218,7 @@ fn split_vault_header(raw: &str) -> Result<(String, Option<String>), ApiError> {
         _ => Err(ApiError {
             code: "invalid_vault_key".into(),
             message: "vault headers accept one value or an `old,new` pair".into(),
+            details: None,
         }),
     }
 }
@@ -1895,6 +2240,7 @@ fn vault_auth(headers: &HeaderMap) -> Result<Option<VaultAuth>, ApiError> {
             code: "invalid_vault_key".into(),
             message: "`X-NonoDB-Key-Id` and `X-NonoDB-Key` must both contain an `old,new` pair"
                 .into(),
+            details: None,
         });
     }
     vault::validate_context(&tenant, &kid)?;
@@ -1937,6 +2283,7 @@ fn cursor_sort_direction(sort: &[(String, i32)]) -> Result<bool, ApiError> {
         _ => Err(ApiError {
             code: "invalid_query".to_string(),
             message: "cursor find requires an empty sort or a single _id/$natural sort".to_string(),
+            details: None,
         }),
     }
 }
@@ -1955,29 +2302,34 @@ fn cursor_pipeline(pipeline: &[Value]) -> Result<(Value, Vec<Value>), ApiError> 
         let obj = stage.as_object().ok_or_else(|| ApiError {
             code: "invalid_query".to_string(),
             message: "cursor aggregation stage must be an object".to_string(),
+            details: None,
         })?;
         if obj.len() != 1 {
             return Err(ApiError {
                 code: "invalid_query".to_string(),
                 message: "cursor aggregation stage must contain exactly one operator".to_string(),
+                details: None,
             });
         }
         let name = obj.keys().next().expect("one entry");
         if !matches!(name.as_str(), "$project" | "$addFields" | "$set" | "$unset") {
             return Err(ApiError {
-                code: "invalid_query".to_string(),
+                code: "cursor_not_resumable".to_string(),
                 message: format!(
                     "cursor aggregation does not support stage `{name}`; use cursor_find or a regular aggregate"
                 ),
-            });
+                details: None,
+                });
         }
     }
     Ok((filter, stages.to_vec()))
 }
 
 fn cursor_api_error(message: String) -> ApiError {
-    let code = if message.contains("not found") || message.contains("expired") {
+    let code = if message.contains("not found") {
         "cursor_not_found"
+    } else if message.contains("expired") {
+        "cursor_expired"
     } else if message.contains("already") {
         "cursor_busy"
     } else {
@@ -1986,6 +2338,7 @@ fn cursor_api_error(message: String) -> ApiError {
     ApiError {
         code: code.to_string(),
         message,
+        details: None,
     }
 }
 
@@ -2006,6 +2359,20 @@ fn cursor_materialized_stage(name: &str) -> bool {
     matches!(name, "$group" | "$sort" | "$limit" | "$skip" | "$count")
 }
 
+enum CursorGroupSource<'a> {
+    Root(Box<nonodb_core::Collection<'a>>),
+    Sharded(std::sync::Arc<nonodb_core::shard::ShardedCollection>),
+}
+
+impl CursorGroupSource<'_> {
+    fn find(&self, query: &FindQuery) -> Result<Vec<Value>, ApiError> {
+        match self {
+            Self::Root(collection) => Ok(collection.find(query)?),
+            Self::Sharded(collection) => collection.find(query).map_err(ApiError::from),
+        }
+    }
+}
+
 /// Materializes a cursor pipeline containing `$group` by streaming source
 /// documents in `_id` batches. Group state is memory-bounded but not limited by
 /// `NONODB_AGGREGATE_MAX_DOCS`; the grouped result is then paged.
@@ -2016,8 +2383,6 @@ fn materialize_cursor_group(
     pipeline: &[Value],
     max_time_ms: Option<u64>,
 ) -> Result<Vec<Value>, ApiError> {
-    let c = read_collection(store, coll, auth)?;
-    reject_field_vault_read(&c, auth, "cursor aggregation on vault collections")?;
     let mut filter = json!({});
     let mut prefix = Vec::new();
     let mut group_spec = None;
@@ -2037,11 +2402,13 @@ fn materialize_cursor_group(
         let object = stage.as_object().ok_or_else(|| ApiError {
             code: "invalid_query".to_string(),
             message: "cursor aggregation stage must be an object".to_string(),
+            details: None,
         })?;
         if object.len() != 1 {
             return Err(ApiError {
                 code: "invalid_query".to_string(),
                 message: "cursor aggregation stage must contain exactly one operator".to_string(),
+                details: None,
             });
         }
         let name = object.keys().next().expect("one entry");
@@ -2061,6 +2428,7 @@ fn materialize_cursor_group(
                 message: format!(
                     "cursor aggregation cannot stream stage `{name}` before `$group`; move it after $group or use a regular aggregate"
                 ),
+                details: None,
             });
         }
         prefix.push(stage.clone());
@@ -2069,7 +2437,23 @@ fn materialize_cursor_group(
     let group_spec = group_spec.ok_or_else(|| ApiError {
         code: "invalid_query".to_string(),
         message: "cursor aggregation stage must include $group".to_string(),
+        details: None,
     })?;
+    let source = if store.sharded_catalog(coll)?.is_some() {
+        let collection = crate::sharding::cached_sharded_read(store.env().path(), coll)?;
+        let catalog = collection.catalog();
+        if auth.is_some() && !catalog.is_field_vault() {
+            return Err(vault::key_unexpected().into());
+        }
+        if catalog.is_field_vault() {
+            return Err(vault::unsupported("cursor aggregation on vault collections").into());
+        }
+        CursorGroupSource::Sharded(collection)
+    } else {
+        let collection = read_collection(store, coll, auth)?;
+        reject_field_vault_read(&collection, auth, "cursor aggregation on vault collections")?;
+        CursorGroupSource::Root(Box::new(collection))
+    };
     let deadline = max_time_ms
         .filter(|ms| *ms > 0)
         .and_then(|ms| Instant::now().checked_add(Duration::from_millis(ms)));
@@ -2085,7 +2469,7 @@ fn materialize_cursor_group(
     loop {
         check_cursor_deadline(deadline)?;
         let page_filter = cursor_filter(&filter, last_id.as_ref(), true);
-        let docs = c.find(&FindQuery {
+        let docs = source.find(&FindQuery {
             filter: page_filter,
             projection: None,
             sort: vec![("_id".to_string(), 1)],
@@ -2125,6 +2509,184 @@ fn materialize_cursor_group(
     Ok(out)
 }
 
+fn sharded_cursor_page(
+    store: &Store,
+    coll: &str,
+    state: &mut cursor::State,
+    fetch: usize,
+) -> Result<(Vec<Value>, bool), ApiError> {
+    let kind = state.kind.clone();
+    if let cursor::Kind::Aggregate {
+        filter,
+        stages,
+        comment,
+        max_time_ms,
+        ..
+    } = &kind
+    {
+        let collection = crate::sharding::cached_sharded_read(store.env().path(), coll)?;
+        let effective_filter = cursor_filter(filter, state.last_id.as_ref(), true);
+        let deadline = max_time_ms
+            .filter(|ms| *ms > 0)
+            .and_then(|ms| Instant::now().checked_add(Duration::from_millis(ms)));
+        check_cursor_deadline(deadline)?;
+        let docs = collection
+            .find(&FindQuery {
+                filter: effective_filter,
+                projection: None,
+                sort: vec![("_id".to_string(), 1)],
+                skip: 0,
+                limit: Some(fetch),
+                comment: comment.clone(),
+                max_time_ms: *max_time_ms,
+                hint: None,
+            })
+            .map_err(ApiError::from)?;
+        if docs.is_empty() {
+            return Ok((Vec::new(), false));
+        }
+        state.last_id = docs.last().and_then(|doc| doc.get("_id").cloned());
+        if let Some(remaining) = &mut state.remaining {
+            *remaining = remaining.saturating_sub(docs.len());
+        }
+        let has_more = docs.len() == fetch && state.remaining.is_none_or(|remaining| remaining > 0);
+        record_shard_positions(state, collection.as_ref(), &docs);
+        let out = aggregate::run(docs, stages, aggregate::max_docs())?;
+        check_cursor_deadline(deadline)?;
+        return Ok((out, has_more));
+    }
+    let (filter, projection, ascending, sort, _skip, comment, max_time_ms, hint) = match kind {
+        cursor::Kind::Find {
+            filter,
+            projection,
+            ascending,
+            sort,
+            skip,
+            comment,
+            max_time_ms,
+            hint,
+            ..
+        } => (
+            filter,
+            projection,
+            ascending,
+            sort,
+            skip,
+            comment,
+            max_time_ms,
+            hint,
+        ),
+        _ => {
+            return Err(ApiError::new(
+                "unsupported_operation",
+                "aggregation cursors are not supported for sharded collections",
+            ))
+        }
+    };
+    let collection = crate::sharding::cached_sharded_read(store.env().path(), coll)?;
+    let id_only =
+        sort.is_empty() || (sort.len() == 1 && matches!(sort[0].0.as_str(), "_id" | "$natural"));
+    // Shards have independent natural orders. For a cursor to be globally
+    // resumable, force an explicit `_id` order; the filter uses the last id as
+    // a keyset token.
+    let effective_sort = if id_only {
+        vec![("_id".to_string(), if ascending { 1 } else { -1 })]
+    } else {
+        sort.clone()
+    };
+    let effective_filter = if id_only {
+        cursor_filter(&filter, state.last_id.as_ref(), ascending)
+    } else {
+        filter
+    };
+    if id_only && state.last_id.is_none() {
+        if let Some(ids) = effective_filter
+            .pointer("/_id/$in")
+            .and_then(Value::as_array)
+        {
+            if !ids.is_empty() {
+                let take = state.remaining.unwrap_or(fetch);
+                let mut docs = collection
+                    .find(&FindQuery {
+                        filter: effective_filter.clone(),
+                        projection: projection.clone(),
+                        sort: Vec::new(),
+                        skip: 0,
+                        limit: Some(take),
+                        comment: comment.clone(),
+                        max_time_ms,
+                        hint: hint.clone(),
+                    })
+                    .map_err(ApiError::from)?;
+                docs.sort_by(|left, right| {
+                    let left = left.get("_id").map(Value::to_string).unwrap_or_default();
+                    let right = right.get("_id").map(Value::to_string).unwrap_or_default();
+                    left.cmp(&right)
+                });
+                if !ascending {
+                    docs.reverse();
+                }
+                state.last_id = docs.last().and_then(|doc| doc.get("_id").cloned());
+                if let Some(remaining) = &mut state.remaining {
+                    *remaining = remaining.saturating_sub(docs.len());
+                }
+                record_shard_positions(state, collection.as_ref(), &docs);
+                return Ok((docs, false));
+            }
+        }
+    }
+    let deadline = max_time_ms
+        .filter(|ms| *ms > 0)
+        .and_then(|ms| Instant::now().checked_add(Duration::from_millis(ms)));
+    check_cursor_deadline(deadline)?;
+    let docs = collection
+        .find(&FindQuery {
+            filter: effective_filter,
+            projection: projection.clone(),
+            sort: effective_sort,
+            skip: state.skip,
+            limit: Some(fetch),
+            comment,
+            max_time_ms,
+            hint,
+        })
+        .map_err(ApiError::from)?;
+    if docs.is_empty() {
+        state.skip = 0;
+        return Ok((Vec::new(), false));
+    }
+    if id_only {
+        state.skip = 0;
+        state.last_id = docs.last().and_then(|doc| doc.get("_id").cloned());
+    } else {
+        state.skip = state.skip.saturating_add(docs.len());
+    }
+    if let Some(remaining) = &mut state.remaining {
+        *remaining = remaining.saturating_sub(docs.len());
+    }
+    let has_more = docs.len() == fetch && state.remaining.is_none_or(|remaining| remaining > 0);
+    record_shard_positions(state, collection.as_ref(), &docs);
+    Ok((docs, has_more))
+}
+
+fn record_shard_positions(
+    state: &mut cursor::State,
+    collection: &nonodb_core::shard::ShardedCollection,
+    docs: &[Value],
+) {
+    for doc in docs {
+        if let Some(id) = doc.get("_id") {
+            let key = id
+                .as_str()
+                .map(str::to_string)
+                .unwrap_or_else(|| id.to_string());
+            state
+                .shard_positions
+                .insert(collection.shard_for(&key).to_string(), id.clone());
+        }
+    }
+}
+
 fn cursor_page(
     store: &Store,
     auth: Option<&VaultAuth>,
@@ -2141,14 +2703,30 @@ fn cursor_page(
         return Ok((Vec::new(), false));
     }
     if let cursor::Kind::MaterializedAggregate { coll, docs, offset } = &mut state.kind {
-        let c = read_collection(store, coll, auth)?;
+        // A sharded logical collection has no root LMDB collection to open:
+        // the aggregate result was already materialized and needs no vault
+        // visibility filtering.
+        let sharded = store
+            .sharded_catalog(coll)
+            .map_err(ApiError::from)?
+            .is_some();
         let mut out = Vec::with_capacity(fetch);
-        while out.len() < fetch && *offset < docs.len() {
+        if sharded {
             let start = *offset;
             let take = fetch.min(docs.len() - start);
-            let page = c.retain_visible(docs[start..start + take].to_vec())?;
-            *offset = start + take;
-            out.extend(page);
+            if take > 0 {
+                out.extend(docs[start..start + take].to_vec());
+                *offset = start + take;
+            }
+        } else {
+            let c = read_collection(store, coll, auth)?;
+            while out.len() < fetch && *offset < docs.len() {
+                let start = *offset;
+                let take = fetch.min(docs.len() - start);
+                let page = c.retain_visible(docs[start..start + take].to_vec())?;
+                *offset = start + take;
+                out.extend(page);
+            }
         }
         let visible = out.len();
         let has_more =
@@ -2161,6 +2739,13 @@ fn cursor_page(
 
     let kind = state.kind.clone();
     let coll = kind.coll().to_string();
+    if store
+        .sharded_catalog(&coll)
+        .map_err(ApiError::from)?
+        .is_some()
+    {
+        return sharded_cursor_page(store, &coll, state, fetch);
+    }
     let c = read_collection(store, &coll, auth)?;
     let ascending = state.ascending();
     let filter = match &kind {
@@ -2266,6 +2851,62 @@ fn check_cursor_deadline(deadline: Option<Instant>) -> Result<(), ApiError> {
     }
 }
 
+fn cursor_token_from(
+    token: &Option<String>,
+    cursor_id: u64,
+) -> Result<(u64, Option<cursor::ResumeToken>), ApiError> {
+    if cursor_id != 0 {
+        if let Some(raw) = token {
+            let parsed: cursor::ResumeToken = serde_json::from_str(raw)
+                .map_err(|_| ApiError::new("invalid_cursor", "invalid resume_token"))?;
+            if parsed.cursor_id != cursor_id {
+                return Err(ApiError::new(
+                    "invalid_cursor",
+                    "resume_token does not match cursor_id",
+                ));
+            }
+            return Ok((cursor_id, Some(parsed)));
+        }
+        return Ok((cursor_id, None));
+    }
+    let raw = token
+        .as_deref()
+        .ok_or_else(|| ApiError::new("invalid_cursor", "cursor_id or resume_token is required"))?;
+    let parsed: cursor::ResumeToken = serde_json::from_str(raw)
+        .map_err(|_| ApiError::new("invalid_cursor", "invalid resume_token"))?;
+    if parsed.cursor_id == 0 {
+        return Err(ApiError::new("invalid_cursor", "invalid resume_token"));
+    }
+    Ok((parsed.cursor_id, Some(parsed)))
+}
+
+/// Rejects a resume token minted for a different sharded catalog revision.
+///
+/// Adding, resharding or dropping a shard publishes a new catalog version.
+/// The token's per-shard position then describes a topology that no longer
+/// exists, so continuing could silently skip or repeat rows. The typed answer
+/// is `cursor_not_found`: the client opens a fresh cursor instead of paging a
+/// stale position.
+pub(crate) fn check_cursor_catalog(
+    store: &nonodb_core::Store,
+    coll: &str,
+    expected_revision: u64,
+) -> Result<(), ApiError> {
+    let Some(catalog) = store.sharded_catalog(coll)? else {
+        return Ok(());
+    };
+    if catalog.version != expected_revision {
+        return Err(ApiError::new(
+            "cursor_not_found",
+            format!(
+                "resume token was minted for sharded catalog version {expected_revision} but the catalog is now {}; open a new cursor",
+                catalog.version
+            ),
+        ));
+    }
+    Ok(())
+}
+
 async fn open_cursor(
     state: &AppState,
     auth: Option<VaultAuth>,
@@ -2273,6 +2914,9 @@ async fn open_cursor(
     batch_override: Option<usize>,
 ) -> (StatusCode, Json<ApiResponse>) {
     let registry = state.cursors.clone();
+    if let Ok(Some(catalog)) = state.store.sharded_catalog(cursor_state.kind.coll()) {
+        cursor_state.catalog_revision = catalog.version;
+    }
     let cursor_id = match registry.open(cursor_state.clone()) {
         Ok(cursor_id) => cursor_id,
         Err(message) => return respond(Err(cursor_api_error(message))),
@@ -2281,10 +2925,12 @@ async fn open_cursor(
     let joined = tokio::task::spawn_blocking(move || {
         let result = cursor_page(&store, auth.as_ref(), &mut cursor_state, batch_override);
         let has_more = result.as_ref().map(|(_, more)| *more).unwrap_or(false);
+        let token = cursor_state.resume_token(cursor_id);
         registry.finish(cursor_id, cursor_state, has_more);
         result.map(|(docs, has_more)| {
             json!({
                 "cursor_id": cursor_id,
+                "resume_token": token,
                 "docs": docs,
                 "has_more": has_more,
             })
@@ -2472,9 +3118,24 @@ async fn watch_stream_loop(
     sse: bool,
     truncated: bool,
     oldest: Option<String>,
+    // `Some((name, event_type, count, source_coll))` when this polling
+    // stream serves a live watch rewritten from a sharded collection:
+    // keep the live ready frame and subscription event shape over the
+    // `_events` outbox, evaluating a `count` condition over the source
+    // collection per delivered event.
+    live_subscription: Option<(
+        String,
+        Option<String>,
+        Option<nonodb_core::subscriptions::CountCondition>,
+        String,
+    )>,
     tx: tokio::sync::mpsc::Sender<Result<Bytes, std::io::Error>>,
 ) -> Result<(), ApiError> {
     let mut ready = serde_json::Map::new();
+    if let Some((name, _, _, _)) = &live_subscription {
+        ready.insert("mode".into(), Value::String("live".into()));
+        ready.insert("subscription".into(), Value::String(name.clone()));
+    }
     ready.insert("truncated".into(), Value::Bool(truncated));
     ready.insert(
         "oldest".into(),
@@ -2488,6 +3149,41 @@ async fn watch_stream_loop(
         return Ok(());
     }
 
+    // Live `count` condition over a sharded source collection: seed the
+    // set of matching document ids once, then maintain it per delivered
+    // event (keyed by document id, so seeding races with the pinned
+    // start cursor stay idempotent).
+    let mut count_matched_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+    if let Some((_, _, Some(condition), source_coll)) = &live_subscription {
+        let store_now = store.clone();
+        let source_now = source_coll.clone();
+        let filter_now = condition.filter.clone();
+        let seeded = tokio::task::spawn_blocking(move || {
+            sharding::try_execute(
+                &store_now,
+                &Request::Find {
+                    coll: source_now,
+                    filter: filter_now,
+                    projection: Some(json!({"_id": 1})),
+                    sort: vec![],
+                    skip: 0,
+                    limit: None,
+                    comment: None,
+                    max_time_ms: None,
+                    hint: None,
+                },
+                None,
+            )
+        })
+        .await;
+        if let Ok(Ok(Some(Value::Array(docs)))) = seeded {
+            for doc in docs {
+                if let Some(id) = doc.get("_id").and_then(Value::as_str) {
+                    count_matched_ids.insert(id.to_string());
+                }
+            }
+        }
+    }
     let overlap_ms = overlap.as_millis() as u64;
     let seen_ttl = overlap * 2 + Duration::from_secs(5);
     let mut seen: HashMap<String, Instant> = HashMap::new();
@@ -2607,6 +3303,86 @@ async fn watch_stream_loop(
             let mut sent = 0usize;
             let mut batch: Vec<u8> = Vec::with_capacity(events.len() * 160);
             for event in &events {
+                // Sharded live watch: present the outbox event in the
+                // single-store live subscription shape (`subscription.<name>`
+                // type, `payload.subscription`, `payload.count`).
+                let mut shaped;
+                let mut skip_event = false;
+                let event =
+                    if let Some((name, event_type, count_cond, source_coll)) = &live_subscription {
+                        let mut event = event.clone();
+                        if let Some(object) = event.as_object_mut() {
+                            object.insert(
+                                "type".into(),
+                                Value::String(
+                                    event_type
+                                        .clone()
+                                        .unwrap_or_else(|| format!("subscription.{name}")),
+                                ),
+                            );
+                            if let Some(payload) =
+                                object.get_mut("payload").and_then(Value::as_object_mut)
+                            {
+                                payload.insert("subscription".into(), Value::String(name.clone()));
+                                payload.entry("count".to_string()).or_insert(Value::Null);
+                            }
+                        }
+                        shaped = event;
+                        // Maintain a live `count` condition incrementally:
+                        // membership of the changed document id in the seeded
+                        // matching set, updated from this event's after/before.
+                        if let Some(condition) = count_cond {
+                            let _ = source_coll;
+                            let payload = shaped.get("payload");
+                            let doc_id = shaped
+                                .get("doc_id")
+                                .and_then(Value::as_str)
+                                .or_else(|| {
+                                    payload
+                                        .and_then(|p| p.get("after"))
+                                        .and_then(|d| d.get("_id"))
+                                        .and_then(Value::as_str)
+                                })
+                                .or_else(|| {
+                                    payload
+                                        .and_then(|p| p.get("before"))
+                                        .and_then(|d| d.get("_id"))
+                                        .and_then(Value::as_str)
+                                })
+                                .unwrap_or("")
+                                .to_string();
+                            let op = payload
+                                .and_then(|p| p.get("op"))
+                                .and_then(Value::as_str)
+                                .unwrap_or("");
+                            let after_doc = payload.and_then(|p| p.get("after"));
+                            let now_matches = op != "delete"
+                                && after_doc.is_some_and(|doc| {
+                                    nonodb_core::query::matches(doc, &condition.filter)
+                                });
+                            if now_matches {
+                                count_matched_ids.insert(doc_id);
+                            } else {
+                                count_matched_ids.remove(&doc_id);
+                            }
+                            let count_value = count_matched_ids.len() as u64;
+                            if !condition.matches(count_value) {
+                                skip_event = true;
+                            } else if let Some(payload) = shaped
+                                .as_object_mut()
+                                .and_then(|object| object.get_mut("payload"))
+                                .and_then(Value::as_object_mut)
+                            {
+                                payload.insert("count".into(), json!(count_value));
+                            }
+                        }
+                        &shaped
+                    } else {
+                        event
+                    };
+                if skip_event {
+                    continue;
+                }
                 let Some(event) = thresholds.apply(event) else {
                     continue;
                 };
@@ -2715,7 +3491,7 @@ async fn watch_stream_inner(
         }
     };
     let database = database_from_uri(&uri);
-    if let Err(err) = authz::authorize_request(&principal, &req, &database) {
+    if let Err(err) = sharding::authorize_before_shards(&principal, &req, &database) {
         audit_denied(
             &state,
             &connection,
@@ -2731,6 +3507,49 @@ async fn watch_stream_inner(
         Ok(state) => state,
         Err(err) => return respond(Err(err)).into_response(),
     };
+    if let Err(err) = sharding::preflight_request(&state.store, &req) {
+        return respond(Err(err)).into_response();
+    }
+    // A live watch on a sharded collection is rewritten onto `_events`
+    // below; remember it so the polling stream keeps the live ready frame
+    // and subscription event shape (see `watch_stream_loop`).
+    let sharded_live_subscription: Option<(
+        String,
+        Option<String>,
+        Option<nonodb_core::subscriptions::CountCondition>,
+        String,
+    )> = if let Request::Watch {
+        coll,
+        mode: Some(m),
+        name,
+        event_type,
+        count,
+        ..
+    } = &req
+    {
+        if m == "live" && state.store.sharded_catalog(coll).ok().flatten().is_some() {
+            Some((
+                name.clone().unwrap_or_else(|| "live".into()),
+                event_type.clone(),
+                count.clone(),
+                coll.clone(),
+            ))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let req = match sharding::rewrite_sharded_watch(&state.store, &req) {
+        Ok(Some(req)) => req,
+        Ok(None) => req,
+        Err(err) => return respond(Err(err)).into_response(),
+    };
+    match sharding::try_execute(&state.store, &req, None) {
+        Ok(Some(value)) => return respond(Ok(value)).into_response(),
+        Ok(None) => {}
+        Err(err) => return respond(Err(err)).into_response(),
+    }
     let audit_needed = state.audit.as_ref().is_some_and(|audit| audit.log_reads());
     let audit_op = req.op_name();
     let audit_collections: Vec<String> = req.collections();
@@ -2775,6 +3594,7 @@ async fn watch_stream_inner(
         let err = ApiError {
             code: "invalid_request".to_string(),
             message: "/v1/watch accepts only the `watch` operation".to_string(),
+            details: None,
         };
         audit_error(
             &state,
@@ -2794,6 +3614,7 @@ async fn watch_stream_inner(
             let err = ApiError {
                 code: "invalid_request".into(),
                 message: "live mode does not support after/types/threshold".into(),
+                details: None,
             };
             audit_error(
                 &state,
@@ -2813,6 +3634,7 @@ async fn watch_stream_inner(
                 let err = ApiError {
                     code: "invalid_request".into(),
                     message: format!("collection `{coll}` does not exist"),
+                    details: None,
                 };
                 return respond(Err(err)).into_response();
             }
@@ -2823,11 +3645,14 @@ async fn watch_stream_inner(
             ops: ops.unwrap_or_default(),
             filter: filter.unwrap_or_else(|| json!({})),
             count,
+            aggregate: None,
             once: once.unwrap_or(false),
+            cooldown_seconds: 0,
             event_type,
             last_matched: false,
             lease_seconds: 0,
             expires_at: 0,
+            created_at: 0,
         };
         if subscription.filter.is_null() {
             subscription.filter = json!({});
@@ -2967,6 +3792,7 @@ async fn watch_stream_inner(
                 let err = ApiError {
                     code: "invalid_request".into(),
                     message: "group mode requires `group`".into(),
+                    details: None,
                 };
                 audit_error(
                     &state,
@@ -3054,6 +3880,7 @@ async fn watch_stream_inner(
             sse,
             truncated,
             oldest,
+            sharded_live_subscription,
             tx,
         )
         .await;
@@ -3151,7 +3978,7 @@ async fn exec_inner(
         }
     };
     let database = database_from_uri(&uri);
-    if let Err(err) = authz::authorize_request(&principal, &req, &database) {
+    if let Err(err) = sharding::authorize_before_shards(&principal, &req, &database) {
         audit_denied(
             &state,
             &connection,
@@ -3167,6 +3994,94 @@ async fn exec_inner(
         Ok(state) => state,
         Err(err) => return respond(Err(err)),
     };
+    // Refuse an unsafe durability hint here, before create-on-write or any
+    // sharded dispatch can accept it on a path that does not use the
+    // single-store writer queue.
+    if let Err(err) = reject_unsafe_durability(&req) {
+        audit_denied(
+            &state,
+            &connection,
+            principal.name(),
+            &req,
+            &err,
+            started,
+            None,
+        );
+        return respond(Err(err));
+    }
+    // A write is refused on a node that may not accept one: a replica/standby,
+    // or a primary whose quorum lease expired. The single-store writer queue
+    // enforces this for root-store writes, but sharded writes never enter that
+    // queue. Gate here, before create-on-write can materialise a catalog or a
+    // shard is touched, and return the same typed `read_only` 403.
+    if let Err(err) = sharding::ensure_write_allowed(&req) {
+        audit_denied(
+            &state,
+            &connection,
+            principal.name(),
+            &req,
+            &err,
+            started,
+            None,
+        );
+        return respond(Err(err));
+    }
+    // Create-on-write must produce the same one-shard sharded catalog as an
+    // explicit create, so the request is materialised before preflight. A
+    // vault request is never auto-created as a columnar collection.
+    if vault_auth(&headers).ok().flatten().is_none() {
+        if let Err(err) = sharding::ensure_implicit_sharded(&state.store, &req) {
+            audit_denied(
+                &state,
+                &connection,
+                principal.name(),
+                &req,
+                &err,
+                started,
+                None,
+            );
+            return respond(Err(err));
+        }
+    }
+    // P0-9: never let a sharded request fall through to the single-environment
+    // reader/writer. Standard collections are a no-op here.
+    if let Err(err) = sharding::preflight_request(&state.store, &req) {
+        audit_denied(
+            &state,
+            &connection,
+            principal.name(),
+            &req,
+            &err,
+            started,
+            None,
+        );
+        return respond(Err(err));
+    }
+    // Live mode is streaming-only here too: a sharded live watch is
+    // rewritten onto `_events` for `/v1/watch`, but via `/v1/exec` it must
+    // keep the single-store refusal instead of becoming a long-poll.
+    let sharded_live = matches!(&req, Request::Watch { coll, mode: Some(m), .. } if m == "live")
+        && matches!(&req, Request::Watch { coll, .. } if state.store.sharded_catalog(coll).ok().flatten().is_some());
+    let req = match sharding::rewrite_sharded_watch(&state.store, &req) {
+        Ok(Some(req)) => req,
+        Ok(None) => req,
+        Err(err) => {
+            audit_denied(
+                &state,
+                &connection,
+                principal.name(),
+                &req,
+                &err,
+                started,
+                None,
+            );
+            return respond(Err(err));
+        }
+    };
+    // A graph read serves the edge collection as well as the node collection,
+    // so the edge scope must be checked before either dispatch path runs. This
+    // used to sit after the sharded dispatch, which meant a sharded graph
+    // returned 200 to a principal that only holds `read` on the nodes.
     if let Err(err) = authorize_graph_edges(&state.store, &principal, &req, &database) {
         audit_denied(
             &state,
@@ -3178,6 +4093,48 @@ async fn exec_inner(
             None,
         );
         return respond(Err(err));
+    }
+    match sharding::try_execute_guarded(&state.store, &req, Some(state.quota.as_ref()), None) {
+        Ok(Some(value)) => {
+            // A successful sharded request returns here, before the single-store
+            // cache lookup. Apply the same post-execution contract as the
+            // generic path below: a write must invalidate the read cache and be
+            // audited, a read must be recorded for automatic indexing. Without
+            // this, a sharded write leaves stale cached reads (for example the
+            // `_events` outbox after an update) and successful sharded writes
+            // never reach the audit log.
+            let audit_needed = state
+                .audit
+                .as_ref()
+                .is_some_and(|audit| audit.log_reads() || !req.is_read_only());
+            let audit_op = req.op_name();
+            let audit_collections: Vec<String> = req.collections();
+            if req.is_read_only() {
+                state.auto_index.record(
+                    &req,
+                    true,
+                    sharding::request_is_sharded_vault(&state.store, &req),
+                );
+                metrics::inc(&metrics::READ_OPS);
+            } else {
+                metrics::inc(&metrics::WRITE_OPS);
+                state.cache.invalidate();
+            }
+            let response = respond(Ok(value));
+            audit_response(
+                &state,
+                &connection,
+                principal.name(),
+                audit_op,
+                &audit_collections,
+                &response,
+                started,
+                audit_needed,
+            );
+            return response;
+        }
+        Ok(None) => {}
+        Err(err) => return respond(Err(err)),
     }
     let audit_needed = state
         .audit
@@ -3203,16 +4160,27 @@ async fn exec_inner(
     };
     let auth_generation = state.auth.as_ref().map_or(0, |auth| auth.generation());
     let cache_key = if vault_auth.is_none() && cacheable(&req) {
-        state.cache.key(&(principal.name(), auth_generation, &req))
+        let key = state.cache.key(&(principal.name(), auth_generation, &req));
+        // `list_collections` carries live catalogue health/version. Salt its
+        // key with the store generation so a shard catalogue publish/drop can
+        // never be hidden by the generic read cache.
+        if matches!(req, Request::ListCollections) {
+            key.map(|key| {
+                format!(
+                    "{key}#catalog_generation={}",
+                    state.store.catalog_generation()
+                )
+            })
+        } else {
+            key
+        }
     } else {
         None
     };
     let cache_version = state.cache.version();
     if let Some(key) = cache_key.as_deref() {
         if let Some(value) = state.cache.get(key) {
-            if vault_auth.is_none() {
-                state.auto_index.record(&req, false);
-            }
+            state.auto_index.record(&req, false, vault_auth.is_some());
             metrics::record_collection_cache(&database, &audit_collections, true);
             metrics::inc(&metrics::READ_OPS);
             let response = respond(Ok(value));
@@ -3232,8 +4200,65 @@ async fn exec_inner(
     if cache_key.is_some() {
         metrics::record_collection_cache(&database, &audit_collections, false);
     }
-    if vault_auth.is_none() {
-        state.auto_index.record(&req, true);
+    state.auto_index.record(&req, true, vault_auth.is_some());
+
+    // P0 point surface for a logical sharded collection. The preflight above
+    // already rejected every operation that is not wired; supported ops are
+    // routed to exactly one shard (or scatter-gather for find/count).
+    {
+        let store = state.store.clone();
+        let sharded_req = req.clone();
+        let vault = vault_auth.clone();
+        let quota = state.quota.clone();
+        let sharded = tokio::task::spawn_blocking(move || {
+            crate::sharding::try_execute_guarded(
+                &store,
+                &sharded_req,
+                Some(quota.as_ref()),
+                vault.as_ref(),
+            )
+        });
+        match tokio::time::timeout(request_timeout(), sharded).await {
+            Ok(Ok(Ok(Some(value)))) => {
+                if req.is_read_only() {
+                    metrics::inc(&metrics::READ_OPS);
+                } else {
+                    metrics::inc(&metrics::WRITE_OPS);
+                    state.cache.invalidate();
+                }
+                let response = respond(Ok(value));
+                audit_response(
+                    &state,
+                    &connection,
+                    principal.name(),
+                    audit_op,
+                    &audit_collections,
+                    &response,
+                    started,
+                    audit_needed,
+                );
+                return response;
+            }
+            Ok(Ok(Ok(None))) => {}
+            Ok(Ok(Err(err))) => {
+                let response = respond(Err(err));
+                audit_response(
+                    &state,
+                    &connection,
+                    principal.name(),
+                    audit_op,
+                    &audit_collections,
+                    &response,
+                    started,
+                    audit_needed,
+                );
+                return response;
+            }
+            Ok(Err(join)) => {
+                return respond(Err(ApiError::internal(format!("join error: {join}"))));
+            }
+            Err(_) => return respond(Err(ApiError::timeout())),
+        }
     }
 
     let response = match req {
@@ -3290,16 +4315,18 @@ async fn exec_inner(
             lease_ms,
             ..
         } => {
-            if mode.as_deref() == Some("live") {
+            if mode.as_deref() == Some("live") || sharded_live {
                 return respond(Err(ApiError {
                     code: "invalid_request".into(),
                     message: "live mode requires POST /v1/watch".into(),
+                    details: None,
                 }));
             }
             if threshold.is_some() {
                 return respond(Err(ApiError {
                     code: "invalid_query".into(),
                     message: "threshold is only supported by /v1/watch streaming".into(),
+                    details: None,
                 }));
             }
             if mode.as_deref() == Some("group") || group.is_some() {
@@ -3309,6 +4336,7 @@ async fn exec_inner(
                         return respond(Err(ApiError {
                             code: "invalid_request".into(),
                             message: "group mode requires `group`".into(),
+                            details: None,
                         }))
                     }
                 };
@@ -3662,6 +4690,7 @@ async fn exec_inner(
                         return respond(Err(ApiError {
                             code: "cursor".to_string(),
                             message: format!("cursor aggregation task failed: {err}"),
+                            details: None,
                         }));
                     }
                 };
@@ -3683,6 +4712,7 @@ async fn exec_inner(
                 return respond(Err(ApiError {
                     code: "invalid_query".to_string(),
                     message: "cursor aggregation supports blocking stages only when $group is present; use a regular aggregate".to_string(),
+                    details: None,
                 }));
             }
             let (filter, stages) = match cursor_pipeline(&pipeline) {
@@ -3708,14 +4738,45 @@ async fn exec_inner(
 
         Request::GetMore {
             cursor_id,
+            resume_token,
             batch_size,
         } => {
+            let (cursor_id, token) = match cursor_token_from(&resume_token, cursor_id) {
+                Ok(value) => value,
+                Err(err) => return respond(Err(err)),
+            };
             let owner = principal.name().to_string();
             let cursors = state.cursors.clone();
             let mut cursor_state = match cursors.begin(cursor_id, &owner) {
                 Ok(state) => state,
                 Err(err) => return respond(Err(cursor_api_error(err))),
             };
+            if let Some(raw) = resume_token.as_deref() {
+                if cursor_state.last_request_token.as_deref() == Some(raw) {
+                    if let Some((docs, has_more, token)) = cursor_state.last_request_page.clone() {
+                        cursors.finish(cursor_id, cursor_state, has_more);
+                        return respond(Ok(json!({
+                            "cursor_id": cursor_id,
+                            "resume_token": token,
+                            "docs": docs,
+                            "has_more": has_more,
+                        })));
+                    }
+                }
+            }
+            if let Some(token) = &token {
+                if let Err(message) = cursor_state.validate_resume_token(
+                    cursor_id,
+                    &serde_json::to_string(token).unwrap_or_default(),
+                ) {
+                    cursors.finish(cursor_id, cursor_state, true);
+                    // A plan or catalog mismatch means the position cannot be
+                    // continued safely; the documented answer is
+                    // `cursor_not_found`, never a silent skip.
+                    return respond(Err(ApiError::new("cursor_not_found", message)));
+                }
+            }
+            let expected_catalog = token.as_ref().map(|token| token.catalog_revision);
             let runtime = match state.databases.get(&cursor_state.database).await {
                 Ok(runtime) => runtime,
                 Err(err) => {
@@ -3725,13 +4786,27 @@ async fn exec_inner(
             };
             let store = runtime.store.clone();
             let auth = vault_auth.clone();
+            let request_token = resume_token.clone();
             let joined = tokio::task::spawn_blocking(move || {
-                let result = cursor_page(&store, auth.as_ref(), &mut cursor_state, batch_size);
+                let result = (|| {
+                    if let Some(expected) = expected_catalog {
+                        check_cursor_catalog(&store, cursor_state.kind.coll(), expected)?;
+                    }
+                    cursor_page(&store, auth.as_ref(), &mut cursor_state, batch_size)
+                })();
                 let has_more = result.as_ref().map(|(_, more)| *more).unwrap_or(false);
+                let token = cursor_state.resume_token(cursor_id);
+                if let Some(raw) = request_token {
+                    if let Ok((ref docs, more)) = result {
+                        cursor_state.last_request_token = Some(raw);
+                        cursor_state.last_request_page = Some((docs.clone(), more, token.clone()));
+                    }
+                }
                 cursors.finish(cursor_id, cursor_state, has_more);
                 result.map(|(docs, has_more)| {
                     json!({
                         "cursor_id": cursor_id,
+                        "resume_token": token,
                         "docs": docs,
                         "has_more": has_more,
                     })
@@ -3740,13 +4815,21 @@ async fn exec_inner(
             read_result(joined).await
         }
 
-        Request::CloseCursor { cursor_id } => {
+        Request::CloseCursor {
+            cursor_id,
+            resume_token,
+        } => {
+            let (cursor_id, _) = match cursor_token_from(&resume_token, cursor_id) {
+                Ok(value) => value,
+                Err(err) => return respond(Err(err)),
+            };
             let closed = state.cursors.close(cursor_id, principal.name());
             return respond(Ok(json!({"cursor_id": cursor_id, "closed": closed})));
         }
 
         Request::Explain {
             coll,
+            pipeline,
             filter,
             sort,
             skip,
@@ -3755,24 +4838,28 @@ async fn exec_inner(
             max_time_ms,
             hint,
         } => {
-            let store = state.store.clone();
-            let auth = vault_auth.clone();
-            let joined = tokio::task::spawn_blocking(move || {
-                let c = read_collection(&store, &coll, auth.as_ref())?;
-                reject_vault_read(&c, auth.as_ref(), "explain")?;
-                let query = FindQuery {
-                    filter,
-                    sort,
-                    skip,
-                    limit,
-                    projection: None,
-                    comment,
-                    max_time_ms,
-                    hint,
-                };
-                Ok::<Value, ApiError>(c.explain(&query)?)
-            });
-            read_result(joined).await
+            if let Some(pipeline) = pipeline {
+                return respond(Ok(nonodb_core::aggregate::explain_plan(&pipeline)));
+            } else {
+                let store = state.store.clone();
+                let auth = vault_auth.clone();
+                let joined = tokio::task::spawn_blocking(move || {
+                    let c = read_collection(&store, &coll, auth.as_ref())?;
+                    reject_vault_read(&c, auth.as_ref(), "explain")?;
+                    let query = FindQuery {
+                        filter,
+                        sort,
+                        skip,
+                        limit,
+                        projection: None,
+                        comment,
+                        max_time_ms,
+                        hint,
+                    };
+                    Ok::<Value, ApiError>(c.explain(&query)?)
+                });
+                read_result(joined).await
+            }
         }
 
         Request::Count {
@@ -3847,13 +4934,76 @@ async fn exec_inner(
             };
             let kind = prepared.kind();
             let collection = prepared.collection().to_string();
-            let response = if !prepared.is_read_only() {
-                submit_write(
-                    &state,
-                    WriteReq::Sql { query, params },
-                    durability.unwrap_or_default(),
-                )
-                .await
+            let write_durability = durability.unwrap_or_default();
+            let sharded = match state.store.sharded_catalog(&collection) {
+                Ok(value) => value.is_some(),
+                Err(error) => return respond(Err(ApiError::from(error))),
+            };
+            if !sharded {
+                let referenced = match nonodb_core::sql::referenced_collections(&query) {
+                    Ok(value) => value,
+                    Err(error) => return respond(Err(ApiError::from(error))),
+                };
+                for foreign in referenced.iter().skip(1) {
+                    match state.store.sharded_catalog(foreign) {
+                        Ok(Some(_)) => {
+                            return respond(Err(ApiError::from(
+                                nonodb_core::Error::ShardedUnsupported {
+                                    operation: "SQL JOIN".into(),
+                                    reason: format!(
+                                        "collection `{foreign}` is sharded and `{collection}` is not; mixed local/sharded joins are not supported"
+                                    ),
+                                },
+                            )))
+                        }
+                        Ok(None) => {}
+                        Err(error) => return respond(Err(ApiError::from(error))),
+                    }
+                }
+            }
+            let response = if sharded {
+                let store = state.store.clone();
+                let root = store.env().path().to_path_buf();
+                let name = collection.clone();
+                let params = params.clone();
+                let prepared = prepared.clone();
+                let write = !prepared.is_read_only();
+                let shard_sync = write_durability == Durability::Full;
+                let joined = tokio::task::spawn_blocking(move || {
+                    let sc = if write {
+                        crate::sharding::cached_sharded(&root, &name)?
+                    } else {
+                        crate::sharding::cached_sharded_read(&root, &name)?
+                    };
+                    if !write {
+                        prepared
+                            .execute_sharded(&sc, &params)
+                            .map(|rows| json!({ "results": rows }))
+                            .map_err(ApiError::from)
+                    } else {
+                        let out = nonodb_core::with_write_sync(Some(shard_sync), || {
+                            prepared
+                                .execute_write_sharded(&sc, &params)
+                                .map(|result| json!({ "results": [result] }))
+                                .map_err(ApiError::from)
+                        });
+                        // SQL writes route through the shard writers, which
+                        // stage change events atomically in each shard.
+                        let _ = crate::sharding::drain_sharded_events(&store, &name);
+                        out
+                    }
+                });
+                let response = read_result(joined).await;
+                if write {
+                    crate::sharding::note_sharded_write();
+                    // A sharded SQL write bypasses the single-store writer, so
+                    // it must invalidate the read cache itself or a following
+                    // `_events`/collection read would return a stale page.
+                    state.cache.invalidate();
+                }
+                response
+            } else if !prepared.is_read_only() {
+                submit_write(&state, WriteReq::Sql { query, params }, write_durability).await
             } else {
                 let store = state.store.clone();
                 let auth = vault_auth.clone();
@@ -3886,6 +5036,48 @@ async fn exec_inner(
         Request::ExplainSql { query, params } => {
             let store = state.store.clone();
             let auth = vault_auth.clone();
+            let collection = match nonodb_core::sql::collection_name(&query) {
+                Ok(value) => value,
+                Err(error) => return respond(Err(ApiError::from(error))),
+            };
+            let sharded = match store.sharded_catalog(&collection) {
+                Ok(value) => value.is_some(),
+                Err(error) => return respond(Err(ApiError::from(error))),
+            };
+            if !sharded {
+                let referenced = match nonodb_core::sql::referenced_collections(&query) {
+                    Ok(value) => value,
+                    Err(error) => return respond(Err(ApiError::from(error))),
+                };
+                for foreign in referenced.iter().skip(1) {
+                    match store.sharded_catalog(foreign) {
+                        Ok(Some(_)) => {
+                            return respond(Err(ApiError::from(
+                                nonodb_core::Error::ShardedUnsupported {
+                                    operation: "SQL JOIN".into(),
+                                    reason: format!(
+                                        "collection `{foreign}` is sharded and `{collection}` is not; mixed local/sharded joins are not supported"
+                                    ),
+                                },
+                            )))
+                        }
+                        Ok(None) => {}
+                        Err(error) => return respond(Err(ApiError::from(error))),
+                    }
+                }
+            }
+            if sharded {
+                let root = store.env().path().to_path_buf();
+                let joined = tokio::task::spawn_blocking(move || {
+                    let prepared =
+                        nonodb_core::sql::PreparedSql::parse(&query).map_err(ApiError::from)?;
+                    let sc = crate::sharding::cached_sharded_read(&root, &collection)?;
+                    prepared
+                        .explain_sharded(&sc, &params)
+                        .map_err(ApiError::from)
+                });
+                return read_result(joined).await;
+            }
             let joined = tokio::task::spawn_blocking(move || {
                 let coll = nonodb_core::sql::collection_name(&query)?;
                 let c = read_collection(&store, &coll, auth.as_ref())?;
@@ -4134,9 +5326,10 @@ async fn exec_inner(
 
         Request::ExportGraphJob { job_id, coll } => {
             let manager = state.analytics.clone();
+            let store = state.store.clone();
             let owner = principal.name().to_string();
             let joined =
-                tokio::task::spawn_blocking(move || manager.export(&owner, &job_id, &coll));
+                tokio::task::spawn_blocking(move || manager.export(&owner, &job_id, &coll, &store));
             read_result(joined).await
         }
 
@@ -4418,6 +5611,26 @@ async fn exec_inner(
             read_result(joined).await
         }
 
+        Request::GetCollectionColumnar { coll } => {
+            let store = state.store.clone();
+            let joined = tokio::task::spawn_blocking(move || {
+                let settings = store.columnar_settings(&coll)?;
+                let Some(settings) = settings else {
+                    return Err(ApiError::from(nonodb_core::Error::Query(format!(
+                        "collection `{coll}` is not a columnar collection"
+                    ))));
+                };
+                let stats = store.columnar_stats(&coll)?;
+                Ok::<Value, ApiError>(json!({
+                    "coll": coll,
+                    "profile": "columnar",
+                    "columnar": settings,
+                    "stats": stats,
+                }))
+            });
+            read_result(joined).await
+        }
+
         Request::GetCollectionHistory { coll } => {
             let store = state.store.clone();
             let joined = tokio::task::spawn_blocking(move || {
@@ -4454,6 +5667,7 @@ async fn exec_inner(
                 let def = store.stream(&coll)?.ok_or_else(|| ApiError {
                     code: "not_found".into(),
                     message: format!("stream `{coll}` does not exist"),
+                    details: None,
                 })?;
                 let head = store.stream_head(&coll)?;
                 Ok::<Value, ApiError>(json!({ "stream": def, "head_seq": head }))
@@ -4497,6 +5711,15 @@ async fn exec_inner(
         }
 
         Request::GetCollectionMetrics { coll } => {
+            let is_sharded = state.store.is_sharded(&coll).unwrap_or(false);
+            if is_sharded {
+                let store = state.store.clone();
+                let database = database.clone();
+                let joined = tokio::task::spawn_blocking(move || {
+                    crate::sharding::collection_metrics(&store, &database, &coll)
+                });
+                return read_result(joined).await;
+            }
             respond(Ok(metrics::collection_snapshot(&database, &coll)))
         }
 
@@ -4511,6 +5734,63 @@ async fn exec_inner(
                 stats
                     .collections
                     .retain(|item| principal.can_see_collection(&database, &item.collection));
+                // A sharded collection has no `data.mdb` of its own, so the
+                // root `storage_stats()` cannot see its rows or bytes. Merge
+                // one logical entry per sharded collection so database stats,
+                // the GUI and quota dashboards do not report an empty
+                // database while documents are stored in the shards.
+                for name in store.sharded_names()? {
+                    if !principal.can_see_collection(&database, &name) {
+                        continue;
+                    }
+                    let handle =
+                        match crate::sharding::cached_sharded_read(store.env().path(), &name) {
+                            Ok(handle) => handle,
+                            Err(error) => {
+                                tracing::warn!(
+                                    database = %database,
+                                    collection = %name,
+                                    code = %error.code,
+                                    message = %error.message,
+                                    "database stats skipped an unreadable sharded collection"
+                                );
+                                continue;
+                            }
+                        };
+                    let collected = handle.stats()?;
+                    let usage = handle.storage_usage()?;
+                    let indexes = handle
+                        .catalog()
+                        .indexes
+                        .as_ref()
+                        .and_then(|shards| shards.first())
+                        .map(|defs| defs.len() as u64)
+                        .unwrap_or(0);
+                    let physical = usage
+                        .data_bytes
+                        .saturating_add(usage.index_bytes)
+                        .saturating_add(usage.history_bytes)
+                        .saturating_add(usage.sidecar_bytes);
+                    // The root environment may still report an empty
+                    // collection entry for the logical name (registered
+                    // metadata only). The shard totals are authoritative.
+                    stats.collections.retain(|item| item.collection != name);
+                    stats.collections.push(nonodb_core::store::CollectionSpace {
+                        collection: name,
+                        records: collected.rows,
+                        data_bytes: usage.data_bytes,
+                        index_bytes: usage.index_bytes,
+                        indexes,
+                        history_bytes: usage.history_bytes,
+                        ttl_bytes: 0,
+                        id_bytes: collected.id_bytes,
+                        logical_bytes: collected.data_bytes.saturating_add(collected.id_bytes),
+                        physical_bytes: physical,
+                        total_bytes: physical,
+                        requests_last_minute: 0,
+                        avg_requests_per_second: 0.0,
+                    });
+                }
                 for item in &mut stats.collections {
                     let (last_minute, avg_per_second) =
                         metrics::collection_traffic(&database, &item.collection);
@@ -4590,12 +5870,25 @@ async fn exec_inner(
         }
 
         Request::ListCollections => {
+            // The writer invalidates this cache after every commit; the salted
+            // key above additionally covers out-of-band catalogue publishes.
             let store = state.store.clone();
             let principal = principal.clone();
             let joined = tokio::task::spawn_blocking(move || {
                 let mut collections = store.collections()?;
                 collections.retain(|coll| principal.can_see_collection(&database, coll));
-                Ok::<Value, ApiError>(json!({ "collections": collections }))
+                let info: Vec<_> = store
+                    .collections_info()?
+                    .into_iter()
+                    .filter(|item| {
+                        item.get("name")
+                            .and_then(Value::as_str)
+                            .is_some_and(|name| collections.iter().any(|coll| coll == name))
+                    })
+                    .collect();
+                Ok::<Value, ApiError>(
+                    json!({ "collections": collections, "collection_info": info }),
+                )
             });
             read_result(joined).await
         }
@@ -4618,6 +5911,7 @@ async fn exec_inner(
                 return respond(Err(ApiError {
                     code: "invalid_query".into(),
                     message: "cannot create the currently selected database".into(),
+                    details: None,
                 }));
             }
             match state.databases.create(&name).await {
@@ -4634,6 +5928,7 @@ async fn exec_inner(
                 return respond(Err(ApiError {
                     code: "invalid_query".into(),
                     message: "cannot drop the currently selected database".into(),
+                    details: None,
                 }));
             }
             match state.databases.drop_database(&name).await {
@@ -4656,15 +5951,15 @@ async fn exec_inner(
 
         Request::MapInfo => {
             let store = state.store.clone();
+            let joined =
+                tokio::task::spawn_blocking(move || crate::sharding::map_info_report(&store));
+            read_result(joined).await
+        }
+
+        Request::ShardStats { coll } => {
+            let store = state.store.clone();
             let joined = tokio::task::spawn_blocking(move || {
-                let map_size = store.map_size();
-                let used = store.map_used_bytes();
-                Ok::<Value, ApiError>(json!({
-                    "map_size": map_size,
-                    "used_bytes": used,
-                    "free_bytes": map_size.saturating_sub(used),
-                    "page_size": PAGE_SIZE,
-                }))
+                crate::sharding::shard_stats_report(&store, &coll)
             });
             read_result(joined).await
         }
@@ -4675,17 +5970,16 @@ async fn exec_inner(
                 let size = usize::try_from(size).map_err(|_| ApiError {
                     code: "invalid_query".into(),
                     message: "map size does not fit in usize".into(),
+                    details: None,
                 })?;
-                let old_size = store.resize_map_size(size)?;
-                Ok::<Value, ApiError>(json!({
-                    "old_size": old_size,
-                    "map_size": store.map_size(),
-                }))
+                crate::sharding::resize_map_report(&store, size)
             });
             read_result(joined).await
         }
 
-        Request::WriteBatch { ops, durability } => {
+        Request::WriteBatch {
+            ops, durability, ..
+        } => {
             if vault_auth.is_some() {
                 return respond(Err(
                     vault::unsupported("write_batch on vault collections").into()
@@ -4788,6 +6082,8 @@ async fn exec_inner(
                     ttl_purge_history,
                     timeseries,
                     extra,
+                    columnar,
+                    sharded,
                 } => {
                     if !extra.is_empty() {
                         let mut fields = extra.keys().cloned().collect::<Vec<_>>();
@@ -4795,17 +6091,20 @@ async fn exec_inner(
                         return respond(Err(ApiError {
                             code: "invalid_query".into(),
                             message: format!(
-                                "unknown create_collection field(s): {}; allowed: coll, profile, encryption, ttl_seconds, ttl_purge_history, timeseries",
+                                "unknown create_collection field(s): {}; allowed: coll, profile, encryption, ttl_seconds, ttl_purge_history, timeseries, columnar, sharded",
                                 fields.join(", ")
                             ),
+                            details: None,
                         }));
                     }
-                    let profile = match profile {
-                        Some(raw) => match CollectionProfile::parse(&raw) {
-                            Ok(p) => p,
-                            Err(e) => return respond(Err(e.into())),
-                        },
-                        None => CollectionProfile::Standard,
+                    let profile = match resolve_create_profile(
+                        profile.as_deref(),
+                        sharded.is_some(),
+                        encryption.is_some(),
+                        timeseries.is_some(),
+                    ) {
+                        Ok(p) => p,
+                        Err(e) => return respond(Err(e.into())),
                     };
                     if let Some(policy) = &encryption {
                         if !profile.is_field_vault() {
@@ -4846,6 +6145,133 @@ async fn exec_inner(
                         }
                         None => None,
                     };
+                    let columnar = match columnar {
+                        Some(settings) => {
+                            if !profile.is_columnar() {
+                                return respond(Err(nonodb_core::Error::Query(
+                                    "`columnar` settings require profile `columnar`".into(),
+                                )
+                                .into()));
+                            }
+                            if let Err(err) = settings.validate() {
+                                return respond(Err(err.into()));
+                            }
+                            Some(settings)
+                        }
+                        None if profile.is_columnar() => {
+                            Some(nonodb_core::columnar::Settings::default())
+                        }
+                        None => None,
+                    };
+                    if let Some(options) = sharded.as_ref() {
+                        let ts_settings = match timeseries.as_ref() {
+                            Some(settings) => {
+                                if !profile.is_timeseries() {
+                                    return respond(Err(nonodb_core::Error::Query(
+                                        "`timeseries` settings require profile `timeseries`".into(),
+                                    )
+                                    .into()));
+                                }
+                                if let Err(err) = settings.validate_sharded() {
+                                    return respond(Err(err.into()));
+                                }
+                                Some(settings.clone())
+                            }
+                            None if profile.is_timeseries() => {
+                                return respond(Err(nonodb_core::Error::Query(
+                                    "profile `timeseries` requires a `timeseries` settings object with `timeField` and `metaField`".into(),
+                                )
+                                .into()));
+                            }
+                            None => None,
+                        };
+                        let plan = match options.validate_with(
+                            Some(profile),
+                            ts_settings.as_ref(),
+                            encryption.as_ref(),
+                        ) {
+                            Ok(plan) => plan,
+                            Err(err) => return respond(Err(err)),
+                        };
+                        let store = state.store.clone();
+                        let coll = coll.clone();
+                        let settings = columnar.clone().unwrap_or_default();
+                        let created = tokio::task::spawn_blocking(move || {
+                            crate::sharding::create_sharded(&store, &coll, &plan, settings)
+                        })
+                        .await;
+                        state.cache.invalidate();
+                        let response = match created {
+                            Ok(result) => respond(result),
+                            Err(join) => {
+                                respond(Err(ApiError::internal(format!("join error: {join}"))))
+                            }
+                        };
+                        audit_response(
+                            &state,
+                            &connection,
+                            principal.name(),
+                            audit_op,
+                            &audit_collections,
+                            &response,
+                            started,
+                            audit_needed,
+                        );
+                        return response;
+                    }
+                    // Ordinary collections are columnar shards by default.
+                    // Create them as a sharded catalog with exactly one shard so
+                    // automatic growth can add shards later; the one-shard
+                    // surface keeps the plain columnar contract. Pinned queue
+                    // collections stay in the root store by contract, and
+                    // vault/time-series keep their existing special handling.
+                    if profile.is_columnar()
+                        && !profile.is_field_vault()
+                        && !profile.is_timeseries()
+                        && !crate::sharding::is_pinned_queue_collection(&coll)
+                    {
+                        let plan = match (crate::sharding::ShardedOptions {
+                            shards: Some(1),
+                            ..Default::default()
+                        })
+                        .validate_with(Some(profile), None, None)
+                        {
+                            Ok(plan) => plan,
+                            Err(err) => return respond(Err(err)),
+                        };
+                        let store = state.store.clone();
+                        let coll = coll.clone();
+                        let settings = columnar.clone().unwrap_or_default();
+                        let created = tokio::task::spawn_blocking(move || {
+                            crate::sharding::create_sharded_with_ttl(
+                                &store,
+                                &coll,
+                                &plan,
+                                settings,
+                                ttl_seconds,
+                                ttl_purge_history,
+                            )
+                        })
+                        .await;
+                        state.cache.invalidate();
+                        let response = match created {
+                            Ok(result) => respond(result),
+                            Err(join) => {
+                                respond(Err(ApiError::internal(format!("join error: {join}"))))
+                            }
+                        };
+                        audit_response(
+                            &state,
+                            &connection,
+                            principal.name(),
+                            audit_op,
+                            &audit_collections,
+                            &response,
+                            started,
+                            audit_needed,
+                        );
+                        return response;
+                    }
                     WriteReq::CreateCollection {
                         coll,
                         profile,
@@ -4853,7 +6279,11 @@ async fn exec_inner(
                         ttl_seconds,
                         ttl_purge_history,
                         timeseries,
+                        columnar,
                     }
+                }
+                Request::SetCollectionColumnar { coll, settings } => {
+                    WriteReq::SetCollectionColumnar { coll, settings }
                 }
                 Request::DropCollection { coll } => WriteReq::DropCollection { coll },
                 Request::SetCollectionTimeSeries { coll, settings } => {
@@ -5039,7 +6469,9 @@ async fn exec_inner(
                     ops,
                     filter,
                     count,
+                    aggregate,
                     once,
+                    cooldown_seconds,
                     event_type,
                     lease_seconds,
                 } => WriteReq::CreateSubscription {
@@ -5049,11 +6481,14 @@ async fn exec_inner(
                         ops,
                         filter,
                         count,
+                        aggregate,
                         once,
+                        cooldown_seconds: cooldown_seconds.unwrap_or(0),
                         event_type,
                         last_matched: false,
                         lease_seconds: lease_seconds.unwrap_or(600),
                         expires_at: 0,
+                        created_at: 0,
                     },
                 },
                 Request::RenewSubscription {
@@ -5088,6 +6523,7 @@ async fn exec_inner(
                             return respond(Err(ApiError {
                                 code: "invalid_query".into(),
                                 message: "create_index requires `field` or `fields`".into(),
+                                details: None,
                             }));
                         }
                     };
@@ -5113,6 +6549,7 @@ async fn exec_inner(
                                     message:
                                         "each create_indexes entry requires `field` or `fields`"
                                             .into(),
+                                    details: None,
                                 }));
                             }
                         };
@@ -5299,6 +6736,7 @@ fn validate_lookup_input(by: &[String], values: &[Value]) -> Result<(), ApiError
         return Err(ApiError {
             code: "invalid_query".to_string(),
             message: "lookup field must not be empty".to_string(),
+            details: None,
         });
     }
     if values.len() > nonodb_core::MAX_LOOKUP_VALUES {
@@ -5308,12 +6746,13 @@ fn validate_lookup_input(by: &[String], values: &[Value]) -> Result<(), ApiError
                 "lookup accepts at most {} values",
                 nonodb_core::MAX_LOOKUP_VALUES
             ),
+            details: None,
         });
     }
     Ok(())
 }
 
-fn lookup_response(
+pub(crate) fn lookup_response(
     coll: &str,
     by: &[String],
     report: nonodb_core::Result<(Vec<Option<Value>>, nonodb_core::LookupStats)>,
@@ -5378,7 +6817,7 @@ fn lookup_response(
     }
 }
 
-fn lookup_projection(
+pub(crate) fn lookup_projection(
     fields: Option<&[String]>,
     projection: Option<&Value>,
 ) -> Result<Option<Value>, ApiError> {
@@ -5386,6 +6825,7 @@ fn lookup_projection(
         return Err(ApiError {
             code: "invalid_query".to_string(),
             message: "lookup accepts either `fields` or `projection`, not both".to_string(),
+            details: None,
         });
     }
     if let Some(projection) = projection {
@@ -5453,6 +6893,12 @@ fn stream_stats_value(store: &Store, coll: Option<&str>) -> Result<Value, ApiErr
             "stream": def.name,
             "coll": def.coll,
             "head_seq": head,
+            // For a sharded collection the counter and the deliverable head are
+            // not the same number: the difference is the offsets reserved but not
+            // yet proven to exist on their shard, and `seq_gaps` counts offsets
+            // abandoned because their write never landed.
+            "allocated_seq": store.stream_allocated_head(&def.name)?,
+            "seq_gaps": store.stream_seq_gaps(&def.name)?,
             "retention": def.retention,
             "groups": groups,
         }));
@@ -5567,8 +7013,6 @@ fn watch_late_scan(
     filter: Option<&Value>,
     projection: Option<&Value>,
 ) -> Result<Vec<Value>, ApiError> {
-    let c = read_collection(store, coll, auth)?;
-    reject_field_vault_read(&c, auth, "watch on vault collections")?;
     let mut clauses = vec![json!({"_id": {"$gt": floor, "$lte": after}})];
     if !types.is_empty() {
         clauses.push(json!({"type": {"$in": types}}));
@@ -5592,6 +7036,19 @@ fn watch_late_scan(
         max_time_ms: None,
         hint: None,
     };
+    if store.sharded_catalog(coll)?.is_some() {
+        let collection = crate::sharding::cached_sharded_read(store.env().path(), coll)?;
+        let catalog = collection.catalog();
+        if auth.is_some() && !catalog.is_field_vault() {
+            return Err(vault::key_unexpected().into());
+        }
+        if catalog.is_field_vault() {
+            return Err(vault::unsupported("watch on vault collections").into());
+        }
+        return collection.find(&query).map_err(ApiError::from);
+    }
+    let c = read_collection(store, coll, auth)?;
+    reject_field_vault_read(&c, auth, "watch on vault collections")?;
     Ok(c.find(&query)?)
 }
 
@@ -5606,8 +7063,12 @@ fn watch_once(
     filter: Option<&Value>,
     projection: Option<&Value>,
 ) -> Result<(Vec<Value>, String, bool), ApiError> {
-    let c = read_collection(store, coll, auth)?;
-    reject_field_vault_read(&c, auth, "watch on vault collections")?;
+    // Polling `_events` (including a live watch rewritten from a sharded
+    // collection) must see events staged by shard writes even when the
+    // write path did not drain them itself.
+    if coll == nonodb_core::events::EVENTS_COLLECTION {
+        let _ = sharding::drain_all_sharded_events(store);
+    }
     let query = FindQuery {
         filter: watch_filter(after, types, filter),
         projection: watch_projection(projection),
@@ -5618,7 +7079,21 @@ fn watch_once(
         max_time_ms: None,
         hint: None,
     };
-    let mut events = c.find(&query)?;
+    let mut events = if store.sharded_catalog(coll)?.is_some() {
+        let collection = crate::sharding::cached_sharded_read(store.env().path(), coll)?;
+        let catalog = collection.catalog();
+        if auth.is_some() && !catalog.is_field_vault() {
+            return Err(vault::key_unexpected().into());
+        }
+        if catalog.is_field_vault() {
+            return Err(vault::unsupported("watch on vault collections").into());
+        }
+        collection.find(&query).map_err(ApiError::from)?
+    } else {
+        let c = read_collection(store, coll, auth)?;
+        reject_field_vault_read(&c, auth, "watch on vault collections")?;
+        c.find(&query)?
+    };
     let has_more = events.len() > limit;
     if has_more {
         events.truncate(limit);
@@ -5755,6 +7230,11 @@ async fn claim_lease(
 }
 
 /// Reads the events of one claimed range, ordered by `_seq`.
+///
+/// For a sharded stream the range is a **global** range: the claim comes from the
+/// pinned root offset counter, and every shard is asked for the part of the
+/// range it owns. `ShardedCollection::find` merges the shard pages by the global
+/// `_seq`, so the delivered order is the one order the claim describes.
 #[allow(clippy::too_many_arguments)]
 fn watch_seq_range(
     store: &Store,
@@ -5777,6 +7257,27 @@ fn watch_seq_range(
             clauses.push(filter.clone());
         }
     }
+    if let Some(_catalog) = store.sharded_catalog(coll)? {
+        let collection = crate::sharding::cached_sharded_read(store.env().path(), coll)?;
+        let limit = to_seq.saturating_sub(from_seq).saturating_add(1);
+        let query = FindQuery {
+            filter: if clauses.len() == 1 {
+                clauses.pop().unwrap_or_else(|| json!({}))
+            } else {
+                json!({"$and": clauses})
+            },
+            projection: watch_projection(projection),
+            sort: vec![(nonodb_core::streams::SEQ_FIELD.to_string(), 1)],
+            skip: 0,
+            limit: Some(limit.min(u64::from(u32::MAX)) as usize),
+            comment: None,
+            max_time_ms: None,
+            hint: None,
+        };
+        return collection.find(&query).map_err(ApiError::from);
+    }
+    let c = read_collection(store, coll, auth)?;
+    reject_vault_read(&c, auth, "watch on vault collections")?;
     let limit = to_seq.saturating_sub(from_seq).saturating_add(1);
     let query = FindQuery {
         filter: if clauses.len() == 1 {
@@ -5926,6 +7427,12 @@ async fn watch_group_stream_loop(
                 if tx.is_closed() {
                     return Ok(());
                 }
+                // `timeout_ms` bounds the whole stream, including a held lease:
+                // without this check the connection stays open until the lease
+                // expires, which is far past the requested deadline.
+                if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                    return Ok(());
+                }
                 let store_now = state.store.clone();
                 let coll_now = coll.clone();
                 let group_now = group.clone();
@@ -5985,8 +7492,13 @@ async fn watch_group_stream_loop(
 /// collection still contains 0.35-style ids.
 fn watch_id_guard(store: &Store, coll: &str, after: &str) -> Result<Vec<String>, ApiError> {
     let unsafe_ids = store.stream_ids_unsafe(coll)?;
-    let rtxn = store.read_txn()?;
-    let Some(_def) = store.collection_stream_in(&rtxn, coll)? else {
+    let has_stream = {
+        let rtxn = store.read_txn()?;
+        let has_stream = store.collection_stream_in(&rtxn, coll)?.is_some();
+        rtxn.commit().map_err(nonodb_core::Error::from)?;
+        has_stream
+    };
+    let Some(_def) = has_stream.then_some(()) else {
         return Ok(Vec::new());
     };
     if !after.is_empty() && !nonodb_core::events::valid_stream_event_id(after) {
@@ -5994,23 +7506,22 @@ fn watch_id_guard(store: &Store, coll: &str, after: &str) -> Result<Vec<String>,
             code: "invalid_query".into(),
             message: "stream `after` must be a 26-character sortable stream id; legacy or random `_id` values cannot be used as watch cursors. Rebuild or re-id the stream before upgrading consumers."
                 .into(),
+            details: None,
         });
     }
-    let Some(c) = store.collection_at(&rtxn, coll)? else {
-        return Ok(Vec::new());
-    };
     if !after.is_empty() && unsafe_ids {
         return Err(ApiError {
             code: "invalid_query".into(),
             message: "stream contains caller-supplied `_id` values that are not derived from `_seq`; `_id` order is unsafe for `after`. Rebuild or re-id the stream before upgrading consumers."
                 .into(),
+            details: None,
         });
     }
     let mut legacy = unsafe_ids;
-    for direction in [1i32, -1] {
-        let docs = c.find_in(
-            &rtxn,
-            &FindQuery {
+    if store.sharded_catalog(coll)?.is_some() {
+        let collection = crate::sharding::cached_sharded_read(store.env().path(), coll)?;
+        for direction in [1i32, -1] {
+            let docs = collection.find(&FindQuery {
                 filter: json!({}),
                 projection: Some(json!({"_id": 1})),
                 sort: vec![("_id".to_string(), direction)],
@@ -6019,19 +7530,49 @@ fn watch_id_guard(store: &Store, coll: &str, after: &str) -> Result<Vec<String>,
                 comment: None,
                 max_time_ms: None,
                 hint: None,
-            },
-        )?;
-        if let Some(id) = docs
-            .first()
-            .and_then(|doc| doc.get("_id"))
-            .and_then(Value::as_str)
-        {
-            if !nonodb_core::events::valid_stream_event_id(id) {
-                legacy = true;
+            })?;
+            if let Some(id) = docs
+                .first()
+                .and_then(|doc| doc.get("_id"))
+                .and_then(Value::as_str)
+            {
+                if !nonodb_core::events::valid_stream_event_id(id) {
+                    legacy = true;
+                }
             }
         }
+    } else {
+        let rtxn = store.read_txn()?;
+        let Some(c) = store.collection_at(&rtxn, coll)? else {
+            rtxn.commit().map_err(nonodb_core::Error::from)?;
+            return Ok(Vec::new());
+        };
+        for direction in [1i32, -1] {
+            let docs = c.find_in(
+                &rtxn,
+                &FindQuery {
+                    filter: json!({}),
+                    projection: Some(json!({"_id": 1})),
+                    sort: vec![("_id".to_string(), direction)],
+                    skip: 0,
+                    limit: Some(1),
+                    comment: None,
+                    max_time_ms: None,
+                    hint: None,
+                },
+            )?;
+            if let Some(id) = docs
+                .first()
+                .and_then(|doc| doc.get("_id"))
+                .and_then(Value::as_str)
+            {
+                if !nonodb_core::events::valid_stream_event_id(id) {
+                    legacy = true;
+                }
+            }
+        }
+        rtxn.commit().map_err(nonodb_core::Error::from)?;
     }
-    rtxn.commit().map_err(nonodb_core::Error::from)?;
     if legacy {
         Ok(vec![
             "stream contains legacy, caller-supplied, or unsafe `_id` values; `_id` order may differ from `_seq` order. Rebuild or re-id the stream before relying on `after`."
@@ -6050,6 +7591,9 @@ fn watch_status(
     auth: Option<&VaultAuth>,
     after: &str,
 ) -> Result<(bool, Option<String>), ApiError> {
+    if store.sharded_catalog(coll)?.is_some() {
+        return sharded_watch_status(store, coll, after);
+    }
     let c = read_collection(store, coll, auth)?;
     reject_field_vault_read(&c, auth, "watch on vault collections")?;
     if after.is_empty() {
@@ -6095,6 +7639,68 @@ fn watch_max_wait_ms() -> u64 {
         .filter(|value| *value > 0)
         .map(|value| value.min(300_000))
         .unwrap_or(30_000)
+}
+
+/**
+ * Sharded `watch` status.
+ *
+ * Ten shards keep ten retained prefixes. `after` is no longer confirmable when
+ * no shard holds it, and the resume point that is guaranteed to be safe is the
+ * **maximum** of the ten oldest ids: resuming from a smaller one could skip an
+ * event on the shard whose window moved furthest. `truncated` is true when any
+ * shard crossed the cursor, which is exactly `oldest > after` for that maximum.
+ */
+fn sharded_watch_status(
+    store: &Store,
+    coll: &str,
+    after: &str,
+) -> Result<(bool, Option<String>), ApiError> {
+    if after.is_empty() {
+        return Ok((false, None));
+    }
+    let collection = crate::sharding::cached_sharded_read(store.env().path(), coll)?;
+    let existence = FindQuery {
+        filter: json!({"_id": after}),
+        projection: Some(json!({"_id": 1})),
+        sort: Vec::new(),
+        skip: 0,
+        limit: Some(1),
+        comment: None,
+        max_time_ms: None,
+        hint: None,
+    };
+    let oldest_query = FindQuery {
+        filter: json!({}),
+        projection: Some(json!({"_id": 1})),
+        sort: vec![("_id".to_string(), 1)],
+        skip: 0,
+        limit: Some(1),
+        comment: None,
+        max_time_ms: None,
+        hint: None,
+    };
+    let mut oldest: Option<String> = None;
+    for shard in 0..collection.shard_count() {
+        let local = collection.collection(shard).map_err(ApiError::from)?;
+        if !local.find(&existence).map_err(ApiError::from)?.is_empty() {
+            return Ok((false, None));
+        }
+        let first = local.find(&oldest_query).map_err(ApiError::from)?;
+        let shard_oldest = first
+            .first()
+            .and_then(|event| event.get("_id"))
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        if let Some(shard_oldest) = shard_oldest {
+            if oldest
+                .as_deref()
+                .is_none_or(|current| shard_oldest.as_str() > current)
+            {
+                oldest = Some(shard_oldest);
+            }
+        }
+    }
+    Ok((oldest.as_deref().is_some_and(|id| id > after), oldest))
 }
 
 fn ttl_cache_deadline(store: &Store) -> Option<Instant> {
@@ -6184,15 +7790,29 @@ fn authorize_graph_edges(
         | Request::HybridSearch { coll, .. } => coll,
         _ => return Ok(()),
     };
-    let rtxn = store.read_txn()?;
-    let Some(collection) = store.collection_at(&rtxn, coll)? else {
+    // A sharded collection keeps its logical graph definition in the shard
+    // catalog, not in the single-store environment, so a `collection_at`
+    // lookup misses it and silently allows a node-only principal to read the
+    // edges. The catalog copy is authoritative: `set_graph` publishes it for
+    // every sharded bind, and the shard-local fallback is always a self-graph
+    // (edge == node), so a differently-named edge collection can only come
+    // from this definition.
+    let def = match store.sharded_catalog(coll)? {
+        Some(catalog) => catalog.graph,
+        None => {
+            let rtxn = store.read_txn()?;
+            let Some(collection) = store.collection_at(&rtxn, coll)? else {
+                return Ok(());
+            };
+            let def = collection.get_graph_in(&rtxn)?;
+            rtxn.commit()
+                .map_err(|err| ApiError::from(nonodb_core::Error::from(err)))?;
+            def
+        }
+    };
+    let Some(def) = def else {
         return Ok(());
     };
-    let Some(def) = collection.get_graph_in(&rtxn)? else {
-        return Ok(());
-    };
-    rtxn.commit()
-        .map_err(|err| ApiError::from(nonodb_core::Error::from(err)))?;
     authz::allow_collection(
         principal,
         nonodb_auth::Action::Read,
@@ -6200,6 +7820,39 @@ fn authorize_graph_edges(
         &def.edge_collection,
         req.op_name(),
     )
+}
+
+/// Resolves the storage profile for a public `create_collection` request.
+///
+/// New collections are always created as `columnar`: the default and the
+/// legacy `"standard"` alias both resolve to `CollectionProfile::Columnar`.
+/// `standard` is legacy read/write only — it is never created again through a
+/// public path, and the create response reports `columnar` rather than echoing
+/// the retired request. `vault` and `timeseries` stay available as explicit
+/// features.
+///
+/// The create path wraps the default columnar collection in a sharded catalog
+/// with one shard; explicit sharding options select the initial shard count.
+pub(crate) fn resolve_create_profile(
+    raw: Option<&str>,
+    sharded: bool,
+    encryption: bool,
+    timeseries: bool,
+) -> Result<CollectionProfile, nonodb_core::Error> {
+    let Some(raw) = raw else {
+        return Ok(if sharded && encryption {
+            CollectionProfile::Vault
+        } else if sharded && timeseries {
+            CollectionProfile::TimeSeries
+        } else {
+            CollectionProfile::Columnar
+        });
+    };
+    match CollectionProfile::parse(raw)? {
+        // Legacy alias: never create a new standard collection.
+        CollectionProfile::Standard => Ok(CollectionProfile::Columnar),
+        other => Ok(other),
+    }
 }
 
 fn read_collection<'a>(
@@ -6256,16 +7909,34 @@ fn unsafe_writes_enabled() -> bool {
         .is_some_and(|value| matches!(value.as_str(), "1" | "true" | "yes" | "on"))
 }
 
+/// The one typed refusal for an unsafe per-write durability hint.
+fn unsafe_durability_disabled() -> ApiError {
+    ApiError {
+        code: "unsafe_durability_disabled".into(),
+        message: "unsafe durability requires NONODB_ALLOW_UNSAFE_WRITES=1".into(),
+        details: None,
+    }
+}
+
+/// Validates the per-write durability hint before any dispatch.
+///
+/// Sharded collections bypass the single-store writer queue, so this check
+/// cannot live only in `submit_write`: every write path (single-store,
+/// columnar-sharded, SQL, batch) must return the same typed refusal.
+fn reject_unsafe_durability(req: &Request) -> Result<(), ApiError> {
+    if req.write_durability() == Durability::Unsafe && !unsafe_writes_enabled() {
+        return Err(unsafe_durability_disabled());
+    }
+    Ok(())
+}
+
 async fn submit_write(
     state: &AppState,
     req: WriteReq,
     durability: Durability,
 ) -> (StatusCode, Json<ApiResponse>) {
     if durability == Durability::Unsafe && !unsafe_writes_enabled() {
-        return respond(Err(ApiError {
-            code: "unsafe_durability_disabled".into(),
-            message: "unsafe durability requires NONODB_ALLOW_UNSAFE_WRITES=1".into(),
-        }));
+        return respond(Err(unsafe_durability_disabled()));
     }
     let index_build = req.is_index_build();
     let timeout = if index_build {
@@ -6323,6 +7994,7 @@ fn execute_read(
         Request::Watch { .. } => Err(ApiError {
             code: "invalid_query".to_string(),
             message: "watch is not supported inside a read batch".to_string(),
+            details: None,
         }),
         Request::Find {
             coll,
@@ -6461,6 +8133,7 @@ fn execute_read(
         }
         Request::Explain {
             coll,
+            pipeline: _,
             filter,
             sort,
             skip,
@@ -6512,6 +8185,7 @@ fn execute_read(
                 return Err(ApiError {
                     code: "invalid_query".into(),
                     message: "$out/$merge are not allowed in a read batch".into(),
+                    details: None,
                 });
             }
             let Some(c) = store.collection_at(rtxn, &coll)? else {
@@ -6525,6 +8199,7 @@ fn execute_read(
                 return Err(ApiError {
                     code: "invalid_sql".into(),
                     message: "SQL writes are not allowed in a read batch".into(),
+                    details: None,
                 });
             }
             let coll = prepared.collection().to_string();
@@ -6569,6 +8244,7 @@ fn execute_read(
             let def = store.stream(&coll)?.ok_or_else(|| ApiError {
                 code: "not_found".into(),
                 message: format!("stream `{coll}` does not exist"),
+                details: None,
             })?;
             Ok(json!({ "stream": def, "head_seq": store.stream_head(&coll)? }))
         }
@@ -6587,10 +8263,12 @@ fn execute_read(
         Request::DatabaseStats => Err(ApiError {
             code: "invalid_query".into(),
             message: "database_stats is not supported inside a read batch".into(),
+            details: None,
         }),
         Request::GetQuota | Request::SetQuota { .. } => Err(ApiError {
             code: "invalid_query".into(),
             message: "quota operations are not supported inside a read batch".into(),
+            details: None,
         }),
         Request::ListSubscriptions { coll } => {
             let list = store.list_subscriptions(&coll)?;
@@ -6749,11 +8427,21 @@ fn execute_read(
         Request::ListCollections => {
             let mut collections = store.collections_in(rtxn)?;
             collections.retain(|coll| principal.can_see_collection(database, coll));
-            Ok(json!({ "collections": collections }))
+            let info: Vec<_> = store
+                .collections_info_in(rtxn)?
+                .into_iter()
+                .filter(|item| {
+                    item.get("name")
+                        .and_then(Value::as_str)
+                        .is_some_and(|name| collections.iter().any(|coll| coll == name))
+                })
+                .collect();
+            Ok(json!({ "collections": collections, "collection_info": info }))
         }
         _ => Err(ApiError {
             code: "invalid_query".to_string(),
             message: "only read ops are allowed in batch".to_string(),
+            details: None,
         }),
     }
 }
@@ -6820,6 +8508,64 @@ fn flatten_join(
 }
 
 #[cfg(test)]
+mod create_profile_tests {
+    use super::*;
+
+    #[test]
+    fn public_default_is_columnar() {
+        assert_eq!(
+            resolve_create_profile(None, false, false, false).unwrap(),
+            CollectionProfile::Columnar
+        );
+    }
+
+    #[test]
+    fn legacy_standard_is_an_alias_for_columnar() {
+        for raw in ["standard", "Standard", ""] {
+            assert_eq!(
+                resolve_create_profile(Some(raw), false, false, false).unwrap(),
+                CollectionProfile::Columnar,
+                "legacy profile {raw:?} must not create a standard collection"
+            );
+        }
+    }
+
+    #[test]
+    fn columnar_vault_and_timeseries_stay_selectable() {
+        assert_eq!(
+            resolve_create_profile(Some("columnar"), false, false, false).unwrap(),
+            CollectionProfile::Columnar
+        );
+        assert_eq!(
+            resolve_create_profile(Some("vault"), false, true, false).unwrap(),
+            CollectionProfile::Vault
+        );
+        assert_eq!(
+            resolve_create_profile(Some("timeseries"), false, false, true).unwrap(),
+            CollectionProfile::TimeSeries
+        );
+        assert_eq!(
+            resolve_create_profile(None, true, true, false).unwrap(),
+            CollectionProfile::Vault
+        );
+        assert_eq!(
+            resolve_create_profile(None, true, false, true).unwrap(),
+            CollectionProfile::TimeSeries
+        );
+        assert_eq!(
+            resolve_create_profile(None, true, false, false).unwrap(),
+            CollectionProfile::Columnar
+        );
+    }
+
+    #[test]
+    fn unknown_profile_is_a_typed_error() {
+        let error = resolve_create_profile(Some("legacy"), false, false, false).unwrap_err();
+        assert_eq!(error.code(), "invalid_collection_profile");
+    }
+}
+
+#[cfg(test)]
 mod stream_error_status_tests {
     use super::*;
 
@@ -6827,7 +8573,24 @@ mod stream_error_status_tests {
         error_status(&ApiError {
             code: code.into(),
             message: "x".into(),
+            details: None,
         })
+    }
+
+    #[test]
+    fn cursor_errors_are_typed() {
+        assert_eq!(
+            cursor_api_error("cursor expired".into()).code,
+            "cursor_expired"
+        );
+        assert_eq!(
+            cursor_api_error("cursor not found".into()).code,
+            "cursor_not_found"
+        );
+        assert_eq!(
+            cursor_api_error("cursor is already being read".into()).code,
+            "cursor_busy"
+        );
     }
 
     #[test]
@@ -6836,10 +8599,16 @@ mod stream_error_status_tests {
         assert_eq!(status("commit_out_of_order"), StatusCode::CONFLICT);
         assert_eq!(status("stream_truncated"), StatusCode::GONE);
         assert_eq!(status("invalid_query"), StatusCode::BAD_REQUEST);
+        assert_eq!(status("cross_shard"), StatusCode::BAD_REQUEST);
+        assert_eq!(status("unsupported_operation"), StatusCode::BAD_REQUEST);
+        assert_eq!(status("partial_commit"), StatusCode::OK);
         assert_eq!(
             status("resource_exhausted"),
             StatusCode::UNPROCESSABLE_ENTITY
         );
+        assert_eq!(status("unavailable_shard"), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(status("shard_limit"), StatusCode::INSUFFICIENT_STORAGE);
+        assert_eq!(status("catalog_busy"), StatusCode::CONFLICT);
         // Unknown codes stay server faults.
         assert_eq!(status("weird"), StatusCode::INTERNAL_SERVER_ERROR);
     }
@@ -6850,9 +8619,13 @@ pub(crate) fn error_status(err: &ApiError) -> StatusCode {
         "duplicate_key"
         | "invalid_id"
         | "invalid_query"
+        | "cross_shard"
+        | "unsupported_operation"
         | "invalid_sql"
         | "invalid_json"
         | "invalid_collection"
+        | "cursor_not_resumable"
+        | "cursor_expired"
         | "vault_key_required"
         | "vault_key_unexpected"
         | "invalid_vault_key"
@@ -6871,9 +8644,14 @@ pub(crate) fn error_status(err: &ApiError) -> StatusCode {
         // Expected consumer-protocol outcomes, not server faults.
         "stale_lease" | "commit_out_of_order" | "stream_paused" => StatusCode::CONFLICT,
         "stream_truncated" => StatusCode::GONE,
+        "catalog_busy" | "catalog_stale" | "collection_exists" => StatusCode::CONFLICT,
+        "partial_commit" => StatusCode::OK,
+        "unavailable_shard" => StatusCode::SERVICE_UNAVAILABLE,
+        "shard_limit" => StatusCode::INSUFFICIENT_STORAGE,
         "database_limit" => StatusCode::SERVICE_UNAVAILABLE,
         "database_busy" => StatusCode::CONFLICT,
         "wal_full" | "quota_exceeded" => StatusCode::INSUFFICIENT_STORAGE,
+        "storage_full" => StatusCode::INSUFFICIENT_STORAGE,
         "unsafe_durability_disabled" => StatusCode::BAD_REQUEST,
         "unauthorized" => StatusCode::UNAUTHORIZED,
         "forbidden" | "read_only" => StatusCode::FORBIDDEN,

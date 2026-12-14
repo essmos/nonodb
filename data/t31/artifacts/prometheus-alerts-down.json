@@ -1,0 +1,1 @@
+{"status":"success","data":{"alerts":[{"labels":{"alertname":"NonoDBDown","instance":"nonodb","job":"nonodb","severity":"critical"},"annotations":{"description":"Prometheus cannot scrape NonoDB for more than one minute.","summary":"NonoDB scrape target is down"},"state":"firing","activeAt":"2026-12-13T01:24:14.141892665Z","value":"0e+00"}]}}

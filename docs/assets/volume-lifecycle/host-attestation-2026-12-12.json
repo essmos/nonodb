@@ -1,0 +1,76 @@
+{
+  "attestation_sha256": "4f5b0b9deab0ba893797cea35156a76dfbba095c9d8681476a24baa2687c6cfe",
+  "backup_staging": "/home/docker/nono-ts-general/data/t16/t16a/check-target/.backup-staging",
+  "data_root": "/home/docker/nono-ts-general/data/t16/t16a/check-target",
+  "drill": {
+    "reason": "off-host check cannot exercise a real unlock failure; run docs/volume-lifecycle.md#real-host-drill on an encrypted host",
+    "state": "NOT_RUN"
+  },
+  "generated_at": "2026-12-12T19:02:18.032566Z",
+  "generated_at_unix": 1797102138,
+  "host": {
+    "checker": "scripts/volume_lifecycle_check.py",
+    "checker_sha256": "2c7df73936505833f04c29f955d02c6bba84a0922e3048881a589b4008a6bda6",
+    "hostname": "dev",
+    "machine_id_sha256": "0fc41c3feb1d8b812f717d794b54c893a2389839805a3dc2ab74bec1068e7fe6"
+  },
+  "key_paths": {
+    "entries": [
+      {
+        "inside_data_root": false,
+        "path": "/etc/nonodb/volume.key",
+        "verdict": "PASS"
+      }
+    ],
+    "verdict": "PASS"
+  },
+  "not_run": [
+    "real-host encrypted-volume drill (requires a LUKS/ZFS-encrypted host and a reboot)"
+  ],
+  "overall": "NOT_RUN",
+  "policy": "require",
+  "schema": "nonodb.volume-attestation/1",
+  "targets": {
+    "backup_staging": {
+      "fs_type": "zfs",
+      "major_minor": "0:54",
+      "mount_point": "/",
+      "path": "/home/docker/nono-ts-general/data/t16/t16a/check-target/.backup-staging",
+      "reason": "filesystem is zfs and the `zfs` CLI is unavailable in this view; run `zfs get encryption,keystatus <dataset>` on the host",
+      "source": "data/subvol-100-disk-0",
+      "verdict": "NOT_RUN"
+    },
+    "data_root": {
+      "fs_type": "zfs",
+      "major_minor": "0:54",
+      "mount_point": "/",
+      "path": "/home/docker/nono-ts-general/data/t16/t16a/check-target",
+      "reason": "filesystem is zfs and the `zfs` CLI is unavailable in this view; run `zfs get encryption,keystatus <dataset>` on the host",
+      "source": "data/subvol-100-disk-0",
+      "verdict": "NOT_RUN"
+    },
+    "docker_volume": {
+      "reason": "no --docker-volume given (not a Docker deployment, or the volume name and its host mountpoint were not supplied)",
+      "verdict": "SKIP"
+    },
+    "swap": {
+      "entries": [
+        {
+          "device": "none",
+          "reason": "swap entry type `virtual` cannot be mapped to a block device",
+          "type": "virtual",
+          "verdict": "NOT_RUN"
+        }
+      ],
+      "verdict": "NOT_RUN"
+    }
+  },
+  "unlock": {
+    "checked": "data root present and its mount device encryption proven",
+    "checked_before_daemon_start": true,
+    "evidence": "filesystem is zfs and the `zfs` CLI is unavailable in this view; run `zfs get encryption,keystatus <dataset>` on the host",
+    "root_exists": true,
+    "state": "unlocked",
+    "verdict": "NOT_RUN"
+  }
+}

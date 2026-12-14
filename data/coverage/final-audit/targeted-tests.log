@@ -1,0 +1,68 @@
+===== shard_catalog_rollback =====
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.22s
+warning: the following packages contain code that will be rejected by a future version of Rust: proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+     Running tests/shard_catalog_rollback.rs (target/debug/build/nonodb-core/a202cb569b3a4638/out/shard_catalog_rollback-a202cb569b3a4638)
+
+running 7 tests
+test rollback_refuses_unknown_and_incompatible_versions_typed ... ok
+test rollback_refuses_a_corrupt_snapshot_without_touching_the_catalog ... ok
+test rollback_refuses_an_edited_snapshot_with_a_recomputed_checksum ... ok
+test rollback_is_refused_while_the_collection_is_open ... ok
+test rollback_refuses_a_missing_shard_and_names_it ... ok
+test create_add_shard_reindex_then_rollback_restores_the_prior_topology ... ok
+test history_is_bounded_by_the_retention_limit ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+
+exit=0
+===== shard_sort_bson =====
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.23s
+warning: the following packages contain code that will be rejected by a future version of Rust: proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+     Running tests/shard_sort_bson.rs (target/debug/build/nonodb-core/bf63e9f379247c12/out/shard_sort_bson-bf63e9f379247c12)
+
+running 5 tests
+test mixed_bson_sort_matches_single_store_under_aggregate_sort ... ok
+test random_mixed_corpus_sorts_identically_on_ten_shards ... ok
+test mixed_bson_sort_matches_single_store_on_ten_shards ... ok
+test type_filtered_sort_matches_single_store ... ok
+test mixed_bson_sort_matches_single_store_with_a_secondary_index ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.21s
+
+exit=0
+===== shard_restore =====
+   Compiling nonodb-core v0.35.0 (/home/docker/nono-ts-general/nonodb-core)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.91s
+warning: the following packages contain code that will be rejected by a future version of Rust: proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+     Running tests/shard_restore.rs (target/debug/build/nonodb-core/1343f7e044a33fd9/out/shard_restore-1343f7e044a33fd9)
+
+running 2 tests
+test restore_marks_a_failed_shard_active_and_refuses_a_foreign_backup ... ok
+test destroyed_shard_fails_typed_healthy_shards_serve_and_only_that_shard_is_restored ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+
+exit=0
+===== shard_aggregate_accumulators =====
+   Compiling nonodb-core v0.35.0 (/home/docker/nono-ts-general/nonodb-core)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.00s
+warning: the following packages contain code that will be rejected by a future version of Rust: proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+     Running tests/shard_aggregate_accumulators.rs (target/debug/build/nonodb-core/dee53f64ed0d460c/out/shard_aggregate_accumulators-dee53f64ed0d460c)
+
+running 8 tests
+test sharded_financial_series_crosses_the_shard_boundary_in_one_partition ... ok
+test sharded_financial_window_series_matches_single_store ... ok
+test sharded_market_session_streams_and_matches_single_store ... ok
+test sharded_group_accumulators_match_single_store ... ok
+test sharded_push_and_add_to_set_merge_across_shards ... ok
+test sharded_sample_is_one_uniform_global_sample ... ok
+test sharded_time_bucket_gapfill_matches_single_store ... ok
+test sharded_whole_document_accumulators_are_not_truncated ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 39.38s
+
+exit=0

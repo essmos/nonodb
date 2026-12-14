@@ -15,7 +15,7 @@ outbox producer. Group mode tails by `_seq` and is described in
 > **Streams:** server-side offsets, consumer groups, and in-flight range leases
 > are implemented (see [consumer groups](#consumer-groups-and-durable-offsets)).
 > Offset-driven retention is implemented; byte-based retention (`max_bytes`) is
-> still planned. Details in the [streams groups plan](streams-groups-plan.md).
+> still planned.
 
 The normal mode tails existing documents by `_id`. It is **not** an automatic
 change stream for arbitrary collections; updates and deletes are not emitted.
@@ -558,10 +558,12 @@ or remove it, is rejected with `invalid_query`.
 
 Events written **before** `create_stream` have no `_seq` and are not delivered
 by group reads. Define the stream before writing events, or backfill them.
-Automatic change events (collection event configs and subscriptions, which the
-daemon writes into `_events`) go through the same writer path and get offsets
-too, so a group over `_events` sees both explicit and automatic events in one
-order.
+Automatic change events from collection event configs are written by the daemon
+in the source transaction and go through the same writer path, so they get
+offsets too. Subscription events are appended later by the external
+subscription worker through a normal `_events` insert; the daemon writer never
+evaluates a rule. Either way a group over `_events` sees explicit and automatic
+events in one order.
 
 If the collection does not exist yet, `create_stream` creates it as a standard
 collection. Only standard collections can back a stream: time-series buckets and
@@ -618,6 +620,23 @@ Group reads order by `_seq`, not `_id`, so out-of-order `_id` commits cannot
 reorder events, and the late-commit overlap rescan used by `_id` tails is not
 needed: there are no gaps. `filter`, `types`, and `projection` behave as in the
 `_id` tail.
+
+On a **sharded** collection group reads work, but the `_id` tail does not:
+`_seq` is allocated from one pinned counter in the database's root store (never
+from a shard's replication sequence), and a claimed global range is served by
+every shard and merged by `_seq`. Group reads, claims and commits are unchanged
+in shape. `watch` without `mode: "group"` is served from the collection's
+automatic change events (enable its event setting first); `mode: "live"` is
+rewritten onto the same outbox — the document filter is mapped to
+`payload.after`/`payload.before`, `ops` become event types, the cursor is
+pinned at the current outbox head, and the stream keeps the live ready frame
+and `subscription.*` event shape (auto-enabling the permissive event config
+when disabled; `count` is maintained per delivered event, `once`/`projection`
+are a typed refusal). `prune_stream` is refused with
+`sharded_stream_prune_not_wired` because a global contiguous retention boundary
+is not implemented. See
+[sharded-streams-seq.md](sharded-streams-seq.md) for the design and the exact
+limits.
 
 The filter is part of the member's subscription. If a claimed range contains no
 events matching it, the server **acknowledges that range** and keeps polling: the

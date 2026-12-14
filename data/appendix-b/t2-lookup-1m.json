@@ -1,0 +1,120 @@
+{
+  "schema": "nono.t2_point_reader_lookup_1m.v1",
+  "status": "PASS",
+  "dataset": {
+    "documents": 1000000,
+    "shards": 10,
+    "generator": "nonodb-core/examples/normal_dataset_import.rs",
+    "single_path": "data/lookup-single-1m",
+    "sharded_path": "data/lookup-sharded-1m",
+    "sealed": true,
+    "compacted": true,
+    "index": "by_status_ts"
+  },
+  "measurement": {
+    "operation": "lookup by _id, one key per call",
+    "samples_per_run": 5000,
+    "runs": 5,
+    "aggregation": "median of per-run p50/p95"
+  },
+  "single_store": {
+    "runs": [
+      {
+        "p50_ms": 0.006208,
+        "p95_ms": 0.0066619999999999995,
+        "n": 5000,
+        "rows": 1000000,
+        "find_filter_sort_ms": 0.479361
+      },
+      {
+        "p50_ms": 0.00622,
+        "p95_ms": 0.009949000000000001,
+        "n": 5000,
+        "rows": 1000000,
+        "find_filter_sort_ms": 0.444567
+      },
+      {
+        "p50_ms": 0.006117999999999999,
+        "p95_ms": 0.009902,
+        "n": 5000,
+        "rows": 1000000,
+        "find_filter_sort_ms": 0.44656399999999996
+      },
+      {
+        "p50_ms": 0.006247,
+        "p95_ms": 0.009867,
+        "n": 5000,
+        "rows": 1000000,
+        "find_filter_sort_ms": 0.446378
+      },
+      {
+        "p50_ms": 0.006096,
+        "p95_ms": 0.011704,
+        "n": 5000,
+        "rows": 1000000,
+        "find_filter_sort_ms": 0.476579
+      }
+    ],
+    "p50_ms": 0.006208,
+    "p95_ms": 0.009902
+  },
+  "sharded": {
+    "runs": [
+      {
+        "p50_ms": 0.006387,
+        "p95_ms": 0.010537,
+        "p99_ms": 0.01388,
+        "n": 5000
+      },
+      {
+        "p50_ms": 0.006354,
+        "p95_ms": 0.011846,
+        "p99_ms": 0.018071,
+        "n": 5000
+      },
+      {
+        "p50_ms": 0.00646,
+        "p95_ms": 0.00704,
+        "p99_ms": 0.013819,
+        "n": 5000
+      },
+      {
+        "p50_ms": 0.00638,
+        "p95_ms": 0.01024,
+        "p99_ms": 0.014505,
+        "n": 5000
+      },
+      {
+        "p50_ms": 0.006475,
+        "p95_ms": 0.01028,
+        "p99_ms": 0.016385,
+        "n": 5000
+      }
+    ],
+    "p50_ms": 0.006387,
+    "p95_ms": 0.01028
+  },
+  "ratios": {
+    "p50": 1.0288,
+    "p95": 1.0382,
+    "limit": 1.25
+  },
+  "commands": [
+    "TARGET_PROFILE=columnar IMPORT_SEAL=1 IMPORT_INDEX=1 NONODB_MAP_SIZE=8589934592 ./target/release/examples/normal_dataset_import data/lookup-single-1m docs 1000000 2000",
+    "TARGET_PROFILE=sharded IMPORT_SEAL=1 IMPORT_INDEX=1 NONODB_MAP_SIZE=8589934592 ./target/release/examples/normal_dataset_import data/lookup-sharded-1m docs 1000000 2000",
+    "SINGLE_BENCH_LOOKUP_SAMPLE=5000 ./target/release/examples/single_bench data/lookup-single-1m docs 100",
+    "SHARD_BENCH_LOOKUP_SAMPLE=5000 ./target/release/examples/shard_bench data/lookup-sharded-1m docs 100"
+  ],
+  "logs": [
+    "data/appendix-b/t2-logs/single-1.json",
+    "data/appendix-b/t2-logs/single-2.json",
+    "data/appendix-b/t2-logs/single-3.json",
+    "data/appendix-b/t2-logs/single-4.json",
+    "data/appendix-b/t2-logs/single-5.json",
+    "data/appendix-b/t2-logs/shard-1.log",
+    "data/appendix-b/t2-logs/shard-2.log",
+    "data/appendix-b/t2-logs/shard-3.log",
+    "data/appendix-b/t2-logs/shard-4.log",
+    "data/appendix-b/t2-logs/shard-5.log"
+  ]
+}

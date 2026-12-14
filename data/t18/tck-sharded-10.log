@@ -1,0 +1,30 @@
+ Container nonodb-t18-tck-run-3c7adbcc9a3e Creating 
+ Container nonodb-t18-tck-run-3c7adbcc9a3e Created 
+Traceback (most recent call last):
+  File "/src/scripts/cypher_tck.py", line 1192, in <module>
+    raise SystemExit(main())
+                     ~~~~^^
+  File "/src/scripts/cypher_tck.py", line 1087, in main
+    proc, db, nodes, edges = start_daemon(daemon, args.profile, args.shards)
+                             ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/src/scripts/cypher_tck.py", line 1024, in start_daemon
+    nodes.set_graph("edges")
+    ~~~~~~~~~~~~~~~^^^^^^^^^
+  File "/src/client/nonodb.py", line 1739, in set_graph
+    return self._db.exec(
+           ~~~~~~~~~~~~~^
+        {
+        ^
+    ...<13 lines>...
+        }
+        ^
+    )["graph"]
+    ^
+  File "/src/client/nonodb.py", line 517, in exec
+    result = self._exec_uncached(payload, op, headers, timeout)
+  File "/src/client/nonodb.py", line 595, in _exec_uncached
+    raise NonoDBError(
+    ...<3 lines>...
+    )
+nonodb.NonoDBError: invalid_query: invalid query: graph edge collection `edges` does not exist
+

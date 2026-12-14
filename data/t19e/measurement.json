@@ -1,0 +1,1795 @@
+{
+  "artifact": "data/t19e/measurement.json",
+  "task": "T19e",
+  "generated_at": "2026-12-12T14:35:51Z",
+  "build": {
+    "commit": "7f9ec1065722aea680d5f413131392966e032aeb",
+    "branch": "wip/t35-typed-partials",
+    "daemon": "target/release/nonodb-daemon",
+    "daemon_sha256": "f92427a4d3a63fed8776c5b943f685330a33cf542487d9f132f43bcc499b279b"
+  },
+  "plan": {
+    "runs_per_side": 3,
+    "median": "median of the three per-run p50/p95 values",
+    "sides": [
+      "single",
+      "sharded"
+    ],
+    "fixtures": {
+      "single": "data/t36-columnar-1m (single collection `docs`, 1,000,000 docs, columnar/segment)",
+      "sharded": "data/comparable-1m/default/docs (10 shards, suffix key, 1,000,000 docs, columnar/segment)"
+    },
+    "copies": "disposable copies under data/t19e/work-*; no dataset rebuild, no inserts; 100M not used",
+    "warmup": 3,
+    "no_100m": true,
+    "standard_profile_run": false
+  },
+  "rows": {
+    "s11-001": {
+      "id": "s11-001",
+      "surface": "http",
+      "name": "/healthz, /readyz, /readyz/write",
+      "operations": [
+        "http_healthz",
+        "http_readyz",
+        "http_readyz_write"
+      ],
+      "operation_timings": [
+        {
+          "operation": "http_healthz",
+          "status": "measured",
+          "single_p50_ms": 0.475626,
+          "single_p95_ms": 0.532185,
+          "sharded_p50_ms": 0.514158,
+          "sharded_p95_ms": 0.688149,
+          "p50_ratio_sharded_over_single": 1.081,
+          "p95_ratio_sharded_over_single": 1.2931
+        },
+        {
+          "operation": "http_readyz",
+          "status": "measured",
+          "single_p50_ms": 0.741471,
+          "single_p95_ms": 0.91033,
+          "sharded_p50_ms": 0.841307,
+          "sharded_p95_ms": 0.965402,
+          "p50_ratio_sharded_over_single": 1.1346,
+          "p95_ratio_sharded_over_single": 1.0605
+        },
+        {
+          "operation": "http_readyz_write",
+          "status": "measured",
+          "single_p50_ms": 0.737661,
+          "single_p95_ms": 0.918334,
+          "sharded_p50_ms": 0.850444,
+          "sharded_p95_ms": 1.020611,
+          "p50_ratio_sharded_over_single": 1.1529,
+          "p95_ratio_sharded_over_single": 1.1114
+        }
+      ],
+      "status": "measured",
+      "single_p50_ms": 0.651586,
+      "single_p95_ms": 0.78695,
+      "sharded_p50_ms": 0.735303,
+      "sharded_p95_ms": 0.891387,
+      "p50_ratio_sharded_over_single": 1.1285,
+      "p95_ratio_sharded_over_single": 1.1327,
+      "reason": null
+    },
+    "s11-004": {
+      "id": "s11-004",
+      "surface": "http",
+      "name": "/v1/server",
+      "operations": [
+        "http_server"
+      ],
+      "operation_timings": [
+        {
+          "operation": "http_server",
+          "status": "measured",
+          "single_p50_ms": 0.519833,
+          "single_p95_ms": 0.771946,
+          "sharded_p50_ms": 0.538005,
+          "sharded_p95_ms": 0.748291,
+          "p50_ratio_sharded_over_single": 1.035,
+          "p95_ratio_sharded_over_single": 0.9694
+        }
+      ],
+      "status": "measured",
+      "single_p50_ms": 0.519833,
+      "single_p95_ms": 0.771946,
+      "sharded_p50_ms": 0.538005,
+      "sharded_p95_ms": 0.748291,
+      "p50_ratio_sharded_over_single": 1.035,
+      "p95_ratio_sharded_over_single": 0.9694,
+      "reason": null
+    },
+    "s11-005": {
+      "id": "s11-005",
+      "surface": "http",
+      "name": "/v1/network + firewall",
+      "operations": [
+        "http_network",
+        "http_network_firewall_put",
+        "http_network_firewall_delete"
+      ],
+      "operation_timings": [
+        {
+          "operation": "http_network",
+          "status": "measured",
+          "single_p50_ms": 5.392969,
+          "single_p95_ms": 5.932054,
+          "sharded_p50_ms": 4.942611,
+          "sharded_p95_ms": 5.267061,
+          "p50_ratio_sharded_over_single": 0.9165,
+          "p95_ratio_sharded_over_single": 0.8879
+        },
+        {
+          "operation": "http_network_firewall_put",
+          "status": "measured",
+          "single_p50_ms": 6.784593,
+          "single_p95_ms": 14.661063,
+          "sharded_p50_ms": 5.947184,
+          "sharded_p95_ms": 6.270925,
+          "p50_ratio_sharded_over_single": 0.8766,
+          "p95_ratio_sharded_over_single": 0.4277
+        },
+        {
+          "operation": "http_network_firewall_delete",
+          "status": "measured",
+          "single_p50_ms": 18.755335,
+          "single_p95_ms": 23.828596,
+          "sharded_p50_ms": 18.769113,
+          "sharded_p95_ms": 24.013112,
+          "p50_ratio_sharded_over_single": 1.0007,
+          "p95_ratio_sharded_over_single": 1.0077
+        }
+      ],
+      "status": "measured",
+      "single_p50_ms": 10.310966,
+      "single_p95_ms": 14.807238,
+      "sharded_p50_ms": 9.886303,
+      "sharded_p95_ms": 11.850366,
+      "p50_ratio_sharded_over_single": 0.9588,
+      "p95_ratio_sharded_over_single": 0.8003,
+      "reason": null
+    },
+    "s11-006": {
+      "id": "s11-006",
+      "surface": "http",
+      "name": "/v1/auth",
+      "operations": [
+        "http_auth"
+      ],
+      "operation_timings": [
+        {
+          "operation": "http_auth",
+          "status": "measured",
+          "single_p50_ms": 0.74796,
+          "single_p95_ms": 0.978297,
+          "sharded_p50_ms": 0.639072,
+          "sharded_p95_ms": 0.845686,
+          "p50_ratio_sharded_over_single": 0.8544,
+          "p95_ratio_sharded_over_single": 0.8644
+        }
+      ],
+      "status": "measured",
+      "single_p50_ms": 0.74796,
+      "single_p95_ms": 0.978297,
+      "sharded_p50_ms": 0.639072,
+      "sharded_p95_ms": 0.845686,
+      "p50_ratio_sharded_over_single": 0.8544,
+      "p95_ratio_sharded_over_single": 0.8644,
+      "reason": null
+    },
+    "s13-007": {
+      "id": "s13-007",
+      "surface": "wire",
+      "name": "Mongo hello/buildInfo/getParameter",
+      "operations": [
+        "wire_hello_buildinfo_getparameter"
+      ],
+      "operation_timings": [
+        {
+          "operation": "wire_hello_buildinfo_getparameter",
+          "status": "measured",
+          "single_p50_ms": 0.371246,
+          "single_p95_ms": 0.425198,
+          "sharded_p50_ms": 0.373595,
+          "sharded_p95_ms": 0.570638,
+          "p50_ratio_sharded_over_single": 1.0063,
+          "p95_ratio_sharded_over_single": 1.3421
+        }
+      ],
+      "status": "measured",
+      "single_p50_ms": 0.371246,
+      "single_p95_ms": 0.425198,
+      "sharded_p50_ms": 0.373595,
+      "sharded_p95_ms": 0.570638,
+      "p50_ratio_sharded_over_single": 1.0063,
+      "p95_ratio_sharded_over_single": 1.3421,
+      "reason": null
+    },
+    "s14-001": {
+      "id": "s14-001",
+      "surface": "gui",
+      "name": "GUI connect / profile / server info",
+      "operations": [
+        "http_list_collections",
+        "http_server"
+      ],
+      "operation_timings": [
+        {
+          "operation": "http_list_collections",
+          "status": "measured",
+          "single_p50_ms": 0.909415,
+          "single_p95_ms": 1.176269,
+          "sharded_p50_ms": 0.843672,
+          "sharded_p95_ms": 1.09942,
+          "p50_ratio_sharded_over_single": 0.9277,
+          "p95_ratio_sharded_over_single": 0.9347
+        },
+        {
+          "operation": "http_server",
+          "status": "measured",
+          "single_p50_ms": 0.519833,
+          "single_p95_ms": 0.771946,
+          "sharded_p50_ms": 0.538005,
+          "sharded_p95_ms": 0.748291,
+          "p50_ratio_sharded_over_single": 1.035,
+          "p95_ratio_sharded_over_single": 0.9694
+        }
+      ],
+      "status": "measured",
+      "single_p50_ms": 0.714624,
+      "single_p95_ms": 0.974108,
+      "sharded_p50_ms": 0.690838,
+      "sharded_p95_ms": 0.923856,
+      "p50_ratio_sharded_over_single": 0.9667,
+      "p95_ratio_sharded_over_single": 0.9484,
+      "reason": null
+    },
+    "s14-015": {
+      "id": "s14-015",
+      "surface": "gui",
+      "name": "GUI network",
+      "operations": [
+        "http_network"
+      ],
+      "operation_timings": [
+        {
+          "operation": "http_network",
+          "status": "measured",
+          "single_p50_ms": 5.392969,
+          "single_p95_ms": 5.932054,
+          "sharded_p50_ms": 4.942611,
+          "sharded_p95_ms": 5.267061,
+          "p50_ratio_sharded_over_single": 0.9165,
+          "p95_ratio_sharded_over_single": 0.8879
+        }
+      ],
+      "status": "measured",
+      "single_p50_ms": 5.392969,
+      "single_p95_ms": 5.932054,
+      "sharded_p50_ms": 4.942611,
+      "sharded_p95_ms": 5.267061,
+      "p50_ratio_sharded_over_single": 0.9165,
+      "p95_ratio_sharded_over_single": 0.8879,
+      "reason": null
+    },
+    "s14-016": {
+      "id": "s14-016",
+      "surface": "gui",
+      "name": "GUI authorization",
+      "operations": [
+        "http_auth"
+      ],
+      "operation_timings": [
+        {
+          "operation": "http_auth",
+          "status": "measured",
+          "single_p50_ms": 0.74796,
+          "single_p95_ms": 0.978297,
+          "sharded_p50_ms": 0.639072,
+          "sharded_p95_ms": 0.845686,
+          "p50_ratio_sharded_over_single": 0.8544,
+          "p95_ratio_sharded_over_single": 0.8644
+        }
+      ],
+      "status": "measured",
+      "single_p50_ms": 0.74796,
+      "single_p95_ms": 0.978297,
+      "sharded_p50_ms": 0.639072,
+      "sharded_p95_ms": 0.845686,
+      "p50_ratio_sharded_over_single": 0.8544,
+      "p95_ratio_sharded_over_single": 0.8644,
+      "reason": null
+    },
+    "s14-017": {
+      "id": "s14-017",
+      "surface": "gui",
+      "name": "GUI sidebar / collection list / command palette",
+      "operations": [
+        "http_list_collections",
+        "http_healthz_plus_sidebar"
+      ],
+      "operation_timings": [
+        {
+          "operation": "http_list_collections",
+          "status": "measured",
+          "single_p50_ms": 0.909415,
+          "single_p95_ms": 1.176269,
+          "sharded_p50_ms": 0.843672,
+          "sharded_p95_ms": 1.09942,
+          "p50_ratio_sharded_over_single": 0.9277,
+          "p95_ratio_sharded_over_single": 0.9347
+        },
+        {
+          "operation": "http_healthz_plus_sidebar",
+          "status": "measured",
+          "single_p50_ms": 1.597438,
+          "single_p95_ms": 2.081861,
+          "sharded_p50_ms": 1.395115,
+          "sharded_p95_ms": 1.835525,
+          "p50_ratio_sharded_over_single": 0.8733,
+          "p95_ratio_sharded_over_single": 0.8817
+        }
+      ],
+      "status": "measured",
+      "single_p50_ms": 1.253426,
+      "single_p95_ms": 1.629065,
+      "sharded_p50_ms": 1.119394,
+      "sharded_p95_ms": 1.467472,
+      "p50_ratio_sharded_over_single": 0.8931,
+      "p95_ratio_sharded_over_single": 0.9008,
+      "reason": null
+    },
+    "s10-002": {
+      "id": "s10-002",
+      "surface": "api",
+      "name": "database_stats",
+      "operations": [
+        "admin_database_stats"
+      ],
+      "operation_timings": [
+        {
+          "operation": "admin_database_stats",
+          "status": "measured",
+          "single_p50_ms": 0.951287,
+          "single_p95_ms": 1.220385,
+          "sharded_p50_ms": 0.826705,
+          "sharded_p95_ms": 0.968662,
+          "p50_ratio_sharded_over_single": 0.869,
+          "p95_ratio_sharded_over_single": 0.7937
+        }
+      ],
+      "status": "measured",
+      "single_p50_ms": 0.951287,
+      "single_p95_ms": 1.220385,
+      "sharded_p50_ms": 0.826705,
+      "sharded_p95_ms": 0.968662,
+      "p50_ratio_sharded_over_single": 0.869,
+      "p95_ratio_sharded_over_single": 0.7937,
+      "reason": null
+    },
+    "s10-003": {
+      "id": "s10-003",
+      "surface": "api",
+      "name": "get_quota",
+      "operations": [
+        "admin_get_quota"
+      ],
+      "operation_timings": [
+        {
+          "operation": "admin_get_quota",
+          "status": "measured",
+          "single_p50_ms": 0.917428,
+          "single_p95_ms": 1.147124,
+          "sharded_p50_ms": 0.813369,
+          "sharded_p95_ms": 1.037033,
+          "p50_ratio_sharded_over_single": 0.8866,
+          "p95_ratio_sharded_over_single": 0.904
+        }
+      ],
+      "status": "measured",
+      "single_p50_ms": 0.917428,
+      "single_p95_ms": 1.147124,
+      "sharded_p50_ms": 0.813369,
+      "sharded_p95_ms": 1.037033,
+      "p50_ratio_sharded_over_single": 0.8866,
+      "p95_ratio_sharded_over_single": 0.904,
+      "reason": null
+    },
+    "s10-004": {
+      "id": "s10-004",
+      "surface": "api",
+      "name": "set_quota",
+      "operations": [
+        "admin_set_quota"
+      ],
+      "operation_timings": [
+        {
+          "operation": "admin_set_quota",
+          "status": "measured",
+          "single_p50_ms": 1.498384,
+          "single_p95_ms": 1.859066,
+          "sharded_p50_ms": 1.432839,
+          "sharded_p95_ms": 1.709451,
+          "p50_ratio_sharded_over_single": 0.9563,
+          "p95_ratio_sharded_over_single": 0.9195
+        }
+      ],
+      "status": "measured",
+      "single_p50_ms": 1.498384,
+      "single_p95_ms": 1.859066,
+      "sharded_p50_ms": 1.432839,
+      "sharded_p95_ms": 1.709451,
+      "p50_ratio_sharded_over_single": 0.9563,
+      "p95_ratio_sharded_over_single": 0.9195,
+      "reason": null
+    },
+    "s10-010": {
+      "id": "s10-010",
+      "surface": "api",
+      "name": "sync",
+      "operations": [
+        "admin_sync"
+      ],
+      "operation_timings": [
+        {
+          "operation": "admin_sync",
+          "status": "measured",
+          "single_p50_ms": 0.874603,
+          "single_p95_ms": 1.094142,
+          "sharded_p50_ms": 0.615981,
+          "sharded_p95_ms": 0.858865,
+          "p50_ratio_sharded_over_single": 0.7043,
+          "p95_ratio_sharded_over_single": 0.785
+        }
+      ],
+      "status": "measured",
+      "single_p50_ms": 0.874603,
+      "single_p95_ms": 1.094142,
+      "sharded_p50_ms": 0.615981,
+      "sharded_p95_ms": 0.858865,
+      "p50_ratio_sharded_over_single": 0.7043,
+      "p95_ratio_sharded_over_single": 0.785,
+      "reason": null
+    },
+    "s10-011": {
+      "id": "s10-011",
+      "surface": "api",
+      "name": "map_info",
+      "operations": [
+        "admin_map_info"
+      ],
+      "operation_timings": [
+        {
+          "operation": "admin_map_info",
+          "status": "measured",
+          "single_p50_ms": 0.855872,
+          "single_p95_ms": 1.06209,
+          "sharded_p50_ms": 0.608651,
+          "sharded_p95_ms": 0.884842,
+          "p50_ratio_sharded_over_single": 0.7111,
+          "p95_ratio_sharded_over_single": 0.8331
+        }
+      ],
+      "status": "measured",
+      "single_p50_ms": 0.855872,
+      "single_p95_ms": 1.06209,
+      "sharded_p50_ms": 0.608651,
+      "sharded_p95_ms": 0.884842,
+      "p50_ratio_sharded_over_single": 0.7111,
+      "p95_ratio_sharded_over_single": 0.8331,
+      "reason": null
+    },
+    "s10-012": {
+      "id": "s10-012",
+      "surface": "api",
+      "name": "resize_map",
+      "operations": [
+        "admin_resize_map"
+      ],
+      "operation_timings": [
+        {
+          "operation": "admin_resize_map",
+          "status": "measured",
+          "single_p50_ms": 0.712597,
+          "single_p95_ms": 0.981963,
+          "sharded_p50_ms": 0.888322,
+          "sharded_p95_ms": 1.199927,
+          "p50_ratio_sharded_over_single": 1.2466,
+          "p95_ratio_sharded_over_single": 1.222
+        }
+      ],
+      "status": "measured",
+      "single_p50_ms": 0.712597,
+      "single_p95_ms": 0.981963,
+      "sharded_p50_ms": 0.888322,
+      "sharded_p95_ms": 1.199927,
+      "p50_ratio_sharded_over_single": 1.2466,
+      "p95_ratio_sharded_over_single": 1.222,
+      "reason": null
+    },
+    "gui_profile_save_load": {
+      "id": "gui_profile_save_load",
+      "surface": "gui",
+      "name": "GUI connection profile save/load",
+      "status": "typed_reason",
+      "reason": "typed: connection profile save/load is browser localStorage only (gui/src/api.ts saveProfiles/loadProfiles); no daemon request is issued, so sharding cannot affect it"
+    }
+  },
+  "sides": {
+    "single": {
+      "root": "data/t19e/work-single",
+      "collection_info": {
+        "collection_info": [
+          {
+            "columnar": {
+              "bucket_max_bytes": 524288,
+              "bucket_max_docs": 512,
+              "compression": "balanced",
+              "storage": "segment"
+            },
+            "name": "docs",
+            "profile": "columnar",
+            "sharded": false
+          }
+        ],
+        "collections": [
+          "docs"
+        ]
+      },
+      "documents": 1000000,
+      "operations": {
+        "http_healthz": {
+          "p50_ms": 0.475626,
+          "p95_ms": 0.532185,
+          "runs": [
+            {
+              "p50_ms": 0.48426,
+              "p95_ms": 0.70914,
+              "min_ms": 0.45262,
+              "max_ms": 3.733155,
+              "samples": 150
+            },
+            {
+              "p50_ms": 0.474648,
+              "p95_ms": 0.501104,
+              "min_ms": 0.457066,
+              "max_ms": 0.913884,
+              "samples": 150
+            },
+            {
+              "p50_ms": 0.475626,
+              "p95_ms": 0.532185,
+              "min_ms": 0.453001,
+              "max_ms": 0.895409,
+              "samples": 150
+            }
+          ],
+          "iterations": 150
+        },
+        "http_readyz": {
+          "p50_ms": 0.741471,
+          "p95_ms": 0.91033,
+          "runs": [
+            {
+              "p50_ms": 0.720638,
+              "p95_ms": 0.944626,
+              "min_ms": 0.636532,
+              "max_ms": 0.986659,
+              "samples": 60
+            },
+            {
+              "p50_ms": 0.741471,
+              "p95_ms": 0.903055,
+              "min_ms": 0.70582,
+              "max_ms": 1.158018,
+              "samples": 60
+            },
+            {
+              "p50_ms": 0.750645,
+              "p95_ms": 0.91033,
+              "min_ms": 0.635937,
+              "max_ms": 1.108288,
+              "samples": 60
+            }
+          ],
+          "iterations": 60
+        },
+        "http_readyz_write": {
+          "p50_ms": 0.737661,
+          "p95_ms": 0.918334,
+          "runs": [
+            {
+              "p50_ms": 0.753694,
+              "p95_ms": 0.864527,
+              "min_ms": 0.661123,
+              "max_ms": 1.257416,
+              "samples": 60
+            },
+            {
+              "p50_ms": 0.737661,
+              "p95_ms": 0.918334,
+              "min_ms": 0.638369,
+              "max_ms": 1.097647,
+              "samples": 60
+            },
+            {
+              "p50_ms": 0.689094,
+              "p95_ms": 0.93452,
+              "min_ms": 0.630394,
+              "max_ms": 1.558612,
+              "samples": 60
+            }
+          ],
+          "iterations": 60
+        },
+        "http_server": {
+          "p50_ms": 0.519833,
+          "p95_ms": 0.771946,
+          "runs": [
+            {
+              "p50_ms": 0.519833,
+              "p95_ms": 0.771946,
+              "min_ms": 0.478859,
+              "max_ms": 1.574967,
+              "samples": 150
+            },
+            {
+              "p50_ms": 0.509916,
+              "p95_ms": 0.757436,
+              "min_ms": 0.480138,
+              "max_ms": 1.221006,
+              "samples": 150
+            },
+            {
+              "p50_ms": 0.570837,
+              "p95_ms": 1.049625,
+              "min_ms": 0.482168,
+              "max_ms": 2.310539,
+              "samples": 150
+            }
+          ],
+          "iterations": 150
+        },
+        "http_network": {
+          "p50_ms": 5.392969,
+          "p95_ms": 5.932054,
+          "runs": [
+            {
+              "p50_ms": 5.392969,
+              "p95_ms": 5.932054,
+              "min_ms": 4.982754,
+              "max_ms": 6.319718,
+              "samples": 150
+            },
+            {
+              "p50_ms": 5.388897,
+              "p95_ms": 6.012635,
+              "min_ms": 4.89899,
+              "max_ms": 6.584894,
+              "samples": 150
+            },
+            {
+              "p50_ms": 5.42107,
+              "p95_ms": 5.891598,
+              "min_ms": 4.971591,
+              "max_ms": 6.355002,
+              "samples": 150
+            }
+          ],
+          "iterations": 150
+        },
+        "http_network_firewall_put": {
+          "p50_ms": 6.784593,
+          "p95_ms": 14.661063,
+          "runs": [
+            {
+              "p50_ms": 6.781414,
+              "p95_ms": 14.035995,
+              "min_ms": 6.280671,
+              "max_ms": 14.923652,
+              "samples": 60
+            },
+            {
+              "p50_ms": 6.784593,
+              "p95_ms": 14.661063,
+              "min_ms": 6.063111,
+              "max_ms": 16.564807,
+              "samples": 60
+            },
+            {
+              "p50_ms": 12.694589,
+              "p95_ms": 74.155013,
+              "min_ms": 6.195712,
+              "max_ms": 117.251694,
+              "samples": 60
+            }
+          ],
+          "iterations": 60
+        },
+        "http_network_firewall_delete": {
+          "p50_ms": 18.755335,
+          "p95_ms": 23.828596,
+          "runs": [
+            {
+              "p50_ms": 17.934269,
+              "p95_ms": 22.611541,
+              "min_ms": 15.260721,
+              "max_ms": 28.06818,
+              "samples": 60
+            },
+            {
+              "p50_ms": 19.080049,
+              "p95_ms": 23.977177,
+              "min_ms": 15.390555,
+              "max_ms": 26.143819,
+              "samples": 60
+            },
+            {
+              "p50_ms": 18.755335,
+              "p95_ms": 23.828596,
+              "min_ms": 15.369523,
+              "max_ms": 25.268365,
+              "samples": 60
+            }
+          ],
+          "iterations": 60
+        },
+        "http_auth": {
+          "p50_ms": 0.74796,
+          "p95_ms": 0.978297,
+          "runs": [
+            {
+              "p50_ms": 0.849091,
+              "p95_ms": 1.000779,
+              "min_ms": 0.528676,
+              "max_ms": 1.724804,
+              "samples": 150
+            },
+            {
+              "p50_ms": 0.74796,
+              "p95_ms": 0.978297,
+              "min_ms": 0.527177,
+              "max_ms": 1.593681,
+              "samples": 150
+            },
+            {
+              "p50_ms": 0.612111,
+              "p95_ms": 0.82153,
+              "min_ms": 0.516313,
+              "max_ms": 1.141136,
+              "samples": 150
+            }
+          ],
+          "iterations": 150
+        },
+        "http_capabilities": {
+          "p50_ms": 0.908201,
+          "p95_ms": 1.105619,
+          "runs": [
+            {
+              "p50_ms": 0.803796,
+              "p95_ms": 1.053706,
+              "min_ms": 0.546481,
+              "max_ms": 1.388237,
+              "samples": 150
+            },
+            {
+              "p50_ms": 1.00046,
+              "p95_ms": 1.268212,
+              "min_ms": 0.620431,
+              "max_ms": 2.115899,
+              "samples": 150
+            },
+            {
+              "p50_ms": 0.908201,
+              "p95_ms": 1.105619,
+              "min_ms": 0.677777,
+              "max_ms": 1.87134,
+              "samples": 150
+            }
+          ],
+          "iterations": 150
+        },
+        "http_list_collections": {
+          "p50_ms": 0.909415,
+          "p95_ms": 1.176269,
+          "runs": [
+            {
+              "p50_ms": 0.909415,
+              "p95_ms": 1.112818,
+              "min_ms": 0.66982,
+              "max_ms": 1.472985,
+              "samples": 120
+            },
+            {
+              "p50_ms": 0.88818,
+              "p95_ms": 1.176269,
+              "min_ms": 0.666796,
+              "max_ms": 2.015148,
+              "samples": 120
+            },
+            {
+              "p50_ms": 0.962913,
+              "p95_ms": 1.176458,
+              "min_ms": 0.66389,
+              "max_ms": 2.19952,
+              "samples": 120
+            }
+          ],
+          "iterations": 120
+        },
+        "http_healthz_plus_sidebar": {
+          "p50_ms": 1.597438,
+          "p95_ms": 2.081861,
+          "runs": [
+            {
+              "p50_ms": 1.597438,
+              "p95_ms": 2.081861,
+              "min_ms": 1.158967,
+              "max_ms": 2.66521,
+              "samples": 100
+            },
+            {
+              "p50_ms": 1.500937,
+              "p95_ms": 1.818716,
+              "min_ms": 1.162901,
+              "max_ms": 2.152936,
+              "samples": 100
+            },
+            {
+              "p50_ms": 1.649019,
+              "p95_ms": 2.10762,
+              "min_ms": 1.169858,
+              "max_ms": 2.749825,
+              "samples": 100
+            }
+          ],
+          "iterations": 100
+        },
+        "admin_database_stats": {
+          "p50_ms": 0.951287,
+          "p95_ms": 1.220385,
+          "runs": [
+            {
+              "p50_ms": 0.951287,
+              "p95_ms": 1.220385,
+              "min_ms": 0.683971,
+              "max_ms": 1.753409,
+              "samples": 30
+            },
+            {
+              "p50_ms": 0.967871,
+              "p95_ms": 1.092262,
+              "min_ms": 0.797025,
+              "max_ms": 1.177033,
+              "samples": 30
+            },
+            {
+              "p50_ms": 0.926691,
+              "p95_ms": 1.236917,
+              "min_ms": 0.657455,
+              "max_ms": 1.641452,
+              "samples": 30
+            }
+          ],
+          "iterations": 30
+        },
+        "admin_get_quota": {
+          "p50_ms": 0.917428,
+          "p95_ms": 1.147124,
+          "runs": [
+            {
+              "p50_ms": 0.917428,
+              "p95_ms": 1.087077,
+              "min_ms": 0.64838,
+              "max_ms": 1.871626,
+              "samples": 100
+            },
+            {
+              "p50_ms": 0.868334,
+              "p95_ms": 1.168359,
+              "min_ms": 0.638173,
+              "max_ms": 1.887912,
+              "samples": 100
+            },
+            {
+              "p50_ms": 0.930658,
+              "p95_ms": 1.147124,
+              "min_ms": 0.698205,
+              "max_ms": 1.881308,
+              "samples": 100
+            }
+          ],
+          "iterations": 100
+        },
+        "admin_set_quota": {
+          "p50_ms": 1.498384,
+          "p95_ms": 1.859066,
+          "runs": [
+            {
+              "p50_ms": 1.537652,
+              "p95_ms": 1.859066,
+              "min_ms": 1.185624,
+              "max_ms": 2.047145,
+              "samples": 60
+            },
+            {
+              "p50_ms": 1.493782,
+              "p95_ms": 2.359546,
+              "min_ms": 1.21271,
+              "max_ms": 6.881426,
+              "samples": 60
+            },
+            {
+              "p50_ms": 1.498384,
+              "p95_ms": 1.723849,
+              "min_ms": 1.177534,
+              "max_ms": 2.507016,
+              "samples": 60
+            }
+          ],
+          "iterations": 60
+        },
+        "admin_sync": {
+          "p50_ms": 0.874603,
+          "p95_ms": 1.094142,
+          "runs": [
+            {
+              "p50_ms": 0.811144,
+              "p95_ms": 1.075237,
+              "min_ms": 0.6237,
+              "max_ms": 1.582143,
+              "samples": 30
+            },
+            {
+              "p50_ms": 0.913338,
+              "p95_ms": 1.094142,
+              "min_ms": 0.630816,
+              "max_ms": 1.108313,
+              "samples": 30
+            },
+            {
+              "p50_ms": 0.874603,
+              "p95_ms": 1.117635,
+              "min_ms": 0.598562,
+              "max_ms": 1.127427,
+              "samples": 30
+            }
+          ],
+          "iterations": 30
+        },
+        "admin_map_info": {
+          "p50_ms": 0.855872,
+          "p95_ms": 1.06209,
+          "runs": [
+            {
+              "p50_ms": 0.883691,
+              "p95_ms": 1.06209,
+              "min_ms": 0.609076,
+              "max_ms": 1.844667,
+              "samples": 100
+            },
+            {
+              "p50_ms": 0.855872,
+              "p95_ms": 1.046544,
+              "min_ms": 0.619433,
+              "max_ms": 1.63642,
+              "samples": 100
+            },
+            {
+              "p50_ms": 0.741295,
+              "p95_ms": 1.07532,
+              "min_ms": 0.600956,
+              "max_ms": 1.370169,
+              "samples": 100
+            }
+          ],
+          "iterations": 100
+        },
+        "admin_resize_map": {
+          "p50_ms": 0.712597,
+          "p95_ms": 0.981963,
+          "runs": [
+            {
+              "p50_ms": 0.951988,
+              "p95_ms": 0.981963,
+              "min_ms": 0.893903,
+              "max_ms": 0.981963,
+              "samples": 10
+            },
+            {
+              "p50_ms": 0.712597,
+              "p95_ms": 0.821669,
+              "min_ms": 0.66152,
+              "max_ms": 0.821669,
+              "samples": 10
+            },
+            {
+              "p50_ms": 0.680635,
+              "p95_ms": 1.280166,
+              "min_ms": 0.662347,
+              "max_ms": 1.280166,
+              "samples": 10
+            }
+          ],
+          "iterations": 10
+        },
+        "wire_hello_buildinfo_getparameter": {
+          "p50_ms": 0.371246,
+          "p95_ms": 0.425198,
+          "runs": [
+            {
+              "p50_ms": 0.358824,
+              "p95_ms": 0.425198,
+              "min_ms": 0.339238,
+              "max_ms": 0.427254,
+              "samples": 40
+            },
+            {
+              "p50_ms": 0.371246,
+              "p95_ms": 0.415498,
+              "min_ms": 0.337282,
+              "max_ms": 0.433471,
+              "samples": 40
+            },
+            {
+              "p50_ms": 0.373425,
+              "p95_ms": 0.444339,
+              "min_ms": 0.33817,
+              "max_ms": 0.476357,
+              "samples": 40
+            }
+          ],
+          "iterations": 40
+        }
+      }
+    },
+    "sharded": {
+      "root": "data/t19e/work-sharded",
+      "collection_info": {
+        "collection_info": [
+          {
+            "catalog_version": 5,
+            "columnar": {
+              "bucket_max_bytes": 524288,
+              "bucket_max_docs": 512,
+              "compression": "balanced",
+              "storage": "segment"
+            },
+            "health": {
+              "active_catalog_version": 5,
+              "repair_required": false,
+              "shards_failed": 0,
+              "shards_missing": 0,
+              "shards_open": 10,
+              "shards_total": 10,
+              "state": "ok"
+            },
+            "name": "docs",
+            "profile": "columnar",
+            "routing_epoch": 1,
+            "shard_count": 10,
+            "shard_key": "suffix",
+            "sharded": true,
+            "timeseries": null,
+            "ttl_field": null,
+            "ttl_purge_history": false,
+            "ttl_seconds": null,
+            "write_profile": "segment"
+          }
+        ],
+        "collections": [
+          "docs"
+        ]
+      },
+      "documents": 1000000,
+      "operations": {
+        "http_healthz": {
+          "p50_ms": 0.514158,
+          "p95_ms": 0.688149,
+          "runs": [
+            {
+              "p50_ms": 0.521032,
+              "p95_ms": 0.688149,
+              "min_ms": 0.464887,
+              "max_ms": 1.21764,
+              "samples": 150
+            },
+            {
+              "p50_ms": 0.514158,
+              "p95_ms": 0.588931,
+              "min_ms": 0.465254,
+              "max_ms": 1.017585,
+              "samples": 150
+            },
+            {
+              "p50_ms": 0.500007,
+              "p95_ms": 0.696923,
+              "min_ms": 0.463225,
+              "max_ms": 1.03851,
+              "samples": 150
+            }
+          ],
+          "iterations": 150
+        },
+        "http_readyz": {
+          "p50_ms": 0.841307,
+          "p95_ms": 0.965402,
+          "runs": [
+            {
+              "p50_ms": 0.824888,
+              "p95_ms": 0.959129,
+              "min_ms": 0.751713,
+              "max_ms": 1.357185,
+              "samples": 60
+            },
+            {
+              "p50_ms": 0.841307,
+              "p95_ms": 1.010989,
+              "min_ms": 0.740357,
+              "max_ms": 1.279381,
+              "samples": 60
+            },
+            {
+              "p50_ms": 0.855629,
+              "p95_ms": 0.965402,
+              "min_ms": 0.747787,
+              "max_ms": 1.325107,
+              "samples": 60
+            }
+          ],
+          "iterations": 60
+        },
+        "http_readyz_write": {
+          "p50_ms": 0.850444,
+          "p95_ms": 1.020611,
+          "runs": [
+            {
+              "p50_ms": 0.850444,
+              "p95_ms": 0.993206,
+              "min_ms": 0.778261,
+              "max_ms": 1.428058,
+              "samples": 60
+            },
+            {
+              "p50_ms": 0.83809,
+              "p95_ms": 1.020611,
+              "min_ms": 0.726868,
+              "max_ms": 1.684191,
+              "samples": 60
+            },
+            {
+              "p50_ms": 0.872821,
+              "p95_ms": 1.134624,
+              "min_ms": 0.746948,
+              "max_ms": 21.098498,
+              "samples": 60
+            }
+          ],
+          "iterations": 60
+        },
+        "http_server": {
+          "p50_ms": 0.538005,
+          "p95_ms": 0.748291,
+          "runs": [
+            {
+              "p50_ms": 0.538005,
+              "p95_ms": 0.748291,
+              "min_ms": 0.474508,
+              "max_ms": 1.107123,
+              "samples": 150
+            },
+            {
+              "p50_ms": 0.512026,
+              "p95_ms": 0.742808,
+              "min_ms": 0.484241,
+              "max_ms": 1.279029,
+              "samples": 150
+            },
+            {
+              "p50_ms": 0.574353,
+              "p95_ms": 0.868732,
+              "min_ms": 0.493383,
+              "max_ms": 1.458395,
+              "samples": 150
+            }
+          ],
+          "iterations": 150
+        },
+        "http_network": {
+          "p50_ms": 4.942611,
+          "p95_ms": 5.267061,
+          "runs": [
+            {
+              "p50_ms": 4.899338,
+              "p95_ms": 5.189465,
+              "min_ms": 4.622359,
+              "max_ms": 5.542592,
+              "samples": 150
+            },
+            {
+              "p50_ms": 5.024488,
+              "p95_ms": 5.267061,
+              "min_ms": 4.747993,
+              "max_ms": 6.074589,
+              "samples": 150
+            },
+            {
+              "p50_ms": 4.942611,
+              "p95_ms": 5.419898,
+              "min_ms": 4.691628,
+              "max_ms": 5.608972,
+              "samples": 150
+            }
+          ],
+          "iterations": 150
+        },
+        "http_network_firewall_put": {
+          "p50_ms": 5.947184,
+          "p95_ms": 6.270925,
+          "runs": [
+            {
+              "p50_ms": 5.941731,
+              "p95_ms": 6.270925,
+              "min_ms": 5.681219,
+              "max_ms": 6.797811,
+              "samples": 60
+            },
+            {
+              "p50_ms": 5.978006,
+              "p95_ms": 6.214438,
+              "min_ms": 5.601611,
+              "max_ms": 6.971865,
+              "samples": 60
+            },
+            {
+              "p50_ms": 5.947184,
+              "p95_ms": 6.676923,
+              "min_ms": 5.527236,
+              "max_ms": 11.318825,
+              "samples": 60
+            }
+          ],
+          "iterations": 60
+        },
+        "http_network_firewall_delete": {
+          "p50_ms": 18.769113,
+          "p95_ms": 24.013112,
+          "runs": [
+            {
+              "p50_ms": 19.186437,
+              "p95_ms": 24.038765,
+              "min_ms": 14.10329,
+              "max_ms": 26.322434,
+              "samples": 60
+            },
+            {
+              "p50_ms": 18.252396,
+              "p95_ms": 24.013112,
+              "min_ms": 15.733142,
+              "max_ms": 24.597078,
+              "samples": 60
+            },
+            {
+              "p50_ms": 18.769113,
+              "p95_ms": 23.36558,
+              "min_ms": 14.763881,
+              "max_ms": 24.383056,
+              "samples": 60
+            }
+          ],
+          "iterations": 60
+        },
+        "http_auth": {
+          "p50_ms": 0.639072,
+          "p95_ms": 0.845686,
+          "runs": [
+            {
+              "p50_ms": 0.639072,
+              "p95_ms": 0.837327,
+              "min_ms": 0.505251,
+              "max_ms": 1.565848,
+              "samples": 150
+            },
+            {
+              "p50_ms": 0.669119,
+              "p95_ms": 0.845686,
+              "min_ms": 0.505989,
+              "max_ms": 1.57252,
+              "samples": 150
+            },
+            {
+              "p50_ms": 0.559072,
+              "p95_ms": 0.94288,
+              "min_ms": 0.497671,
+              "max_ms": 1.224264,
+              "samples": 150
+            }
+          ],
+          "iterations": 150
+        },
+        "http_capabilities": {
+          "p50_ms": 0.613036,
+          "p95_ms": 0.800945,
+          "runs": [
+            {
+              "p50_ms": 0.640799,
+              "p95_ms": 0.814233,
+              "min_ms": 0.536281,
+              "max_ms": 1.068905,
+              "samples": 150
+            },
+            {
+              "p50_ms": 0.599593,
+              "p95_ms": 0.799032,
+              "min_ms": 0.533452,
+              "max_ms": 1.342976,
+              "samples": 150
+            },
+            {
+              "p50_ms": 0.613036,
+              "p95_ms": 0.800945,
+              "min_ms": 0.532554,
+              "max_ms": 1.140632,
+              "samples": 150
+            }
+          ],
+          "iterations": 150
+        },
+        "http_list_collections": {
+          "p50_ms": 0.843672,
+          "p95_ms": 1.09942,
+          "runs": [
+            {
+              "p50_ms": 0.82347,
+              "p95_ms": 1.09942,
+              "min_ms": 0.707589,
+              "max_ms": 1.563311,
+              "samples": 120
+            },
+            {
+              "p50_ms": 0.844181,
+              "p95_ms": 1.124127,
+              "min_ms": 0.722003,
+              "max_ms": 1.927327,
+              "samples": 120
+            },
+            {
+              "p50_ms": 0.843672,
+              "p95_ms": 1.060159,
+              "min_ms": 0.709015,
+              "max_ms": 1.792168,
+              "samples": 120
+            }
+          ],
+          "iterations": 120
+        },
+        "http_healthz_plus_sidebar": {
+          "p50_ms": 1.395115,
+          "p95_ms": 1.835525,
+          "runs": [
+            {
+              "p50_ms": 1.437844,
+              "p95_ms": 1.835525,
+              "min_ms": 1.216843,
+              "max_ms": 2.607237,
+              "samples": 100
+            },
+            {
+              "p50_ms": 1.395115,
+              "p95_ms": 1.908868,
+              "min_ms": 1.198421,
+              "max_ms": 2.156195,
+              "samples": 100
+            },
+            {
+              "p50_ms": 1.354103,
+              "p95_ms": 1.70334,
+              "min_ms": 1.198262,
+              "max_ms": 2.236307,
+              "samples": 100
+            }
+          ],
+          "iterations": 100
+        },
+        "admin_database_stats": {
+          "p50_ms": 0.826705,
+          "p95_ms": 0.968662,
+          "runs": [
+            {
+              "p50_ms": 0.902993,
+              "p95_ms": 1.042904,
+              "min_ms": 0.762503,
+              "max_ms": 1.100898,
+              "samples": 30
+            },
+            {
+              "p50_ms": 0.824548,
+              "p95_ms": 0.968662,
+              "min_ms": 0.722894,
+              "max_ms": 1.334281,
+              "samples": 30
+            },
+            {
+              "p50_ms": 0.826705,
+              "p95_ms": 0.94525,
+              "min_ms": 0.76938,
+              "max_ms": 0.984389,
+              "samples": 30
+            }
+          ],
+          "iterations": 30
+        },
+        "admin_get_quota": {
+          "p50_ms": 0.813369,
+          "p95_ms": 1.037033,
+          "runs": [
+            {
+              "p50_ms": 0.874589,
+              "p95_ms": 1.052738,
+              "min_ms": 0.710619,
+              "max_ms": 1.669792,
+              "samples": 100
+            },
+            {
+              "p50_ms": 0.794989,
+              "p95_ms": 0.992713,
+              "min_ms": 0.663099,
+              "max_ms": 1.787362,
+              "samples": 100
+            },
+            {
+              "p50_ms": 0.813369,
+              "p95_ms": 1.037033,
+              "min_ms": 0.660308,
+              "max_ms": 1.587644,
+              "samples": 100
+            }
+          ],
+          "iterations": 100
+        },
+        "admin_set_quota": {
+          "p50_ms": 1.432839,
+          "p95_ms": 1.709451,
+          "runs": [
+            {
+              "p50_ms": 1.434122,
+              "p95_ms": 1.709451,
+              "min_ms": 1.253604,
+              "max_ms": 1.986347,
+              "samples": 60
+            },
+            {
+              "p50_ms": 1.432839,
+              "p95_ms": 1.815961,
+              "min_ms": 1.243996,
+              "max_ms": 2.061771,
+              "samples": 60
+            },
+            {
+              "p50_ms": 1.427621,
+              "p95_ms": 1.68063,
+              "min_ms": 1.192708,
+              "max_ms": 1.784348,
+              "samples": 60
+            }
+          ],
+          "iterations": 60
+        },
+        "admin_sync": {
+          "p50_ms": 0.615981,
+          "p95_ms": 0.858865,
+          "runs": [
+            {
+              "p50_ms": 0.674272,
+              "p95_ms": 0.858865,
+              "min_ms": 0.55916,
+              "max_ms": 1.691493,
+              "samples": 30
+            },
+            {
+              "p50_ms": 0.600068,
+              "p95_ms": 0.839868,
+              "min_ms": 0.563754,
+              "max_ms": 0.921834,
+              "samples": 30
+            },
+            {
+              "p50_ms": 0.615981,
+              "p95_ms": 0.94965,
+              "min_ms": 0.575187,
+              "max_ms": 1.362373,
+              "samples": 30
+            }
+          ],
+          "iterations": 30
+        },
+        "admin_map_info": {
+          "p50_ms": 0.608651,
+          "p95_ms": 0.884842,
+          "runs": [
+            {
+              "p50_ms": 0.615239,
+              "p95_ms": 0.853033,
+              "min_ms": 0.562997,
+              "max_ms": 1.419152,
+              "samples": 100
+            },
+            {
+              "p50_ms": 0.608651,
+              "p95_ms": 0.884842,
+              "min_ms": 0.56242,
+              "max_ms": 1.526949,
+              "samples": 100
+            },
+            {
+              "p50_ms": 0.601728,
+              "p95_ms": 0.94052,
+              "min_ms": 0.562446,
+              "max_ms": 1.169894,
+              "samples": 100
+            }
+          ],
+          "iterations": 100
+        },
+        "admin_resize_map": {
+          "p50_ms": 0.888322,
+          "p95_ms": 1.199927,
+          "runs": [
+            {
+              "p50_ms": 0.882287,
+              "p95_ms": 1.36352,
+              "min_ms": 0.825603,
+              "max_ms": 1.36352,
+              "samples": 10
+            },
+            {
+              "p50_ms": 0.888322,
+              "p95_ms": 1.05579,
+              "min_ms": 0.8103,
+              "max_ms": 1.05579,
+              "samples": 10
+            },
+            {
+              "p50_ms": 1.098815,
+              "p95_ms": 1.199927,
+              "min_ms": 0.998364,
+              "max_ms": 1.199927,
+              "samples": 10
+            }
+          ],
+          "iterations": 10
+        },
+        "wire_hello_buildinfo_getparameter": {
+          "p50_ms": 0.373595,
+          "p95_ms": 0.570638,
+          "runs": [
+            {
+              "p50_ms": 0.427592,
+              "p95_ms": 0.590734,
+              "min_ms": 0.339934,
+              "max_ms": 0.710383,
+              "samples": 40
+            },
+            {
+              "p50_ms": 0.370615,
+              "p95_ms": 0.550293,
+              "min_ms": 0.336406,
+              "max_ms": 0.577508,
+              "samples": 40
+            },
+            {
+              "p50_ms": 0.373595,
+              "p95_ms": 0.570638,
+              "min_ms": 0.338405,
+              "max_ms": 0.571093,
+              "samples": 40
+            }
+          ],
+          "iterations": 40
+        }
+      }
+    }
+  },
+  "endpoints": {
+    "admin_database_stats": {
+      "operation": "admin_database_stats",
+      "status": "measured",
+      "single_p50_ms": 0.951287,
+      "single_p95_ms": 1.220385,
+      "sharded_p50_ms": 0.826705,
+      "sharded_p95_ms": 0.968662,
+      "p50_ratio_sharded_over_single": 0.869,
+      "p95_ratio_sharded_over_single": 0.7937
+    },
+    "admin_get_quota": {
+      "operation": "admin_get_quota",
+      "status": "measured",
+      "single_p50_ms": 0.917428,
+      "single_p95_ms": 1.147124,
+      "sharded_p50_ms": 0.813369,
+      "sharded_p95_ms": 1.037033,
+      "p50_ratio_sharded_over_single": 0.8866,
+      "p95_ratio_sharded_over_single": 0.904
+    },
+    "admin_map_info": {
+      "operation": "admin_map_info",
+      "status": "measured",
+      "single_p50_ms": 0.855872,
+      "single_p95_ms": 1.06209,
+      "sharded_p50_ms": 0.608651,
+      "sharded_p95_ms": 0.884842,
+      "p50_ratio_sharded_over_single": 0.7111,
+      "p95_ratio_sharded_over_single": 0.8331
+    },
+    "admin_resize_map": {
+      "operation": "admin_resize_map",
+      "status": "measured",
+      "single_p50_ms": 0.712597,
+      "single_p95_ms": 0.981963,
+      "sharded_p50_ms": 0.888322,
+      "sharded_p95_ms": 1.199927,
+      "p50_ratio_sharded_over_single": 1.2466,
+      "p95_ratio_sharded_over_single": 1.222
+    },
+    "admin_set_quota": {
+      "operation": "admin_set_quota",
+      "status": "measured",
+      "single_p50_ms": 1.498384,
+      "single_p95_ms": 1.859066,
+      "sharded_p50_ms": 1.432839,
+      "sharded_p95_ms": 1.709451,
+      "p50_ratio_sharded_over_single": 0.9563,
+      "p95_ratio_sharded_over_single": 0.9195
+    },
+    "admin_sync": {
+      "operation": "admin_sync",
+      "status": "measured",
+      "single_p50_ms": 0.874603,
+      "single_p95_ms": 1.094142,
+      "sharded_p50_ms": 0.615981,
+      "sharded_p95_ms": 0.858865,
+      "p50_ratio_sharded_over_single": 0.7043,
+      "p95_ratio_sharded_over_single": 0.785
+    },
+    "http_auth": {
+      "operation": "http_auth",
+      "status": "measured",
+      "single_p50_ms": 0.74796,
+      "single_p95_ms": 0.978297,
+      "sharded_p50_ms": 0.639072,
+      "sharded_p95_ms": 0.845686,
+      "p50_ratio_sharded_over_single": 0.8544,
+      "p95_ratio_sharded_over_single": 0.8644
+    },
+    "http_capabilities": {
+      "operation": "http_capabilities",
+      "status": "measured",
+      "single_p50_ms": 0.908201,
+      "single_p95_ms": 1.105619,
+      "sharded_p50_ms": 0.613036,
+      "sharded_p95_ms": 0.800945,
+      "p50_ratio_sharded_over_single": 0.675,
+      "p95_ratio_sharded_over_single": 0.7244
+    },
+    "http_healthz": {
+      "operation": "http_healthz",
+      "status": "measured",
+      "single_p50_ms": 0.475626,
+      "single_p95_ms": 0.532185,
+      "sharded_p50_ms": 0.514158,
+      "sharded_p95_ms": 0.688149,
+      "p50_ratio_sharded_over_single": 1.081,
+      "p95_ratio_sharded_over_single": 1.2931
+    },
+    "http_healthz_plus_sidebar": {
+      "operation": "http_healthz_plus_sidebar",
+      "status": "measured",
+      "single_p50_ms": 1.597438,
+      "single_p95_ms": 2.081861,
+      "sharded_p50_ms": 1.395115,
+      "sharded_p95_ms": 1.835525,
+      "p50_ratio_sharded_over_single": 0.8733,
+      "p95_ratio_sharded_over_single": 0.8817
+    },
+    "http_list_collections": {
+      "operation": "http_list_collections",
+      "status": "measured",
+      "single_p50_ms": 0.909415,
+      "single_p95_ms": 1.176269,
+      "sharded_p50_ms": 0.843672,
+      "sharded_p95_ms": 1.09942,
+      "p50_ratio_sharded_over_single": 0.9277,
+      "p95_ratio_sharded_over_single": 0.9347
+    },
+    "http_network": {
+      "operation": "http_network",
+      "status": "measured",
+      "single_p50_ms": 5.392969,
+      "single_p95_ms": 5.932054,
+      "sharded_p50_ms": 4.942611,
+      "sharded_p95_ms": 5.267061,
+      "p50_ratio_sharded_over_single": 0.9165,
+      "p95_ratio_sharded_over_single": 0.8879
+    },
+    "http_network_firewall_delete": {
+      "operation": "http_network_firewall_delete",
+      "status": "measured",
+      "single_p50_ms": 18.755335,
+      "single_p95_ms": 23.828596,
+      "sharded_p50_ms": 18.769113,
+      "sharded_p95_ms": 24.013112,
+      "p50_ratio_sharded_over_single": 1.0007,
+      "p95_ratio_sharded_over_single": 1.0077
+    },
+    "http_network_firewall_put": {
+      "operation": "http_network_firewall_put",
+      "status": "measured",
+      "single_p50_ms": 6.784593,
+      "single_p95_ms": 14.661063,
+      "sharded_p50_ms": 5.947184,
+      "sharded_p95_ms": 6.270925,
+      "p50_ratio_sharded_over_single": 0.8766,
+      "p95_ratio_sharded_over_single": 0.4277
+    },
+    "http_readyz": {
+      "operation": "http_readyz",
+      "status": "measured",
+      "single_p50_ms": 0.741471,
+      "single_p95_ms": 0.91033,
+      "sharded_p50_ms": 0.841307,
+      "sharded_p95_ms": 0.965402,
+      "p50_ratio_sharded_over_single": 1.1346,
+      "p95_ratio_sharded_over_single": 1.0605
+    },
+    "http_readyz_write": {
+      "operation": "http_readyz_write",
+      "status": "measured",
+      "single_p50_ms": 0.737661,
+      "single_p95_ms": 0.918334,
+      "sharded_p50_ms": 0.850444,
+      "sharded_p95_ms": 1.020611,
+      "p50_ratio_sharded_over_single": 1.1529,
+      "p95_ratio_sharded_over_single": 1.1114
+    },
+    "http_server": {
+      "operation": "http_server",
+      "status": "measured",
+      "single_p50_ms": 0.519833,
+      "single_p95_ms": 0.771946,
+      "sharded_p50_ms": 0.538005,
+      "sharded_p95_ms": 0.748291,
+      "p50_ratio_sharded_over_single": 1.035,
+      "p95_ratio_sharded_over_single": 0.9694
+    },
+    "wire_hello_buildinfo_getparameter": {
+      "operation": "wire_hello_buildinfo_getparameter",
+      "status": "measured",
+      "single_p50_ms": 0.371246,
+      "single_p95_ms": 0.425198,
+      "sharded_p50_ms": 0.373595,
+      "sharded_p95_ms": 0.570638,
+      "p50_ratio_sharded_over_single": 1.0063,
+      "p95_ratio_sharded_over_single": 1.3421
+    },
+    "gui_profile_save_load": {
+      "operation": "gui_profile_save_load",
+      "status": "typed_reason",
+      "reason": "typed: connection profile save/load is browser localStorage only (gui/src/api.ts saveProfiles/loadProfiles); no daemon request is issued, so sharding cannot affect it"
+    }
+  },
+  "summary": {
+    "rows": 16,
+    "measured": 15,
+    "typed_reason": 1,
+    "missing": 0,
+    "endpoints": 19,
+    "endpoint_measured": 18,
+    "endpoint_typed_reason": 1,
+    "backlog_text_present": false
+  }
+}

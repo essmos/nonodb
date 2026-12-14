@@ -1,0 +1,14 @@
+{
+  "ok": true,
+  "data": "/tmp/nonodb-t1-6hay1814",
+  "ops": 13,
+  "ttl_10_shards": 200,
+  "catalog_one_write_version": [
+    7,
+    8
+  ],
+  "restart_source": "catalog.json",
+  "restart_profile": "standard",
+  "kill9_survived_ttl": 3600,
+  "kill9_create_atomic": true
+}

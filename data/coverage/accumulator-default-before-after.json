@@ -1,0 +1,435 @@
+{
+  "artifact": "data/coverage/accumulator-default-before-after.json",
+  "before_build": {
+    "commit": "0f00111",
+    "daemon_sha256": "2c431bdbf9a72d3d2937493d10b1bf8afc0f64c2829ae6204562272789618a7d",
+    "budget": "default (no cap)"
+  },
+  "after_measurement": {
+    "commit": "c6a184c3db56e527b39fd30a063b0e299061f18e",
+    "daemon_sha256": "0b6383aefc1860b1cd6326c8a57336f4d32597a6db5329b7be15267c37c53573"
+  },
+  "rows": [
+    {
+      "operator": "$first",
+      "before_default": {
+        "ms": 6450.951945967972,
+        "ok": true,
+        "sample": [
+          {
+            "_id": "active",
+            "_rows": 666666,
+            "first": "u0000001"
+          }
+        ],
+        "error": null
+      },
+      "after_sidecar": {
+        "read_ms": 11.660633,
+        "second_read_ms": 10.191785,
+        "documents_examined": 1958,
+        "sample": [
+          {
+            "_id": "active",
+            "_rows": 666666,
+            "_sum": 5333328,
+            "first": "u0000001"
+          }
+        ]
+      },
+      "before_assessment": "sample retained; not used as exactness gate"
+    },
+    {
+      "operator": "$last",
+      "before_default": {
+        "ms": 6465.966081013903,
+        "ok": true,
+        "sample": [
+          {
+            "_id": "active",
+            "_rows": 666666,
+            "last": "u0999998"
+          }
+        ],
+        "error": null
+      },
+      "after_sidecar": {
+        "read_ms": 12.841828,
+        "second_read_ms": 11.094999,
+        "documents_examined": 1958,
+        "sample": [
+          {
+            "_id": "active",
+            "_rows": 666666,
+            "_sum": 5333328,
+            "last": "u0999998"
+          }
+        ]
+      },
+      "before_assessment": "sample retained; not used as exactness gate"
+    },
+    {
+      "operator": "$percentile",
+      "before_default": {
+        "ms": 6340.016957139596,
+        "ok": true,
+        "sample": [
+          {
+            "_id": "active",
+            "_rows": 666666,
+            "p50": [
+              8
+            ]
+          }
+        ],
+        "error": null
+      },
+      "after_sidecar": {
+        "read_ms": 3349.935229,
+        "second_read_ms": 1137.8059,
+        "documents_examined": 1958,
+        "sample": [
+          {
+            "_id": "active",
+            "_rows": 666666,
+            "_sum": 5333328,
+            "p50": [
+              8
+            ]
+          }
+        ]
+      },
+      "before_assessment": "sample retained; not used as exactness gate"
+    },
+    {
+      "operator": "$median",
+      "before_default": {
+        "ms": 8123.780308058485,
+        "ok": true,
+        "sample": [
+          {
+            "_id": "active",
+            "_rows": 666666,
+            "median": null
+          }
+        ],
+        "error": null
+      },
+      "after_sidecar": {
+        "read_ms": 3149.014077,
+        "second_read_ms": 1112.616736,
+        "documents_examined": 1958,
+        "sample": [
+          {
+            "_id": "active",
+            "_rows": 666666,
+            "_sum": 5333328,
+            "median": 8
+          }
+        ]
+      },
+      "before_assessment": "null result; wrong"
+    },
+    {
+      "operator": "$stdDevPop",
+      "before_default": {
+        "ms": 4869.942051824182,
+        "ok": true,
+        "sample": [
+          {
+            "_id": "active",
+            "_rows": 666666,
+            "sd_pop": 0
+          }
+        ],
+        "error": null
+      },
+      "after_sidecar": {
+        "read_ms": 10.183267,
+        "second_read_ms": 8.602255,
+        "documents_examined": 1958,
+        "sample": [
+          {
+            "_id": "active",
+            "_rows": 666666,
+            "_sum": 5333328,
+            "sd_pop": 0
+          }
+        ]
+      },
+      "before_assessment": "sample retained; not used as exactness gate"
+    },
+    {
+      "operator": "$stdDevSamp",
+      "before_default": {
+        "ms": 4408.807965926826,
+        "ok": true,
+        "sample": [
+          {
+            "_id": "active",
+            "_rows": 666666,
+            "sd_samp": 0
+          }
+        ],
+        "error": null
+      },
+      "after_sidecar": {
+        "read_ms": 9.354722,
+        "second_read_ms": 8.412341,
+        "documents_examined": 1958,
+        "sample": [
+          {
+            "_id": "active",
+            "_rows": 666666,
+            "_sum": 5333328,
+            "sd_samp": 0
+          }
+        ]
+      },
+      "before_assessment": "sample retained; not used as exactness gate"
+    },
+    {
+      "operator": "$histogram",
+      "before_default": {
+        "ms": 4643.638601992279,
+        "ok": true,
+        "sample": [
+          {
+            "_id": "active",
+            "_rows": 666666,
+            "hist": [
+              666666,
+              0,
+              0
+            ]
+          }
+        ],
+        "error": null
+      },
+      "after_sidecar": {
+        "read_ms": 10.865035,
+        "second_read_ms": 8.202669,
+        "documents_examined": 1958,
+        "sample": [
+          {
+            "_id": "active",
+            "_rows": 666666,
+            "_sum": 5333328,
+            "hist": [
+              666666,
+              0,
+              0
+            ]
+          }
+        ]
+      },
+      "before_assessment": "sample retained; not used as exactness gate"
+    },
+    {
+      "operator": "$counterAgg",
+      "before_default": {
+        "ms": 10721.909551881254,
+        "ok": true,
+        "sample": [
+          {
+            "_id": "active",
+            "_rows": 666666,
+            "counter": {
+              "delta": 0,
+              "irate": 0,
+              "last": 8,
+              "last_time": 999998,
+              "rate": 0,
+              "resets": 0
+            }
+          }
+        ],
+        "error": null
+      },
+      "after_sidecar": {
+        "read_ms": 1315.854347,
+        "second_read_ms": 1375.727678,
+        "documents_examined": 1958,
+        "sample": [
+          {
+            "_id": "active",
+            "_rows": 666666,
+            "_sum": 5333328,
+            "counter": {
+              "delta": 0,
+              "irate": 0,
+              "last": 8,
+              "last_time": 999998,
+              "rate": 0,
+              "resets": 0
+            }
+          }
+        ]
+      },
+      "before_assessment": "sample retained; not used as exactness gate"
+    },
+    {
+      "operator": "$gaugeAgg",
+      "before_default": {
+        "ms": 9759.447666816413,
+        "ok": true,
+        "sample": [
+          {
+            "_id": "active",
+            "_rows": 666666,
+            "gauge": {
+              "average": 7.999999999902985,
+              "delta": 0,
+              "first": 8,
+              "integral": 7999.975999902985,
+              "last": 8
+            }
+          }
+        ],
+        "error": null
+      },
+      "after_sidecar": {
+        "read_ms": 1356.689029,
+        "second_read_ms": 1321.785286,
+        "documents_examined": 1958,
+        "sample": [
+          {
+            "_id": "active",
+            "_rows": 666666,
+            "_sum": 5333328,
+            "gauge": {
+              "average": 7.999999999902985,
+              "delta": 0,
+              "first": 8,
+              "integral": 7999.975999902985,
+              "last": 8
+            }
+          }
+        ]
+      },
+      "before_assessment": "sample retained; not used as exactness gate"
+    },
+    {
+      "operator": "$vwap",
+      "before_default": {
+        "ms": 10134.993053972721,
+        "ok": true,
+        "sample": [
+          {
+            "_id": "active",
+            "_rows": 666666,
+            "vwap": 8
+          }
+        ],
+        "error": null
+      },
+      "after_sidecar": {
+        "read_ms": 9.312276,
+        "second_read_ms": 7.573463,
+        "documents_examined": 1958,
+        "sample": [
+          {
+            "_id": "active",
+            "_rows": 666666,
+            "_sum": 5333328,
+            "vwap": 8
+          }
+        ]
+      },
+      "before_assessment": "sample retained; not used as exactness gate"
+    },
+    {
+      "operator": "$corr",
+      "before_default": {
+        "ms": 9870.81318278797,
+        "ok": true,
+        "sample": [
+          {
+            "_id": "active",
+            "_rows": 666666,
+            "corr": null
+          }
+        ],
+        "error": null
+      },
+      "after_sidecar": {
+        "read_ms": 11.147909,
+        "second_read_ms": 9.20109,
+        "documents_examined": 1958,
+        "sample": [
+          {
+            "_id": "active",
+            "_rows": 666666,
+            "_sum": 5333328,
+            "corr": null
+          }
+        ]
+      },
+      "before_assessment": "sample retained; not used as exactness gate"
+    },
+    {
+      "operator": "$covariance",
+      "before_default": {
+        "ms": 10259.645031066611,
+        "ok": true,
+        "sample": [
+          {
+            "_id": "active",
+            "_rows": 666666,
+            "cov": 0
+          }
+        ],
+        "error": null
+      },
+      "after_sidecar": {
+        "read_ms": 11.136834,
+        "second_read_ms": 9.224603,
+        "documents_examined": 1958,
+        "sample": [
+          {
+            "_id": "active",
+            "_rows": 666666,
+            "_sum": 5333328,
+            "cov": 0
+          }
+        ]
+      },
+      "before_assessment": "sample retained; not used as exactness gate"
+    },
+    {
+      "operator": "$regression",
+      "before_default": {
+        "ms": 10080.653992015868,
+        "ok": true,
+        "sample": [
+          {
+            "_id": "active",
+            "_rows": 666666,
+            "reg": {
+              "intercept": null,
+              "slope": null
+            }
+          }
+        ],
+        "error": null
+      },
+      "after_sidecar": {
+        "read_ms": 11.295648,
+        "second_read_ms": 9.347322,
+        "documents_examined": 1958,
+        "sample": [
+          {
+            "_id": "active",
+            "_rows": 666666,
+            "_sum": 5333328,
+            "reg": {
+              "intercept": null,
+              "slope": null
+            }
+          }
+        ]
+      },
+      "before_assessment": "sample retained; not used as exactness gate"
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "exit": 0,
+  "wall_seconds": 0.589,
+  "user_seconds": 3.402,
+  "sys_seconds": 0.175,
+  "peak_rss_bytes": 351113216,
+  "read_bytes": 0,
+  "write_bytes": 0,
+  "block_reads": 0,
+  "block_writes": 0,
+  "output_tail": [
+    "find_limit_10 rows=10 ms=0.200 p50=0.200 min=0.187 max=2.299 runs=5",
+    "point p50=0.023ms p95=16.604ms n=10",
+    "find_filter_sort rows=100 ms=489.112",
+    "aggregate_group rows=1 docs=1000000 ms=42.763 p50=42.763 min=42.763 max=42.763 ns_doc=42.763 runs=1"
+  ]
+}

@@ -1,0 +1,11 @@
+   Compiling nonodb-cli v0.35.0 (/home/docker/nono-ts-general/nonodb-cli)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.99s
+warning: the following packages contain code that will be rejected by a future version of Rust: proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+     Running tests/restore_root.rs (target/debug/build/nonodb-cli/8091c4191ca8a4a6/out/restore_root-8091c4191ca8a4a6)
+
+running 1 test
+test restores_whole_root_all_or_nothing ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.53s
+

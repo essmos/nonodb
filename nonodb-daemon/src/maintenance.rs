@@ -34,6 +34,8 @@ struct Config {
     ts_retention_interval: Duration,
     ts_compact_threshold: u64,
     graph_rebuild_limit: usize,
+    columnar_interval: Duration,
+    auto_shard: crate::sharding::AutoShardGrowConfig,
 }
 
 impl Config {
@@ -49,6 +51,10 @@ impl Config {
             ts_compact_threshold: env_u64("NONODB_TS_COMPACT_THRESHOLD_MB", 256)
                 .saturating_mul(1024 * 1024),
             graph_rebuild_limit: env_usize("NONODB_GRAPH_REBUILD_CHUNK", 1000).clamp(1, 10_000),
+            columnar_interval: Duration::from_secs(
+                env_u64("NONODB_COLUMNAR_MAINTENANCE_INTERVAL_SECS", 60).max(1),
+            ),
+            auto_shard: crate::sharding::AutoShardGrowConfig::from_env(),
         }
     }
 }
@@ -96,6 +102,8 @@ fn run(
     let mut last_ts_retention: Option<Instant> = None;
     let mut ts_deletions_seen = false;
     let mut last_graph_rebuild: Option<Instant> = None;
+    let mut last_columnar: Option<Instant> = None;
+    let mut last_auto_shard: Option<Instant> = None;
 
     loop {
         let deadline = Instant::now() + config.interval;
@@ -121,6 +129,10 @@ fn run(
             if let Err(e) = sweep_ttl(&store, &write_tx, config.ttl_limit) {
                 metrics::inc(&metrics::TTL_SWEEP_ERRORS);
                 tracing::warn!(?e, "TTL sweep failed");
+            }
+            if let Err(e) = sweep_sharded_ttl(&store, config.ttl_limit) {
+                metrics::inc(&metrics::TTL_SWEEP_ERRORS);
+                tracing::warn!(?e, "sharded TTL sweep failed");
             }
         }
 
@@ -170,10 +182,57 @@ fn run(
             if let Err(e) = step_graph_rebuilds(&store, &write_tx, config.graph_rebuild_limit) {
                 tracing::warn!(?e, "graph rebuild step failed");
             }
+            if let Err(e) = step_sharded_graph_rebuilds(&store, config.graph_rebuild_limit) {
+                tracing::warn!(error = %e, "sharded graph rebuild step failed");
+            }
+        }
+
+        if last_columnar.is_none_or(|at| at.elapsed() >= config.columnar_interval) {
+            last_columnar = Some(Instant::now());
+            if let Err(e) = maintain_columnar(&store, &write_tx) {
+                tracing::warn!(?e, "columnar maintenance failed");
+            }
+        }
+
+        if last_auto_shard.is_none_or(|at| at.elapsed() >= config.auto_shard.interval) {
+            last_auto_shard = Some(Instant::now());
+            match crate::sharding::auto_grow_step(&store, &config.auto_shard) {
+                Ok(Some(outcome)) => tracing::info!(
+                    collection = %outcome.collection,
+                    action = outcome.action,
+                    shards_before = outcome.shards_before,
+                    shards_after = outcome.shards_after,
+                    reason = %outcome.reason,
+                    "automatic shard growth step completed"
+                ),
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::warn!(error = %error.message, "automatic shard growth step failed");
+                }
+            }
         }
 
         auto_index.tick_due();
     }
+}
+
+/// Re-encodes sealed columnar buckets one collection per tick. The writer
+/// channel is the bounded backpressure point: while a maintenance job is in
+/// flight, the worker blocks and does not enqueue more jobs.
+fn maintain_columnar(store: &Store, write_tx: &mpsc::Sender<WriteJob>) -> Result<(), String> {
+    // Leave the writer queue free for foreground requests.
+    if metrics::QUEUE_LEN.load(std::sync::atomic::Ordering::Relaxed) > 32 {
+        return Ok(());
+    }
+    for name in store.collections().map_err(|e| e.to_string())? {
+        let Some(_settings) = store.columnar_settings(&name).map_err(|e| e.to_string())? else {
+            continue;
+        };
+        submit(write_tx, WriteReq::MaintainColumnar { coll: name }, true)?;
+        // One collection per tick keeps each maintenance transaction bounded.
+        break;
+    }
+    Ok(())
 }
 
 /// Runs one automatic time-series retention pass over every collection that
@@ -328,6 +387,26 @@ fn step_graph_rebuilds(
     Ok(())
 }
 
+/// Steps pending online graph rebuilds of logical (sharded) collections.
+///
+/// The rebuild marker lives in the node collection's sharded catalog, so a
+/// pending rebuild is detected without opening a shard environment. The step
+/// itself opens the collection writable and swaps the generation once every
+/// edge shard finished scanning.
+fn step_sharded_graph_rebuilds(store: &Store, limit: usize) -> Result<(), String> {
+    for name in store.sharded_names().map_err(|e| e.to_string())? {
+        let Some(catalog) = store.sharded_catalog(&name).map_err(|e| e.to_string())? else {
+            continue;
+        };
+        if catalog.graph_rebuild.is_none() {
+            continue;
+        }
+        crate::sharding::step_sharded_graph_rebuild(store, &name, limit)
+            .map_err(|e| format!("{} (collection `{name}`)", e.message))?;
+    }
+    Ok(())
+}
+
 fn sweep_ttl(store: &Store, write_tx: &mpsc::Sender<WriteJob>, limit: usize) -> Result<(), String> {
     metrics::inc(&metrics::TTL_SWEEPS);
     let due = store
@@ -348,6 +427,57 @@ fn sweep_ttl(store: &Store, write_tx: &mpsc::Sender<WriteJob>, limit: usize) -> 
     let value = submit(write_tx, WriteReq::Expire { entries }, false)?;
     let expired = value.get("expired").and_then(Value::as_u64).unwrap_or(0);
     metrics::add(&metrics::TTL_EXPIRED, expired);
+    Ok(())
+}
+
+/// Sweeps one TTL sub-database per physical shard.
+///
+/// The database maintenance thread only holds the database `Store`; each shard
+/// owns an independent LMDB environment and its own TTL metadata. The sweep is
+/// bounded per shard so one large shard cannot starve the others.
+fn sweep_sharded_ttl(store: &Store, limit: usize) -> Result<(), String> {
+    let names = store.sharded_names().map_err(|e| e.to_string())?;
+    if names.is_empty() {
+        return Ok(());
+    }
+    metrics::inc(&metrics::TTL_SWEEPS);
+    for name in names {
+        // A read-side open avoids taking the catalog write lock from the
+        // maintenance thread; the sweep only touches each shard's own TTL
+        // metadata and never publishes a catalog version.
+        let mut collection = match nonodb_core::shard::ShardedCollection::open_shared(
+            store.env().path(),
+            &name,
+        ) {
+            Ok(collection) => collection,
+            Err(error) => {
+                metrics::inc(&metrics::TTL_SWEEP_ERRORS);
+                tracing::warn!(coll = %name, ?error, "sharded TTL sweep could not open collection");
+                continue;
+            }
+        };
+        if let Some(origin) = crate::writer::replication_origin() {
+            collection.set_replication_context(origin, crate::replicator::epoch());
+        }
+        match collection.sweep_ttl(ttl::now_ms(), limit) {
+            Ok(report) => {
+                metrics::set(&metrics::TTL_BACKLOG, report.due as u64);
+                metrics::add(&metrics::TTL_EXPIRED, report.expired as u64);
+                if report.expired > 0 {
+                    // TTL expiry emits a shard-local delete event atomically;
+                    // publish it to the logical `_events` collection through
+                    // this read-side handle. Do not cache a writable collection
+                    // in the `Store` from the maintenance thread: the handle
+                    // must be dropped before an operator opens the collection.
+                    let _ = crate::sharding::drain_collection_events(store, &collection);
+                }
+            }
+            Err(error) => {
+                metrics::inc(&metrics::TTL_SWEEP_ERRORS);
+                tracing::warn!(coll = %name, ?error, "sharded TTL sweep failed");
+            }
+        }
+    }
     Ok(())
 }
 
@@ -374,7 +504,7 @@ fn submit(
     metrics::inc(&metrics::WRITE_OPS);
     match rx.blocking_recv() {
         Ok(Ok(value)) => Ok(value),
-        Ok(Err(ApiError { code, message })) => Err(format!("{code}: {message}")),
+        Ok(Err(ApiError { code, message, .. })) => Err(format!("{code}: {message}")),
         Err(_) => Err("writer dropped maintenance request".into()),
     }
 }
@@ -448,6 +578,73 @@ mod tests {
         writer.join().unwrap();
         let store = Arc::try_unwrap(store).ok().unwrap();
         store.close();
+    }
+
+    #[test]
+    fn scheduled_sharded_ttl_sweep_expires_every_shard_through_the_worker() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(dir.path()).unwrap());
+        let docs = nonodb_core::shard::ShardedCollection::create(
+            dir.path(),
+            "docs",
+            nonodb_core::shard::ShardOptions {
+                shards: 2,
+                map_size: 64 * 1024 * 1024,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let mut per_shard: Vec<Option<String>> = vec![None; 2];
+        let mut index = 0usize;
+        while per_shard.iter().any(Option::is_none) {
+            let id = format!("maintenance-ttl-{index:04}");
+            let shard = docs.route_shard(&id);
+            per_shard[shard].get_or_insert(id);
+            index += 1;
+        }
+        let expiring: Vec<String> = per_shard.into_iter().map(Option::unwrap).collect();
+        for id in &expiring {
+            docs.insert_one(json!({"_id": id, "_ttl": 1})).unwrap();
+        }
+        docs.insert_one(json!({"_id": "maintenance-live", "v": 1}))
+            .unwrap();
+        let catalog = docs.catalog().clone();
+        docs.close();
+
+        // `sweep_sharded_ttl` uses the wall clock; wait out the one second TTL.
+        std::thread::sleep(Duration::from_millis(1_100));
+        store.register_sharded("docs", &catalog).unwrap();
+        assert_eq!(store.sharded_names().unwrap(), vec!["docs".to_string()]);
+
+        let expired_before = metrics::TTL_EXPIRED.load(std::sync::atomic::Ordering::Relaxed);
+        let sweeps_before = metrics::TTL_SWEEPS.load(std::sync::atomic::Ordering::Relaxed);
+        sweep_sharded_ttl(&store, 100).unwrap();
+        assert!(metrics::TTL_SWEEPS.load(std::sync::atomic::Ordering::Relaxed) > sweeps_before);
+        assert!(
+            metrics::TTL_EXPIRED.load(std::sync::atomic::Ordering::Relaxed) >= expired_before + 2
+        );
+        // `TTL_BACKLOG` reports the due rows the last pass observed, not a
+        // remaining count; the second pass below must report zero due.
+        assert_eq!(
+            metrics::TTL_BACKLOG.load(std::sync::atomic::Ordering::Relaxed),
+            expiring.len() as u64
+        );
+
+        let remaining = nonodb_core::shard::ShardedCollection::open(dir.path(), "docs").unwrap();
+        assert_eq!(remaining.count(&json!({})).unwrap(), 1);
+        assert!(remaining.find_by_key("maintenance-live").unwrap().is_some());
+        for id in &expiring {
+            assert!(remaining.find_by_key(id).unwrap().is_none(), "{id}");
+        }
+        remaining.close();
+
+        // A second worker tick is idempotent: nothing is due any more.
+        sweep_sharded_ttl(&store, 100).unwrap();
+        assert_eq!(
+            metrics::TTL_BACKLOG.load(std::sync::atomic::Ordering::Relaxed),
+            0
+        );
+        Arc::try_unwrap(store).ok().unwrap().close();
     }
 
     #[test]

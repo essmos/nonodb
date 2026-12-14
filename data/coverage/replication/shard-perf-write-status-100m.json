@@ -1,0 +1,128 @@
+{
+  "caught_up": true,
+  "generated_at_ms": 1796734690857,
+  "max_lag": 0,
+  "shards": [
+    {
+      "applied": 0,
+      "collection": "docs",
+      "database": "default",
+      "epoch": 0,
+      "head": 0,
+      "lag": 0,
+      "origin": "evidence-100m",
+      "relative": "shard-00",
+      "replica_present": false,
+      "shard": 0
+    },
+    {
+      "applied": 0,
+      "collection": "docs",
+      "database": "default",
+      "epoch": 0,
+      "head": 0,
+      "lag": 0,
+      "origin": "evidence-100m",
+      "relative": "shard-01",
+      "replica_present": false,
+      "shard": 1
+    },
+    {
+      "applied": 0,
+      "collection": "docs",
+      "database": "default",
+      "epoch": 0,
+      "head": 0,
+      "lag": 0,
+      "origin": "evidence-100m",
+      "relative": "shard-02",
+      "replica_present": false,
+      "shard": 2
+    },
+    {
+      "applied": 0,
+      "collection": "docs",
+      "database": "default",
+      "epoch": 0,
+      "head": 0,
+      "lag": 0,
+      "origin": "evidence-100m",
+      "relative": "shard-03",
+      "replica_present": false,
+      "shard": 3
+    },
+    {
+      "applied": 0,
+      "collection": "docs",
+      "database": "default",
+      "epoch": 0,
+      "head": 0,
+      "lag": 0,
+      "origin": "evidence-100m",
+      "relative": "shard-04",
+      "replica_present": false,
+      "shard": 4
+    },
+    {
+      "applied": 0,
+      "collection": "docs",
+      "database": "default",
+      "epoch": 0,
+      "head": 0,
+      "lag": 0,
+      "origin": "evidence-100m",
+      "relative": "shard-05",
+      "replica_present": false,
+      "shard": 5
+    },
+    {
+      "applied": 0,
+      "collection": "docs",
+      "database": "default",
+      "epoch": 0,
+      "head": 0,
+      "lag": 0,
+      "origin": "evidence-100m",
+      "relative": "shard-06",
+      "replica_present": false,
+      "shard": 6
+    },
+    {
+      "applied": 0,
+      "collection": "docs",
+      "database": "default",
+      "epoch": 0,
+      "head": 0,
+      "lag": 0,
+      "origin": "evidence-100m",
+      "relative": "shard-07",
+      "replica_present": false,
+      "shard": 7
+    },
+    {
+      "applied": 0,
+      "collection": "docs",
+      "database": "default",
+      "epoch": 0,
+      "head": 0,
+      "lag": 0,
+      "origin": "evidence-100m",
+      "relative": "shard-08",
+      "replica_present": false,
+      "shard": 8
+    },
+    {
+      "applied": 0,
+      "collection": "docs",
+      "database": "default",
+      "epoch": 0,
+      "head": 0,
+      "lag": 0,
+      "origin": "evidence-100m",
+      "relative": "shard-09",
+      "replica_present": false,
+      "shard": 9
+    }
+  ],
+  "watermark": 0
+}

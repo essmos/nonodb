@@ -1,0 +1,15 @@
+global:
+  resolve_timeout: 5s
+
+route:
+  receiver: t31-webhook
+  group_by: ["alertname"]
+  group_wait: 2s
+  group_interval: 5s
+  repeat_interval: 30s
+
+receivers:
+  - name: t31-webhook
+    webhook_configs:
+      - url: http://t31-webhook:8099/alerts
+        send_resolved: true

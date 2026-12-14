@@ -1,0 +1,96 @@
+{
+  "root": "/home/ubuntu/t13a/replica",
+  "shards": [
+    {
+      "applied": 10050,
+      "epoch": 0,
+      "head": 10050,
+      "id_sha256": "2d4091ae0515d6acf0b7539f47e918adb2303e14a99da49f61f5abb6b336530f",
+      "relative": "docs/shard-0000",
+      "rows": 2010284,
+      "shard": 0
+    },
+    {
+      "applied": 10050,
+      "epoch": 0,
+      "head": 10050,
+      "id_sha256": "7d3fa877725a4aacc97fdf9ae11bffc6ef356bff7f9b2fc22d68e2eee367291e",
+      "relative": "docs/shard-0001",
+      "rows": 2010285,
+      "shard": 1
+    },
+    {
+      "applied": 10050,
+      "epoch": 0,
+      "head": 10050,
+      "id_sha256": "fdcaf9d815927589924f342facdabb703f132c455f4385aa3b1c60ae3afd0987",
+      "relative": "docs/shard-0002",
+      "rows": 2010750,
+      "shard": 2
+    },
+    {
+      "applied": 10050,
+      "epoch": 0,
+      "head": 10050,
+      "id_sha256": "006fc653585508df36695384a1f4bbb665e03d2fd61cbd82f171d085218861f2",
+      "relative": "docs/shard-0003",
+      "rows": 2010750,
+      "shard": 3
+    },
+    {
+      "applied": 10050,
+      "epoch": 0,
+      "head": 10050,
+      "id_sha256": "eb7d4cfd8eeee21441aa560af05cd9450e1fe473316b55bbaad50ed1aef542aa",
+      "relative": "docs/shard-0004",
+      "rows": 2009642,
+      "shard": 4
+    },
+    {
+      "applied": 10050,
+      "epoch": 0,
+      "head": 10050,
+      "id_sha256": "939978a1ec0bacd8cc100ebdd220e7673531e42ecdbdf82890a3b157b34973ae",
+      "relative": "docs/shard-0005",
+      "rows": 2009642,
+      "shard": 5
+    },
+    {
+      "applied": 10050,
+      "epoch": 0,
+      "head": 10050,
+      "id_sha256": "db6c1c969084eb76f131d65d2875ed2fbf3f30167a81bd0d5075f7ffafe8e893",
+      "relative": "docs/shard-0006",
+      "rows": 2009814,
+      "shard": 6
+    },
+    {
+      "applied": 10050,
+      "epoch": 0,
+      "head": 10050,
+      "id_sha256": "dfc56c6982ee7134a05b863b5ac7b8a9f7823c32e288e8c959b10af2a8832bbf",
+      "relative": "docs/shard-0007",
+      "rows": 2009813,
+      "shard": 7
+    },
+    {
+      "applied": 10050,
+      "epoch": 0,
+      "head": 10050,
+      "id_sha256": "0e5611763408323312ebb595eb11dfd90f353759cbee79bd591abebc3884a5c3",
+      "relative": "docs/shard-0008",
+      "rows": 2009510,
+      "shard": 8
+    },
+    {
+      "applied": 10050,
+      "epoch": 0,
+      "head": 10050,
+      "id_sha256": "a4921ecde607e06aa371c52e5769d4b7a2bcc21b52d56d3ce0ddbbf5553a3f57",
+      "relative": "docs/shard-0009",
+      "rows": 2009510,
+      "shard": 9
+    }
+  ],
+  "total_rows": 20100000
+}

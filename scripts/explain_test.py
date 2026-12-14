@@ -54,10 +54,18 @@ def main() -> None:
     assert plan["actual_matched"] == 1, plan
 
     plan = c.explain({"_id": {"$gte": "a", "$lt": "c"}})
-    assert plan["access_path"] == "id_range", plan
-    assert plan["candidates"] == 2, plan
-    assert plan["bounds"]["lower"]["value"] == "a", plan
-    assert plan["bounds"]["upper"]["inclusive"] is False, plan
+    # A columnar collection (the default profile, one-shard sharded) has no
+    # ordered primary-key range: `_id` is a hash-routed locator, so a range is
+    # served as a bucket scan and every stored row is a candidate. A standard
+    # collection keeps the `id_range` plan with real key bounds.
+    assert plan["access_path"] in {"id_range", "collection_scan"}, plan
+    if plan["access_path"] == "id_range":
+        assert plan["candidates"] == 2, plan
+        assert plan["bounds"]["lower"]["value"] == "a", plan
+        assert plan["bounds"]["upper"]["inclusive"] is False, plan
+    else:
+        assert plan["candidates"] == 3, plan
+        assert plan["actual_matched"] == 2, plan
 
     plan = c.explain({"kind": "x"}, sort=[("score", 1)], skip=1, limit=1)
     assert plan["access_path"] == "collection_scan", plan

@@ -1,0 +1,568 @@
+{
+  "collection": "docs",
+  "deep_page": {
+    "duration_ms": 9945.086742000001,
+    "first_page_rows": 10,
+    "limit": 10,
+    "overlaps_first_page": [],
+    "replay_identical": true,
+    "rows": 10,
+    "skip": 50000
+  },
+  "deep_page_budget": {
+    "error": "sharded: search not supported (partial failure on shard 0: invalid query: search page limit 100177 exceeds the 100000 row search page budget; narrow the page; shard 1: invalid query: search page limit 100177 exceeds the 100000 row search page budget; narrow the page; shard 2: invalid query: search page limit 100082 exceeds the 100000 row search page budget; narrow the page; shard 3: invalid query: search page limit 100082 exceeds the 100000 row search page budget; narrow the page)",
+    "limit_rows": 100000,
+    "owner": "T38d",
+    "reason": "a page past MAX_SEARCH_PAGE must fan out one full shard prefix per shard; the coordinator materializes the whole prefix until T40 streams it",
+    "requested_skip": 999990,
+    "status": "TYPED_LIMIT"
+  },
+  "documents": 1000000,
+  "fixture": "data/contract-gap/t38d-search-1m/default",
+  "goal": "T38d sharded search completion",
+  "hybrid_decision": {
+    "functional_evidence": "nonodb-core/tests/shard_search.rs::sharded_hybrid_search_merges_and_deduplicates",
+    "measured_hybrid_queries": 0,
+    "owner": "T38d",
+    "reason": "the 1M fixture has no graph definition; sharded hybrid_search is covered by the 3-shard test instead of a 1M timing",
+    "status": "FUNCTIONAL ONLY"
+  },
+  "index_inventory": {
+    "fuzzy": [
+      "name"
+    ],
+    "shards_reporting_text": 10,
+    "text": [
+      "name"
+    ],
+    "vector": []
+  },
+  "index_status_per_shard": [
+    {
+      "fuzzy": [
+        "name"
+      ],
+      "shard": 0,
+      "text": [
+        "name"
+      ],
+      "vector": []
+    },
+    {
+      "fuzzy": [
+        "name"
+      ],
+      "shard": 1,
+      "text": [
+        "name"
+      ],
+      "vector": []
+    },
+    {
+      "fuzzy": [
+        "name"
+      ],
+      "shard": 2,
+      "text": [
+        "name"
+      ],
+      "vector": []
+    },
+    {
+      "fuzzy": [
+        "name"
+      ],
+      "shard": 3,
+      "text": [
+        "name"
+      ],
+      "vector": []
+    },
+    {
+      "fuzzy": [
+        "name"
+      ],
+      "shard": 4,
+      "text": [
+        "name"
+      ],
+      "vector": []
+    },
+    {
+      "fuzzy": [
+        "name"
+      ],
+      "shard": 5,
+      "text": [
+        "name"
+      ],
+      "vector": []
+    },
+    {
+      "fuzzy": [
+        "name"
+      ],
+      "shard": 6,
+      "text": [
+        "name"
+      ],
+      "vector": []
+    },
+    {
+      "fuzzy": [
+        "name"
+      ],
+      "shard": 7,
+      "text": [
+        "name"
+      ],
+      "vector": []
+    },
+    {
+      "fuzzy": [
+        "name"
+      ],
+      "shard": 8,
+      "text": [
+        "name"
+      ],
+      "vector": []
+    },
+    {
+      "fuzzy": [
+        "name"
+      ],
+      "shard": 9,
+      "text": [
+        "name"
+      ],
+      "vector": []
+    }
+  ],
+  "measured_at_unix": 1797026218,
+  "per_shard_index_status": [
+    {
+      "documents": 100177,
+      "fuzzy_index_fields": [
+        "name"
+      ],
+      "shard": 0,
+      "text_index_fields": [
+        "name"
+      ],
+      "text_matches": 100177,
+      "vector_indexes": []
+    },
+    {
+      "documents": 100177,
+      "fuzzy_index_fields": [
+        "name"
+      ],
+      "shard": 1,
+      "text_index_fields": [
+        "name"
+      ],
+      "text_matches": 100177,
+      "vector_indexes": []
+    },
+    {
+      "documents": 100082,
+      "fuzzy_index_fields": [
+        "name"
+      ],
+      "shard": 2,
+      "text_index_fields": [
+        "name"
+      ],
+      "text_matches": 100082,
+      "vector_indexes": []
+    },
+    {
+      "documents": 100082,
+      "fuzzy_index_fields": [
+        "name"
+      ],
+      "shard": 3,
+      "text_index_fields": [
+        "name"
+      ],
+      "text_matches": 100082,
+      "vector_indexes": []
+    },
+    {
+      "documents": 99999,
+      "fuzzy_index_fields": [
+        "name"
+      ],
+      "shard": 4,
+      "text_index_fields": [
+        "name"
+      ],
+      "text_matches": 99999,
+      "vector_indexes": []
+    },
+    {
+      "documents": 99999,
+      "fuzzy_index_fields": [
+        "name"
+      ],
+      "shard": 5,
+      "text_index_fields": [
+        "name"
+      ],
+      "text_matches": 99999,
+      "vector_indexes": []
+    },
+    {
+      "documents": 99921,
+      "fuzzy_index_fields": [
+        "name"
+      ],
+      "shard": 6,
+      "text_index_fields": [
+        "name"
+      ],
+      "text_matches": 99921,
+      "vector_indexes": []
+    },
+    {
+      "documents": 99921,
+      "fuzzy_index_fields": [
+        "name"
+      ],
+      "shard": 7,
+      "text_index_fields": [
+        "name"
+      ],
+      "text_matches": 99921,
+      "vector_indexes": []
+    },
+    {
+      "documents": 99821,
+      "fuzzy_index_fields": [
+        "name"
+      ],
+      "shard": 8,
+      "text_index_fields": [
+        "name"
+      ],
+      "text_matches": 99821,
+      "vector_indexes": []
+    },
+    {
+      "documents": 99821,
+      "fuzzy_index_fields": [
+        "name"
+      ],
+      "shard": 9,
+      "text_index_fields": [
+        "name"
+      ],
+      "text_matches": 99821,
+      "vector_indexes": []
+    }
+  ],
+  "reindex": {
+    "full_rerun_ms": 63303.922705,
+    "full_rerun_report": {
+      "completed_before_start": 10,
+      "per_shard": [
+        {
+          "duration_ms": 6427,
+          "reindexed": 3,
+          "shard": 0,
+          "status": "done"
+        },
+        {
+          "duration_ms": 6537,
+          "reindexed": 3,
+          "shard": 1,
+          "status": "done"
+        },
+        {
+          "duration_ms": 6236,
+          "reindexed": 3,
+          "shard": 2,
+          "status": "done"
+        },
+        {
+          "duration_ms": 6368,
+          "reindexed": 3,
+          "shard": 3,
+          "status": "done"
+        },
+        {
+          "duration_ms": 6630,
+          "reindexed": 3,
+          "shard": 4,
+          "status": "done"
+        },
+        {
+          "duration_ms": 6205,
+          "reindexed": 3,
+          "shard": 5,
+          "status": "done"
+        },
+        {
+          "duration_ms": 6199,
+          "reindexed": 3,
+          "shard": 6,
+          "status": "done"
+        },
+        {
+          "duration_ms": 6330,
+          "reindexed": 3,
+          "shard": 7,
+          "status": "done"
+        },
+        {
+          "duration_ms": 6167,
+          "reindexed": 3,
+          "shard": 8,
+          "status": "done"
+        },
+        {
+          "duration_ms": 6193,
+          "reindexed": 3,
+          "shard": 9,
+          "status": "done"
+        }
+      ],
+      "reindexed": 30,
+      "resumed": false,
+      "shards": 10
+    },
+    "interrupted": {
+      "duration_ms": 61919.25482,
+      "error": null,
+      "progress": null
+    },
+    "post_reindex_status": [
+      {
+        "fuzzy": [
+          "name"
+        ],
+        "shard": 0,
+        "text": [
+          "name"
+        ],
+        "vector": []
+      },
+      {
+        "fuzzy": [
+          "name"
+        ],
+        "shard": 1,
+        "text": [
+          "name"
+        ],
+        "vector": []
+      },
+      {
+        "fuzzy": [
+          "name"
+        ],
+        "shard": 2,
+        "text": [
+          "name"
+        ],
+        "vector": []
+      },
+      {
+        "fuzzy": [
+          "name"
+        ],
+        "shard": 3,
+        "text": [
+          "name"
+        ],
+        "vector": []
+      },
+      {
+        "fuzzy": [
+          "name"
+        ],
+        "shard": 4,
+        "text": [
+          "name"
+        ],
+        "vector": []
+      },
+      {
+        "fuzzy": [
+          "name"
+        ],
+        "shard": 5,
+        "text": [
+          "name"
+        ],
+        "vector": []
+      },
+      {
+        "fuzzy": [
+          "name"
+        ],
+        "shard": 6,
+        "text": [
+          "name"
+        ],
+        "vector": []
+      },
+      {
+        "fuzzy": [
+          "name"
+        ],
+        "shard": 7,
+        "text": [
+          "name"
+        ],
+        "vector": []
+      },
+      {
+        "fuzzy": [
+          "name"
+        ],
+        "shard": 8,
+        "text": [
+          "name"
+        ],
+        "vector": []
+      },
+      {
+        "fuzzy": [
+          "name"
+        ],
+        "shard": 9,
+        "text": [
+          "name"
+        ],
+        "vector": []
+      }
+    ],
+    "resumed": {
+      "duration_ms": 62680.120316,
+      "report": {
+        "completed_before_start": 10,
+        "per_shard": [
+          {
+            "duration_ms": 6533,
+            "reindexed": 3,
+            "shard": 0,
+            "status": "done"
+          },
+          {
+            "duration_ms": 6317,
+            "reindexed": 3,
+            "shard": 1,
+            "status": "done"
+          },
+          {
+            "duration_ms": 6209,
+            "reindexed": 3,
+            "shard": 2,
+            "status": "done"
+          },
+          {
+            "duration_ms": 6420,
+            "reindexed": 3,
+            "shard": 3,
+            "status": "done"
+          },
+          {
+            "duration_ms": 6285,
+            "reindexed": 3,
+            "shard": 4,
+            "status": "done"
+          },
+          {
+            "duration_ms": 6243,
+            "reindexed": 3,
+            "shard": 5,
+            "status": "done"
+          },
+          {
+            "duration_ms": 6190,
+            "reindexed": 3,
+            "shard": 6,
+            "status": "done"
+          },
+          {
+            "duration_ms": 6157,
+            "reindexed": 3,
+            "shard": 7,
+            "status": "done"
+          },
+          {
+            "duration_ms": 6244,
+            "reindexed": 3,
+            "shard": 8,
+            "status": "done"
+          },
+          {
+            "duration_ms": 6070,
+            "reindexed": 3,
+            "shard": 9,
+            "status": "done"
+          }
+        ],
+        "reindexed": 30,
+        "resumed": false,
+        "shards": 10
+      }
+    },
+    "root": "data/contract-gap/t38d-search-1m/default#reindex",
+    "stop_after_shards": 3
+  },
+  "search_meta": {
+    "capped": false,
+    "duration_ms": 11529.616710999999,
+    "exact": true,
+    "facets": {
+      "status": {
+        "buckets": [
+          {
+            "_id": "active",
+            "count": 666666
+          },
+          {
+            "_id": "inactive",
+            "count": 333334
+          }
+        ],
+        "matches_total": true,
+        "sum": 1000000
+      },
+      "tenant": {
+        "bucket_count": 1000,
+        "matches_total": true,
+        "sum": 1000000
+      }
+    },
+    "query": {
+      "text": {
+        "path": "name",
+        "query": "user"
+      }
+    },
+    "total": 1000000
+  },
+  "shards": 10,
+  "vector_decision": {
+    "fixture_document_fields": [
+      "_id",
+      "blob",
+      "email",
+      "n",
+      "name",
+      "status",
+      "tenant"
+    ],
+    "functional_evidence": "nonodb-core/tests/shard_search.rs::sharded_search_matches_local_ids_and_is_deterministic",
+    "measured_vector_queries": 0,
+    "owner": "T38d",
+    "reason": "the frozen 1M fixture has no vector field and no vector index, so a sharded vector measurement would need a new index and a new fixture field",
+    "status": "NOT RUN",
+    "vector_indexes": [],
+    "vector_like_fields": []
+  }
+}

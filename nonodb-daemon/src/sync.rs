@@ -93,9 +93,31 @@ fn run(store: Arc<Store>, database: String, stop: Arc<AtomicBool>, interval: Dur
         slept = Duration::ZERO;
         let _ = &database;
         sync_once(&store);
+        sync_shards(&store);
     }
     // A clean shutdown should not leave committed-but-unsynced writes behind.
     sync_once(&store);
+    sync_shards(&store);
+}
+
+/// Interval pass for cached shard environments.
+///
+/// Sharded requests bypass the per-database writer queue, so their commits are
+/// recorded on each shard store instead of the root store. The same interval
+/// contract must still flush them.
+fn sync_shards(store: &Store) {
+    let started = std::time::Instant::now();
+    let (synced, failed) = crate::sharding::sync_cached_shards(store.env().path());
+    if synced > 0 {
+        crate::metrics::inc(&crate::metrics::SYNC_INTERVAL_RUNS);
+        crate::metrics::add(
+            &crate::metrics::SYNC_INTERVAL_NS,
+            started.elapsed().as_nanos() as u64,
+        );
+    }
+    if failed > 0 {
+        crate::metrics::inc(&crate::metrics::SYNC_INTERVAL_FAILURES);
+    }
 }
 
 #[cfg(test)]

@@ -5,12 +5,12 @@
 //! a small aggregate subset; unsupported commands fail with MongoDB-style
 //! errors instead of silently behaving differently.
 
-use std::io::{self, BufReader, Write};
+use std::io::{self, BufReader};
 use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::Arc;
+use std::time::Duration;
 
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use base64::Engine as _;
@@ -28,9 +28,10 @@ use zeroize::Zeroizing;
 use nonodb_auth::{Action, Principal};
 
 use crate::cursor;
+use crate::mongo_shadow;
 use crate::protocol::{ApiError, Durability, WriteOp, WriteReq};
 
-mod bson_map;
+pub(crate) mod bson_map;
 
 const OP_REPLY: i32 = 1;
 const OP_QUERY: i32 = 2004;
@@ -476,6 +477,10 @@ where
     }
 }
 
+fn bson_doc_json(doc: &Document) -> Value {
+    mongo_shadow::bson_doc_json(doc)
+}
+
 async fn timeout_opt<T>(
     limit: Option<Duration>,
     future: impl std::future::Future<Output = io::Result<T>>,
@@ -490,220 +495,663 @@ async fn timeout_opt<T>(
     }
 }
 
-#[derive(Debug)]
-struct ShadowConfig {
-    host: String,
-    port: u16,
-    log: Option<PathBuf>,
+/// Shadow bookkeeping captured before a command runs. On a sharded collection
+/// this carries the fan-out shape (shard count and, for DDL, the per-shard
+/// index inventory before the command) so the report can name shards instead
+/// of collapsing a partial fan-out.
+struct ShadowCtx {
+    database: String,
+    collection: String,
+    sharded: bool,
+    shard_count: usize,
+    handle: Option<Arc<nonodb_core::shard::ShardedCollection>>,
+    ddl: Option<DdlSnapshot>,
 }
 
-fn shadow_config() -> Option<&'static ShadowConfig> {
-    static CONFIG: OnceLock<Option<ShadowConfig>> = OnceLock::new();
-    CONFIG
-        .get_or_init(|| {
-            let raw = std::env::var("NONODB_MONGO_SHADOW_URL").ok()?;
-            let raw = raw.trim();
-            let Some(rest) = raw.strip_prefix("mongodb://") else {
-                tracing::warn!("NONODB_MONGO_SHADOW_URL must start with mongodb://");
-                return None;
-            };
-            if rest.contains('@') {
-                tracing::warn!(
-                    "MongoDB shadow mode does not support credentials; shadow mode disabled"
-                );
-                return None;
-            }
-            let authority = rest.split('/').next().unwrap_or(rest);
-            let authority = authority.split('?').next().unwrap_or(authority);
-            let (host, port) = match authority.rsplit_once(':') {
-                Some((host, port)) => match port.parse::<u16>() {
-                    Ok(port) => (host.trim_matches(['[', ']']).to_string(), port),
-                    Err(_) => {
-                        tracing::warn!("invalid port in NONODB_MONGO_SHADOW_URL");
-                        return None;
+struct DdlSnapshot {
+    index_names: Vec<String>,
+    before: Vec<Vec<(String, bool)>>,
+    /// Absolute shard directories for `create`/`drop`, and whether each was
+    /// present (it contains `data.mdb`) before the command.
+    shard_dirs: Option<Vec<PathBuf>>,
+    dirs_before: Vec<bool>,
+}
+
+static SHADOW_COMPARE_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+fn shadow_collection_name(command: &str, body: &Document) -> Option<String> {
+    if command == "explain" {
+        // `explain` wraps the command it describes; the collection lives in
+        // the inner document.
+        let inner = body.get_document("explain").ok()?;
+        let inner_command = inner.keys().find(|key| !key.starts_with('$'))?;
+        return inner.get_str(inner_command).ok().map(str::to_string);
+    }
+    body.get_str(command)
+        .or_else(|_| body.get_str("findAndModify"))
+        .ok()
+        .map(str::to_string)
+}
+
+fn shadow_index_names(
+    command: &str,
+    body: &Document,
+    before: Option<&Vec<Vec<(String, bool)>>>,
+) -> Vec<String> {
+    match command {
+        "createIndexes" => body
+            .get_array("indexes")
+            .map(|indexes| {
+                indexes
+                    .iter()
+                    .filter_map(|item| match item {
+                        Bson::Document(spec) => {
+                            if let Ok(name) = spec.get_str("name") {
+                                return Some(name.to_string());
+                            }
+                            let key = spec.get_document("key").ok()?;
+                            Some(key.keys().cloned().collect::<Vec<String>>().join("+"))
+                        }
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        "dropIndexes" => {
+            let name = body.get_str("index").unwrap_or_default();
+            if name == "*" {
+                let mut names: Vec<String> = Vec::new();
+                for shard in before.into_iter().flatten() {
+                    for (index, _) in shard {
+                        if !names.contains(index) {
+                            names.push(index.clone());
+                        }
                     }
-                },
-                None => (authority.to_string(), 27017),
-            };
-            if host.is_empty() {
-                tracing::warn!("missing host in NONODB_MONGO_SHADOW_URL");
-                return None;
+                }
+                names
+            } else {
+                vec![name.to_string()]
             }
-            let log = std::env::var_os("NONODB_MONGO_SHADOW_LOG").map(PathBuf::from);
-            tracing::warn!(
-                %host,
-                port,
-                log = ?log,
-                "MongoDB shadow mode enabled (prototype: unauthenticated upstream)"
-            );
-            Some(ShadowConfig { host, port, log })
-        })
-        .as_ref()
+        }
+        _ => Vec::new(),
+    }
 }
 
-fn shadow_write_command(command: &str) -> bool {
-    matches!(
+async fn shadow_prepare(
+    state: &super::AppState,
+    command: &str,
+    body: &Document,
+) -> Option<ShadowCtx> {
+    mongo_shadow::config()?;
+    let kind = mongo_shadow::classify(command)?;
+    let database = database_name(body);
+    let collection = shadow_collection_name(command, body)?;
+    let target = sharded_target(state, &database, &collection)
+        .await
+        .ok()
+        .flatten();
+    let mut target_root = None;
+    let (sharded, shard_count, handle) = match target {
+        Some((runtime, handle)) => {
+            let count = handle.shard_count();
+            target_root = Some(runtime.store.env().path().to_path_buf());
+            (true, count, Some(handle))
+        }
+        None => (false, 0, None),
+    };
+    let ddl = if kind == mongo_shadow::ShadowKind::Ddl && sharded {
+        let before = handle
+            .as_ref()
+            .and_then(|handle| handle.list_indexes_by_shard().ok())
+            .unwrap_or_default();
+        let index_names = shadow_index_names(command, body, Some(&before));
+        let collection_ddl = matches!(command, "create" | "drop");
+        let (shard_dirs, dirs_before) = match (&handle, &target_root, collection_ddl) {
+            (Some(handle), Some(root), true) => {
+                let dirs: Vec<PathBuf> = handle
+                    .catalog()
+                    .shards
+                    .iter()
+                    .map(|shard| handle.catalog().shard_path(root, shard))
+                    .collect();
+                let present = dirs
+                    .iter()
+                    .map(|dir| dir.join("data.mdb").exists())
+                    .collect();
+                (Some(dirs), present)
+            }
+            _ => (None, Vec::new()),
+        };
+        Some(DdlSnapshot {
+            index_names,
+            before,
+            shard_dirs,
+            dirs_before,
+        })
+    } else {
+        None
+    };
+    Some(ShadowCtx {
+        database,
+        collection,
+        sharded,
+        shard_count,
+        handle,
+        ddl,
+    })
+}
+
+/// One OP_MSG round trip against the shadow MongoDB, using the same handshake
+/// the forwarding path uses.
+async fn shadow_exchange(
+    config: &mongo_shadow::ShadowConfig,
+    body: &Document,
+) -> Result<Document, String> {
+    let mut stream = tokio::net::TcpStream::connect((config.host.as_str(), config.port))
+        .await
+        .map_err(|error| format!("connect shadow MongoDB: {error}"))?;
+    let hello = bson::doc! {"hello": 1i32, "$db": "admin"};
+    let request_id = NEXT_RESPONSE_ID.fetch_add(1, Ordering::Relaxed);
+    let message = encode_op_msg(request_id, 0, &hello).map_err(|e| e.to_string())?;
+    stream
+        .write_all(&message)
+        .await
+        .map_err(|e| e.to_string())?;
+    stream.flush().await.map_err(|e| e.to_string())?;
+    let handshake = read_message(&mut stream)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "shadow MongoDB closed during handshake".to_string())?;
+    if handshake.body.get_f64("ok").unwrap_or(0.0) != 1.0 {
+        return Err(format!(
+            "shadow MongoDB handshake failed: {}",
+            handshake
+                .body
+                .get_str("errmsg")
+                .unwrap_or("unknown handshake error")
+        ));
+    }
+    let request_id = NEXT_RESPONSE_ID.fetch_add(1, Ordering::Relaxed);
+    let message = encode_op_msg(request_id, 0, body).map_err(|e| e.to_string())?;
+    stream
+        .write_all(&message)
+        .await
+        .map_err(|e| e.to_string())?;
+    stream.flush().await.map_err(|e| e.to_string())?;
+    let reply = read_message(&mut stream)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "shadow MongoDB closed before reply".to_string())?;
+    Ok(reply.body)
+}
+
+/// Applies the per-request shadow timeout and reports the measured number of
+/// milliseconds alongside the configured limit, never "up to three seconds".
+async fn shadow_round_trip(
+    config: &mongo_shadow::ShadowConfig,
+    body: &Document,
+) -> (Result<Document, String>, bool, u128) {
+    let started = std::time::Instant::now();
+    let result = tokio::time::timeout(
+        Duration::from_millis(config.timeout_ms),
+        shadow_exchange(config, body),
+    )
+    .await;
+    let elapsed_ms = started.elapsed().as_millis();
+    match result {
+        Ok(reply) => (reply, false, elapsed_ms),
+        Err(_) => (
+            Err(format!(
+                "shadow MongoDB timed out after {} ms",
+                config.timeout_ms
+            )),
+            true,
+            elapsed_ms,
+        ),
+    }
+}
+
+fn reply_count(doc: &Document) -> u64 {
+    match doc.get("n") {
+        Some(Bson::Int32(value)) => *value as u64,
+        Some(Bson::Int64(value)) => *value as u64,
+        Some(Bson::Double(value)) => *value as u64,
+        _ => 0,
+    }
+}
+
+/// NonoDB side of a read comparison: cross-shard count plus a stable checksum
+/// over a deterministic `_id`-sorted sample.
+async fn shadow_local_snapshot(
+    handle: Arc<nonodb_core::shard::ShardedCollection>,
+    sample: usize,
+) -> Result<mongo_shadow::Snapshot, String> {
+    tokio::task::spawn_blocking(move || {
+        let count = handle
+            .count(&json!({}))
+            .map_err(|error| error.to_string())? as u64;
+        let docs = handle
+            .find(&nonodb_core::FindQuery {
+                filter: json!({}),
+                sort: vec![("_id".to_string(), 1)],
+                limit: Some(sample),
+                ..Default::default()
+            })
+            .map_err(|error| error.to_string())?;
+        Ok(mongo_shadow::Snapshot {
+            count,
+            checksum: mongo_shadow::checksum(&docs),
+            sampled: docs.len(),
+        })
+    })
+    .await
+    .map_err(|error| format!("shadow compare join error: {error}"))?
+}
+
+/// MongoDB side of a read comparison: the same count and the same sorted sample.
+async fn shadow_remote_snapshot(
+    config: &mongo_shadow::ShadowConfig,
+    database: &str,
+    collection: &str,
+    sample: usize,
+) -> (Result<mongo_shadow::Snapshot, String>, bool, u128) {
+    let count_body = bson::doc! {
+        "count": collection,
+        "$db": database,
+    };
+    let (count_reply, timed_out, mut elapsed) = shadow_round_trip(config, &count_body).await;
+    let count_reply = match count_reply {
+        Ok(reply) => reply,
+        Err(error) => return (Err(error), timed_out, elapsed),
+    };
+    let find_body = bson::doc! {
+        "find": collection,
+        "$db": database,
+        "filter": {},
+        "sort": {"_id": 1i32},
+        "limit": sample as i64,
+        "batchSize": sample as i64,
+    };
+    let (find_reply, find_timed_out, find_elapsed) = shadow_round_trip(config, &find_body).await;
+    elapsed += find_elapsed;
+    let find_reply = match find_reply {
+        Ok(reply) => reply,
+        Err(error) => return (Err(error), find_timed_out, elapsed),
+    };
+    let mut docs = Vec::new();
+    if let Ok(cursor) = find_reply.get_document("cursor") {
+        if let Ok(batch) = cursor.get_array("firstBatch") {
+            for item in batch {
+                if let Bson::Document(doc) = item {
+                    docs.push(mongo_shadow::bson_doc_json(doc));
+                }
+            }
+        }
+    }
+    let snapshot = mongo_shadow::Snapshot {
+        count: reply_count(&count_reply),
+        checksum: mongo_shadow::checksum(&docs),
+        sampled: docs.len(),
+    };
+    (Ok(snapshot), false, elapsed)
+}
+
+async fn shadow_compare(config: &mongo_shadow::ShadowConfig, ctx: &ShadowCtx, command: &str) {
+    let Some(handle) = ctx.handle.clone() else {
+        return;
+    };
+    let sample = config.compare_sample;
+    let started = std::time::Instant::now();
+    let local = shadow_local_snapshot(handle, sample).await;
+    let local = match local {
+        Ok(snapshot) => snapshot,
+        Err(error) => {
+            mongo_shadow::write_log(
+                config,
+                &mongo_shadow::compare_entry(
+                    command,
+                    &ctx.database,
+                    &ctx.collection,
+                    ctx.sharded,
+                    ctx.shard_count,
+                    &mongo_shadow::Snapshot {
+                        count: 0,
+                        checksum: String::new(),
+                        sampled: 0,
+                    },
+                    None,
+                    None,
+                    Some(&error),
+                    false,
+                    config.timeout_ms,
+                    started.elapsed().as_millis(),
+                ),
+            );
+            return;
+        }
+    };
+    let (remote, timed_out, remote_elapsed) =
+        shadow_remote_snapshot(config, &ctx.database, &ctx.collection, sample).await;
+    let elapsed_ms = started.elapsed().as_millis();
+    let _ = remote_elapsed;
+    let entry = match remote {
+        Ok(remote) => {
+            let report = mongo_shadow::compare_snapshots(&local, &remote);
+            mongo_shadow::compare_entry(
+                command,
+                &ctx.database,
+                &ctx.collection,
+                ctx.sharded,
+                ctx.shard_count,
+                &local,
+                Some(&remote),
+                Some(&report),
+                None,
+                false,
+                config.timeout_ms,
+                elapsed_ms,
+            )
+        }
+        Err(error) => mongo_shadow::compare_entry(
+            command,
+            &ctx.database,
+            &ctx.collection,
+            ctx.sharded,
+            ctx.shard_count,
+            &local,
+            None,
+            None,
+            Some(&error),
+            timed_out,
+            config.timeout_ms,
+            elapsed_ms,
+        ),
+    };
+    mongo_shadow::write_log(config, &entry);
+}
+
+fn shadow_compare_due(config: &mongo_shadow::ShadowConfig) -> bool {
+    if !config.compare_enabled() {
+        return false;
+    }
+    let count = SHADOW_COMPARE_COUNTER.fetch_add(1, Ordering::Relaxed) + 1;
+    count.is_multiple_of(config.compare_every)
+}
+
+fn shadow_ddl_entry(
+    ctx: &ShadowCtx,
+    command: &str,
+    ddl: &DdlSnapshot,
+    failing: Option<&str>,
+    nonodb: Value,
+) -> Value {
+    if let Some(dirs) = &ddl.shard_dirs {
+        let after: Vec<bool> = dirs
+            .iter()
+            .map(|dir| dir.join("data.mdb").exists())
+            .collect();
+        return mongo_shadow::collection_ddl_entry(
+            command,
+            &ctx.database,
+            &ctx.collection,
+            ctx.shard_count,
+            &ddl.dirs_before,
+            &after,
+            failing,
+            nonodb,
+        );
+    }
+    let after = match &ctx.handle {
+        Some(handle) => handle.list_indexes_by_shard().unwrap_or_default(),
+        None => Vec::new(),
+    };
+    mongo_shadow::ddl_entry(
         command,
-        "insert"
-            | "update"
-            | "delete"
-            | "findAndModify"
-            | "findandmodify"
-            | "createIndexes"
-            | "dropIndexes"
-            | "create"
-            | "drop"
+        &ctx.database,
+        &ctx.collection,
+        ctx.shard_count,
+        &ddl.index_names,
+        &ddl.before,
+        &after,
+        failing,
+        nonodb,
     )
 }
 
-fn bson_doc_json(doc: &Document) -> serde_json::Value {
-    bson_map::document_to_value(doc)
-        .unwrap_or_else(|_| serde_json::json!({"unrepresentable": true}))
-}
-
-fn shadow_diff(nonodb: &Document, mongodb: &Document) -> Vec<String> {
-    let mut differences = Vec::new();
-    for field in [
-        "ok",
-        "n",
-        "nModified",
-        "deleted",
-        "upserted",
-        "writeErrors",
-        "writeConcernError",
-    ] {
-        let left = bson_doc_json(nonodb).get(field).cloned();
-        let right = bson_doc_json(mongodb).get(field).cloned();
-        if left != right {
-            differences.push(field.to_string());
-        }
+/// Records a command the wire listener does not implement when it is a typed
+/// sharded-unsupported surface (`explain`).
+fn shadow_unknown(command: &str, body: &Document, ctx: Option<&ShadowCtx>) {
+    let Some(config) = mongo_shadow::config() else {
+        return;
+    };
+    let Some(ctx) = ctx else {
+        return;
+    };
+    if !ctx.sharded {
+        return;
     }
-    differences
+    let Some(surface) = mongo_shadow::unsupported_surface(command, body) else {
+        return;
+    };
+    let detail = format!(
+        "sharded: {} not supported ({})",
+        surface.operation, surface.group
+    );
+    mongo_shadow::write_log(
+        config,
+        &mongo_shadow::unsupported_entry(
+            command,
+            &ctx.database,
+            &ctx.collection,
+            true,
+            surface.operation,
+            surface.code,
+            surface.group,
+            &detail,
+        ),
+    );
 }
 
-fn write_shadow_log(config: &ShadowConfig, entry: &serde_json::Value) {
-    let line = format!("{}\n", entry);
-    if let Some(path) = &config.log {
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        if let Err(error) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
-            .and_then(|mut file| file.write_all(line.as_bytes()))
-        {
-            tracing::warn!(?error, path = %path.display(), "cannot append MongoDB shadow log");
-        }
-    } else {
-        tracing::info!(%line, "MongoDB shadow result");
-    }
-}
-
-async fn shadow_forward(
+async fn shadow_record(
     command: &str,
     body: &Document,
-    nonodb_reply: &Document,
-) -> Result<(), String> {
-    let Some(config) = shadow_config() else {
-        return Ok(());
+    result: &Result<Document, ApiError>,
+    ctx: Option<ShadowCtx>,
+) {
+    let Some(config) = mongo_shadow::config() else {
+        return;
     };
-    if !shadow_write_command(command) {
-        return Ok(());
-    }
-    let database = body.get_str("$db").unwrap_or("default").to_string();
-    let collection = body
-        .get_str(command)
-        .or_else(|_| body.get_str("createIndexes"))
-        .unwrap_or("")
-        .to_string();
-    let partial = nonodb_reply
-        .get_array("writeErrors")
-        .map(|errors| !errors.is_empty())
-        .unwrap_or(false);
-    if partial {
-        let entry = serde_json::json!({
-            "ts": SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0),
-            "command": command,
-            "database": database,
-            "collection": collection,
-            "skipped": "NonoDB returned partial write errors; not forwarding to MongoDB",
-            "nonodb": bson_doc_json(nonodb_reply),
-        });
-        write_shadow_log(config, &entry);
-        return Ok(());
-    }
-    if nonodb_reply.get_f64("ok").unwrap_or(0.0) != 1.0 {
-        return Ok(());
-    }
+    let Some(ctx) = ctx else {
+        return;
+    };
+    let kind = mongo_shadow::classify(command);
 
-    let result = tokio::time::timeout(Duration::from_secs(3), async {
-        let mut stream = tokio::net::TcpStream::connect((config.host.as_str(), config.port))
-            .await
-            .map_err(|error| format!("connect shadow MongoDB: {error}"))?;
-        let hello = bson::doc! {"hello": 1i32, "$db": "admin"};
-        let request_id = NEXT_RESPONSE_ID.fetch_add(1, Ordering::Relaxed);
-        let message = encode_op_msg(request_id, 0, &hello).map_err(|e| e.to_string())?;
-        stream
-            .write_all(&message)
-            .await
-            .map_err(|e| e.to_string())?;
-        stream.flush().await.map_err(|e| e.to_string())?;
-        let handshake = read_message(&mut stream)
-            .await
-            .map_err(|e| e.to_string())?
-            .ok_or_else(|| "shadow MongoDB closed during handshake".to_string())?;
-        if handshake.body.get_f64("ok").unwrap_or(0.0) != 1.0 {
-            return Err(format!(
-                "shadow MongoDB handshake failed: {}",
-                handshake
-                    .body
-                    .get_str("errmsg")
-                    .unwrap_or("unknown handshake error")
-            ));
+    match result {
+        Err(error) => {
+            if !ctx.sharded {
+                return;
+            }
+            // 2. A partial sharded write names written/failed shards and is
+            //    never forwarded, never collapsed into `skipped`.
+            if error.code == "partial_commit" {
+                let details = error.details.clone();
+                mongo_shadow::write_log(
+                    config,
+                    &mongo_shadow::partial_entry(
+                        command,
+                        &ctx.database,
+                        &ctx.collection,
+                        ctx.shard_count,
+                        &error.code,
+                        &error.message,
+                        details.as_ref(),
+                    ),
+                );
+                return;
+            }
+            // 1. Sharded-unsupported surfaces are typed, never a mismatch.
+            if let Some(surface) = mongo_shadow::unsupported_surface(command, body) {
+                let detail = if error.message.is_empty() {
+                    format!(
+                        "sharded: {} not supported ({})",
+                        surface.operation, surface.group
+                    )
+                } else {
+                    error.message.clone()
+                };
+                mongo_shadow::write_log(
+                    config,
+                    &mongo_shadow::unsupported_entry(
+                        command,
+                        &ctx.database,
+                        &ctx.collection,
+                        true,
+                        surface.operation,
+                        surface.code,
+                        surface.group,
+                        &detail,
+                    ),
+                );
+                return;
+            }
+            if kind == Some(mongo_shadow::ShadowKind::Ddl) {
+                if let Some(ddl) = &ctx.ddl {
+                    // A partial DDL fan-out is reported per shard and marked
+                    // divergent; it is never forwarded as one command.
+                    let entry = shadow_ddl_entry(
+                        &ctx,
+                        command,
+                        ddl,
+                        Some(&error.message),
+                        json!({"code": error.code, "message": error.message}),
+                    );
+                    mongo_shadow::write_log(config, &entry);
+                    return;
+                }
+            }
+            if mongo_shadow::is_sharded_unsupported_code(&error.code) {
+                let surface = mongo_shadow::unsupported_surface(command, body);
+                let (operation, group) = match surface {
+                    Some(surface) => (surface.operation, surface.group),
+                    None => (command, "not_implemented"),
+                };
+                mongo_shadow::write_log(
+                    config,
+                    &mongo_shadow::unsupported_entry(
+                        command,
+                        &ctx.database,
+                        &ctx.collection,
+                        true,
+                        operation,
+                        &error.code,
+                        group,
+                        &error.message,
+                    ),
+                );
+                return;
+            }
+            // Any other sharded rejection is recorded with its typed code; it
+            // is not a MongoDB mismatch and there is nothing to forward.
+            mongo_shadow::write_log(
+                config,
+                &mongo_shadow::local_error_entry(
+                    command,
+                    &ctx.database,
+                    &ctx.collection,
+                    true,
+                    &error.code,
+                    &error.message,
+                ),
+            );
         }
-        let request_id = NEXT_RESPONSE_ID.fetch_add(1, Ordering::Relaxed);
-        let message = encode_op_msg(request_id, 0, body).map_err(|e| e.to_string())?;
-        stream
-            .write_all(&message)
-            .await
-            .map_err(|e| e.to_string())?;
-        stream.flush().await.map_err(|e| e.to_string())?;
-        let reply = read_message(&mut stream)
-            .await
-            .map_err(|e| e.to_string())?
-            .ok_or_else(|| "shadow MongoDB closed before reply".to_string())?;
-        Ok::<Document, String>(reply.body)
-    })
-    .await;
-
-    let (mongodb_reply, error) = match result {
-        Ok(Ok(reply)) => (Some(reply), None),
-        Ok(Err(error)) => (None, Some(error)),
-        Err(_) => (None, Some("shadow MongoDB timed out".to_string())),
-    };
-    let entry = if let Some(mongodb_reply) = mongodb_reply {
-        let differences = shadow_diff(nonodb_reply, &mongodb_reply);
-        serde_json::json!({
-            "ts": SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0),
-            "command": command,
-            "database": database,
-            "collection": collection,
-            "diff": differences,
-            "nonodb": bson_doc_json(nonodb_reply),
-            "mongodb": bson_doc_json(&mongodb_reply),
-        })
-    } else {
-        serde_json::json!({
-            "ts": SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0),
-            "command": command,
-            "database": database,
-            "collection": collection,
-            "error": error,
-        })
-    };
-    write_shadow_log(config, &entry);
-    Ok(())
+        Ok(reply) => {
+            // 3. DDL fans out to N operations on a sharded collection.
+            if kind == Some(mongo_shadow::ShadowKind::Ddl) {
+                if let Some(ddl) = &ctx.ddl {
+                    let mut entry = shadow_ddl_entry(
+                        &ctx,
+                        command,
+                        ddl,
+                        None,
+                        mongo_shadow::bson_doc_json(reply),
+                    );
+                    let divergent = entry["divergent"].as_bool().unwrap_or(false);
+                    if divergent {
+                        // Per-shard DDL rows say which shards took the change;
+                        // no single MongoDB command can mirror that state.
+                        mongo_shadow::write_log(config, &entry);
+                        return;
+                    }
+                    if ctx.sharded {
+                        let (remote, timed_out, elapsed_ms) = shadow_round_trip(config, body).await;
+                        match remote {
+                            Ok(remote_reply) => {
+                                entry["mongodb"] = mongo_shadow::bson_doc_json(&remote_reply);
+                                entry["diff"] =
+                                    json!(mongo_shadow::command_diff(reply, &remote_reply));
+                                entry["mismatch"] = json!(!entry["diff"]
+                                    .as_array()
+                                    .map(|rows| rows.is_empty())
+                                    .unwrap_or(true));
+                            }
+                            Err(error) => {
+                                entry["error"] = json!(error);
+                                entry["timed_out"] = json!(timed_out);
+                            }
+                        }
+                        entry["timeout_ms"] = json!(config.timeout_ms);
+                        entry["elapsed_ms"] = json!(elapsed_ms);
+                        entry["lag_ms"] = json!(elapsed_ms);
+                    }
+                    mongo_shadow::write_log(config, &entry);
+                    return;
+                }
+            }
+            if !matches!(
+                kind,
+                Some(mongo_shadow::ShadowKind::Write) | Some(mongo_shadow::ShadowKind::Ddl)
+            ) {
+                return;
+            }
+            let (remote, timed_out, elapsed_ms) = shadow_round_trip(config, body).await;
+            let entry = match remote {
+                Ok(remote_reply) => {
+                    let diff = mongo_shadow::command_diff(reply, &remote_reply);
+                    mongo_shadow::write_entry(
+                        command,
+                        &ctx.database,
+                        &ctx.collection,
+                        ctx.sharded,
+                        ctx.shard_count,
+                        diff,
+                        mongo_shadow::bson_doc_json(reply),
+                        mongo_shadow::bson_doc_json(&remote_reply),
+                        config.timeout_ms,
+                        elapsed_ms,
+                    )
+                }
+                Err(error) => mongo_shadow::forward_error_entry(
+                    command,
+                    &ctx.database,
+                    &ctx.collection,
+                    ctx.sharded,
+                    ctx.shard_count,
+                    &error,
+                    timed_out,
+                    config.timeout_ms,
+                    elapsed_ms,
+                ),
+            };
+            mongo_shadow::write_log(config, &entry);
+            // 4. A periodic read comparison after a shadowed sharded write.
+            if ctx.sharded
+                && kind == Some(mongo_shadow::ShadowKind::Write)
+                && shadow_compare_due(config)
+            {
+                shadow_compare(config, &ctx, command).await;
+            }
+        }
+    }
 }
 
 async fn dispatch_command(
@@ -737,6 +1185,7 @@ async fn dispatch_command(
         return mongo_error(&ApiError {
             code: "unauthorized".to_string(),
             message: "Authentication required".to_string(),
+            details: None,
         });
     }
     if let Some(principal) = &session.principal {
@@ -752,6 +1201,43 @@ async fn dispatch_command(
             return mongo_error(&error);
         }
     }
+    // T13d: capture the sharded fan-out shape before the command runs, so a
+    // partial write or DDL fan-out can be reported per shard afterwards.
+    let shadow_ctx = match command {
+        Some(command) => shadow_prepare(state, command, body).await,
+        None => None,
+    };
+    // MongoDB's implicit create-on-write creates the same one-shard sharded
+    // catalog as an explicit `create`. Materialise it before the command
+    // dispatch so the existing sharded update/delete/insert routing applies.
+    if let Some(name) = command {
+        if matches!(
+            name,
+            "insert" | "update" | "delete" | "findAndModify" | "findandmodify"
+        ) {
+            if let Some(coll) = write_command_collection(name, body) {
+                let ensured = match database_for_write(state, &database_name(body)).await {
+                    Ok(runtime) => {
+                        let store = runtime.store.clone();
+                        match tokio::task::spawn_blocking(move || {
+                            crate::sharding::ensure_implicit_sharded_collection(&store, &coll)
+                        })
+                        .await
+                        {
+                            Ok(result) => result,
+                            Err(error) => {
+                                Err(ApiError::internal(format!("sharded create join: {error}")))
+                            }
+                        }
+                    }
+                    Err(error) => Err(error),
+                };
+                if let Err(error) = ensured {
+                    return mongo_error(&error);
+                }
+            }
+        }
+    }
     let result = match command {
         Some("saslStart") => sasl_start_command(auth, session, body),
         Some("saslContinue") => sasl_continue_command(auth, state.auth.as_deref(), session, body),
@@ -762,7 +1248,11 @@ async fn dispatch_command(
             session.scram = None;
             Ok(doc_ok())
         }
-        Some("insert") => insert_command(state, body).await,
+        Some("insert") => match sharded_insert_command(state, body).await {
+            Ok(Some(reply)) => Ok(reply),
+            Ok(None) => insert_command(state, body).await,
+            Err(error) => Err(error),
+        },
         Some("find") => find_command(state, connection_id, body).await,
         Some("getMore") => get_more_command(state, connection_id, body).await,
         Some("killCursors") => kill_cursors_command(state, connection_id, body),
@@ -771,8 +1261,16 @@ async fn dispatch_command(
         Some("findAndModify") | Some("findandmodify") => find_and_modify_command(state, body).await,
         Some("count") => count_command(state, body).await,
         Some("distinct") => distinct_command(state, body).await,
-        Some("aggregate") => aggregate_command(state, connection_id, body).await,
-        Some("createIndexes") => create_indexes_command(state, body).await,
+        Some("aggregate") => match sharded_aggregate_command(state, connection_id, body).await {
+            Ok(Some(reply)) => Ok(reply),
+            Ok(None) => aggregate_command(state, connection_id, body).await,
+            Err(error) => Err(error),
+        },
+        Some("createIndexes") => match sharded_create_indexes_command(state, body).await {
+            Ok(Some(reply)) => Ok(reply),
+            Ok(None) => create_indexes_command(state, body).await,
+            Err(error) => Err(error),
+        },
         Some("listIndexes") => list_indexes_command(state, body).await,
         Some("dropIndexes") => drop_indexes_command(state, body).await,
         Some("create") => create_collection_command(state, body).await,
@@ -783,6 +1281,8 @@ async fn dispatch_command(
         Some("listDatabases") => {
             list_databases_command(state, body, session.principal.as_ref()).await
         }
+        Some("dbStats") => db_stats_command(state, body).await,
+        Some("collStats") => coll_stats_command(state, body).await,
         Some("dropDatabase") => drop_database_command(state, body).await,
         Some("endSessions") | Some("refreshSessions") => Ok(doc_ok()),
         Some("ping")
@@ -792,15 +1292,423 @@ async fn dispatch_command(
         | Some("buildInfo")
         | Some("getParameter")
         | Some("connectionStatus") => return command_reply(body, auth.is_some(), session),
-        _ => return command_not_found(command.unwrap_or("<missing>")),
+        _ => {
+            // A command the listener does not implement is still classified
+            // for the rehearsal: on a sharded collection `explain` is a typed
+            // unsupported surface, not a MongoDB mismatch.
+            if let Some(name) = command {
+                shadow_unknown(name, body, shadow_ctx.as_ref());
+            }
+            return command_not_found(command.unwrap_or("<missing>"));
+        }
     };
-    if let (Some(command), Ok(reply)) = (command, &result) {
-        let _ = shadow_forward(command, body, reply).await;
+    if let Some(command) = command {
+        shadow_record(command, body, &result, shadow_ctx).await;
     }
     match result {
         Ok(reply) => reply,
         Err(error) => mongo_error(&error),
     }
+}
+
+/// Resolves a sharded collection in the command's database, not just the
+/// default store. Returns the database runtime and the cached shard handle, or
+/// `None` when the name is an ordinary collection (or its database is absent).
+async fn sharded_target(
+    state: &super::AppState,
+    database: &str,
+    coll: &str,
+) -> Result<Option<(super::AppState, Arc<nonodb_core::shard::ShardedCollection>)>, ApiError> {
+    let Some(runtime) = database_for_read(state, database).await else {
+        return Ok(None);
+    };
+    if !runtime.store.is_sharded(coll)? {
+        return Ok(None);
+    }
+    let collection = crate::sharding::cached_sharded(runtime.store.env().path(), coll)?;
+    Ok(Some((runtime, collection)))
+}
+
+/// Read-only variant of [`sharded_target`]: status and query commands must not
+/// take the catalog writer lock from a background job publishing progress.
+async fn sharded_target_read(
+    state: &super::AppState,
+    database: &str,
+    coll: &str,
+) -> Result<Option<(super::AppState, Arc<nonodb_core::shard::ShardedCollection>)>, ApiError> {
+    let Some(runtime) = database_for_read(state, database).await else {
+        return Ok(None);
+    };
+    if !runtime.store.is_sharded(coll)? {
+        return Ok(None);
+    }
+    let collection = crate::sharding::cached_sharded_read(runtime.store.env().path(), coll)?;
+    Ok(Some((runtime, collection)))
+}
+
+/// Typed refusal for a sharded group the wire command cannot serve either.
+/// Same code and message prefix as the HTTP API (`unsupported_operation`,
+/// `sharded: <op> not supported (<reason>)`), never an empty success reply.
+fn sharded_unsupported(operation: &str, reason: &str) -> ApiError {
+    ApiError {
+        code: "unsupported_operation".to_string(),
+        message: format!("sharded: {operation} not supported ({reason})"),
+        details: None,
+    }
+}
+
+async fn sharded_insert_command(
+    state: &super::AppState,
+    body: &Document,
+) -> Result<Option<Document>, ApiError> {
+    let coll = body
+        .get_str("insert")
+        .map_err(|_| bad_value("insert must name a collection"))?;
+    let database = database_name(body);
+    let Some((_runtime, collection)) = sharded_target(state, &database, coll).await? else {
+        return Ok(None);
+    };
+    crate::sharding::ensure_writable()?;
+    let documents = body
+        .get_array("documents")
+        .map_err(|_| bad_value("insert requires a documents array"))?;
+    let mut values = Vec::with_capacity(documents.len());
+    for item in documents {
+        let Bson::Document(doc) = item else {
+            return Err(bad_value("insert document must be a document"));
+        };
+        values.push(bson_doc_json(doc));
+    }
+    // The command document has no standard idempotency field. Accept the
+    // same explicit `request_id` as the HTTP API so a retried sharded insert
+    // can skip committed shards instead of duplicating documents.
+    let request_id = body
+        .get_str("request_id")
+        .ok()
+        .or_else(|| body.get_str("requestId").ok());
+    let inserted = collection.insert_many_with_request(&values, request_id)?;
+    let mut reply = Document::new();
+    reply.insert("n", Bson::Int32(inserted.len() as i32));
+    reply.insert("ok", Bson::Double(1.0));
+    Ok(Some(reply))
+}
+
+async fn sharded_aggregate_command(
+    state: &super::AppState,
+    connection_id: u64,
+    body: &Document,
+) -> Result<Option<Document>, ApiError> {
+    let coll = body
+        .get_str("aggregate")
+        .map_err(|_| bad_value("aggregate must name a collection"))?;
+    if coll == "1" {
+        return Ok(None);
+    }
+    let database = database_name(body);
+    let Some((runtime, collection)) = sharded_target(state, &database, coll).await? else {
+        return Ok(None);
+    };
+    let pipeline = body
+        .get_array("pipeline")
+        .map_err(|_| bad_value("aggregate requires a pipeline"))?;
+    let mut stages = Vec::with_capacity(pipeline.len());
+    for stage in pipeline {
+        let Bson::Document(doc) = stage else {
+            return Err(bad_value("aggregate stage must be a document"));
+        };
+        stages.push(bson_doc_json(doc));
+    }
+    if stages.iter().any(value_contains_text) {
+        return Err(sharded_unsupported("aggregate", "search"));
+    }
+    let handle = collection.clone();
+    let docs = tokio::task::spawn_blocking(move || handle.aggregate(&stages))
+        .await
+        .map_err(|error| ApiError::internal(format!("sharded aggregate join error: {error}")))??;
+    let namespace = format!("{database}.{coll}");
+    let cursor_options = aggregate_cursor_options(body)?;
+    if !cursor_options.requested {
+        return Ok(Some(cursor_reply(
+            0,
+            &namespace,
+            values_to_bson(docs)?,
+            true,
+        )));
+    }
+    let empty_first_batch = cursor_options.batch_size == Some(0);
+    let batch_size = cursor_options
+        .batch_size
+        .filter(|size| *size > 0)
+        .unwrap_or(cursor::DEFAULT_BATCH_SIZE);
+    let cursor_state = cursor::State::new(
+        format!("mongo:{connection_id}"),
+        database,
+        cursor::Kind::MaterializedAggregate {
+            coll: coll.to_string(),
+            docs: Arc::new(docs),
+            offset: 0,
+        },
+        None,
+        Some(batch_size),
+    );
+    Ok(Some(
+        aggregate_cursor_page(state, &runtime, &namespace, cursor_state, empty_first_batch).await?,
+    ))
+}
+
+async fn sharded_create_indexes_command(
+    state: &super::AppState,
+    body: &Document,
+) -> Result<Option<Document>, ApiError> {
+    let coll = body
+        .get_str("createIndexes")
+        .map_err(|_| bad_value("createIndexes must name a collection"))?;
+    let database = database_name(body);
+    let Some((runtime, collection)) = sharded_target(state, &database, coll).await? else {
+        return Ok(None);
+    };
+    crate::sharding::ensure_writable()?;
+    let indexes = body
+        .get_array("indexes")
+        .map_err(|_| bad_value("createIndexes requires an indexes array"))?;
+    let (specs, ttl) = sharded_index_specs(indexes, collection.shard_count())?;
+    let before = collection.index_defs()?.len() as i32 + 1;
+    let mut created = Vec::with_capacity(specs.len());
+    for spec in specs {
+        collection.create_index(&spec)?;
+        created.push(Value::Array(
+            spec.fields.into_iter().map(Value::String).collect(),
+        ));
+    }
+    // The cached handle owns the catalog lock. Release it before the
+    // catalog-authoritative TTL mutation below, which takes that lock.
+    drop(collection);
+    if let Some((field, ttl_seconds)) = ttl {
+        // A sharded collection keeps TTL in the catalog, not in the root
+        // single-store meta database. Fan the translation out exactly like the
+        // HTTP `set_collection_ttl_after` request, then backfill the shards.
+        let request = crate::protocol::Request::SetCollectionTtlAfter {
+            coll: coll.to_string(),
+            field: field.clone(),
+            ttl_seconds,
+            purge_history: None,
+        };
+        crate::sharding::try_execute(&runtime.store, &request, None)?.ok_or_else(|| {
+            ApiError::internal("sharded createIndexes TTL lost its sharded target")
+        })?;
+        let mut after: Option<Value> = None;
+        loop {
+            let request = crate::protocol::Request::BackfillCollectionTtl {
+                coll: coll.to_string(),
+                field: field.clone(),
+                ttl_seconds,
+                after: after.clone(),
+                limit: Some(1000),
+                dry_run: Some(false),
+            };
+            let value =
+                crate::sharding::try_execute(&runtime.store, &request, None)?.ok_or_else(|| {
+                    ApiError::internal("sharded createIndexes TTL backfill lost its sharded target")
+                })?;
+            let page = value.get("result").cloned().unwrap_or(Value::Null);
+            if page.get("done").and_then(Value::as_bool).unwrap_or(true) {
+                break;
+            }
+            after = page.get("next_after").cloned().filter(|v| !v.is_null());
+            if after.is_none() {
+                break;
+            }
+        }
+    }
+    let mut reply = Document::new();
+    reply.insert("createdCollectionAutomatically", Bson::Boolean(false));
+    reply.insert("numIndexesBefore", Bson::Int32(before));
+    reply.insert(
+        "numIndexesAfter",
+        Bson::Int32(before + created.len() as i32),
+    );
+    reply.insert("ok", Bson::Double(1.0));
+    Ok(Some(reply))
+}
+
+/// Parses MongoDB `createIndexes` specifications and applies the same global
+/// uniqueness guard as the HTTP path. Kept separate so the wire decision is
+/// directly testable without a live `AppState`.
+type ShardedIndexSpecs = (Vec<nonodb_core::IndexSpec>, Option<(String, u64)>);
+
+fn sharded_index_specs(
+    indexes: &[Bson],
+    shard_count: usize,
+) -> Result<ShardedIndexSpecs, ApiError> {
+    let mut specs = Vec::with_capacity(indexes.len());
+    let mut ttl: Option<(String, u64)> = None;
+    for item in indexes {
+        let Bson::Document(spec) = item else {
+            return Err(bad_value("index specification must be a document"));
+        };
+        let key = spec
+            .get_document("key")
+            .map_err(|_| bad_value("index key must be a document"))?;
+        let mut fields = Vec::with_capacity(key.len());
+        let mut directions = Vec::with_capacity(key.len());
+        for (field, direction) in key {
+            let direction = match direction {
+                Bson::Int32(1) | Bson::Int64(1) | Bson::Double(1.0) => 1i8,
+                Bson::Int32(-1) | Bson::Int64(-1) | Bson::Double(-1.0) => -1i8,
+                Bson::String(value) if value == "text" => {
+                    return Err(sharded_unsupported("createIndexes", "search"))
+                }
+                Bson::String(value) if value == "2dsphere" => {
+                    return Err(sharded_unsupported("createIndexes", "geo"))
+                }
+                _ => {
+                    return Err(bad_value(
+                        "index key direction must be 1, -1, 2dsphere, or text",
+                    ))
+                }
+            };
+            fields.push(field.clone());
+            directions.push(direction);
+        }
+        if let Some(value) = spec.get("expireAfterSeconds") {
+            if fields.len() != 1 {
+                return Err(bad_value(
+                    "TTL indexes must be single-field; NonoDB has one collection TTL",
+                ));
+            }
+            let seconds = bson_nonnegative_u64(value)
+                .ok_or_else(|| bad_value("expireAfterSeconds must be a non-negative integer"))?;
+            if seconds == 0 {
+                return Err(bad_value(
+                    "expireAfterSeconds: 0 is not supported; NonoDB collection TTL must be greater than zero",
+                ));
+            }
+            if ttl.is_some() {
+                return Err(bad_value(
+                    "only one TTL index is supported per collection by NonoDB",
+                ));
+            }
+            ttl = Some((fields[0].clone(), seconds));
+        }
+        let unique = spec.get_bool("unique").unwrap_or(false);
+        crate::sharding::ensure_global_unique(&fields, unique, shard_count)?;
+        specs.push(nonodb_core::IndexSpec {
+            fields: fields.clone(),
+            name: spec.get_str("name").unwrap_or("").to_string(),
+            directions,
+            unique,
+            sparse: spec.get_bool("sparse").unwrap_or(false),
+            partial_filter_expression: None,
+            include: Vec::new(),
+            geo: false,
+        });
+    }
+    Ok((specs, ttl))
+}
+
+async fn db_stats_command(state: &super::AppState, body: &Document) -> Result<Document, ApiError> {
+    let database = database_name(body);
+    let Some(runtime) = database_for_read(state, &database).await else {
+        return Ok(bson::doc! {
+            "db": database,
+            "collections": 0i32,
+            "objects": 0i64,
+            "dataSize": 0i64,
+            "storageSize": 0i64,
+            "ok": 1.0,
+        });
+    };
+    let store = runtime.store.clone();
+    let (collections, objects, data_size) = tokio::task::spawn_blocking(move || {
+        let stats = store.storage_stats()?;
+        let mut collections = stats.collections.len();
+        let mut objects = stats.total_records;
+        let mut data_size = stats.collection_bytes;
+        for name in store.sharded_names()? {
+            let handle = crate::sharding::cached_sharded_read(store.env().path(), &name)?;
+            let sharded = handle.stats()?;
+            collections += 1;
+            objects = objects.saturating_add(sharded.rows);
+            data_size = data_size
+                .saturating_add(sharded.data_bytes)
+                .saturating_add(sharded.id_bytes)
+                .saturating_add(sharded.open_bytes)
+                .saturating_add(sharded.sealed_bytes);
+        }
+        Ok::<_, ApiError>((collections, objects, data_size))
+    })
+    .await
+    .map_err(|error| ApiError::internal(format!("dbStats join error: {error}")))??;
+    Ok(bson::doc! {
+        "db": database,
+        "collections": Bson::Int32(collections as i32),
+        "objects": Bson::Int64(objects as i64),
+        "dataSize": Bson::Int64(data_size as i64),
+        "storageSize": Bson::Int64(data_size as i64),
+        "ok": 1.0,
+    })
+}
+
+async fn coll_stats_command(
+    state: &super::AppState,
+    body: &Document,
+) -> Result<Document, ApiError> {
+    let coll = body
+        .get_str("collStats")
+        .map_err(|_| bad_value("collStats must name a collection"))?;
+    let database = database_name(body);
+    let sharded = sharded_target_read(state, &database, coll).await?;
+    let count = if let Some((_runtime, collection)) = &sharded {
+        let handle = collection.clone();
+        tokio::task::spawn_blocking(move || handle.count(&json!({})))
+            .await
+            .map_err(|error| {
+                ApiError::internal(format!("sharded collStats join error: {error}"))
+            })?? as i64
+    } else {
+        let Some(runtime) = database_for_read(state, &database).await else {
+            return Ok(bson::doc! {
+                "ns": format!("{database}.{coll}"),
+                "count": 0i64,
+                "size": 0i64,
+                "storageSize": 0i64,
+                "ok": 1.0,
+            });
+        };
+        let store = runtime.store.clone();
+        let coll = coll.to_string();
+        tokio::task::spawn_blocking(move || {
+            let rtxn = store.read_txn()?;
+            let count = store
+                .collection_at(&rtxn, &coll)?
+                .map(|collection| collection.count_in(&rtxn, &json!({})))
+                .transpose()?
+                .unwrap_or(0) as i64;
+            rtxn.commit().map_err(nonodb_core::Error::from)?;
+            Ok::<i64, nonodb_core::Error>(count)
+        })
+        .await
+        .map_err(|error| ApiError::internal(format!("collStats join error: {error}")))??
+    };
+    let mut reply = Document::new();
+    reply.insert("ns", Bson::String(format!("{database}.{coll}")));
+    reply.insert("count", Bson::Int64(count));
+    reply.insert("size", Bson::Int64(0));
+    reply.insert("storageSize", Bson::Int64(0));
+    if let Some((_runtime, collection)) = &sharded {
+        let catalog = collection.catalog();
+        reply.insert("sharded", Bson::Boolean(true));
+        reply.insert("shardCount", Bson::Int32(catalog.shard_count() as i32));
+        reply.insert("shardKey", Bson::String(catalog.key.as_str().into()));
+        reply.insert("shardKeyField", Bson::String("_id".into()));
+        reply.insert("catalogVersion", Bson::Int64(catalog.version as i64));
+        reply.insert(
+            "writeProfile",
+            Bson::String(catalog.effective_write_profile().into()),
+        );
+    }
+    reply.insert("ok", Bson::Double(1.0));
+    Ok(reply)
 }
 
 fn sasl_start_command(
@@ -1005,6 +1913,7 @@ fn authentication_failed() -> ApiError {
     ApiError {
         code: "authentication_failed".to_string(),
         message: "Authentication failed".to_string(),
+        details: None,
     }
 }
 
@@ -1014,6 +1923,19 @@ fn effective_database(name: &str) -> String {
     } else {
         name.to_string()
     }
+}
+
+fn write_command_collection(command: &str, body: &Document) -> Option<String> {
+    let field = if command.eq_ignore_ascii_case("findandmodify") {
+        if body.contains_key("findAndModify") {
+            "findAndModify"
+        } else {
+            "findandmodify"
+        }
+    } else {
+        command
+    };
+    body.get_str(field).ok().map(str::to_string)
 }
 
 fn database_name(body: &Document) -> String {
@@ -1070,6 +1992,7 @@ async fn insert_command(state: &super::AppState, body: &Document) -> Result<Docu
         return Err(ApiError {
             code: "invalid_query".into(),
             message: format!("insert batch exceeds {MAX_WRITE_BATCH_SIZE} documents"),
+            details: None,
         });
     }
     let ordered = body.get_bool("ordered").unwrap_or(true);
@@ -1164,6 +2087,9 @@ async fn update_command(state: &super::AppState, body: &Document) -> Result<Docu
         .get_array("updates")
         .map_err(|_| bad_value("update requires an updates array"))?;
     let ordered = body.get_bool("ordered").unwrap_or(true);
+    if let Some((_runtime, handle)) = sharded_target(state, &database, &collection).await? {
+        return sharded_update_command(handle, updates, ordered).await;
+    }
     let runtime = database_for_write(state, &database).await?;
     let mut matched = 0i64;
     let mut modified = 0i64;
@@ -1300,6 +2226,9 @@ async fn delete_command(state: &super::AppState, body: &Document) -> Result<Docu
         .get_array("deletes")
         .map_err(|_| bad_value("delete requires a deletes array"))?;
     let ordered = body.get_bool("ordered").unwrap_or(true);
+    if let Some((_runtime, handle)) = sharded_target(state, &database, &collection).await? {
+        return sharded_delete_command(handle, deletes, ordered).await;
+    }
     let runtime = database_for_write(state, &database).await?;
     let mut deleted = 0i64;
     let mut errors = Vec::new();
@@ -1368,6 +2297,243 @@ async fn delete_command(state: &super::AppState, body: &Document) -> Result<Docu
     Ok(reply)
 }
 
+/// One parsed wire `update` entry. Shared by the sharded path so the accepted
+/// shapes and the rejection messages cannot drift from the single-store path.
+struct WireUpdate {
+    filter: Value,
+    update: Value,
+    multi: bool,
+    upsert: bool,
+    array_filters: Vec<Value>,
+}
+
+fn parse_wire_update(spec: &Document) -> Result<WireUpdate, ApiError> {
+    if spec.contains_key("collation") || spec.contains_key("hint") || spec.contains_key("let") {
+        return Err(bad_value(
+            "collation, hint, and let are not supported by the wire update command",
+        ));
+    }
+    let filter = match document_field(spec, "q")? {
+        Some(value) => value,
+        None => json!({}),
+    };
+    let update = match spec.get("u") {
+        Some(Bson::Document(document)) => {
+            bson_map::document_to_value(document).map_err(bad_value)?
+        }
+        Some(Bson::Array(stages)) => {
+            let mut values = Vec::with_capacity(stages.len());
+            for stage in stages {
+                let Bson::Document(document) = stage else {
+                    return Err(bad_value("update pipeline stages must be documents"));
+                };
+                values.push(bson_map::document_to_value(document).map_err(bad_value)?);
+            }
+            Value::Array(values)
+        }
+        _ => return Err(bad_value("update requires an update document")),
+    };
+    let mut array_filters = Vec::new();
+    if let Ok(filters) = spec.get_array("arrayFilters") {
+        for filter in filters {
+            let Bson::Document(document) = filter else {
+                return Err(bad_value("arrayFilters entries must be documents"));
+            };
+            array_filters.push(bson_map::document_to_value(document).map_err(bad_value)?);
+        }
+    }
+    Ok(WireUpdate {
+        filter,
+        update,
+        multi: spec.get_bool("multi").unwrap_or(false),
+        upsert: spec.get_bool("upsert").unwrap_or(false),
+        array_filters,
+    })
+}
+
+/// Sharded `update`. Point updates need an exact `_id`; a `multi` update fans
+/// out to every shard and reports the summed `n`. An upsert with an exact
+/// `_id` is routed to that one shard. An upsert without an exact `_id` and
+/// `arrayFilters` stay typed errors instead of silently touching one shard.
+async fn sharded_update_command(
+    collection: Arc<nonodb_core::shard::ShardedCollection>,
+    updates: &[Bson],
+    ordered: bool,
+) -> Result<Document, ApiError> {
+    crate::sharding::ensure_writable()?;
+    let mut matched = 0i64;
+    let mut modified = 0i64;
+    let mut upserted = Vec::new();
+    let mut errors = Vec::new();
+    for (index, item) in updates.iter().enumerate() {
+        let Bson::Document(spec) = item else {
+            errors.push(write_error(
+                index,
+                &bad_value("update entry must be a document"),
+            ));
+            if ordered {
+                break;
+            }
+            continue;
+        };
+        let parsed = match parse_wire_update(spec) {
+            Ok(parsed) => parsed,
+            Err(error) => {
+                errors.push(write_error(index, &error));
+                if ordered {
+                    break;
+                }
+                continue;
+            }
+        };
+        let exact_id = parsed
+            .filter
+            .as_object()
+            .and_then(|filter| filter.get("_id"))
+            .and_then(serde_json::Value::as_str)
+            .is_some();
+        if parsed.upsert && !exact_id {
+            errors.push(write_error(
+                index,
+                &ApiError::from(nonodb_core::Error::CrossShard(
+                    "upsert needs an exact `_id` and a single shard".into(),
+                )),
+            ));
+            if ordered {
+                break;
+            }
+            continue;
+        }
+        if !parsed.array_filters.is_empty() {
+            errors.push(write_error(
+                index,
+                &sharded_unsupported("update", "array_filters"),
+            ));
+            if ordered {
+                break;
+            }
+            continue;
+        }
+        let WireUpdate {
+            filter,
+            update,
+            multi,
+            upsert,
+            array_filters,
+        } = parsed;
+        let handle = collection.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            handle.update_with_options(&filter, &update, multi, upsert, &array_filters)
+        })
+        .await
+        .map_err(|error| ApiError::internal(format!("sharded update join error: {error}")))?;
+        match result {
+            Ok(outcome) => {
+                matched += outcome.matched as i64;
+                modified += outcome.modified as i64;
+                if let Some(id) = outcome.upserted_id {
+                    upserted.push(bson::doc! {
+                        "index": Bson::Int32(index as i32),
+                        "_id": id,
+                    });
+                }
+            }
+            Err(error) => {
+                errors.push(write_error(index, &ApiError::from(error)));
+                if ordered {
+                    break;
+                }
+            }
+        }
+    }
+    let mut reply = bson::doc! {
+        "n": Bson::Int32(matched as i32),
+        "nModified": Bson::Int32(modified as i32),
+        "ok": 1.0,
+    };
+    if !upserted.is_empty() {
+        reply.insert(
+            "upserted",
+            Bson::Array(upserted.into_iter().map(Bson::Document).collect()),
+        );
+    }
+    if !errors.is_empty() {
+        reply.insert("writeErrors", Bson::Array(errors));
+    }
+    Ok(reply)
+}
+
+/// Sharded `delete`. `limit: 0` fans out to every shard; `limit: 1` without an
+/// exact `_id` is a typed cross-shard rejection from the core, not a silent
+/// single-shard delete.
+async fn sharded_delete_command(
+    collection: Arc<nonodb_core::shard::ShardedCollection>,
+    deletes: &[Bson],
+    ordered: bool,
+) -> Result<Document, ApiError> {
+    crate::sharding::ensure_writable()?;
+    let mut deleted = 0i64;
+    let mut errors = Vec::new();
+    for (index, item) in deletes.iter().enumerate() {
+        let Bson::Document(spec) = item else {
+            errors.push(write_error(
+                index,
+                &bad_value("delete entry must be a document"),
+            ));
+            if ordered {
+                break;
+            }
+            continue;
+        };
+        if spec.contains_key("collation") || spec.contains_key("hint") || spec.contains_key("let") {
+            errors.push(write_error(
+                index,
+                &bad_value("collation, hint, and let are not supported by the wire delete command"),
+            ));
+            if ordered {
+                break;
+            }
+            continue;
+        }
+        let filter = match document_field(spec, "q")? {
+            Some(value) => value,
+            None => json!({}),
+        };
+        let limit = int_field(spec, "limit").unwrap_or(0);
+        if limit != 0 && limit != 1 {
+            errors.push(write_error(
+                index,
+                &bad_value("delete limit must be 0 or 1"),
+            ));
+            if ordered {
+                break;
+            }
+            continue;
+        }
+        let handle = collection.clone();
+        let result = tokio::task::spawn_blocking(move || handle.delete(&filter, limit == 0))
+            .await
+            .map_err(|error| ApiError::internal(format!("sharded delete join error: {error}")))?;
+        match result {
+            Ok(n) => deleted += n as i64,
+            Err(error) => {
+                errors.push(write_error(index, &ApiError::from(error)));
+                if ordered {
+                    break;
+                }
+            }
+        }
+    }
+    let mut reply = bson::doc! {
+        "n": Bson::Int32(deleted as i32),
+        "ok": 1.0,
+    };
+    if !errors.is_empty() {
+        reply.insert("writeErrors", Bson::Array(errors));
+    }
+    Ok(reply)
+}
+
 async fn find_and_modify_command(
     state: &super::AppState,
     body: &Document,
@@ -1414,8 +2580,46 @@ async fn find_and_modify_command(
             array_filters.push(bson_map::document_to_value(document).map_err(bad_value)?);
         }
     }
-    let runtime = database_for_write(state, &database).await?;
     let upsert = body.get_bool("upsert").unwrap_or(false);
+    let new = body.get_bool("new").unwrap_or(false);
+    if let Some((_runtime, handle)) = sharded_target(state, &database, &collection).await? {
+        crate::sharding::ensure_writable()?;
+        let outcome = tokio::task::spawn_blocking(move || {
+            handle.find_and_modify(&nonodb_core::FindAndModifyOptions {
+                filter: &filter,
+                update: update.as_ref(),
+                sort: &sort,
+                new,
+                upsert,
+                remove,
+                array_filters: &array_filters,
+                projection: projection.as_ref(),
+            })
+        })
+        .await
+        .map_err(|error| {
+            ApiError::internal(format!("sharded findAndModify join error: {error}"))
+        })??;
+        let mut last_error = bson::doc! {
+            "n": outcome.matched as i32,
+            "updatedExisting": outcome.matched > 0,
+        };
+        if let Some(id) = &outcome.upserted_id {
+            last_error.insert("upserted", Bson::String(id.clone()));
+            last_error.insert("n", 1i32);
+            last_error.insert("updatedExisting", false);
+        }
+        let value_bson = match outcome.value {
+            None | Some(Value::Null) => Bson::Null,
+            Some(value) => bson_map::value_to_bson(&value).map_err(ApiError::internal)?,
+        };
+        return Ok(bson::doc! {
+            "lastErrorObject": Bson::Document(last_error),
+            "value": value_bson,
+            "ok": 1.0,
+        });
+    }
+    let runtime = database_for_write(state, &database).await?;
     let (_, response) = super::submit_write(
         &runtime,
         WriteReq::FindAndModify {
@@ -1483,6 +2687,22 @@ async fn count_command(state: &super::AppState, body: &Document) -> Result<Docum
     if text_query.is_some() && max_time_ms.is_some() {
         return Err(bad_value("maxTimeMS is not supported with $text by NonoDB"));
     }
+    if let Some((_runtime, handle)) = sharded_target_read(state, &database, &collection).await? {
+        if text_query.is_some() {
+            return Err(sharded_unsupported("count", "search"));
+        }
+        let count = tokio::task::spawn_blocking(move || handle.count(&filter))
+            .await
+            .map_err(|error| ApiError::internal(format!("sharded count join error: {error}")))??;
+        let mut count = count.saturating_sub(skip);
+        if limit != 0 {
+            count = count.min(limit);
+        }
+        return Ok(bson::doc! {
+            "n": Bson::Int64(count as i64),
+            "ok": 1.0,
+        });
+    }
     let Some(runtime) = database_for_read(state, &database).await else {
         return Ok(bson::doc! {"n": 0i64, "ok": 1.0});
     };
@@ -1549,6 +2769,46 @@ async fn distinct_command(state: &super::AppState, body: &Document) -> Result<Do
         .map(|value| value as u64);
     if text_query.is_some() && max_time_ms.is_some() {
         return Err(bad_value("maxTimeMS is not supported with $text by NonoDB"));
+    }
+    if let Some((_runtime, handle)) = sharded_target_read(state, &database, &collection).await? {
+        if text_query.is_some() {
+            return Err(sharded_unsupported("distinct", "search"));
+        }
+        let docs = tokio::task::spawn_blocking(move || {
+            handle.find(&nonodb_core::FindQuery {
+                filter,
+                projection: None,
+                sort: Vec::new(),
+                skip: 0,
+                limit: None,
+                comment: None,
+                max_time_ms,
+                hint: None,
+            })
+        })
+        .await
+        .map_err(|error| ApiError::internal(format!("sharded distinct join error: {error}")))??;
+        let mut values = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for doc in docs {
+            let Some(value) = nonodb_core::query::path::get(&doc, &key) else {
+                continue;
+            };
+            let items: Vec<Value> = match value {
+                Value::Array(items) => items.clone(),
+                value => vec![value.clone()],
+            };
+            for value in items {
+                let marker = format!("{value}");
+                if seen.insert(marker) {
+                    values.push(value);
+                }
+            }
+        }
+        return Ok(bson::doc! {
+            "values": Bson::Array(values_to_bson(values)?),
+            "ok": 1.0,
+        });
     }
     let Some(runtime) = database_for_read(state, &database).await else {
         return Ok(bson::doc! {"values": Bson::Array(Vec::new()), "ok": 1.0});
@@ -1691,6 +2951,9 @@ async fn aggregate_command(
         let Some(runtime) = database_for_read(state, &database).await else {
             return Ok(cursor_reply(0, &namespace, Vec::new(), true));
         };
+        if runtime.store.is_sharded(&collection)? {
+            return Err(sharded_unsupported("aggregate", "search"));
+        }
         let store = runtime.store.clone();
         let coll = collection.clone();
         let docs = tokio::task::spawn_blocking(move || {
@@ -1842,6 +3105,7 @@ async fn aggregate_cursor_page(
             .map_err(|message| ApiError {
                 code: "cursor".into(),
                 message,
+                details: None,
             })?;
         return Ok(cursor_reply(id as i64, namespace, Vec::new(), true));
     }
@@ -1860,6 +3124,7 @@ async fn aggregate_cursor_page(
             .map_err(|message| ApiError {
                 code: "cursor".into(),
                 message,
+                details: None,
             })? as i64
     } else {
         0
@@ -1970,6 +3235,75 @@ fn parse_timeseries_spec(
     Ok(Some(settings))
 }
 
+fn parse_columnar_spec(
+    body: &Document,
+) -> Result<Option<nonodb_core::columnar::Settings>, ApiError> {
+    let Some(value) = body.get("columnar") else {
+        return Ok(None);
+    };
+    let doc = value
+        .as_document()
+        .ok_or_else(|| bad_value("columnar must be a document"))?;
+    for key in doc.keys() {
+        if !matches!(
+            key.as_str(),
+            "bucketMaxDocs"
+                | "bucket_max_docs"
+                | "bucketMaxBytes"
+                | "bucket_max_bytes"
+                | "compression"
+        ) {
+            return Err(bad_value(format!(
+                "collection option `columnar.{key}` is not supported by NonoDB"
+            )));
+        }
+    }
+    let mut settings = nonodb_core::columnar::Settings::default();
+    if let Some(raw) = doc
+        .get("bucketMaxDocs")
+        .or_else(|| doc.get("bucket_max_docs"))
+    {
+        settings.bucket_max_docs = raw
+            .as_i64()
+            .or_else(|| raw.as_i32().map(i64::from))
+            .filter(|value| *value > 0)
+            .ok_or_else(|| bad_value("columnar.bucketMaxDocs must be a positive integer"))?
+            as usize;
+    }
+    if let Some(raw) = doc
+        .get("bucketMaxBytes")
+        .or_else(|| doc.get("bucket_max_bytes"))
+    {
+        settings.bucket_max_bytes = raw
+            .as_i64()
+            .or_else(|| raw.as_i32().map(i64::from))
+            .filter(|value| *value > 0)
+            .ok_or_else(|| bad_value("columnar.bucketMaxBytes must be a positive integer"))?
+            as usize;
+    }
+    if let Some(raw) = doc.get("compression") {
+        let raw = raw
+            .as_str()
+            .ok_or_else(|| bad_value("columnar.compression must be a string"))?;
+        settings = serde_json::from_value(serde_json::json!({
+            "bucket_max_docs": settings.bucket_max_docs,
+            "bucket_max_bytes": settings.bucket_max_bytes,
+            "compression": raw,
+        }))
+        .map_err(|_| bad_value(format!("unknown columnar compression `{raw}`")))?;
+    }
+    settings.validate().map_err(ApiError::from)?;
+    Ok(Some(settings))
+}
+
+fn columnar_options_doc(settings: &nonodb_core::columnar::Settings) -> Document {
+    bson::doc! {
+        "bucketMaxDocs": settings.bucket_max_docs as i64,
+        "bucketMaxBytes": settings.bucket_max_bytes as i64,
+        "compression": settings.compression.as_str(),
+    }
+}
+
 async fn create_collection_command(
     state: &super::AppState,
     body: &Document,
@@ -2002,12 +3336,35 @@ async fn create_collection_command(
         }
     }
     let timeseries = parse_timeseries_spec(body)?;
+    let columnar = parse_columnar_spec(body)?;
+    if timeseries.is_some() && columnar.is_some() {
+        return Err(bad_value(
+            "timeseries and columnar options cannot be combined",
+        ));
+    }
+    // Public create paths never create a new `standard` collection: without a
+    // time-series spec the collection is the columnar default.
     let profile = if timeseries.is_some() {
         nonodb_core::CollectionProfile::TimeSeries
     } else {
-        nonodb_core::CollectionProfile::Standard
+        nonodb_core::CollectionProfile::Columnar
     };
     let runtime = database_for_write(state, &database).await?;
+    if profile.is_columnar() && !crate::sharding::is_pinned_queue_collection(&collection) {
+        let plan = (crate::sharding::ShardedOptions {
+            shards: Some(1),
+            ..Default::default()
+        })
+        .validate_with(Some(profile), None, None)?;
+        let store = runtime.store.clone();
+        let settings = columnar.unwrap_or_default();
+        tokio::task::spawn_blocking(move || {
+            crate::sharding::create_sharded(&store, &collection, &plan, settings)
+        })
+        .await
+        .map_err(|error| ApiError::internal(format!("sharded create join: {error}")))??;
+        return Ok(doc_ok());
+    }
     let (_, response) = super::submit_write(
         &runtime,
         WriteReq::CreateCollection {
@@ -2017,6 +3374,7 @@ async fn create_collection_command(
             ttl_seconds: None,
             ttl_purge_history: None,
             timeseries,
+            columnar,
         },
         Durability::Full,
     )
@@ -2037,6 +3395,39 @@ async fn drop_collection_command(
         .map_err(|_| bad_value("drop must name a collection"))?
         .to_string();
     let database = database_name(body);
+    if let Some((runtime, _handle)) = sharded_target(state, &database, &collection).await? {
+        crate::sharding::ensure_writable()?;
+        // A sharded collection is a catalog entry plus one directory per
+        // shard; the standard single-store drop would remove the catalog key
+        // and orphan the shards. Remove the shards first, then the entry.
+        crate::sharding::invalidate_cached(runtime.store.env().path(), &collection);
+        let root = runtime.store.env().path().to_path_buf();
+        let store = runtime.store.clone();
+        let name = collection.clone();
+        let removed = tokio::task::spawn_blocking(move || {
+            let removed = store.drop_sharded(&name)?;
+            if removed {
+                let path = root.join(&name);
+                if path.exists() {
+                    std::fs::remove_dir_all(&path)?;
+                }
+            }
+            Ok::<bool, nonodb_core::Error>(removed)
+        })
+        .await
+        .map_err(|error| ApiError::internal(format!("sharded drop join error: {error}")))??;
+        if !removed {
+            return Err(ApiError {
+                code: "not_found".into(),
+                message: format!("ns not found: {database}.{collection}"),
+                details: None,
+            });
+        }
+        return Ok(bson::doc! {
+            "ns": format!("{database}.{collection}"),
+            "ok": 1.0,
+        });
+    }
     let runtime = database_for_write(state, &database).await?;
     let (_, response) = super::submit_write(
         &runtime,
@@ -2090,8 +3481,10 @@ async fn list_collections_command(
         let names = store.collections()?;
         let mut entries = Vec::with_capacity(names.len());
         for name in names {
-            let settings = store.timeseries_settings(&name)?;
-            entries.push((name, settings));
+            let timeseries = store.timeseries_settings(&name)?;
+            let columnar = store.columnar_settings(&name)?;
+            let sharded = store.sharded_catalog(&name)?;
+            entries.push((name, timeseries, columnar, sharded));
         }
         Ok::<_, nonodb_core::Error>(entries)
     })
@@ -2100,7 +3493,7 @@ async fn list_collections_command(
     let name_only = body.get_bool("nameOnly").unwrap_or(false);
     let filter = document_field(body, "filter")?;
     let mut batch = Vec::with_capacity(entries.len());
-    for (name, timeseries) in entries {
+    for (name, timeseries, columnar, sharded) in entries {
         if name.starts_with('\u{1}') || name == crate::databases::DEFAULT_DATABASE {
             continue;
         }
@@ -2112,6 +3505,33 @@ async fn list_collections_command(
             options.insert(
                 "timeseries",
                 Bson::Document(timeseries_options_doc(&settings)),
+            );
+        }
+        if let Some(settings) = &columnar {
+            options.insert("columnar", Bson::Document(columnar_options_doc(settings)));
+        }
+        // T18: sharded metadata on `listCollections` (same field names as the
+        // HTTP `list_collections` entry). Standard entries are unchanged.
+        if let Some(catalog) = sharded {
+            // A sharded collection has no root single-store row, so
+            // `store.columnar_settings` returns `None` for the implicit
+            // one-shard catalog and every explicit sharded create. Report the
+            // catalog's effective columnar options, which is exactly what the
+            // shards run with.
+            if columnar.is_none() && catalog.timeseries.is_none() {
+                options.insert(
+                    "columnar",
+                    Bson::Document(columnar_options_doc(&catalog.settings)),
+                );
+            }
+            options.insert("sharded", Bson::Boolean(true));
+            options.insert("shard_count", Bson::Int32(catalog.shard_count() as i32));
+            options.insert("shard_key", Bson::String(catalog.key.as_str().into()));
+            options.insert("shard_key_field", Bson::String("_id".into()));
+            options.insert("catalog_version", Bson::Int64(catalog.version as i64));
+            options.insert(
+                "write_profile",
+                Bson::String(catalog.effective_write_profile().into()),
             );
         }
         let mut doc = bson::doc! {
@@ -2190,6 +3610,32 @@ async fn list_databases_command(
         "totalSize": 0i64,
         "ok": 1.0,
     })
+}
+
+/// Number of MongoDB-visible indexes (secondary + text, including `_id_`) on
+/// a collection. Used by the `createIndexes` reply so `numIndexesBefore` and
+/// `numIndexesAfter` reflect reality instead of a constant.
+async fn mongo_index_count(runtime: &super::AppState, coll: &str) -> Result<i32, ApiError> {
+    let store = runtime.store.clone();
+    let coll = coll.to_string();
+    let count = tokio::task::spawn_blocking(move || {
+        let rtxn = store.read_txn()?;
+        let Some(c) = store.collection_at(&rtxn, &coll)? else {
+            rtxn.commit()?;
+            return Ok::<usize, nonodb_core::Error>(1);
+        };
+        let secondary = c.index_defs_in(&rtxn)?.len();
+        let text = c
+            .search_index_defs_in(&rtxn)?
+            .into_iter()
+            .filter(|def| def.kind == nonodb_core::SearchKind::Text)
+            .count();
+        rtxn.commit()?;
+        Ok(1 + secondary + text)
+    })
+    .await
+    .map_err(|error| ApiError::internal(format!("index count join error: {error}")))??;
+    Ok(count as i32)
 }
 
 async fn create_indexes_command(
@@ -2421,6 +3867,8 @@ async fn create_indexes_command(
         ));
     }
     let runtime = database_for_write(state, &database).await?;
+    let text_created = !text_specs.is_empty();
+    let spec_count = specs.len() as i32;
     if let Some(def) = text_specs.pop() {
         let store = runtime.store.clone();
         let coll = collection.clone();
@@ -2520,10 +3968,12 @@ async fn create_indexes_command(
             }
         }
     }
+    let num_indexes_after = mongo_index_count(&runtime, &collection).await?;
+    let num_indexes_before = num_indexes_after - (spec_count + if text_created { 1 } else { 0 });
     Ok(bson::doc! {
         "createdCollectionAutomatically": false,
-        "numIndexesBefore": 1i32,
-        "numIndexesAfter": 1i32,
+        "numIndexesBefore": num_indexes_before.max(1),
+        "numIndexesAfter": num_indexes_after,
         "ok": 1.0,
     })
 }
@@ -2548,6 +3998,52 @@ fn bson_nonnegative_u64(value: &Bson) -> Option<u64> {
     }
 }
 
+/// MongoDB `listIndexes` documents for secondary indexes, preceded by `_id_`.
+/// Shared by the single-store and sharded paths so both reply shapes match.
+fn secondary_index_docs(namespace: &str, defs: Vec<nonodb_core::IndexDef>) -> Vec<Bson> {
+    let mut batch = Vec::with_capacity(defs.len() + 1);
+    let mut id_key = Document::new();
+    id_key.insert("_id", 1i32);
+    batch.push(Bson::Document(bson::doc! {
+        "v": 2i32,
+        "key": Bson::Document(id_key),
+        "name": "_id_",
+        "ns": namespace,
+    }));
+    for def in defs {
+        let mut key = Document::new();
+        for (field, direction) in def.effective_fields().into_iter().zip(def.directions()) {
+            if def.geo {
+                key.insert(field, "2dsphere");
+            } else {
+                key.insert(field, i32::from(direction));
+            }
+        }
+        let mut doc = bson::doc! {
+            "v": 2i32,
+            "key": Bson::Document(key),
+            "name": def.name(),
+            "ns": namespace,
+        };
+        if def.unique {
+            doc.insert("unique", true);
+        }
+        if def.sparse {
+            doc.insert("sparse", true);
+        }
+        if let Some(filter) = &def.partial_filter_expression {
+            if let Ok(document) = bson_map::document_to_bson(filter) {
+                doc.insert("partialFilterExpression", Bson::Document(document));
+            }
+        }
+        if def.geo {
+            doc.insert("2dsphere", true);
+        }
+        batch.push(Bson::Document(doc));
+    }
+    batch
+}
+
 async fn list_indexes_command(
     state: &super::AppState,
     body: &Document,
@@ -2558,6 +4054,19 @@ async fn list_indexes_command(
         .to_string();
     let database = database_name(body);
     let namespace = format!("{database}.{collection}");
+    if let Some((_runtime, handle)) = sharded_target_read(state, &database, &collection).await? {
+        let defs = tokio::task::spawn_blocking(move || handle.index_defs())
+            .await
+            .map_err(|error| {
+                ApiError::internal(format!("sharded listIndexes join error: {error}"))
+            })??;
+        return Ok(cursor_reply(
+            0,
+            &namespace,
+            secondary_index_docs(&namespace, defs),
+            true,
+        ));
+    }
     let Some(runtime) = database_for_read(state, &database).await else {
         return Ok(cursor_reply(0, &namespace, Vec::new(), true));
     };
@@ -2583,51 +4092,13 @@ async fn list_indexes_command(
         let mut error = mongo_error(&ApiError {
             code: "not_found".into(),
             message: format!("ns not found: {namespace}"),
+            details: None,
         });
         error.insert("code", 26i32);
         error.insert("codeName", "NamespaceNotFound");
         return Ok(error);
     };
-    let mut batch = Vec::with_capacity(defs.len() + 1);
-    let mut id_key = Document::new();
-    id_key.insert("_id", 1i32);
-    batch.push(Bson::Document(bson::doc! {
-        "v": 2i32,
-        "key": Bson::Document(id_key),
-        "name": "_id_",
-        "ns": namespace.clone(),
-    }));
-    for def in defs {
-        let mut key = Document::new();
-        for (field, direction) in def.effective_fields().into_iter().zip(def.directions()) {
-            if def.geo {
-                key.insert(field, "2dsphere");
-            } else {
-                key.insert(field, i32::from(direction));
-            }
-        }
-        let mut doc = bson::doc! {
-            "v": 2i32,
-            "key": Bson::Document(key),
-            "name": def.name(),
-            "ns": namespace.clone(),
-        };
-        if def.unique {
-            doc.insert("unique", true);
-        }
-        if def.sparse {
-            doc.insert("sparse", true);
-        }
-        if let Some(filter) = &def.partial_filter_expression {
-            if let Ok(document) = bson_map::document_to_bson(filter) {
-                doc.insert("partialFilterExpression", Bson::Document(document));
-            }
-        }
-        if def.geo {
-            doc.insert("2dsphere", true);
-        }
-        batch.push(Bson::Document(doc));
-    }
+    let mut batch = secondary_index_docs(&namespace, defs);
     for def in search_defs
         .into_iter()
         .filter(|def| def.kind == nonodb_core::SearchKind::Text)
@@ -2656,6 +4127,89 @@ async fn list_indexes_command(
     Ok(cursor_reply(0, &namespace, batch, true))
 }
 
+/// Sharded `dropIndexes`. Index definitions must be common to every shard, so
+/// the name/key resolution matches `listIndexes`; the drop itself fans out
+/// through `ShardedCollection::drop_index` and reports one `nIndexesWas`.
+async fn sharded_drop_indexes_command(
+    handle: Arc<nonodb_core::shard::ShardedCollection>,
+    body: &Document,
+) -> Result<Document, ApiError> {
+    crate::sharding::ensure_writable()?;
+    let lookup = handle.clone();
+    let defs = tokio::task::spawn_blocking(move || lookup.index_defs())
+        .await
+        .map_err(|error| {
+            ApiError::internal(format!("sharded dropIndexes join error: {error}"))
+        })??;
+    let before = defs.len() as i32 + 1;
+    let target = body
+        .get("index")
+        .ok_or_else(|| bad_value("dropIndexes requires an index name, key document, or `*`"))?;
+    let names: Vec<String> = match target {
+        Bson::String(name) if name == "*" => defs.iter().map(|def| def.name()).collect(),
+        Bson::String(name) => {
+            if name == "_id_" {
+                return Err(bad_value("the _id index cannot be dropped"));
+            }
+            let def = defs
+                .iter()
+                .find(|def| def.name() == *name)
+                .ok_or_else(|| ApiError {
+                    code: "index_not_found".into(),
+                    message: format!("index not found with name [{name}]"),
+                    details: None,
+                })?;
+            vec![def.name()]
+        }
+        Bson::Document(key) => {
+            let mut fields = Vec::new();
+            for (field, direction) in key {
+                match direction {
+                    Bson::Int32(1)
+                    | Bson::Int32(-1)
+                    | Bson::Int64(1)
+                    | Bson::Int64(-1)
+                    | Bson::Double(1.0)
+                    | Bson::Double(-1.0) => {}
+                    _ => {
+                        return Err(bad_value(
+                            "index key direction must be 1, -1, 2dsphere, or text",
+                        ))
+                    }
+                }
+                fields.push(field.clone());
+            }
+            let def = defs
+                .iter()
+                .find(|def| def.effective_fields() == fields)
+                .ok_or_else(|| ApiError {
+                    code: "index_not_found".into(),
+                    message: "index not found".into(),
+                    details: None,
+                })?;
+            vec![def.name()]
+        }
+        _ => return Err(bad_value("dropIndexes index must be a name, key, or `*`")),
+    };
+    for name in names {
+        let drop = handle.clone();
+        tokio::task::spawn_blocking(move || drop.drop_index(&name))
+            .await
+            .map_err(|error| {
+                ApiError::internal(format!("sharded dropIndexes join error: {error}"))
+            })??;
+    }
+    Ok(bson::doc! {
+        "nIndexesWas": before,
+        "msg": if target.as_str() == Some("*") {
+            "non-_id indexes dropped for collection"
+        } else {
+            "index dropped"
+        },
+        "ok": 1.0,
+    })
+}
+
 async fn drop_indexes_command(
     state: &super::AppState,
     body: &Document,
@@ -2665,6 +4219,9 @@ async fn drop_indexes_command(
         .map_err(|_| bad_value("dropIndexes must name a collection"))?
         .to_string();
     let database = database_name(body);
+    if let Some((_runtime, handle)) = sharded_target(state, &database, &collection).await? {
+        return sharded_drop_indexes_command(handle, body).await;
+    }
     let runtime = database_for_write(state, &database).await?;
     let store = runtime.store.clone();
     let coll = collection.clone();
@@ -2688,6 +4245,7 @@ async fn drop_indexes_command(
         return Err(ApiError {
             code: "not_found".into(),
             message: format!("ns not found: {database}.{collection}"),
+            details: None,
         });
     };
     let text_defs: Vec<_> = search_defs
@@ -2725,6 +4283,7 @@ async fn drop_indexes_command(
                 return Err(ApiError {
                     code: "index_not_found".into(),
                     message: format!("index not found with name [{name}]"),
+                    details: None,
                 });
             }
         }
@@ -2756,6 +4315,7 @@ async fn drop_indexes_command(
                     .ok_or_else(|| ApiError {
                         code: "index_not_found".into(),
                         message: "index not found".into(),
+                        details: None,
                     })?;
                 vec![DropTarget::Text(found.name.clone())]
             } else {
@@ -2765,6 +4325,7 @@ async fn drop_indexes_command(
                     .ok_or_else(|| ApiError {
                         code: "index_not_found".into(),
                         message: "index not found".into(),
+                        details: None,
                     })?;
                 vec![DropTarget::Secondary(found.name())]
             }
@@ -3022,6 +4583,9 @@ async fn find_command(
     let Some(runtime) = database_for_read(state, &database).await else {
         return Ok(cursor_reply(0, &namespace, Vec::new(), true));
     };
+    if text_query.is_some() && runtime.store.is_sharded(&collection)? {
+        return Err(sharded_unsupported("find", "search"));
+    }
     let store = runtime.store.clone();
     if let Some(query) = text_query {
         let coll = collection.clone();
@@ -3102,6 +4666,7 @@ async fn find_command(
                 .map_err(|message| ApiError {
                     code: "cursor".into(),
                     message,
+                    details: None,
                 })?;
             return Ok(cursor_reply(id as i64, &namespace, Vec::new(), true));
         }
@@ -3119,6 +4684,7 @@ async fn find_command(
                 .map_err(|message| ApiError {
                     code: "cursor".into(),
                     message,
+                    details: None,
                 })? as i64
         } else {
             0
@@ -3155,6 +4721,7 @@ async fn find_command(
             .map_err(|message| ApiError {
                 code: "cursor".into(),
                 message,
+                details: None,
             })?;
         return Ok(cursor_reply(id as i64, &namespace, Vec::new(), true));
     }
@@ -3172,6 +4739,7 @@ async fn find_command(
             .map_err(|message| ApiError {
                 code: "cursor".into(),
                 message,
+                details: None,
             })? as i64
     } else {
         0
@@ -3654,6 +5222,7 @@ fn authorize_mongo_command(
                     return Err(ApiError {
                         code: "invalid_query".into(),
                         message: "cross-database $out/$merge is not supported".into(),
+                        details: None,
                     });
                 }
             }
@@ -3693,6 +5262,7 @@ fn bad_value(message: impl Into<String>) -> ApiError {
     ApiError {
         code: "invalid_query".into(),
         message: message.into(),
+        details: None,
     }
 }
 
@@ -3700,6 +5270,7 @@ fn cursor_not_found() -> ApiError {
     ApiError {
         code: "cursor_not_found".into(),
         message: "CursorNotFound: cursor id not found".into(),
+        details: None,
     }
 }
 
@@ -3714,6 +5285,15 @@ fn mongo_code(error: &ApiError) -> (i32, &'static str) {
         "invalid_query" | "invalid_id" | "invalid_json" | "invalid_collection" => (2, "BadValue"),
         "unauthorized" | "forbidden" => (13, "Unauthorized"),
         "authentication_failed" => (18, "AuthenticationFailed"),
+        // Sharding errors keep the same meaning as the HTTP API. MongoDB has
+        // no native partial-commit code, so it gets a stable dedicated name
+        // instead of falling through to the generic InternalError.
+        "cross_shard" | "unsupported_operation" => (2, "BadValue"),
+        "partial_commit" => (1, "PartialCommit"),
+        "unavailable_shard" => (6, "HostUnreachable"),
+        "resource_exhausted" => (1, "ResourceExhausted"),
+        "shard_limit" => (2, "ShardLimit"),
+        "catalog_busy" | "catalog_stale" => (1, "CatalogConflict"),
         _ => (1, "InternalError"),
     }
 }
@@ -4095,6 +5675,92 @@ mod tests {
         let payload = op_msg_with_body(&request);
         let parsed = parse_op_msg(&payload).unwrap();
         assert_eq!(parsed.get_i32("ping").unwrap(), 1);
+    }
+
+    #[test]
+    fn sharding_error_codes_have_explicit_mongo_mappings() {
+        let partial = ApiError::from(nonodb_core::Error::PartialCommit(Box::new(
+            nonodb_core::error::PartialCommitDetails {
+                operation: "insert_many".into(),
+                catalog_version: 1,
+                committed_shards: vec![0],
+                written: vec![nonodb_core::error::ShardWritten::ids(
+                    0,
+                    vec!["doc-1".into()],
+                )],
+                failed_shards: vec![nonodb_core::error::ShardFailure::new(
+                    1,
+                    "unavailable_shard",
+                    "closed",
+                )],
+                retry_safe: true,
+                retry_hint: "same request_id".into(),
+            },
+        )));
+        assert_eq!(mongo_code(&partial), (1, "PartialCommit"));
+        assert_eq!(
+            mongo_code(&ApiError::new("cross_shard", "no exact id")),
+            (2, "BadValue")
+        );
+        assert_eq!(
+            mongo_code(&ApiError::new("unavailable_shard", "closed")),
+            (6, "HostUnreachable")
+        );
+    }
+
+    #[test]
+    fn sharded_create_indexes_applies_the_http_unique_guard() {
+        let local_unique = [Bson::Document(bson::doc! {
+            "key": {"email": 1}, "name": "email_1", "unique": true
+        })];
+        let error = sharded_index_specs(&local_unique, 2).unwrap_err();
+        assert_eq!(error.code, "unsupported_operation");
+        assert_eq!(error.message, crate::sharding::LOCAL_UNIQUE_MESSAGE);
+
+        let id_unique = [Bson::Document(bson::doc! {
+            "key": {"_id": 1}, "name": "_id_", "unique": true
+        })];
+        let (specs, ttl) = sharded_index_specs(&id_unique, 2).unwrap();
+        assert_eq!(specs.len(), 1);
+        assert!(specs[0].unique);
+        assert_eq!(specs[0].fields, vec!["_id".to_string()]);
+        assert!(ttl.is_none());
+
+        let non_unique = [Bson::Document(bson::doc! {
+            "key": {"email": 1}, "name": "email_1"
+        })];
+        assert!(sharded_index_specs(&non_unique, 2).is_ok());
+        assert!(sharded_index_specs(&local_unique, 1).is_ok());
+    }
+
+    #[test]
+    fn sharded_create_indexes_translates_expire_after_seconds() {
+        let ttl = [Bson::Document(bson::doc! {
+            "key": {"createdAt": 1}, "name": "created_ttl", "expireAfterSeconds": 60
+        })];
+        let (specs, parsed) = sharded_index_specs(&ttl, 10).unwrap();
+        assert_eq!(specs.len(), 1);
+        assert_eq!(parsed, Some(("createdAt".to_string(), 60)));
+
+        let compound = [Bson::Document(bson::doc! {
+            "key": {"a": 1, "b": 1}, "expireAfterSeconds": 1
+        })];
+        let error = sharded_index_specs(&compound, 10).unwrap_err();
+        assert_eq!(error.code, "invalid_query");
+        assert!(error.message.contains("single-field"), "{error:?}");
+
+        let zero = [Bson::Document(bson::doc! {
+            "key": {"a": 1}, "expireAfterSeconds": 0
+        })];
+        let error = sharded_index_specs(&zero, 10).unwrap_err();
+        assert!(error.message.contains("greater than zero"), "{error:?}");
+
+        let multiple = [
+            Bson::Document(bson::doc! {"key": {"a": 1}, "expireAfterSeconds": 1}),
+            Bson::Document(bson::doc! {"key": {"b": 1}, "expireAfterSeconds": 2}),
+        ];
+        let error = sharded_index_specs(&multiple, 10).unwrap_err();
+        assert!(error.message.contains("only one TTL"), "{error:?}");
     }
 
     #[test]
@@ -4514,6 +6180,56 @@ mod tests {
             "timeseries": bson::doc! {"timeField": "ts", "granularity": "weeks"},
         };
         assert!(parse_timeseries_spec(&bad).is_err());
+    }
+
+    #[test]
+    fn create_parses_columnar_options() {
+        let body = bson::doc! {
+            "create": "events",
+            "columnar": bson::doc! {
+                "bucketMaxDocs": 128i64,
+                "bucketMaxBytes": 262144i64,
+                "compression": "max",
+            },
+        };
+        let settings = parse_columnar_spec(&body).unwrap().unwrap();
+        assert_eq!(settings.bucket_max_docs, 128);
+        assert_eq!(settings.bucket_max_bytes, 262_144);
+        let rendered = columnar_options_doc(&settings);
+        assert_eq!(rendered.get_i64("bucketMaxDocs").unwrap(), 128);
+        assert_eq!(rendered.get_str("compression").unwrap(), "max");
+        assert!(parse_columnar_spec(&bson::doc! {"create": "plain"})
+            .unwrap()
+            .is_none());
+        let bad = bson::doc! {
+            "create": "events",
+            "columnar": bson::doc! {"bucketMaxDocs": 0i64},
+        };
+        assert!(parse_columnar_spec(&bad).is_err());
+        let bad = bson::doc! {
+            "create": "events",
+            "columnar": bson::doc! {"compression": "turbo"},
+        };
+        assert!(parse_columnar_spec(&bad).is_err());
+        let bad = bson::doc! {
+            "create": "events",
+            "columnar": bson::doc! {"timeField": "ts"},
+        };
+        assert!(parse_columnar_spec(&bad).is_err());
+    }
+
+    #[test]
+    fn list_collections_renders_columnar_options() {
+        let settings: nonodb_core::columnar::Settings = serde_json::from_value(serde_json::json!({
+            "bucket_max_docs": 128,
+            "bucket_max_bytes": 262_144,
+            "compression": "max",
+        }))
+        .unwrap();
+        let options = columnar_options_doc(&settings);
+        assert_eq!(options.get_i64("bucketMaxDocs").unwrap(), 128);
+        assert_eq!(options.get_i64("bucketMaxBytes").unwrap(), 262_144);
+        assert_eq!(options.get_str("compression").unwrap(), "max");
     }
 
     #[test]

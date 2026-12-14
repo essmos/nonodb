@@ -85,9 +85,22 @@ impl Collection<'_> {
         rtxn: &crate::heed::RoTxn<'_>,
         request: &SearchAllRequest,
     ) -> Result<SearchAllResponse> {
-        let limit = request.limit.unwrap_or(10).min(1000);
+        let limit = request
+            .limit
+            .unwrap_or(10)
+            .min(crate::collection::max_search_page());
         let rrf_k = request.rrf_k.unwrap_or(60).clamp(1, 10_000);
-        let want = request.skip.saturating_add(limit).min(1000);
+        let want = request
+            .skip
+            .saturating_add(limit)
+            .min(crate::collection::max_search_page());
+        if request.skip.saturating_add(limit) > crate::collection::max_search_page() {
+            return Err(Error::Query(format!(
+                "search_all page skip {} + limit {limit} exceeds the {} row search page budget; narrow the page",
+                request.skip,
+                crate::collection::max_search_page()
+            )));
+        }
         let fields = self.search_all_fields_in(rtxn, request)?;
         let mut sources = Vec::new();
 

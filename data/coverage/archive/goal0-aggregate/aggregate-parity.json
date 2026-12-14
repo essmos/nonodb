@@ -1,0 +1,2325 @@
+{
+  "artifact": "data/coverage/aggregate-parity.json",
+  "build": {
+    "commit": "ea4afd341233620f57442278aa5ac4760b7bed9b",
+    "daemon_sha256": "351d356bfe58e2c64cca9a9444a86df52791eb65da347706c09b2c2c6d26312a"
+  },
+  "scope": "lane A exact; lane B exact on sidecar fixture; lane C not checked",
+  "lanes": {
+    "A": {
+      "checked": 38,
+      "mismatches": 0,
+      "exact": true
+    },
+    "B": {
+      "checked": 1,
+      "mismatches": 0,
+      "exact": true,
+      "artifact": "data/coverage/sidecar-correctness.json"
+    },
+    "C": {
+      "checked": 0,
+      "exact": null,
+      "not_checked_reason": "raw 100M scan has no local unsharded 100M reference without copying the 60 GB fixture; C is measured as a non-PASS absolute scan"
+    }
+  },
+  "rule": "identical sharded and local unsharded result per fixture side; exact JSON equality after canonical key ordering; fixture-local ids are not cross-normalized",
+  "not_checked_reason": "B parity is covered by sidecar-correctness sharded-vs-local comparison; C is a raw 100M scan and has no local unsharded 100M reference without copying the fixture",
+  "checked": 38,
+  "mismatches": 0,
+  "ok": true,
+  "rows": [
+    {
+      "id": "agg-routed-group",
+      "size": "1m",
+      "target_id": "u0000002",
+      "same": true,
+      "sharded_sha256": "{\"results\":[{\"_id\":\"active\",\"n\":1}]}",
+      "local_sha256": "{\"results\":[{\"_id\":\"active\",\"n\":1}]}",
+      "sharded": {
+        "results": [
+          {
+            "_id": "active",
+            "n": 1
+          }
+        ]
+      },
+      "local": {
+        "results": [
+          {
+            "_id": "active",
+            "n": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "agg-routed-group",
+      "size": "100m",
+      "target_id": "gh-34495359374-s00",
+      "same": true,
+      "sharded_sha256": "{\"results\":[{\"_id\":\"paid\",\"n\":1}]}",
+      "local_sha256": "{\"results\":[{\"_id\":\"paid\",\"n\":1}]}",
+      "sharded": {
+        "results": [
+          {
+            "_id": "paid",
+            "n": 1
+          }
+        ]
+      },
+      "local": {
+        "results": [
+          {
+            "_id": "paid",
+            "n": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "agg-routed-group-accum",
+      "size": "1m",
+      "target_id": "u0000002",
+      "same": true,
+      "sharded_sha256": "{\"results\":[{\"_id\":null,\"avg_len\":8,\"first_status\":\"active\",\"last_status\":\"active\",\"max_id\":\"u0000002\",\"min_id\":\"u0000002\",\"n\":1,\"statuses\":[\"active\"]}]}",
+      "local_sha256": "{\"results\":[{\"_id\":null,\"avg_len\":8,\"first_status\":\"active\",\"last_status\":\"active\",\"max_id\":\"u0000002\",\"min_id\":\"u0000002\",\"n\":1,\"statuses\":[\"active\"]}]}",
+      "sharded": {
+        "results": [
+          {
+            "_id": null,
+            "avg_len": 8,
+            "first_status": "active",
+            "last_status": "active",
+            "max_id": "u0000002",
+            "min_id": "u0000002",
+            "n": 1,
+            "statuses": [
+              "active"
+            ]
+          }
+        ]
+      },
+      "local": {
+        "results": [
+          {
+            "_id": null,
+            "avg_len": 8,
+            "first_status": "active",
+            "last_status": "active",
+            "max_id": "u0000002",
+            "min_id": "u0000002",
+            "n": 1,
+            "statuses": [
+              "active"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "agg-routed-group-accum",
+      "size": "100m",
+      "target_id": "gh-34495359374-s00",
+      "same": true,
+      "sharded_sha256": "{\"results\":[{\"_id\":null,\"avg_len\":18,\"first_status\":\"paid\",\"last_status\":\"paid\",\"max_id\":\"gh-34495359374-s00\",\"min_id\":\"gh-34495359374-s00\",\"n\":1,\"statuses\":[\"paid\"]}]}",
+      "local_sha256": "{\"results\":[{\"_id\":null,\"avg_len\":18,\"first_status\":\"paid\",\"last_status\":\"paid\",\"max_id\":\"gh-34495359374-s00\",\"min_id\":\"gh-34495359374-s00\",\"n\":1,\"statuses\":[\"paid\"]}]}",
+      "sharded": {
+        "results": [
+          {
+            "_id": null,
+            "avg_len": 18,
+            "first_status": "paid",
+            "last_status": "paid",
+            "max_id": "gh-34495359374-s00",
+            "min_id": "gh-34495359374-s00",
+            "n": 1,
+            "statuses": [
+              "paid"
+            ]
+          }
+        ]
+      },
+      "local": {
+        "results": [
+          {
+            "_id": null,
+            "avg_len": 18,
+            "first_status": "paid",
+            "last_status": "paid",
+            "max_id": "gh-34495359374-s00",
+            "min_id": "gh-34495359374-s00",
+            "n": 1,
+            "statuses": [
+              "paid"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "agg-routed-project",
+      "size": "1m",
+      "target_id": "u0000002",
+      "same": true,
+      "sharded_sha256": "{\"results\":[{\"_id\":\"u0000002\",\"id_len\":8,\"status\":\"active\"}]}",
+      "local_sha256": "{\"results\":[{\"_id\":\"u0000002\",\"id_len\":8,\"status\":\"active\"}]}",
+      "sharded": {
+        "results": [
+          {
+            "_id": "u0000002",
+            "id_len": 8,
+            "status": "active"
+          }
+        ]
+      },
+      "local": {
+        "results": [
+          {
+            "_id": "u0000002",
+            "id_len": 8,
+            "status": "active"
+          }
+        ]
+      }
+    },
+    {
+      "id": "agg-routed-project",
+      "size": "100m",
+      "target_id": "gh-34495359374-s00",
+      "same": true,
+      "sharded_sha256": "{\"results\":[{\"_id\":\"gh-34495359374-s00\",\"id_len\":18,\"status\":\"paid\"}]}",
+      "local_sha256": "{\"results\":[{\"_id\":\"gh-34495359374-s00\",\"id_len\":18,\"status\":\"paid\"}]}",
+      "sharded": {
+        "results": [
+          {
+            "_id": "gh-34495359374-s00",
+            "id_len": 18,
+            "status": "paid"
+          }
+        ]
+      },
+      "local": {
+        "results": [
+          {
+            "_id": "gh-34495359374-s00",
+            "id_len": 18,
+            "status": "paid"
+          }
+        ]
+      }
+    },
+    {
+      "id": "agg-routed-addfields",
+      "size": "1m",
+      "target_id": "u0000002",
+      "same": true,
+      "sharded_sha256": "{\"results\":[{\"_id\":\"u0000002\",\"arr\":[1,2],\"label\":\"ACTIVE\",\"n\":2,\"name\":\"User 2\",\"status\":\"active\",\"tenant\":2}]}",
+      "local_sha256": "{\"results\":[{\"_id\":\"u0000002\",\"arr\":[1,2],\"label\":\"ACTIVE\",\"n\":2,\"name\":\"User 2\",\"status\":\"active\",\"tenant\":2}]}",
+      "sharded": {
+        "results": [
+          {
+            "_id": "u0000002",
+            "arr": [
+              1,
+              2
+            ],
+            "label": "ACTIVE",
+            "n": 2,
+            "name": "User 2",
+            "status": "active",
+            "tenant": 2
+          }
+        ]
+      },
+      "local": {
+        "results": [
+          {
+            "_id": "u0000002",
+            "arr": [
+              1,
+              2
+            ],
+            "label": "ACTIVE",
+            "n": 2,
+            "name": "User 2",
+            "status": "active",
+            "tenant": 2
+          }
+        ]
+      }
+    },
+    {
+      "id": "agg-routed-addfields",
+      "size": "100m",
+      "target_id": "gh-34495359374-s00",
+      "same": true,
+      "sharded_sha256": "{\"results\":[{\"_id\":\"gh-34495359374-s00\",\"actor\":{\"country\":\"CH\",\"id\":120176777,\"login\":\"szymon51\",\"segment\":\"returning\"},\"amount\":123456,\"arr\":[1,2],\"event\":{\"id\":\"34495359374\",\"public\":true,\"source\":\"github\",\"ts\":\"2024-01-01T00:00:00Z\",\"ts_ms\":1704067200000,\"type\":\"PushEvent\"},\"flag\":false,\"flags\":{\"fraud\":true,\"gift\":false},\"geo\":{\"city\":\"Zurich\",\"country\":\"CH\",\"currency\":\"CHF\",\"lat\":47.3769,\"lon\":8.5417,\"region\":\"zurich\"},\"label\":\"PAID\",\"metrics\":{\"amount\":1221.29,\"discount\":0.1816,\"latency_ms\":3576,\"qty\":8},\"nested\":{\"a\":129,\"b\":\"txt-129\",\"campaign\":{\"channel\":\"search\",\"id\":\"cmp-search\"},\"device\":{\"browser\":\"Firefox\",\"os\":\"Linux\"}},\"payload\":{\"comment\":null,\"commits\":[{\"author\":\"Szymon51\",\"message\":\"Add solution to product-except-self\",\"sha\":\"07842f7a8347\"}],\"distinct_size\":1,\"issue\":null,\"pull_request\":null,\"ref\":\"refs/heads/main\",\"size\":1},\"qty\":8,\"region\":\"apac\",\"repo\":{\"fork\":false,\"id\":734701920,\"language\":\"PHP\",\"name\":\"szymon51/neetcode-150-problems\",\"owner\":\"szymon51\",\"stars\":129928},\"status\":\"paid\",\"symbol\":\"PHP\",\"tags\":[\"push\",\"frontend\",\"infra\",\"cli\"],\"tenant\":\"szymon51\",\"text\":\"Add solution to product-except-self\",\"ts\":1704067200000}]}",
+      "local_sha256": "{\"results\":[{\"_id\":\"gh-34495359374-s00\",\"actor\":{\"country\":\"CH\",\"id\":120176777,\"login\":\"szymon51\",\"segment\":\"returning\"},\"amount\":123456,\"arr\":[1,2],\"event\":{\"id\":\"34495359374\",\"public\":true,\"source\":\"github\",\"ts\":\"2024-01-01T00:00:00Z\",\"ts_ms\":1704067200000,\"type\":\"PushEvent\"},\"flag\":false,\"flags\":{\"fraud\":true,\"gift\":false},\"geo\":{\"city\":\"Zurich\",\"country\":\"CH\",\"currency\":\"CHF\",\"lat\":47.3769,\"lon\":8.5417,\"region\":\"zurich\"},\"label\":\"PAID\",\"metrics\":{\"amount\":1221.29,\"discount\":0.1816,\"latency_ms\":3576,\"qty\":8},\"nested\":{\"a\":129,\"b\":\"txt-129\",\"campaign\":{\"channel\":\"search\",\"id\":\"cmp-search\"},\"device\":{\"browser\":\"Firefox\",\"os\":\"Linux\"}},\"payload\":{\"comment\":null,\"commits\":[{\"author\":\"Szymon51\",\"message\":\"Add solution to product-except-self\",\"sha\":\"07842f7a8347\"}],\"distinct_size\":1,\"issue\":null,\"pull_request\":null,\"ref\":\"refs/heads/main\",\"size\":1},\"qty\":8,\"region\":\"apac\",\"repo\":{\"fork\":false,\"id\":734701920,\"language\":\"PHP\",\"name\":\"szymon51/neetcode-150-problems\",\"owner\":\"szymon51\",\"stars\":129928},\"status\":\"paid\",\"symbol\":\"PHP\",\"tags\":[\"push\",\"frontend\",\"infra\",\"cli\"],\"tenant\":\"szymon51\",\"text\":\"Add solution to product-except-self\",\"ts\":1704067200000}]}",
+      "sharded": {
+        "results": [
+          {
+            "_id": "gh-34495359374-s00",
+            "actor": {
+              "country": "CH",
+              "id": 120176777,
+              "login": "szymon51",
+              "segment": "returning"
+            },
+            "amount": 123456,
+            "arr": [
+              1,
+              2
+            ],
+            "event": {
+              "id": "34495359374",
+              "public": true,
+              "source": "github",
+              "ts": "2024-01-01T00:00:00Z",
+              "ts_ms": 1704067200000,
+              "type": "PushEvent"
+            },
+            "flag": false,
+            "flags": {
+              "fraud": true,
+              "gift": false
+            },
+            "geo": {
+              "city": "Zurich",
+              "country": "CH",
+              "currency": "CHF",
+              "lat": 47.3769,
+              "lon": 8.5417,
+              "region": "zurich"
+            },
+            "label": "PAID",
+            "metrics": {
+              "amount": 1221.29,
+              "discount": 0.1816,
+              "latency_ms": 3576,
+              "qty": 8
+            },
+            "nested": {
+              "a": 129,
+              "b": "txt-129",
+              "campaign": {
+                "channel": "search",
+                "id": "cmp-search"
+              },
+              "device": {
+                "browser": "Firefox",
+                "os": "Linux"
+              }
+            },
+            "payload": {
+              "comment": null,
+              "commits": [
+                {
+                  "author": "Szymon51",
+                  "message": "Add solution to product-except-self",
+                  "sha": "07842f7a8347"
+                }
+              ],
+              "distinct_size": 1,
+              "issue": null,
+              "pull_request": null,
+              "ref": "refs/heads/main",
+              "size": 1
+            },
+            "qty": 8,
+            "region": "apac",
+            "repo": {
+              "fork": false,
+              "id": 734701920,
+              "language": "PHP",
+              "name": "szymon51/neetcode-150-problems",
+              "owner": "szymon51",
+              "stars": 129928
+            },
+            "status": "paid",
+            "symbol": "PHP",
+            "tags": [
+              "push",
+              "frontend",
+              "infra",
+              "cli"
+            ],
+            "tenant": "szymon51",
+            "text": "Add solution to product-except-self",
+            "ts": 1704067200000
+          }
+        ]
+      },
+      "local": {
+        "results": [
+          {
+            "_id": "gh-34495359374-s00",
+            "actor": {
+              "country": "CH",
+              "id": 120176777,
+              "login": "szymon51",
+              "segment": "returning"
+            },
+            "amount": 123456,
+            "arr": [
+              1,
+              2
+            ],
+            "event": {
+              "id": "34495359374",
+              "public": true,
+              "source": "github",
+              "ts": "2024-01-01T00:00:00Z",
+              "ts_ms": 1704067200000,
+              "type": "PushEvent"
+            },
+            "flag": false,
+            "flags": {
+              "fraud": true,
+              "gift": false
+            },
+            "geo": {
+              "city": "Zurich",
+              "country": "CH",
+              "currency": "CHF",
+              "lat": 47.3769,
+              "lon": 8.5417,
+              "region": "zurich"
+            },
+            "label": "PAID",
+            "metrics": {
+              "amount": 1221.29,
+              "discount": 0.1816,
+              "latency_ms": 3576,
+              "qty": 8
+            },
+            "nested": {
+              "a": 129,
+              "b": "txt-129",
+              "campaign": {
+                "channel": "search",
+                "id": "cmp-search"
+              },
+              "device": {
+                "browser": "Firefox",
+                "os": "Linux"
+              }
+            },
+            "payload": {
+              "comment": null,
+              "commits": [
+                {
+                  "author": "Szymon51",
+                  "message": "Add solution to product-except-self",
+                  "sha": "07842f7a8347"
+                }
+              ],
+              "distinct_size": 1,
+              "issue": null,
+              "pull_request": null,
+              "ref": "refs/heads/main",
+              "size": 1
+            },
+            "qty": 8,
+            "region": "apac",
+            "repo": {
+              "fork": false,
+              "id": 734701920,
+              "language": "PHP",
+              "name": "szymon51/neetcode-150-problems",
+              "owner": "szymon51",
+              "stars": 129928
+            },
+            "status": "paid",
+            "symbol": "PHP",
+            "tags": [
+              "push",
+              "frontend",
+              "infra",
+              "cli"
+            ],
+            "tenant": "szymon51",
+            "text": "Add solution to product-except-self",
+            "ts": 1704067200000
+          }
+        ]
+      }
+    },
+    {
+      "id": "agg-routed-set",
+      "size": "1m",
+      "target_id": "u0000002",
+      "same": true,
+      "sharded_sha256": "{\"results\":[{\"_id\":\"u0000002\",\"blob\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"email\":\"user0000002@example.com\",\"label\":\"ACTIVE\",\"n\":2,\"name\":\"User 2\",\"status\":\"active\",\"tenant\":2}]}",
+      "local_sha256": "{\"results\":[{\"_id\":\"u0000002\",\"blob\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"email\":\"user0000002@example.com\",\"label\":\"ACTIVE\",\"n\":2,\"name\":\"User 2\",\"status\":\"active\",\"tenant\":2}]}",
+      "sharded": {
+        "results": [
+          {
+            "_id": "u0000002",
+            "blob": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            "email": "user0000002@example.com",
+            "label": "ACTIVE",
+            "n": 2,
+            "name": "User 2",
+            "status": "active",
+            "tenant": 2
+          }
+        ]
+      },
+      "local": {
+        "results": [
+          {
+            "_id": "u0000002",
+            "blob": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            "email": "user0000002@example.com",
+            "label": "ACTIVE",
+            "n": 2,
+            "name": "User 2",
+            "status": "active",
+            "tenant": 2
+          }
+        ]
+      }
+    },
+    {
+      "id": "agg-routed-set",
+      "size": "100m",
+      "target_id": "gh-34495359374-s00",
+      "same": true,
+      "sharded_sha256": "{\"results\":[{\"_id\":\"gh-34495359374-s00\",\"actor\":{\"country\":\"CH\",\"id\":120176777,\"login\":\"szymon51\",\"segment\":\"returning\"},\"amount\":123456,\"event\":{\"id\":\"34495359374\",\"public\":true,\"source\":\"github\",\"ts\":\"2024-01-01T00:00:00Z\",\"ts_ms\":1704067200000,\"type\":\"PushEvent\"},\"flag\":false,\"flags\":{\"fraud\":true,\"gift\":false},\"geo\":{\"city\":\"Zurich\",\"country\":\"CH\",\"currency\":\"CHF\",\"lat\":47.3769,\"lon\":8.5417,\"region\":\"zurich\"},\"label\":\"PAID\",\"metrics\":{\"amount\":1221.29,\"discount\":0.1816,\"latency_ms\":3576,\"qty\":8},\"nested\":{\"a\":129,\"b\":\"txt-129\",\"campaign\":{\"channel\":\"search\",\"id\":\"cmp-search\"},\"device\":{\"browser\":\"Firefox\",\"os\":\"Linux\"}},\"payload\":{\"comment\":null,\"commits\":[{\"author\":\"Szymon51\",\"message\":\"Add solution to product-except-self\",\"sha\":\"07842f7a8347\"}],\"distinct_size\":1,\"issue\":null,\"pull_request\":null,\"ref\":\"refs/heads/main\",\"size\":1},\"qty\":8,\"region\":\"apac\",\"repo\":{\"fork\":false,\"id\":734701920,\"language\":\"PHP\",\"name\":\"szymon51/neetcode-150-problems\",\"owner\":\"szymon51\",\"stars\":129928},\"status\":\"paid\",\"symbol\":\"PHP\",\"tags\":[\"push\",\"frontend\",\"infra\",\"cli\"],\"tenant\":\"szymon51\",\"text\":\"Add solution to product-except-self\",\"ts\":1704067200000}]}",
+      "local_sha256": "{\"results\":[{\"_id\":\"gh-34495359374-s00\",\"actor\":{\"country\":\"CH\",\"id\":120176777,\"login\":\"szymon51\",\"segment\":\"returning\"},\"amount\":123456,\"event\":{\"id\":\"34495359374\",\"public\":true,\"source\":\"github\",\"ts\":\"2024-01-01T00:00:00Z\",\"ts_ms\":1704067200000,\"type\":\"PushEvent\"},\"flag\":false,\"flags\":{\"fraud\":true,\"gift\":false},\"geo\":{\"city\":\"Zurich\",\"country\":\"CH\",\"currency\":\"CHF\",\"lat\":47.3769,\"lon\":8.5417,\"region\":\"zurich\"},\"label\":\"PAID\",\"metrics\":{\"amount\":1221.29,\"discount\":0.1816,\"latency_ms\":3576,\"qty\":8},\"nested\":{\"a\":129,\"b\":\"txt-129\",\"campaign\":{\"channel\":\"search\",\"id\":\"cmp-search\"},\"device\":{\"browser\":\"Firefox\",\"os\":\"Linux\"}},\"payload\":{\"comment\":null,\"commits\":[{\"author\":\"Szymon51\",\"message\":\"Add solution to product-except-self\",\"sha\":\"07842f7a8347\"}],\"distinct_size\":1,\"issue\":null,\"pull_request\":null,\"ref\":\"refs/heads/main\",\"size\":1},\"qty\":8,\"region\":\"apac\",\"repo\":{\"fork\":false,\"id\":734701920,\"language\":\"PHP\",\"name\":\"szymon51/neetcode-150-problems\",\"owner\":\"szymon51\",\"stars\":129928},\"status\":\"paid\",\"symbol\":\"PHP\",\"tags\":[\"push\",\"frontend\",\"infra\",\"cli\"],\"tenant\":\"szymon51\",\"text\":\"Add solution to product-except-self\",\"ts\":1704067200000}]}",
+      "sharded": {
+        "results": [
+          {
+            "_id": "gh-34495359374-s00",
+            "actor": {
+              "country": "CH",
+              "id": 120176777,
+              "login": "szymon51",
+              "segment": "returning"
+            },
+            "amount": 123456,
+            "event": {
+              "id": "34495359374",
+              "public": true,
+              "source": "github",
+              "ts": "2024-01-01T00:00:00Z",
+              "ts_ms": 1704067200000,
+              "type": "PushEvent"
+            },
+            "flag": false,
+            "flags": {
+              "fraud": true,
+              "gift": false
+            },
+            "geo": {
+              "city": "Zurich",
+              "country": "CH",
+              "currency": "CHF",
+              "lat": 47.3769,
+              "lon": 8.5417,
+              "region": "zurich"
+            },
+            "label": "PAID",
+            "metrics": {
+              "amount": 1221.29,
+              "discount": 0.1816,
+              "latency_ms": 3576,
+              "qty": 8
+            },
+            "nested": {
+              "a": 129,
+              "b": "txt-129",
+              "campaign": {
+                "channel": "search",
+                "id": "cmp-search"
+              },
+              "device": {
+                "browser": "Firefox",
+                "os": "Linux"
+              }
+            },
+            "payload": {
+              "comment": null,
+              "commits": [
+                {
+                  "author": "Szymon51",
+                  "message": "Add solution to product-except-self",
+                  "sha": "07842f7a8347"
+                }
+              ],
+              "distinct_size": 1,
+              "issue": null,
+              "pull_request": null,
+              "ref": "refs/heads/main",
+              "size": 1
+            },
+            "qty": 8,
+            "region": "apac",
+            "repo": {
+              "fork": false,
+              "id": 734701920,
+              "language": "PHP",
+              "name": "szymon51/neetcode-150-problems",
+              "owner": "szymon51",
+              "stars": 129928
+            },
+            "status": "paid",
+            "symbol": "PHP",
+            "tags": [
+              "push",
+              "frontend",
+              "infra",
+              "cli"
+            ],
+            "tenant": "szymon51",
+            "text": "Add solution to product-except-self",
+            "ts": 1704067200000
+          }
+        ]
+      },
+      "local": {
+        "results": [
+          {
+            "_id": "gh-34495359374-s00",
+            "actor": {
+              "country": "CH",
+              "id": 120176777,
+              "login": "szymon51",
+              "segment": "returning"
+            },
+            "amount": 123456,
+            "event": {
+              "id": "34495359374",
+              "public": true,
+              "source": "github",
+              "ts": "2024-01-01T00:00:00Z",
+              "ts_ms": 1704067200000,
+              "type": "PushEvent"
+            },
+            "flag": false,
+            "flags": {
+              "fraud": true,
+              "gift": false
+            },
+            "geo": {
+              "city": "Zurich",
+              "country": "CH",
+              "currency": "CHF",
+              "lat": 47.3769,
+              "lon": 8.5417,
+              "region": "zurich"
+            },
+            "label": "PAID",
+            "metrics": {
+              "amount": 1221.29,
+              "discount": 0.1816,
+              "latency_ms": 3576,
+              "qty": 8
+            },
+            "nested": {
+              "a": 129,
+              "b": "txt-129",
+              "campaign": {
+                "channel": "search",
+                "id": "cmp-search"
+              },
+              "device": {
+                "browser": "Firefox",
+                "os": "Linux"
+              }
+            },
+            "payload": {
+              "comment": null,
+              "commits": [
+                {
+                  "author": "Szymon51",
+                  "message": "Add solution to product-except-self",
+                  "sha": "07842f7a8347"
+                }
+              ],
+              "distinct_size": 1,
+              "issue": null,
+              "pull_request": null,
+              "ref": "refs/heads/main",
+              "size": 1
+            },
+            "qty": 8,
+            "region": "apac",
+            "repo": {
+              "fork": false,
+              "id": 734701920,
+              "language": "PHP",
+              "name": "szymon51/neetcode-150-problems",
+              "owner": "szymon51",
+              "stars": 129928
+            },
+            "status": "paid",
+            "symbol": "PHP",
+            "tags": [
+              "push",
+              "frontend",
+              "infra",
+              "cli"
+            ],
+            "tenant": "szymon51",
+            "text": "Add solution to product-except-self",
+            "ts": 1704067200000
+          }
+        ]
+      }
+    },
+    {
+      "id": "agg-routed-group-stats",
+      "size": "1m",
+      "target_id": "u0000002",
+      "same": true,
+      "sharded_sha256": "{\"results\":[{\"_id\":null,\"add\":[\"active\"],\"avg\":8,\"cnt\":1,\"first\":\"u0000002\",\"last\":\"u0000002\",\"max\":\"u0000002\",\"med\":null,\"min\":\"u0000002\",\"pct\":[8],\"push\":[\"active\"],\"sdpop\":0,\"sdsamp\":null,\"sum\":8}]}",
+      "local_sha256": "{\"results\":[{\"_id\":null,\"add\":[\"active\"],\"avg\":8,\"cnt\":1,\"first\":\"u0000002\",\"last\":\"u0000002\",\"max\":\"u0000002\",\"med\":null,\"min\":\"u0000002\",\"pct\":[8],\"push\":[\"active\"],\"sdpop\":0,\"sdsamp\":null,\"sum\":8}]}",
+      "sharded": {
+        "results": [
+          {
+            "_id": null,
+            "add": [
+              "active"
+            ],
+            "avg": 8,
+            "cnt": 1,
+            "first": "u0000002",
+            "last": "u0000002",
+            "max": "u0000002",
+            "med": null,
+            "min": "u0000002",
+            "pct": [
+              8
+            ],
+            "push": [
+              "active"
+            ],
+            "sdpop": 0,
+            "sdsamp": null,
+            "sum": 8
+          }
+        ]
+      },
+      "local": {
+        "results": [
+          {
+            "_id": null,
+            "add": [
+              "active"
+            ],
+            "avg": 8,
+            "cnt": 1,
+            "first": "u0000002",
+            "last": "u0000002",
+            "max": "u0000002",
+            "med": null,
+            "min": "u0000002",
+            "pct": [
+              8
+            ],
+            "push": [
+              "active"
+            ],
+            "sdpop": 0,
+            "sdsamp": null,
+            "sum": 8
+          }
+        ]
+      }
+    },
+    {
+      "id": "agg-routed-group-stats",
+      "size": "100m",
+      "target_id": "gh-34495359374-s00",
+      "same": true,
+      "sharded_sha256": "{\"results\":[{\"_id\":null,\"add\":[\"paid\"],\"avg\":18,\"cnt\":1,\"first\":\"gh-34495359374-s00\",\"last\":\"gh-34495359374-s00\",\"max\":\"gh-34495359374-s00\",\"med\":null,\"min\":\"gh-34495359374-s00\",\"pct\":[18],\"push\":[\"paid\"],\"sdpop\":0,\"sdsamp\":null,\"sum\":18}]}",
+      "local_sha256": "{\"results\":[{\"_id\":null,\"add\":[\"paid\"],\"avg\":18,\"cnt\":1,\"first\":\"gh-34495359374-s00\",\"last\":\"gh-34495359374-s00\",\"max\":\"gh-34495359374-s00\",\"med\":null,\"min\":\"gh-34495359374-s00\",\"pct\":[18],\"push\":[\"paid\"],\"sdpop\":0,\"sdsamp\":null,\"sum\":18}]}",
+      "sharded": {
+        "results": [
+          {
+            "_id": null,
+            "add": [
+              "paid"
+            ],
+            "avg": 18,
+            "cnt": 1,
+            "first": "gh-34495359374-s00",
+            "last": "gh-34495359374-s00",
+            "max": "gh-34495359374-s00",
+            "med": null,
+            "min": "gh-34495359374-s00",
+            "pct": [
+              18
+            ],
+            "push": [
+              "paid"
+            ],
+            "sdpop": 0,
+            "sdsamp": null,
+            "sum": 18
+          }
+        ]
+      },
+      "local": {
+        "results": [
+          {
+            "_id": null,
+            "add": [
+              "paid"
+            ],
+            "avg": 18,
+            "cnt": 1,
+            "first": "gh-34495359374-s00",
+            "last": "gh-34495359374-s00",
+            "max": "gh-34495359374-s00",
+            "med": null,
+            "min": "gh-34495359374-s00",
+            "pct": [
+              18
+            ],
+            "push": [
+              "paid"
+            ],
+            "sdpop": 0,
+            "sdsamp": null,
+            "sum": 18
+          }
+        ]
+      }
+    },
+    {
+      "id": "agg-routed-unwind",
+      "size": "1m",
+      "target_id": "u0000002",
+      "same": true,
+      "sharded_sha256": "{\"results\":[{\"_id\":\"u0000002\",\"n\":2}]}",
+      "local_sha256": "{\"results\":[{\"_id\":\"u0000002\",\"n\":2}]}",
+      "sharded": {
+        "results": [
+          {
+            "_id": "u0000002",
+            "n": 2
+          }
+        ]
+      },
+      "local": {
+        "results": [
+          {
+            "_id": "u0000002",
+            "n": 2
+          }
+        ]
+      }
+    },
+    {
+      "id": "agg-routed-unwind",
+      "size": "100m",
+      "target_id": "gh-34495359374-s00",
+      "same": true,
+      "sharded_sha256": "{\"results\":[{\"_id\":\"gh-34495359374-s00\",\"n\":2}]}",
+      "local_sha256": "{\"results\":[{\"_id\":\"gh-34495359374-s00\",\"n\":2}]}",
+      "sharded": {
+        "results": [
+          {
+            "_id": "gh-34495359374-s00",
+            "n": 2
+          }
+        ]
+      },
+      "local": {
+        "results": [
+          {
+            "_id": "gh-34495359374-s00",
+            "n": 2
+          }
+        ]
+      }
+    },
+    {
+      "id": "agg-routed-sort",
+      "size": "1m",
+      "target_id": "u0000002",
+      "same": true,
+      "sharded_sha256": "{\"results\":[{\"_id\":\"u0000002\",\"blob\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"email\":\"user0000002@example.com\",\"n\":2,\"name\":\"User 2\",\"status\":\"active\",\"tenant\":2}]}",
+      "local_sha256": "{\"results\":[{\"_id\":\"u0000002\",\"blob\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"email\":\"user0000002@example.com\",\"n\":2,\"name\":\"User 2\",\"status\":\"active\",\"tenant\":2}]}",
+      "sharded": {
+        "results": [
+          {
+            "_id": "u0000002",
+            "blob": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            "email": "user0000002@example.com",
+            "n": 2,
+            "name": "User 2",
+            "status": "active",
+            "tenant": 2
+          }
+        ]
+      },
+      "local": {
+        "results": [
+          {
+            "_id": "u0000002",
+            "blob": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            "email": "user0000002@example.com",
+            "n": 2,
+            "name": "User 2",
+            "status": "active",
+            "tenant": 2
+          }
+        ]
+      }
+    },
+    {
+      "id": "agg-routed-sort",
+      "size": "100m",
+      "target_id": "gh-34495359374-s00",
+      "same": true,
+      "sharded_sha256": "{\"results\":[{\"_id\":\"gh-34495359374-s00\",\"actor\":{\"country\":\"CH\",\"id\":120176777,\"login\":\"szymon51\",\"segment\":\"returning\"},\"amount\":123456,\"event\":{\"id\":\"34495359374\",\"public\":true,\"source\":\"github\",\"ts\":\"2024-01-01T00:00:00Z\",\"ts_ms\":1704067200000,\"type\":\"PushEvent\"},\"flag\":false,\"flags\":{\"fraud\":true,\"gift\":false},\"geo\":{\"city\":\"Zurich\",\"country\":\"CH\",\"currency\":\"CHF\",\"lat\":47.3769,\"lon\":8.5417,\"region\":\"zurich\"},\"metrics\":{\"amount\":1221.29,\"discount\":0.1816,\"latency_ms\":3576,\"qty\":8},\"nested\":{\"a\":129,\"b\":\"txt-129\",\"campaign\":{\"channel\":\"search\",\"id\":\"cmp-search\"},\"device\":{\"browser\":\"Firefox\",\"os\":\"Linux\"}},\"payload\":{\"comment\":null,\"commits\":[{\"author\":\"Szymon51\",\"message\":\"Add solution to product-except-self\",\"sha\":\"07842f7a8347\"}],\"distinct_size\":1,\"issue\":null,\"pull_request\":null,\"ref\":\"refs/heads/main\",\"size\":1},\"qty\":8,\"region\":\"apac\",\"repo\":{\"fork\":false,\"id\":734701920,\"language\":\"PHP\",\"name\":\"szymon51/neetcode-150-problems\",\"owner\":\"szymon51\",\"stars\":129928},\"status\":\"paid\",\"symbol\":\"PHP\",\"tags\":[\"push\",\"frontend\",\"infra\",\"cli\"],\"tenant\":\"szymon51\",\"text\":\"Add solution to product-except-self\",\"ts\":1704067200000}]}",
+      "local_sha256": "{\"results\":[{\"_id\":\"gh-34495359374-s00\",\"actor\":{\"country\":\"CH\",\"id\":120176777,\"login\":\"szymon51\",\"segment\":\"returning\"},\"amount\":123456,\"event\":{\"id\":\"34495359374\",\"public\":true,\"source\":\"github\",\"ts\":\"2024-01-01T00:00:00Z\",\"ts_ms\":1704067200000,\"type\":\"PushEvent\"},\"flag\":false,\"flags\":{\"fraud\":true,\"gift\":false},\"geo\":{\"city\":\"Zurich\",\"country\":\"CH\",\"currency\":\"CHF\",\"lat\":47.3769,\"lon\":8.5417,\"region\":\"zurich\"},\"metrics\":{\"amount\":1221.29,\"discount\":0.1816,\"latency_ms\":3576,\"qty\":8},\"nested\":{\"a\":129,\"b\":\"txt-129\",\"campaign\":{\"channel\":\"search\",\"id\":\"cmp-search\"},\"device\":{\"browser\":\"Firefox\",\"os\":\"Linux\"}},\"payload\":{\"comment\":null,\"commits\":[{\"author\":\"Szymon51\",\"message\":\"Add solution to product-except-self\",\"sha\":\"07842f7a8347\"}],\"distinct_size\":1,\"issue\":null,\"pull_request\":null,\"ref\":\"refs/heads/main\",\"size\":1},\"qty\":8,\"region\":\"apac\",\"repo\":{\"fork\":false,\"id\":734701920,\"language\":\"PHP\",\"name\":\"szymon51/neetcode-150-problems\",\"owner\":\"szymon51\",\"stars\":129928},\"status\":\"paid\",\"symbol\":\"PHP\",\"tags\":[\"push\",\"frontend\",\"infra\",\"cli\"],\"tenant\":\"szymon51\",\"text\":\"Add solution to product-except-self\",\"ts\":1704067200000}]}",
+      "sharded": {
+        "results": [
+          {
+            "_id": "gh-34495359374-s00",
+            "actor": {
+              "country": "CH",
+              "id": 120176777,
+              "login": "szymon51",
+              "segment": "returning"
+            },
+            "amount": 123456,
+            "event": {
+              "id": "34495359374",
+              "public": true,
+              "source": "github",
+              "ts": "2024-01-01T00:00:00Z",
+              "ts_ms": 1704067200000,
+              "type": "PushEvent"
+            },
+            "flag": false,
+            "flags": {
+              "fraud": true,
+              "gift": false
+            },
+            "geo": {
+              "city": "Zurich",
+              "country": "CH",
+              "currency": "CHF",
+              "lat": 47.3769,
+              "lon": 8.5417,
+              "region": "zurich"
+            },
+            "metrics": {
+              "amount": 1221.29,
+              "discount": 0.1816,
+              "latency_ms": 3576,
+              "qty": 8
+            },
+            "nested": {
+              "a": 129,
+              "b": "txt-129",
+              "campaign": {
+                "channel": "search",
+                "id": "cmp-search"
+              },
+              "device": {
+                "browser": "Firefox",
+                "os": "Linux"
+              }
+            },
+            "payload": {
+              "comment": null,
+              "commits": [
+                {
+                  "author": "Szymon51",
+                  "message": "Add solution to product-except-self",
+                  "sha": "07842f7a8347"
+                }
+              ],
+              "distinct_size": 1,
+              "issue": null,
+              "pull_request": null,
+              "ref": "refs/heads/main",
+              "size": 1
+            },
+            "qty": 8,
+            "region": "apac",
+            "repo": {
+              "fork": false,
+              "id": 734701920,
+              "language": "PHP",
+              "name": "szymon51/neetcode-150-problems",
+              "owner": "szymon51",
+              "stars": 129928
+            },
+            "status": "paid",
+            "symbol": "PHP",
+            "tags": [
+              "push",
+              "frontend",
+              "infra",
+              "cli"
+            ],
+            "tenant": "szymon51",
+            "text": "Add solution to product-except-self",
+            "ts": 1704067200000
+          }
+        ]
+      },
+      "local": {
+        "results": [
+          {
+            "_id": "gh-34495359374-s00",
+            "actor": {
+              "country": "CH",
+              "id": 120176777,
+              "login": "szymon51",
+              "segment": "returning"
+            },
+            "amount": 123456,
+            "event": {
+              "id": "34495359374",
+              "public": true,
+              "source": "github",
+              "ts": "2024-01-01T00:00:00Z",
+              "ts_ms": 1704067200000,
+              "type": "PushEvent"
+            },
+            "flag": false,
+            "flags": {
+              "fraud": true,
+              "gift": false
+            },
+            "geo": {
+              "city": "Zurich",
+              "country": "CH",
+              "currency": "CHF",
+              "lat": 47.3769,
+              "lon": 8.5417,
+              "region": "zurich"
+            },
+            "metrics": {
+              "amount": 1221.29,
+              "discount": 0.1816,
+              "latency_ms": 3576,
+              "qty": 8
+            },
+            "nested": {
+              "a": 129,
+              "b": "txt-129",
+              "campaign": {
+                "channel": "search",
+                "id": "cmp-search"
+              },
+              "device": {
+                "browser": "Firefox",
+                "os": "Linux"
+              }
+            },
+            "payload": {
+              "comment": null,
+              "commits": [
+                {
+                  "author": "Szymon51",
+                  "message": "Add solution to product-except-self",
+                  "sha": "07842f7a8347"
+                }
+              ],
+              "distinct_size": 1,
+              "issue": null,
+              "pull_request": null,
+              "ref": "refs/heads/main",
+              "size": 1
+            },
+            "qty": 8,
+            "region": "apac",
+            "repo": {
+              "fork": false,
+              "id": 734701920,
+              "language": "PHP",
+              "name": "szymon51/neetcode-150-problems",
+              "owner": "szymon51",
+              "stars": 129928
+            },
+            "status": "paid",
+            "symbol": "PHP",
+            "tags": [
+              "push",
+              "frontend",
+              "infra",
+              "cli"
+            ],
+            "tenant": "szymon51",
+            "text": "Add solution to product-except-self",
+            "ts": 1704067200000
+          }
+        ]
+      }
+    },
+    {
+      "id": "agg-routed-facet",
+      "size": "1m",
+      "target_id": "u0000002",
+      "same": true,
+      "sharded_sha256": "{\"results\":[{\"by_status\":[{\"_id\":\"active\",\"n\":1}],\"ids\":[{\"_id\":\"u0000002\"}]}]}",
+      "local_sha256": "{\"results\":[{\"by_status\":[{\"_id\":\"active\",\"n\":1}],\"ids\":[{\"_id\":\"u0000002\"}]}]}",
+      "sharded": {
+        "results": [
+          {
+            "by_status": [
+              {
+                "_id": "active",
+                "n": 1
+              }
+            ],
+            "ids": [
+              {
+                "_id": "u0000002"
+              }
+            ]
+          }
+        ]
+      },
+      "local": {
+        "results": [
+          {
+            "by_status": [
+              {
+                "_id": "active",
+                "n": 1
+              }
+            ],
+            "ids": [
+              {
+                "_id": "u0000002"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "agg-routed-facet",
+      "size": "100m",
+      "target_id": "gh-34495359374-s00",
+      "same": true,
+      "sharded_sha256": "{\"results\":[{\"by_status\":[{\"_id\":\"paid\",\"n\":1}],\"ids\":[{\"_id\":\"gh-34495359374-s00\"}]}]}",
+      "local_sha256": "{\"results\":[{\"by_status\":[{\"_id\":\"paid\",\"n\":1}],\"ids\":[{\"_id\":\"gh-34495359374-s00\"}]}]}",
+      "sharded": {
+        "results": [
+          {
+            "by_status": [
+              {
+                "_id": "paid",
+                "n": 1
+              }
+            ],
+            "ids": [
+              {
+                "_id": "gh-34495359374-s00"
+              }
+            ]
+          }
+        ]
+      },
+      "local": {
+        "results": [
+          {
+            "by_status": [
+              {
+                "_id": "paid",
+                "n": 1
+              }
+            ],
+            "ids": [
+              {
+                "_id": "gh-34495359374-s00"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "agg-routed-bucket",
+      "size": "1m",
+      "target_id": "u0000002",
+      "same": true,
+      "sharded_sha256": "{\"results\":[{\"_id\":0,\"n\":1}]}",
+      "local_sha256": "{\"results\":[{\"_id\":0,\"n\":1}]}",
+      "sharded": {
+        "results": [
+          {
+            "_id": 0,
+            "n": 1
+          }
+        ]
+      },
+      "local": {
+        "results": [
+          {
+            "_id": 0,
+            "n": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "agg-routed-bucket",
+      "size": "100m",
+      "target_id": "gh-34495359374-s00",
+      "same": true,
+      "sharded_sha256": "{\"results\":[{\"_id\":0,\"n\":1}]}",
+      "local_sha256": "{\"results\":[{\"_id\":0,\"n\":1}]}",
+      "sharded": {
+        "results": [
+          {
+            "_id": 0,
+            "n": 1
+          }
+        ]
+      },
+      "local": {
+        "results": [
+          {
+            "_id": 0,
+            "n": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "agg-routed-bucket-auto",
+      "size": "1m",
+      "target_id": "u0000002",
+      "same": true,
+      "sharded_sha256": "{\"results\":[{\"_id\":{\"max\":8,\"min\":8},\"count\":1}]}",
+      "local_sha256": "{\"results\":[{\"_id\":{\"max\":8,\"min\":8},\"count\":1}]}",
+      "sharded": {
+        "results": [
+          {
+            "_id": {
+              "max": 8,
+              "min": 8
+            },
+            "count": 1
+          }
+        ]
+      },
+      "local": {
+        "results": [
+          {
+            "_id": {
+              "max": 8,
+              "min": 8
+            },
+            "count": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "agg-routed-bucket-auto",
+      "size": "100m",
+      "target_id": "gh-34495359374-s00",
+      "same": true,
+      "sharded_sha256": "{\"results\":[{\"_id\":{\"max\":18,\"min\":18},\"count\":1}]}",
+      "local_sha256": "{\"results\":[{\"_id\":{\"max\":18,\"min\":18},\"count\":1}]}",
+      "sharded": {
+        "results": [
+          {
+            "_id": {
+              "max": 18,
+              "min": 18
+            },
+            "count": 1
+          }
+        ]
+      },
+      "local": {
+        "results": [
+          {
+            "_id": {
+              "max": 18,
+              "min": 18
+            },
+            "count": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "agg-routed-sort-by-count",
+      "size": "1m",
+      "target_id": "u0000002",
+      "same": true,
+      "sharded_sha256": "{\"results\":[{\"_id\":\"active\",\"count\":1}]}",
+      "local_sha256": "{\"results\":[{\"_id\":\"active\",\"count\":1}]}",
+      "sharded": {
+        "results": [
+          {
+            "_id": "active",
+            "count": 1
+          }
+        ]
+      },
+      "local": {
+        "results": [
+          {
+            "_id": "active",
+            "count": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "agg-routed-sort-by-count",
+      "size": "100m",
+      "target_id": "gh-34495359374-s00",
+      "same": true,
+      "sharded_sha256": "{\"results\":[{\"_id\":\"paid\",\"count\":1}]}",
+      "local_sha256": "{\"results\":[{\"_id\":\"paid\",\"count\":1}]}",
+      "sharded": {
+        "results": [
+          {
+            "_id": "paid",
+            "count": 1
+          }
+        ]
+      },
+      "local": {
+        "results": [
+          {
+            "_id": "paid",
+            "count": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "agg-routed-count",
+      "size": "1m",
+      "target_id": "u0000002",
+      "same": true,
+      "sharded_sha256": "{\"results\":[{\"n\":1}]}",
+      "local_sha256": "{\"results\":[{\"n\":1}]}",
+      "sharded": {
+        "results": [
+          {
+            "n": 1
+          }
+        ]
+      },
+      "local": {
+        "results": [
+          {
+            "n": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "agg-routed-count",
+      "size": "100m",
+      "target_id": "gh-34495359374-s00",
+      "same": true,
+      "sharded_sha256": "{\"results\":[{\"n\":1}]}",
+      "local_sha256": "{\"results\":[{\"n\":1}]}",
+      "sharded": {
+        "results": [
+          {
+            "n": 1
+          }
+        ]
+      },
+      "local": {
+        "results": [
+          {
+            "n": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "agg-routed-window",
+      "size": "1m",
+      "target_id": "u0000002",
+      "same": true,
+      "sharded_sha256": "{\"results\":[{\"_id\":\"u0000002\",\"blob\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"email\":\"user0000002@example.com\",\"n\":2,\"name\":\"User 2\",\"row\":1,\"status\":\"active\",\"tenant\":2}]}",
+      "local_sha256": "{\"results\":[{\"_id\":\"u0000002\",\"blob\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"email\":\"user0000002@example.com\",\"n\":2,\"name\":\"User 2\",\"row\":1,\"status\":\"active\",\"tenant\":2}]}",
+      "sharded": {
+        "results": [
+          {
+            "_id": "u0000002",
+            "blob": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            "email": "user0000002@example.com",
+            "n": 2,
+            "name": "User 2",
+            "row": 1,
+            "status": "active",
+            "tenant": 2
+          }
+        ]
+      },
+      "local": {
+        "results": [
+          {
+            "_id": "u0000002",
+            "blob": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            "email": "user0000002@example.com",
+            "n": 2,
+            "name": "User 2",
+            "row": 1,
+            "status": "active",
+            "tenant": 2
+          }
+        ]
+      }
+    },
+    {
+      "id": "agg-routed-window",
+      "size": "100m",
+      "target_id": "gh-34495359374-s00",
+      "same": true,
+      "sharded_sha256": "{\"results\":[{\"_id\":\"gh-34495359374-s00\",\"actor\":{\"country\":\"CH\",\"id\":120176777,\"login\":\"szymon51\",\"segment\":\"returning\"},\"amount\":123456,\"event\":{\"id\":\"34495359374\",\"public\":true,\"source\":\"github\",\"ts\":\"2024-01-01T00:00:00Z\",\"ts_ms\":1704067200000,\"type\":\"PushEvent\"},\"flag\":false,\"flags\":{\"fraud\":true,\"gift\":false},\"geo\":{\"city\":\"Zurich\",\"country\":\"CH\",\"currency\":\"CHF\",\"lat\":47.3769,\"lon\":8.5417,\"region\":\"zurich\"},\"metrics\":{\"amount\":1221.29,\"discount\":0.1816,\"latency_ms\":3576,\"qty\":8},\"nested\":{\"a\":129,\"b\":\"txt-129\",\"campaign\":{\"channel\":\"search\",\"id\":\"cmp-search\"},\"device\":{\"browser\":\"Firefox\",\"os\":\"Linux\"}},\"payload\":{\"comment\":null,\"commits\":[{\"author\":\"Szymon51\",\"message\":\"Add solution to product-except-self\",\"sha\":\"07842f7a8347\"}],\"distinct_size\":1,\"issue\":null,\"pull_request\":null,\"ref\":\"refs/heads/main\",\"size\":1},\"qty\":8,\"region\":\"apac\",\"repo\":{\"fork\":false,\"id\":734701920,\"language\":\"PHP\",\"name\":\"szymon51/neetcode-150-problems\",\"owner\":\"szymon51\",\"stars\":129928},\"row\":1,\"status\":\"paid\",\"symbol\":\"PHP\",\"tags\":[\"push\",\"frontend\",\"infra\",\"cli\"],\"tenant\":\"szymon51\",\"text\":\"Add solution to product-except-self\",\"ts\":1704067200000}]}",
+      "local_sha256": "{\"results\":[{\"_id\":\"gh-34495359374-s00\",\"actor\":{\"country\":\"CH\",\"id\":120176777,\"login\":\"szymon51\",\"segment\":\"returning\"},\"amount\":123456,\"event\":{\"id\":\"34495359374\",\"public\":true,\"source\":\"github\",\"ts\":\"2024-01-01T00:00:00Z\",\"ts_ms\":1704067200000,\"type\":\"PushEvent\"},\"flag\":false,\"flags\":{\"fraud\":true,\"gift\":false},\"geo\":{\"city\":\"Zurich\",\"country\":\"CH\",\"currency\":\"CHF\",\"lat\":47.3769,\"lon\":8.5417,\"region\":\"zurich\"},\"metrics\":{\"amount\":1221.29,\"discount\":0.1816,\"latency_ms\":3576,\"qty\":8},\"nested\":{\"a\":129,\"b\":\"txt-129\",\"campaign\":{\"channel\":\"search\",\"id\":\"cmp-search\"},\"device\":{\"browser\":\"Firefox\",\"os\":\"Linux\"}},\"payload\":{\"comment\":null,\"commits\":[{\"author\":\"Szymon51\",\"message\":\"Add solution to product-except-self\",\"sha\":\"07842f7a8347\"}],\"distinct_size\":1,\"issue\":null,\"pull_request\":null,\"ref\":\"refs/heads/main\",\"size\":1},\"qty\":8,\"region\":\"apac\",\"repo\":{\"fork\":false,\"id\":734701920,\"language\":\"PHP\",\"name\":\"szymon51/neetcode-150-problems\",\"owner\":\"szymon51\",\"stars\":129928},\"row\":1,\"status\":\"paid\",\"symbol\":\"PHP\",\"tags\":[\"push\",\"frontend\",\"infra\",\"cli\"],\"tenant\":\"szymon51\",\"text\":\"Add solution to product-except-self\",\"ts\":1704067200000}]}",
+      "sharded": {
+        "results": [
+          {
+            "_id": "gh-34495359374-s00",
+            "actor": {
+              "country": "CH",
+              "id": 120176777,
+              "login": "szymon51",
+              "segment": "returning"
+            },
+            "amount": 123456,
+            "event": {
+              "id": "34495359374",
+              "public": true,
+              "source": "github",
+              "ts": "2024-01-01T00:00:00Z",
+              "ts_ms": 1704067200000,
+              "type": "PushEvent"
+            },
+            "flag": false,
+            "flags": {
+              "fraud": true,
+              "gift": false
+            },
+            "geo": {
+              "city": "Zurich",
+              "country": "CH",
+              "currency": "CHF",
+              "lat": 47.3769,
+              "lon": 8.5417,
+              "region": "zurich"
+            },
+            "metrics": {
+              "amount": 1221.29,
+              "discount": 0.1816,
+              "latency_ms": 3576,
+              "qty": 8
+            },
+            "nested": {
+              "a": 129,
+              "b": "txt-129",
+              "campaign": {
+                "channel": "search",
+                "id": "cmp-search"
+              },
+              "device": {
+                "browser": "Firefox",
+                "os": "Linux"
+              }
+            },
+            "payload": {
+              "comment": null,
+              "commits": [
+                {
+                  "author": "Szymon51",
+                  "message": "Add solution to product-except-self",
+                  "sha": "07842f7a8347"
+                }
+              ],
+              "distinct_size": 1,
+              "issue": null,
+              "pull_request": null,
+              "ref": "refs/heads/main",
+              "size": 1
+            },
+            "qty": 8,
+            "region": "apac",
+            "repo": {
+              "fork": false,
+              "id": 734701920,
+              "language": "PHP",
+              "name": "szymon51/neetcode-150-problems",
+              "owner": "szymon51",
+              "stars": 129928
+            },
+            "row": 1,
+            "status": "paid",
+            "symbol": "PHP",
+            "tags": [
+              "push",
+              "frontend",
+              "infra",
+              "cli"
+            ],
+            "tenant": "szymon51",
+            "text": "Add solution to product-except-self",
+            "ts": 1704067200000
+          }
+        ]
+      },
+      "local": {
+        "results": [
+          {
+            "_id": "gh-34495359374-s00",
+            "actor": {
+              "country": "CH",
+              "id": 120176777,
+              "login": "szymon51",
+              "segment": "returning"
+            },
+            "amount": 123456,
+            "event": {
+              "id": "34495359374",
+              "public": true,
+              "source": "github",
+              "ts": "2024-01-01T00:00:00Z",
+              "ts_ms": 1704067200000,
+              "type": "PushEvent"
+            },
+            "flag": false,
+            "flags": {
+              "fraud": true,
+              "gift": false
+            },
+            "geo": {
+              "city": "Zurich",
+              "country": "CH",
+              "currency": "CHF",
+              "lat": 47.3769,
+              "lon": 8.5417,
+              "region": "zurich"
+            },
+            "metrics": {
+              "amount": 1221.29,
+              "discount": 0.1816,
+              "latency_ms": 3576,
+              "qty": 8
+            },
+            "nested": {
+              "a": 129,
+              "b": "txt-129",
+              "campaign": {
+                "channel": "search",
+                "id": "cmp-search"
+              },
+              "device": {
+                "browser": "Firefox",
+                "os": "Linux"
+              }
+            },
+            "payload": {
+              "comment": null,
+              "commits": [
+                {
+                  "author": "Szymon51",
+                  "message": "Add solution to product-except-self",
+                  "sha": "07842f7a8347"
+                }
+              ],
+              "distinct_size": 1,
+              "issue": null,
+              "pull_request": null,
+              "ref": "refs/heads/main",
+              "size": 1
+            },
+            "qty": 8,
+            "region": "apac",
+            "repo": {
+              "fork": false,
+              "id": 734701920,
+              "language": "PHP",
+              "name": "szymon51/neetcode-150-problems",
+              "owner": "szymon51",
+              "stars": 129928
+            },
+            "row": 1,
+            "status": "paid",
+            "symbol": "PHP",
+            "tags": [
+              "push",
+              "frontend",
+              "infra",
+              "cli"
+            ],
+            "tenant": "szymon51",
+            "text": "Add solution to product-except-self",
+            "ts": 1704067200000
+          }
+        ]
+      }
+    },
+    {
+      "id": "agg-routed-replace-root",
+      "size": "1m",
+      "target_id": "u0000002",
+      "same": true,
+      "sharded_sha256": "{\"results\":[{\"id\":\"u0000002\",\"status\":\"active\"}]}",
+      "local_sha256": "{\"results\":[{\"id\":\"u0000002\",\"status\":\"active\"}]}",
+      "sharded": {
+        "results": [
+          {
+            "id": "u0000002",
+            "status": "active"
+          }
+        ]
+      },
+      "local": {
+        "results": [
+          {
+            "id": "u0000002",
+            "status": "active"
+          }
+        ]
+      }
+    },
+    {
+      "id": "agg-routed-replace-root",
+      "size": "100m",
+      "target_id": "gh-34495359374-s00",
+      "same": true,
+      "sharded_sha256": "{\"results\":[{\"id\":\"gh-34495359374-s00\",\"status\":\"paid\"}]}",
+      "local_sha256": "{\"results\":[{\"id\":\"gh-34495359374-s00\",\"status\":\"paid\"}]}",
+      "sharded": {
+        "results": [
+          {
+            "id": "gh-34495359374-s00",
+            "status": "paid"
+          }
+        ]
+      },
+      "local": {
+        "results": [
+          {
+            "id": "gh-34495359374-s00",
+            "status": "paid"
+          }
+        ]
+      }
+    },
+    {
+      "id": "agg-routed-replace-with",
+      "size": "1m",
+      "target_id": "u0000002",
+      "same": true,
+      "sharded_sha256": "{\"results\":[{\"id\":\"u0000002\",\"status\":\"active\"}]}",
+      "local_sha256": "{\"results\":[{\"id\":\"u0000002\",\"status\":\"active\"}]}",
+      "sharded": {
+        "results": [
+          {
+            "id": "u0000002",
+            "status": "active"
+          }
+        ]
+      },
+      "local": {
+        "results": [
+          {
+            "id": "u0000002",
+            "status": "active"
+          }
+        ]
+      }
+    },
+    {
+      "id": "agg-routed-replace-with",
+      "size": "100m",
+      "target_id": "gh-34495359374-s00",
+      "same": true,
+      "sharded_sha256": "{\"results\":[{\"id\":\"gh-34495359374-s00\",\"status\":\"paid\"}]}",
+      "local_sha256": "{\"results\":[{\"id\":\"gh-34495359374-s00\",\"status\":\"paid\"}]}",
+      "sharded": {
+        "results": [
+          {
+            "id": "gh-34495359374-s00",
+            "status": "paid"
+          }
+        ]
+      },
+      "local": {
+        "results": [
+          {
+            "id": "gh-34495359374-s00",
+            "status": "paid"
+          }
+        ]
+      }
+    },
+    {
+      "id": "agg-routed-sample",
+      "size": "1m",
+      "target_id": "u0000002",
+      "same": true,
+      "sharded_sha256": "{\"results\":[{\"_id\":\"u0000002\",\"blob\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"email\":\"user0000002@example.com\",\"n\":2,\"name\":\"User 2\",\"status\":\"active\",\"tenant\":2}]}",
+      "local_sha256": "{\"results\":[{\"_id\":\"u0000002\",\"blob\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"email\":\"user0000002@example.com\",\"n\":2,\"name\":\"User 2\",\"status\":\"active\",\"tenant\":2}]}",
+      "sharded": {
+        "results": [
+          {
+            "_id": "u0000002",
+            "blob": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            "email": "user0000002@example.com",
+            "n": 2,
+            "name": "User 2",
+            "status": "active",
+            "tenant": 2
+          }
+        ]
+      },
+      "local": {
+        "results": [
+          {
+            "_id": "u0000002",
+            "blob": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            "email": "user0000002@example.com",
+            "n": 2,
+            "name": "User 2",
+            "status": "active",
+            "tenant": 2
+          }
+        ]
+      }
+    },
+    {
+      "id": "agg-routed-sample",
+      "size": "100m",
+      "target_id": "gh-34495359374-s00",
+      "same": true,
+      "sharded_sha256": "{\"results\":[{\"_id\":\"gh-34495359374-s00\",\"actor\":{\"country\":\"CH\",\"id\":120176777,\"login\":\"szymon51\",\"segment\":\"returning\"},\"amount\":123456,\"event\":{\"id\":\"34495359374\",\"public\":true,\"source\":\"github\",\"ts\":\"2024-01-01T00:00:00Z\",\"ts_ms\":1704067200000,\"type\":\"PushEvent\"},\"flag\":false,\"flags\":{\"fraud\":true,\"gift\":false},\"geo\":{\"city\":\"Zurich\",\"country\":\"CH\",\"currency\":\"CHF\",\"lat\":47.3769,\"lon\":8.5417,\"region\":\"zurich\"},\"metrics\":{\"amount\":1221.29,\"discount\":0.1816,\"latency_ms\":3576,\"qty\":8},\"nested\":{\"a\":129,\"b\":\"txt-129\",\"campaign\":{\"channel\":\"search\",\"id\":\"cmp-search\"},\"device\":{\"browser\":\"Firefox\",\"os\":\"Linux\"}},\"payload\":{\"comment\":null,\"commits\":[{\"author\":\"Szymon51\",\"message\":\"Add solution to product-except-self\",\"sha\":\"07842f7a8347\"}],\"distinct_size\":1,\"issue\":null,\"pull_request\":null,\"ref\":\"refs/heads/main\",\"size\":1},\"qty\":8,\"region\":\"apac\",\"repo\":{\"fork\":false,\"id\":734701920,\"language\":\"PHP\",\"name\":\"szymon51/neetcode-150-problems\",\"owner\":\"szymon51\",\"stars\":129928},\"status\":\"paid\",\"symbol\":\"PHP\",\"tags\":[\"push\",\"frontend\",\"infra\",\"cli\"],\"tenant\":\"szymon51\",\"text\":\"Add solution to product-except-self\",\"ts\":1704067200000}]}",
+      "local_sha256": "{\"results\":[{\"_id\":\"gh-34495359374-s00\",\"actor\":{\"country\":\"CH\",\"id\":120176777,\"login\":\"szymon51\",\"segment\":\"returning\"},\"amount\":123456,\"event\":{\"id\":\"34495359374\",\"public\":true,\"source\":\"github\",\"ts\":\"2024-01-01T00:00:00Z\",\"ts_ms\":1704067200000,\"type\":\"PushEvent\"},\"flag\":false,\"flags\":{\"fraud\":true,\"gift\":false},\"geo\":{\"city\":\"Zurich\",\"country\":\"CH\",\"currency\":\"CHF\",\"lat\":47.3769,\"lon\":8.5417,\"region\":\"zurich\"},\"metrics\":{\"amount\":1221.29,\"discount\":0.1816,\"latency_ms\":3576,\"qty\":8},\"nested\":{\"a\":129,\"b\":\"txt-129\",\"campaign\":{\"channel\":\"search\",\"id\":\"cmp-search\"},\"device\":{\"browser\":\"Firefox\",\"os\":\"Linux\"}},\"payload\":{\"comment\":null,\"commits\":[{\"author\":\"Szymon51\",\"message\":\"Add solution to product-except-self\",\"sha\":\"07842f7a8347\"}],\"distinct_size\":1,\"issue\":null,\"pull_request\":null,\"ref\":\"refs/heads/main\",\"size\":1},\"qty\":8,\"region\":\"apac\",\"repo\":{\"fork\":false,\"id\":734701920,\"language\":\"PHP\",\"name\":\"szymon51/neetcode-150-problems\",\"owner\":\"szymon51\",\"stars\":129928},\"status\":\"paid\",\"symbol\":\"PHP\",\"tags\":[\"push\",\"frontend\",\"infra\",\"cli\"],\"tenant\":\"szymon51\",\"text\":\"Add solution to product-except-self\",\"ts\":1704067200000}]}",
+      "sharded": {
+        "results": [
+          {
+            "_id": "gh-34495359374-s00",
+            "actor": {
+              "country": "CH",
+              "id": 120176777,
+              "login": "szymon51",
+              "segment": "returning"
+            },
+            "amount": 123456,
+            "event": {
+              "id": "34495359374",
+              "public": true,
+              "source": "github",
+              "ts": "2024-01-01T00:00:00Z",
+              "ts_ms": 1704067200000,
+              "type": "PushEvent"
+            },
+            "flag": false,
+            "flags": {
+              "fraud": true,
+              "gift": false
+            },
+            "geo": {
+              "city": "Zurich",
+              "country": "CH",
+              "currency": "CHF",
+              "lat": 47.3769,
+              "lon": 8.5417,
+              "region": "zurich"
+            },
+            "metrics": {
+              "amount": 1221.29,
+              "discount": 0.1816,
+              "latency_ms": 3576,
+              "qty": 8
+            },
+            "nested": {
+              "a": 129,
+              "b": "txt-129",
+              "campaign": {
+                "channel": "search",
+                "id": "cmp-search"
+              },
+              "device": {
+                "browser": "Firefox",
+                "os": "Linux"
+              }
+            },
+            "payload": {
+              "comment": null,
+              "commits": [
+                {
+                  "author": "Szymon51",
+                  "message": "Add solution to product-except-self",
+                  "sha": "07842f7a8347"
+                }
+              ],
+              "distinct_size": 1,
+              "issue": null,
+              "pull_request": null,
+              "ref": "refs/heads/main",
+              "size": 1
+            },
+            "qty": 8,
+            "region": "apac",
+            "repo": {
+              "fork": false,
+              "id": 734701920,
+              "language": "PHP",
+              "name": "szymon51/neetcode-150-problems",
+              "owner": "szymon51",
+              "stars": 129928
+            },
+            "status": "paid",
+            "symbol": "PHP",
+            "tags": [
+              "push",
+              "frontend",
+              "infra",
+              "cli"
+            ],
+            "tenant": "szymon51",
+            "text": "Add solution to product-except-self",
+            "ts": 1704067200000
+          }
+        ]
+      },
+      "local": {
+        "results": [
+          {
+            "_id": "gh-34495359374-s00",
+            "actor": {
+              "country": "CH",
+              "id": 120176777,
+              "login": "szymon51",
+              "segment": "returning"
+            },
+            "amount": 123456,
+            "event": {
+              "id": "34495359374",
+              "public": true,
+              "source": "github",
+              "ts": "2024-01-01T00:00:00Z",
+              "ts_ms": 1704067200000,
+              "type": "PushEvent"
+            },
+            "flag": false,
+            "flags": {
+              "fraud": true,
+              "gift": false
+            },
+            "geo": {
+              "city": "Zurich",
+              "country": "CH",
+              "currency": "CHF",
+              "lat": 47.3769,
+              "lon": 8.5417,
+              "region": "zurich"
+            },
+            "metrics": {
+              "amount": 1221.29,
+              "discount": 0.1816,
+              "latency_ms": 3576,
+              "qty": 8
+            },
+            "nested": {
+              "a": 129,
+              "b": "txt-129",
+              "campaign": {
+                "channel": "search",
+                "id": "cmp-search"
+              },
+              "device": {
+                "browser": "Firefox",
+                "os": "Linux"
+              }
+            },
+            "payload": {
+              "comment": null,
+              "commits": [
+                {
+                  "author": "Szymon51",
+                  "message": "Add solution to product-except-self",
+                  "sha": "07842f7a8347"
+                }
+              ],
+              "distinct_size": 1,
+              "issue": null,
+              "pull_request": null,
+              "ref": "refs/heads/main",
+              "size": 1
+            },
+            "qty": 8,
+            "region": "apac",
+            "repo": {
+              "fork": false,
+              "id": 734701920,
+              "language": "PHP",
+              "name": "szymon51/neetcode-150-problems",
+              "owner": "szymon51",
+              "stars": 129928
+            },
+            "status": "paid",
+            "symbol": "PHP",
+            "tags": [
+              "push",
+              "frontend",
+              "infra",
+              "cli"
+            ],
+            "tenant": "szymon51",
+            "text": "Add solution to product-except-self",
+            "ts": 1704067200000
+          }
+        ]
+      }
+    },
+    {
+      "id": "agg-routed-densify",
+      "size": "1m",
+      "target_id": "u0000002",
+      "same": true,
+      "sharded_sha256": "{\"results\":[{\"_id\":\"u0000002\",\"blob\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"email\":\"user0000002@example.com\",\"n\":2,\"name\":\"User 2\",\"status\":\"active\",\"tenant\":2}]}",
+      "local_sha256": "{\"results\":[{\"_id\":\"u0000002\",\"blob\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"email\":\"user0000002@example.com\",\"n\":2,\"name\":\"User 2\",\"status\":\"active\",\"tenant\":2}]}",
+      "sharded": {
+        "results": [
+          {
+            "_id": "u0000002",
+            "blob": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            "email": "user0000002@example.com",
+            "n": 2,
+            "name": "User 2",
+            "status": "active",
+            "tenant": 2
+          }
+        ]
+      },
+      "local": {
+        "results": [
+          {
+            "_id": "u0000002",
+            "blob": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            "email": "user0000002@example.com",
+            "n": 2,
+            "name": "User 2",
+            "status": "active",
+            "tenant": 2
+          }
+        ]
+      }
+    },
+    {
+      "id": "agg-routed-densify",
+      "size": "100m",
+      "target_id": "gh-34495359374-s00",
+      "same": true,
+      "sharded_sha256": "{\"results\":[{\"_id\":\"gh-34495359374-s00\",\"actor\":{\"country\":\"CH\",\"id\":120176777,\"login\":\"szymon51\",\"segment\":\"returning\"},\"amount\":123456,\"event\":{\"id\":\"34495359374\",\"public\":true,\"source\":\"github\",\"ts\":\"2024-01-01T00:00:00Z\",\"ts_ms\":1704067200000,\"type\":\"PushEvent\"},\"flag\":false,\"flags\":{\"fraud\":true,\"gift\":false},\"geo\":{\"city\":\"Zurich\",\"country\":\"CH\",\"currency\":\"CHF\",\"lat\":47.3769,\"lon\":8.5417,\"region\":\"zurich\"},\"metrics\":{\"amount\":1221.29,\"discount\":0.1816,\"latency_ms\":3576,\"qty\":8},\"nested\":{\"a\":129,\"b\":\"txt-129\",\"campaign\":{\"channel\":\"search\",\"id\":\"cmp-search\"},\"device\":{\"browser\":\"Firefox\",\"os\":\"Linux\"}},\"payload\":{\"comment\":null,\"commits\":[{\"author\":\"Szymon51\",\"message\":\"Add solution to product-except-self\",\"sha\":\"07842f7a8347\"}],\"distinct_size\":1,\"issue\":null,\"pull_request\":null,\"ref\":\"refs/heads/main\",\"size\":1},\"qty\":8,\"region\":\"apac\",\"repo\":{\"fork\":false,\"id\":734701920,\"language\":\"PHP\",\"name\":\"szymon51/neetcode-150-problems\",\"owner\":\"szymon51\",\"stars\":129928},\"status\":\"paid\",\"symbol\":\"PHP\",\"tags\":[\"push\",\"frontend\",\"infra\",\"cli\"],\"tenant\":\"szymon51\",\"text\":\"Add solution to product-except-self\",\"ts\":1704067200000}]}",
+      "local_sha256": "{\"results\":[{\"_id\":\"gh-34495359374-s00\",\"actor\":{\"country\":\"CH\",\"id\":120176777,\"login\":\"szymon51\",\"segment\":\"returning\"},\"amount\":123456,\"event\":{\"id\":\"34495359374\",\"public\":true,\"source\":\"github\",\"ts\":\"2024-01-01T00:00:00Z\",\"ts_ms\":1704067200000,\"type\":\"PushEvent\"},\"flag\":false,\"flags\":{\"fraud\":true,\"gift\":false},\"geo\":{\"city\":\"Zurich\",\"country\":\"CH\",\"currency\":\"CHF\",\"lat\":47.3769,\"lon\":8.5417,\"region\":\"zurich\"},\"metrics\":{\"amount\":1221.29,\"discount\":0.1816,\"latency_ms\":3576,\"qty\":8},\"nested\":{\"a\":129,\"b\":\"txt-129\",\"campaign\":{\"channel\":\"search\",\"id\":\"cmp-search\"},\"device\":{\"browser\":\"Firefox\",\"os\":\"Linux\"}},\"payload\":{\"comment\":null,\"commits\":[{\"author\":\"Szymon51\",\"message\":\"Add solution to product-except-self\",\"sha\":\"07842f7a8347\"}],\"distinct_size\":1,\"issue\":null,\"pull_request\":null,\"ref\":\"refs/heads/main\",\"size\":1},\"qty\":8,\"region\":\"apac\",\"repo\":{\"fork\":false,\"id\":734701920,\"language\":\"PHP\",\"name\":\"szymon51/neetcode-150-problems\",\"owner\":\"szymon51\",\"stars\":129928},\"status\":\"paid\",\"symbol\":\"PHP\",\"tags\":[\"push\",\"frontend\",\"infra\",\"cli\"],\"tenant\":\"szymon51\",\"text\":\"Add solution to product-except-self\",\"ts\":1704067200000}]}",
+      "sharded": {
+        "results": [
+          {
+            "_id": "gh-34495359374-s00",
+            "actor": {
+              "country": "CH",
+              "id": 120176777,
+              "login": "szymon51",
+              "segment": "returning"
+            },
+            "amount": 123456,
+            "event": {
+              "id": "34495359374",
+              "public": true,
+              "source": "github",
+              "ts": "2024-01-01T00:00:00Z",
+              "ts_ms": 1704067200000,
+              "type": "PushEvent"
+            },
+            "flag": false,
+            "flags": {
+              "fraud": true,
+              "gift": false
+            },
+            "geo": {
+              "city": "Zurich",
+              "country": "CH",
+              "currency": "CHF",
+              "lat": 47.3769,
+              "lon": 8.5417,
+              "region": "zurich"
+            },
+            "metrics": {
+              "amount": 1221.29,
+              "discount": 0.1816,
+              "latency_ms": 3576,
+              "qty": 8
+            },
+            "nested": {
+              "a": 129,
+              "b": "txt-129",
+              "campaign": {
+                "channel": "search",
+                "id": "cmp-search"
+              },
+              "device": {
+                "browser": "Firefox",
+                "os": "Linux"
+              }
+            },
+            "payload": {
+              "comment": null,
+              "commits": [
+                {
+                  "author": "Szymon51",
+                  "message": "Add solution to product-except-self",
+                  "sha": "07842f7a8347"
+                }
+              ],
+              "distinct_size": 1,
+              "issue": null,
+              "pull_request": null,
+              "ref": "refs/heads/main",
+              "size": 1
+            },
+            "qty": 8,
+            "region": "apac",
+            "repo": {
+              "fork": false,
+              "id": 734701920,
+              "language": "PHP",
+              "name": "szymon51/neetcode-150-problems",
+              "owner": "szymon51",
+              "stars": 129928
+            },
+            "status": "paid",
+            "symbol": "PHP",
+            "tags": [
+              "push",
+              "frontend",
+              "infra",
+              "cli"
+            ],
+            "tenant": "szymon51",
+            "text": "Add solution to product-except-self",
+            "ts": 1704067200000
+          }
+        ]
+      },
+      "local": {
+        "results": [
+          {
+            "_id": "gh-34495359374-s00",
+            "actor": {
+              "country": "CH",
+              "id": 120176777,
+              "login": "szymon51",
+              "segment": "returning"
+            },
+            "amount": 123456,
+            "event": {
+              "id": "34495359374",
+              "public": true,
+              "source": "github",
+              "ts": "2024-01-01T00:00:00Z",
+              "ts_ms": 1704067200000,
+              "type": "PushEvent"
+            },
+            "flag": false,
+            "flags": {
+              "fraud": true,
+              "gift": false
+            },
+            "geo": {
+              "city": "Zurich",
+              "country": "CH",
+              "currency": "CHF",
+              "lat": 47.3769,
+              "lon": 8.5417,
+              "region": "zurich"
+            },
+            "metrics": {
+              "amount": 1221.29,
+              "discount": 0.1816,
+              "latency_ms": 3576,
+              "qty": 8
+            },
+            "nested": {
+              "a": 129,
+              "b": "txt-129",
+              "campaign": {
+                "channel": "search",
+                "id": "cmp-search"
+              },
+              "device": {
+                "browser": "Firefox",
+                "os": "Linux"
+              }
+            },
+            "payload": {
+              "comment": null,
+              "commits": [
+                {
+                  "author": "Szymon51",
+                  "message": "Add solution to product-except-self",
+                  "sha": "07842f7a8347"
+                }
+              ],
+              "distinct_size": 1,
+              "issue": null,
+              "pull_request": null,
+              "ref": "refs/heads/main",
+              "size": 1
+            },
+            "qty": 8,
+            "region": "apac",
+            "repo": {
+              "fork": false,
+              "id": 734701920,
+              "language": "PHP",
+              "name": "szymon51/neetcode-150-problems",
+              "owner": "szymon51",
+              "stars": 129928
+            },
+            "status": "paid",
+            "symbol": "PHP",
+            "tags": [
+              "push",
+              "frontend",
+              "infra",
+              "cli"
+            ],
+            "tenant": "szymon51",
+            "text": "Add solution to product-except-self",
+            "ts": 1704067200000
+          }
+        ]
+      }
+    },
+    {
+      "id": "agg-routed-fill",
+      "size": "1m",
+      "target_id": "u0000002",
+      "same": true,
+      "sharded_sha256": "{\"results\":[{\"_id\":\"u0000002\",\"blob\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"email\":\"user0000002@example.com\",\"n\":2,\"name\":\"User 2\",\"status\":\"active\",\"tenant\":2}]}",
+      "local_sha256": "{\"results\":[{\"_id\":\"u0000002\",\"blob\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"email\":\"user0000002@example.com\",\"n\":2,\"name\":\"User 2\",\"status\":\"active\",\"tenant\":2}]}",
+      "sharded": {
+        "results": [
+          {
+            "_id": "u0000002",
+            "blob": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            "email": "user0000002@example.com",
+            "n": 2,
+            "name": "User 2",
+            "status": "active",
+            "tenant": 2
+          }
+        ]
+      },
+      "local": {
+        "results": [
+          {
+            "_id": "u0000002",
+            "blob": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            "email": "user0000002@example.com",
+            "n": 2,
+            "name": "User 2",
+            "status": "active",
+            "tenant": 2
+          }
+        ]
+      }
+    },
+    {
+      "id": "agg-routed-fill",
+      "size": "100m",
+      "target_id": "gh-34495359374-s00",
+      "same": true,
+      "sharded_sha256": "{\"results\":[{\"_id\":\"gh-34495359374-s00\",\"actor\":{\"country\":\"CH\",\"id\":120176777,\"login\":\"szymon51\",\"segment\":\"returning\"},\"amount\":123456,\"event\":{\"id\":\"34495359374\",\"public\":true,\"source\":\"github\",\"ts\":\"2024-01-01T00:00:00Z\",\"ts_ms\":1704067200000,\"type\":\"PushEvent\"},\"flag\":false,\"flags\":{\"fraud\":true,\"gift\":false},\"geo\":{\"city\":\"Zurich\",\"country\":\"CH\",\"currency\":\"CHF\",\"lat\":47.3769,\"lon\":8.5417,\"region\":\"zurich\"},\"metrics\":{\"amount\":1221.29,\"discount\":0.1816,\"latency_ms\":3576,\"qty\":8},\"nested\":{\"a\":129,\"b\":\"txt-129\",\"campaign\":{\"channel\":\"search\",\"id\":\"cmp-search\"},\"device\":{\"browser\":\"Firefox\",\"os\":\"Linux\"}},\"payload\":{\"comment\":null,\"commits\":[{\"author\":\"Szymon51\",\"message\":\"Add solution to product-except-self\",\"sha\":\"07842f7a8347\"}],\"distinct_size\":1,\"issue\":null,\"pull_request\":null,\"ref\":\"refs/heads/main\",\"size\":1},\"qty\":8,\"region\":\"apac\",\"repo\":{\"fork\":false,\"id\":734701920,\"language\":\"PHP\",\"name\":\"szymon51/neetcode-150-problems\",\"owner\":\"szymon51\",\"stars\":129928},\"status\":\"paid\",\"symbol\":\"PHP\",\"tags\":[\"push\",\"frontend\",\"infra\",\"cli\"],\"tenant\":\"szymon51\",\"text\":\"Add solution to product-except-self\",\"ts\":1704067200000}]}",
+      "local_sha256": "{\"results\":[{\"_id\":\"gh-34495359374-s00\",\"actor\":{\"country\":\"CH\",\"id\":120176777,\"login\":\"szymon51\",\"segment\":\"returning\"},\"amount\":123456,\"event\":{\"id\":\"34495359374\",\"public\":true,\"source\":\"github\",\"ts\":\"2024-01-01T00:00:00Z\",\"ts_ms\":1704067200000,\"type\":\"PushEvent\"},\"flag\":false,\"flags\":{\"fraud\":true,\"gift\":false},\"geo\":{\"city\":\"Zurich\",\"country\":\"CH\",\"currency\":\"CHF\",\"lat\":47.3769,\"lon\":8.5417,\"region\":\"zurich\"},\"metrics\":{\"amount\":1221.29,\"discount\":0.1816,\"latency_ms\":3576,\"qty\":8},\"nested\":{\"a\":129,\"b\":\"txt-129\",\"campaign\":{\"channel\":\"search\",\"id\":\"cmp-search\"},\"device\":{\"browser\":\"Firefox\",\"os\":\"Linux\"}},\"payload\":{\"comment\":null,\"commits\":[{\"author\":\"Szymon51\",\"message\":\"Add solution to product-except-self\",\"sha\":\"07842f7a8347\"}],\"distinct_size\":1,\"issue\":null,\"pull_request\":null,\"ref\":\"refs/heads/main\",\"size\":1},\"qty\":8,\"region\":\"apac\",\"repo\":{\"fork\":false,\"id\":734701920,\"language\":\"PHP\",\"name\":\"szymon51/neetcode-150-problems\",\"owner\":\"szymon51\",\"stars\":129928},\"status\":\"paid\",\"symbol\":\"PHP\",\"tags\":[\"push\",\"frontend\",\"infra\",\"cli\"],\"tenant\":\"szymon51\",\"text\":\"Add solution to product-except-self\",\"ts\":1704067200000}]}",
+      "sharded": {
+        "results": [
+          {
+            "_id": "gh-34495359374-s00",
+            "actor": {
+              "country": "CH",
+              "id": 120176777,
+              "login": "szymon51",
+              "segment": "returning"
+            },
+            "amount": 123456,
+            "event": {
+              "id": "34495359374",
+              "public": true,
+              "source": "github",
+              "ts": "2024-01-01T00:00:00Z",
+              "ts_ms": 1704067200000,
+              "type": "PushEvent"
+            },
+            "flag": false,
+            "flags": {
+              "fraud": true,
+              "gift": false
+            },
+            "geo": {
+              "city": "Zurich",
+              "country": "CH",
+              "currency": "CHF",
+              "lat": 47.3769,
+              "lon": 8.5417,
+              "region": "zurich"
+            },
+            "metrics": {
+              "amount": 1221.29,
+              "discount": 0.1816,
+              "latency_ms": 3576,
+              "qty": 8
+            },
+            "nested": {
+              "a": 129,
+              "b": "txt-129",
+              "campaign": {
+                "channel": "search",
+                "id": "cmp-search"
+              },
+              "device": {
+                "browser": "Firefox",
+                "os": "Linux"
+              }
+            },
+            "payload": {
+              "comment": null,
+              "commits": [
+                {
+                  "author": "Szymon51",
+                  "message": "Add solution to product-except-self",
+                  "sha": "07842f7a8347"
+                }
+              ],
+              "distinct_size": 1,
+              "issue": null,
+              "pull_request": null,
+              "ref": "refs/heads/main",
+              "size": 1
+            },
+            "qty": 8,
+            "region": "apac",
+            "repo": {
+              "fork": false,
+              "id": 734701920,
+              "language": "PHP",
+              "name": "szymon51/neetcode-150-problems",
+              "owner": "szymon51",
+              "stars": 129928
+            },
+            "status": "paid",
+            "symbol": "PHP",
+            "tags": [
+              "push",
+              "frontend",
+              "infra",
+              "cli"
+            ],
+            "tenant": "szymon51",
+            "text": "Add solution to product-except-self",
+            "ts": 1704067200000
+          }
+        ]
+      },
+      "local": {
+        "results": [
+          {
+            "_id": "gh-34495359374-s00",
+            "actor": {
+              "country": "CH",
+              "id": 120176777,
+              "login": "szymon51",
+              "segment": "returning"
+            },
+            "amount": 123456,
+            "event": {
+              "id": "34495359374",
+              "public": true,
+              "source": "github",
+              "ts": "2024-01-01T00:00:00Z",
+              "ts_ms": 1704067200000,
+              "type": "PushEvent"
+            },
+            "flag": false,
+            "flags": {
+              "fraud": true,
+              "gift": false
+            },
+            "geo": {
+              "city": "Zurich",
+              "country": "CH",
+              "currency": "CHF",
+              "lat": 47.3769,
+              "lon": 8.5417,
+              "region": "zurich"
+            },
+            "metrics": {
+              "amount": 1221.29,
+              "discount": 0.1816,
+              "latency_ms": 3576,
+              "qty": 8
+            },
+            "nested": {
+              "a": 129,
+              "b": "txt-129",
+              "campaign": {
+                "channel": "search",
+                "id": "cmp-search"
+              },
+              "device": {
+                "browser": "Firefox",
+                "os": "Linux"
+              }
+            },
+            "payload": {
+              "comment": null,
+              "commits": [
+                {
+                  "author": "Szymon51",
+                  "message": "Add solution to product-except-self",
+                  "sha": "07842f7a8347"
+                }
+              ],
+              "distinct_size": 1,
+              "issue": null,
+              "pull_request": null,
+              "ref": "refs/heads/main",
+              "size": 1
+            },
+            "qty": 8,
+            "region": "apac",
+            "repo": {
+              "fork": false,
+              "id": 734701920,
+              "language": "PHP",
+              "name": "szymon51/neetcode-150-problems",
+              "owner": "szymon51",
+              "stars": 129928
+            },
+            "status": "paid",
+            "symbol": "PHP",
+            "tags": [
+              "push",
+              "frontend",
+              "infra",
+              "cli"
+            ],
+            "tenant": "szymon51",
+            "text": "Add solution to product-except-self",
+            "ts": 1704067200000
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+build inserted 1000000/20000000 in 9.5s
+build inserted 2000000/20000000 in 27.8s
+build inserted 3000000/20000000 in 53.4s
+build inserted 4000000/20000000 in 86.7s
+build inserted 5000000/20000000 in 131.4s
+build inserted 6000000/20000000 in 183.5s
+build inserted 7000000/20000000 in 242.8s
+build inserted 8000000/20000000 in 309.9s
+build inserted 9000000/20000000 in 380.0s
+build inserted 10000000/20000000 in 459.2s
+build inserted 11000000/20000000 in 545.8s
+build inserted 12000000/20000000 in 636.1s
+build inserted 13000000/20000000 in 730.0s
+build inserted 14000000/20000000 in 827.7s
+build inserted 15000000/20000000 in 936.8s
+build inserted 16000000/20000000 in 1051.7s
+build inserted 17000000/20000000 in 1174.3s
+build inserted 18000000/20000000 in 1304.2s
+build inserted 19000000/20000000 in 1439.1s
+build inserted 20000000/20000000 in 1566.9s
+build rows=20000000 elapsed_s=1567.0 du_bytes=5525175212

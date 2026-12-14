@@ -1,0 +1,333 @@
+{
+  "alertmanager": {
+    "api_alerts_down": 1,
+    "api_alerts_firing": 57,
+    "webhook_note": "one payload file (webhook-007) was written concurrently by two POSTs because the receiver derived ids by listing the directory; the first JSON document was recovered and the raw interleaved bytes kept as webhook-007-interleaved.raw",
+    "webhook_payloads": 19
+  },
+  "alerts": [
+    {
+      "active_at": "2026-12-13T01:23:34.141892665Z",
+      "alert": "NonoDBShardOffline",
+      "annotations": {
+        "description": "The shard has failed a real read-transaction probe for two 15s scrapes. /readyz names this shard and returns 503; inspect the shard data.mdb and the daemon log before routing more reads.",
+        "summary": "NonoDB shard docs/1 is offline"
+      },
+      "artifacts": [
+        "artifacts/readyz-503.json",
+        "artifacts/readyz-write-503.json",
+        "artifacts/queries/shard_ready_zero.json",
+        "artifacts/queries/alerts_firing.json"
+      ],
+      "forced_condition": "removed default/docs/shard-0001/data.mdb while the daemon had the other nine shards open",
+      "labels_example": {
+        "alertname": "NonoDBShardOffline",
+        "collection": "docs",
+        "database": "default",
+        "instance": "nonodb",
+        "job": "nonodb",
+        "severity": "critical",
+        "shard": "1"
+      },
+      "result": "FIRED",
+      "webhook_payloads": [
+        "webhook-005.json",
+        "webhook-010.json",
+        "webhook-012.json"
+      ]
+    },
+    {
+      "active_at": "2026-12-13T01:23:34.141892665Z",
+      "alert": "NonoDBShardEpochMismatch",
+      "annotations": {
+        "description": "A cached shard routing map differs from catalog.json for more than two 15s scrapes. Reads refresh or fail closed; inspect catalog.json and restart the daemon if the cache cannot converge.",
+        "summary": "NonoDB shard epochdocs/5 is on a stale routing epoch"
+      },
+      "artifacts": [
+        "artifacts/queries/shard_stale.json",
+        "artifacts/queries/epoch_mismatch.json",
+        "artifacts/metrics-forced-faults.txt"
+      ],
+      "forced_condition": "bumped routing_epoch+version in default/epochdocs/catalog.json out of band; the cached routing map stayed at epoch 1",
+      "labels_example": {
+        "alertname": "NonoDBShardEpochMismatch",
+        "collection": "epochdocs",
+        "database": "default",
+        "instance": "nonodb",
+        "job": "nonodb",
+        "severity": "critical",
+        "shard": "5"
+      },
+      "result": "FIRED",
+      "webhook_payloads": [
+        "webhook-006.json",
+        "webhook-011.json",
+        "webhook-013.json"
+      ]
+    },
+    {
+      "active_at": "2026-12-13T01:23:10.141892665Z",
+      "alert": "NonoDBShardSkewHigh",
+      "annotations": {
+        "description": "max_rows / avg_rows is above 1.5 for 15m. This is the same max/avg value the GUI Shards panel shows; check the hot shard key before the busiest shard fills its map. Tolerates one missing scrape.",
+        "summary": "NonoDB shard rows are skewed in skewdocs"
+      },
+      "artifacts": [
+        "artifacts/queries/shard_skew.json",
+        "artifacts/metrics-forced-faults.txt"
+      ],
+      "forced_condition": "seeded default/skewdocs (10 shards, suffix shard key) with 100 rows on shard 0 and 1 row on each of shards 1-9 (max/avg = 9.17)",
+      "labels_example": {
+        "alertname": "NonoDBShardSkewHigh",
+        "collection": "skewdocs",
+        "database": "default",
+        "instance": "nonodb",
+        "job": "nonodb",
+        "severity": "warning"
+      },
+      "result": "FIRED",
+      "webhook_payloads": [
+        "webhook-002.json",
+        "webhook-007.json"
+      ]
+    },
+    {
+      "active_at": "2026-12-13T01:23:10.141892665Z",
+      "alert": "NonoDBShardMapUsedHigh",
+      "annotations": {
+        "description": "Shard storage bytes are close to NONODB_MAP_SIZE. Resize the shard map or rebalance the shard key before writes fail. Fires after 10m (40 scrapes at 15s).",
+        "summary": "NonoDB shard mapfull/0 is above 85% of its LMDB map"
+      },
+      "artifacts": [
+        "artifacts/queries/shard_map_used.json",
+        "artifacts/metrics-forced-faults.txt"
+      ],
+      "forced_condition": "created default/mapfull with an 8 MiB shard map and inserted 4 KiB documents until map_used_ratio = 0.871 on both shards",
+      "labels_example": {
+        "alertname": "NonoDBShardMapUsedHigh",
+        "collection": "mapfull",
+        "database": "default",
+        "instance": "nonodb",
+        "job": "nonodb",
+        "severity": "warning",
+        "shard": "0"
+      },
+      "result": "FIRED",
+      "webhook_payloads": [
+        "webhook-003.json",
+        "webhook-015.json"
+      ]
+    },
+    {
+      "active_at": "2026-12-13T01:23:10.141892665Z",
+      "alert": "NonoDBShardDiskHigh",
+      "annotations": {
+        "description": "The shard's data volume is above 85% used. Free space or move the instance root; an LMDB map resize does not add filesystem capacity. Fires after 10m so one delayed scrape does not page.",
+        "summary": "NonoDB data volume carrying shard writedocs/0 is above 85%"
+      },
+      "artifacts": [
+        "artifacts/queries/shard_disk_used.json"
+      ],
+      "forced_condition": "real host data volume is 86% full (86,030,824,722 / 309,916,975,104 bytes); no fault injected",
+      "labels_example": {
+        "alertname": "NonoDBShardDiskHigh",
+        "collection": "writedocs",
+        "database": "default",
+        "instance": "nonodb",
+        "job": "nonodb",
+        "severity": "warning",
+        "shard": "0"
+      },
+      "result": "FIRED",
+      "webhook_payloads": [
+        "webhook-004.json",
+        "webhook-008.json",
+        "webhook-016.json"
+      ]
+    },
+    {
+      "active_at": "2026-12-13T01:23:10.141892665Z",
+      "alert": "NonoDBDiskUsageHigh",
+      "annotations": {
+        "description": "Free space on the data volume is running low; resizing the LMDB map will not help if the filesystem is full.",
+        "summary": "NonoDB data disk is above 85%"
+      },
+      "artifacts": [
+        "artifacts/queries/disk_used.json"
+      ],
+      "forced_condition": "same real data volume at 86% (non-sharded alert in the same rule file)",
+      "labels_example": {
+        "alertname": "NonoDBDiskUsageHigh",
+        "instance": "nonodb",
+        "job": "nonodb",
+        "mount": "data",
+        "severity": "warning"
+      },
+      "result": "FIRED",
+      "webhook_payloads": [
+        "webhook-001.json",
+        "webhook-009.json",
+        "webhook-014.json"
+      ]
+    },
+    {
+      "active_at": "2026-12-13T01:24:14.141892665Z",
+      "alert": "NonoDBDown",
+      "annotations": {
+        "description": "Prometheus cannot scrape NonoDB for more than one minute.",
+        "summary": "NonoDB scrape target is down"
+      },
+      "artifacts": [
+        "artifacts/queries/up-range.json",
+        "artifacts/prometheus-alerts-down.json",
+        "artifacts/alertmanager-alerts-down.json"
+      ],
+      "forced_condition": "stopped the daemon cleanly; Prometheus target up became 0",
+      "labels_example": {
+        "alertname": "NonoDBDown",
+        "instance": "nonodb",
+        "job": "nonodb",
+        "severity": "critical"
+      },
+      "result": "FIRED",
+      "webhook_payloads": [
+        "webhook-017.json"
+      ]
+    }
+  ],
+  "containers": {
+    "alertmanager": "prom/alertmanager:v0.27.0 (sha256:e13b6ed5cb929eeaee733479dce55e10eb3bc2e9c4586c705a4e8da41e5eacf5)",
+    "prometheus": "prom/prometheus:v2.55.1 (sha256:2659f4c2ebb718e7695cb9b25ffa7d6be64db013daba13e05c875451cf51b0d3)"
+  },
+  "fixture": {
+    "collections": [
+      "docs (10 shards, 1 row/shard)",
+      "epochdocs (10 shards, 1 row/shard)",
+      "skewdocs (10 shards, suffix key, 100/1/... rows)",
+      "mapfull (2 shards, 8 MiB map, 880 rows/shard)",
+      "writedocs (10 shards, 1 row/shard)"
+    ],
+    "per_shard_metric_series_bound": "<=64 per sharded collection (DEFAULT_SHARD_MAX_COUNT)",
+    "per_shard_metric_series_observed": 42,
+    "shard_max_observed": 10
+  },
+  "host": "Linux dev host, Docker 29.10.0",
+  "metric_presence": {
+    "cardinality_observed": {
+      "nonodb_shard_disk_used_ratio": "42",
+      "nonodb_shard_map_used_ratio": "42",
+      "nonodb_shard_ready": "42",
+      "nonodb_shard_requests_total": "42",
+      "nonodb_shard_routing_epoch": "42",
+      "nonodb_shard_rows": "42",
+      "nonodb_shard_stale": "42"
+    },
+    "map_disk": "nonodb_shard_map_used_ratio/map_headroom_warning/disk_used_ratio - present; 0.871 mapfull, 0.8603 data volume",
+    "per_shard": "nonodb_shard_rows/buckets/data_bytes/id_bytes/open_bytes/sealed_bytes/indexes/requests_total/errors_total/slow_queries_total/duration_ns_total - present in artifacts/metrics-baseline.txt and metrics-forced-faults.txt",
+    "readiness": "nonodb_shard_ready - present; 0 on default/docs shard 1 after data.mdb removal, 1 on the other 41 shards",
+    "routing": "nonodb_shard_routing_epoch + nonodb_collection_routing_epoch - present; epoch mismatch observed for epochdocs (1 cached vs 2 catalog)",
+    "skew": "nonodb_shard_row_skew_ratio/row_max/row_avg - present; 9.1743 on skewdocs, 1.0 on balanced collections",
+    "staleness": "nonodb_shard_stale - present; 1 on all ten epochdocs shards after the out-of-band catalog publish",
+    "write_readiness": "nonodb_shard_writable is intentionally absent from the read-only scrape (docs/monitoring.md); write readiness was proven through /readyz/write instead"
+  },
+  "network": {
+    "gateway": "172.19.0.1",
+    "id": "ba939477256601b8e09164f173f72e486daaf2cf241b04bc0a01f28623a28326",
+    "name": "t31-drill"
+  },
+  "not_run": [
+    {
+      "alert": "NonoDBShardWritable",
+      "reason": "No alert rule with this name exists in deploy/prometheus-alerts.yml, so it cannot fire. The write-readiness signal behind the acceptance criterion was forced instead: NONODB_SHARD_PROBE_FAIL_WRITE=writedocs:9 made /readyz/write return 503 naming default/writedocs#9 (artifacts/readyz-write-503.json). nonodb_shard_writable is documented as omitted from the periodic read-only /metrics/prometheus scrape.",
+      "result": "NOT_RUN"
+    },
+    {
+      "alert": "NonoDBHighErrorRate",
+      "reason": "No error-rate fault was generated in this drill (the sharded alerts were the target); expression and annotations were parsed by promtool as part of the 21 valid rules.",
+      "result": "NOT_RUN"
+    },
+    {
+      "alert": "NonoDBWriterQueueBacklog",
+      "reason": "No sustained >256 writer-queue backlog was generated; needs a write saturation harness.",
+      "result": "NOT_RUN"
+    },
+    {
+      "alert": "NonoDBWriterSaturated",
+      "reason": "No sustained >90% writer busy window was generated; needs a write saturation harness.",
+      "result": "NOT_RUN"
+    },
+    {
+      "alert": "NonoDBDiskUsageCritical",
+      "reason": "Data volume is 86%, below the 95% threshold, and filling the host disk was out of scope.",
+      "result": "NOT_RUN"
+    },
+    {
+      "alert": "NonoDBSnapshotStale",
+      "reason": "No NONODB_SNAPSHOT_DIR was configured, so nonodb_snapshot_age_seconds is absent; a firing proof needs a snapshot schedule.",
+      "result": "NOT_RUN"
+    },
+    {
+      "alert": "NonoDBSnapshotFailing",
+      "reason": "No snapshot schedule/failure was generated; nonodb_snapshot_failures_total is absent.",
+      "result": "NOT_RUN"
+    },
+    {
+      "alert": "NonoDBAuthFailures",
+      "reason": "Not forced: driving >1 failed auth/s from the scraped TCP address would lock out the Prometheus scraper itself (same-IP lockout).",
+      "result": "NOT_RUN"
+    },
+    {
+      "alert": "NonoDBAuthLockout",
+      "reason": "Same reason as NonoDBAuthFailures: an IP lockout would take the scrape target down and mask the alert.",
+      "result": "NOT_RUN"
+    },
+    {
+      "alert": "NonoDBCollectionErrors",
+      "reason": "No per-collection error-rate fault was generated in this drill.",
+      "result": "NOT_RUN"
+    },
+    {
+      "alert": "NonoDBReplicationLagHigh",
+      "reason": "No replica exists in this single-daemon fixture; nonodb_replication_lag is absent.",
+      "result": "NOT_RUN"
+    },
+    {
+      "alert": "NonoDBReplicationTransportErrors",
+      "reason": "No replication pull loop was configured.",
+      "result": "NOT_RUN"
+    },
+    {
+      "alert": "NonoDBReplicationApplyErrors",
+      "reason": "No replication apply path was configured.",
+      "result": "NOT_RUN"
+    },
+    {
+      "alert": "NonoDBReplicationAckStale",
+      "reason": "No replica acknowledgement exists.",
+      "result": "NOT_RUN"
+    },
+    {
+      "alert": "NonoDBCertificateExpiring",
+      "reason": "Daemon ran without TLS, so no certificate expiry series exists.",
+      "result": "NOT_RUN"
+    }
+  ],
+  "performed_at_utc": "2026-12-13T01:25:28Z",
+  "rules": {
+    "drill_file": "data/t31/rules/prometheus-alerts-drill.yml",
+    "drill_sha256": "c0f3fb977a11815a4949771796259061df48f716576074083ef610631d176628",
+    "only_change": "every `for:` duration rewritten to 5s; expressions, labels and annotations byte-identical (see rules/rules.diff and rules/for-overrides.json)",
+    "promtool": "SUCCESS: 21 rules found on the unmodified repo file and on the drill copy",
+    "repo_file": "deploy/prometheus-alerts.yml",
+    "repo_sha256": "7221f588bf801651fece0d1555872c84c0c230b0275c4a0da714396a1e9b9e29"
+  },
+  "scrape": {
+    "auth": "Bearer metrics:read/admin token",
+    "evaluation_interval": "2s",
+    "metrics_path": "/metrics/prometheus",
+    "scrape_interval": "2s",
+    "target": "172.19.0.1:17878"
+  },
+  "task": "T31 Prometheus + Alertmanager firing drill",
+  "teardown": "containers t31-prometheus, t31-alertmanager, t31-webhook removed; network t31-drill removed; daemon stopped; data/t31 fixture left on disk"
+}

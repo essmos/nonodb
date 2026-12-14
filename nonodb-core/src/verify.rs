@@ -58,6 +58,28 @@ pub struct CollectionVerification {
     pub vector_indexes: Vec<String>,
 }
 
+/// Verification of one physical shard of a logical collection.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShardVerification {
+    pub id: u64,
+    pub path: String,
+    pub documents: u64,
+    pub bytes: u64,
+    pub sha256: String,
+}
+
+/// Verification of a sharded collection stored below one database root.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShardedVerification {
+    pub name: String,
+    pub collection: String,
+    pub catalog_version: u64,
+    pub catalog_sha256: String,
+    pub catalog_lock_sha256: String,
+    pub documents: u64,
+    pub shards: Vec<ShardVerification>,
+}
+
 /// Full verification report for a data directory.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VerificationReport {
@@ -73,6 +95,10 @@ pub struct VerificationReport {
     pub vector_indexes: u64,
     pub history_entries: u64,
     pub ttl_entries: u64,
+    /// Logical sharded collections owned by this database root. Empty for a
+    /// plain single-store database.
+    #[serde(default)]
+    pub sharded: BTreeMap<String, ShardedVerification>,
 }
 
 /// Metadata stored next to a compacting backup.
@@ -278,15 +304,173 @@ pub fn verify_backup(backup_dir: impl AsRef<Path>) -> Result<BackupVerification>
     Ok(BackupVerification { manifest, report })
 }
 
-/// Deep verification of a database or backup directory.
+/// Deep verification of a database or backup directory. A database root that
+/// owns `<collection>/catalog.json` sharded collections verifies every shard
+/// and reports the logical collection in `collections` with its real rows.
 pub fn verify_data_dir(path: impl AsRef<Path>) -> Result<VerificationReport> {
-    verify_data_dir_inner(path.as_ref(), false)
+    verify_database_dir_inner(path.as_ref(), false)
 }
 
 /// Deep verification that tolerates snapshots whose derived search sidecars
 /// were intentionally omitted, for example filtered backups.
 pub fn verify_data_dir_allow_missing_search(path: impl AsRef<Path>) -> Result<VerificationReport> {
-    verify_data_dir_inner(path.as_ref(), true)
+    verify_database_dir_inner(path.as_ref(), true)
+}
+
+fn verify_database_dir_inner(
+    path: &Path,
+    allow_missing_search: bool,
+) -> Result<VerificationReport> {
+    let mut report = verify_data_dir_inner(path, allow_missing_search)?;
+    merge_sharded_collections(path, &mut report, allow_missing_search)?;
+    Ok(report)
+}
+
+fn merge_sharded_collections(
+    database_root: &Path,
+    report: &mut VerificationReport,
+    allow_missing_search: bool,
+) -> Result<()> {
+    let mut roots = Vec::new();
+    for entry in fs::read_dir(database_root)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() {
+            continue;
+        }
+        let path = entry.path();
+        if path.join("catalog.json").is_file() {
+            roots.push((entry.file_name().to_string_lossy().into_owned(), path));
+        }
+    }
+    roots.sort_by(|a, b| a.0.cmp(&b.0));
+
+    for (name, collection_root) in roots {
+        let catalog = crate::shard::read_catalog(&collection_root)?;
+        catalog.validate(database_root)?;
+        let catalog_path = collection_root.join("catalog.json");
+        let catalog_sha256 = sha256_file(&catalog_path)?;
+        let lock_path = collection_root.join("CATALOG.lock");
+        let catalog_lock_sha256 = if lock_path.is_file() {
+            sha256_file(&lock_path)?
+        } else {
+            sha256_file_from_bytes(&[])
+        };
+
+        let mut shards = Vec::with_capacity(catalog.shards.len());
+        let mut documents = 0u64;
+        let mut bytes = 0u64;
+        let mut first: Option<CollectionVerification> = None;
+        let mut index_totals: BTreeMap<String, u64> = BTreeMap::new();
+        // History and TTL metadata live in each shard's environment; the
+        // logical report must sum them, otherwise a restored sharded database
+        // looks as if it lost every revision and expiry entry.
+        let mut history_entries = 0u64;
+        let mut ttl_entries = 0u64;
+        for shard in &catalog.shards {
+            let shard_path = catalog.shard_path(database_root, shard);
+            let shard_report = verify_data_dir_inner(&shard_path, allow_missing_search)?;
+            history_entries = history_entries.saturating_add(shard_report.history_entries);
+            ttl_entries = ttl_entries.saturating_add(shard_report.ttl_entries);
+            let shard_collection = shard_report
+                .collections
+                .get(&catalog.collection)
+                .ok_or_else(|| {
+                    Error::Query(format!(
+                        "sharded collection `{name}` shard {} is missing logical collection `{}`",
+                        shard.id, catalog.collection
+                    ))
+                })?;
+            documents = documents.saturating_add(shard_collection.documents);
+            bytes = bytes.saturating_add(shard_collection.bytes);
+            for index in &shard_collection.indexes {
+                *index_totals.entry(index.name.clone()).or_default() += index.entries;
+            }
+            if first.is_none() {
+                first = Some(shard_collection.clone());
+            }
+            let data = shard_path.join(crate::verify::DATA_FILE);
+            shards.push(ShardVerification {
+                id: shard.id as u64,
+                path: shard.path.clone(),
+                documents: shard_collection.documents,
+                bytes: shard_collection.bytes,
+                sha256: sha256_file(&data)?,
+            });
+        }
+
+        let mut logical = first.unwrap_or(CollectionVerification {
+            documents: 0,
+            bytes: 0,
+            indexes: Vec::new(),
+            text_indexes: Vec::new(),
+            fuzzy_indexes: Vec::new(),
+            vector_indexes: Vec::new(),
+        });
+        logical.documents = documents;
+        logical.bytes = bytes;
+        for index in &mut logical.indexes {
+            if let Some(total) = index_totals.get(&index.name) {
+                index.entries = *total;
+            }
+        }
+
+        if let Some(old) = report.collections.remove(&name) {
+            report.documents = report.documents.saturating_sub(old.documents);
+            report.bytes = report.bytes.saturating_sub(old.bytes);
+            report.secondary_index_entries = report
+                .secondary_index_entries
+                .saturating_sub(old.indexes.iter().map(|index| index.entries).sum::<u64>());
+            report.text_indexes = report
+                .text_indexes
+                .saturating_sub(old.text_indexes.len() as u64);
+            report.fuzzy_indexes = report
+                .fuzzy_indexes
+                .saturating_sub(old.fuzzy_indexes.len() as u64);
+            report.vector_indexes = report
+                .vector_indexes
+                .saturating_sub(old.vector_indexes.len() as u64);
+        }
+        report.documents = report.documents.saturating_add(logical.documents);
+        report.bytes = report.bytes.saturating_add(logical.bytes);
+        report.secondary_index_entries = report.secondary_index_entries.saturating_add(
+            logical
+                .indexes
+                .iter()
+                .map(|index| index.entries)
+                .sum::<u64>(),
+        );
+        report.text_indexes = report
+            .text_indexes
+            .saturating_add(logical.text_indexes.len() as u64);
+        report.fuzzy_indexes = report
+            .fuzzy_indexes
+            .saturating_add(logical.fuzzy_indexes.len() as u64);
+        report.vector_indexes = report
+            .vector_indexes
+            .saturating_add(logical.vector_indexes.len() as u64);
+        report.history_entries = report.history_entries.saturating_add(history_entries);
+        report.ttl_entries = report.ttl_entries.saturating_add(ttl_entries);
+        report.collections.insert(name.clone(), logical);
+        report.sharded.insert(
+            name.clone(),
+            ShardedVerification {
+                name,
+                collection: catalog.collection.clone(),
+                catalog_version: catalog.version,
+                catalog_sha256,
+                catalog_lock_sha256,
+                documents,
+                shards,
+            },
+        );
+    }
+    Ok(())
+}
+
+fn sha256_file_from_bytes(bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    format!("{:x}", hasher.finalize())
 }
 
 fn verify_data_dir_inner(path: &Path, allow_missing_search: bool) -> Result<VerificationReport> {
@@ -314,7 +498,21 @@ fn verify_data_dir_inner(path: &Path, allow_missing_search: bool) -> Result<Veri
     let mut fuzzy_indexes = 0u64;
     let mut vector_indexes = 0u64;
 
+    // A database that owns nested sharded collections registers them in its
+    // META registry, but they are not LMDB databases of this environment. They
+    // are merged into the report by `merge_sharded_collections`; resolving them
+    // as plain collections would report a false `registered but missing`. A
+    // registry entry without its `catalog.json` is still an error.
+    let sharded = store.sharded_names_in(&rtxn)?;
     for name in store.collections_in(&rtxn)? {
+        if sharded.iter().any(|sharded| sharded == &name) {
+            if path.join(&name).join("catalog.json").is_file() {
+                continue;
+            }
+            return Err(Error::Query(format!(
+                "collection `{name}` is registered as sharded but its catalog.json is missing"
+            )));
+        }
         let collection = store.collection_at(&rtxn, &name)?.ok_or_else(|| {
             Error::Query(format!("collection `{name}` is registered but missing"))
         })?;
@@ -344,6 +542,7 @@ fn verify_data_dir_inner(path: &Path, allow_missing_search: bool) -> Result<Veri
         vector_indexes,
         history_entries,
         ttl_entries,
+        sharded: BTreeMap::new(),
     })
 }
 

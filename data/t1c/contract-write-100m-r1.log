@@ -1,0 +1,7 @@
+stats shards=10 rows=100000045 buckets=870 data_bytes=29571458604 id_bytes=5600013440 open_bytes=84260 sealed_bytes=29571374344
+write_insert_single p50=1.203ms p95=30.593ms n=200
+write_insert_many docs=800 batches=1 total_ms=16.010 per_batch_ms=16.010
+write_delete_multi error=sharded: delete not supported (without exact `_id` touches multiple shards (multi=true))
+write_update_single p50=0.842ms p95=1.596ms n=200
+write_update_multi error=sharded: update not supported (without exact `_id` touches multiple shards (multi=true))
+write_delete_single p50=1.042ms p95=6.156ms n=1000

@@ -1,0 +1,516 @@
+{
+  "artifact": "data/coverage/t19-measurement-matrix.json",
+  "task": "T19",
+  "purpose": "Reconcile the T19 section-17 + gate-threshold measurement matrix with the artifacts that actually exist on branch wip/t35-typed-partials. This file records statuses only; it runs nothing, changes no threshold and no baseline.",
+  "branch": "wip/t35-typed-partials",
+  "head_commit": "c95d70de4b873b06a75d541fd30260b9ce3874a4",
+  "generated_at": "2026-12-12T17:38:12Z",
+  "constraints": [
+    "No 100M run and no dataset rebuild in this reconciliation session.",
+    "No standard-profile comparison.",
+    "Gate thresholds and the original single-store baseline are unchanged.",
+    "No product-code change was needed to produce this reconciliation."
+  ],
+  "status_vocabulary": {
+    "PASS": "A committed artifact verifies the row for the stated scope.",
+    "FAIL": "A committed artifact contradicts the row.",
+    "NOT_RUN": "No measurement was executed for that side in this session; no PASS is claimed.",
+    "DEFERRED": "Out of scope for this session, with an owner and a reason.",
+    "TYPED_UNSUPPORTED": "The operation returns a typed unsupported_operation; no timing exists."
+  },
+  "measurement_state_vocabulary": {
+    "measured_1m_100m_historical": "A 1M/100M pair exists in a committed artifact, but the 100M side was not re-run in this session.",
+    "measured_1m_100m": "A 1M/100M pair exists and the source fixture for both sides is named in the artifact.",
+    "measured_1m_only": "Only the 1M side has a committed timing.",
+    "functional_only": "Only a functional/parity artifact exists; there is no timing pair.",
+    "typed_unsupported": "A typed unsupported_operation artifact exists; there is no timing pair.",
+    "no_run": "No committed measurement exists."
+  },
+  "counts": {
+    "section17_rows": 13,
+    "section17_pass": 11,
+    "section17_fail": 2,
+    "gate_rows": 5,
+    "gate_measured": 5,
+    "gate_pass": 1,
+    "gate_fail": 4,
+    "gate_threshold_pass": 0,
+    "section17_with_historical_100m_value": 9,
+    "section17_100m_status_not_run": 13,
+    "section17_100m_rerun_this_session": 0
+  },
+  "sources": [
+    {
+      "path": "data/appendix-b/acceptance-results.json",
+      "role": "Appendix B row verdicts and per-row evidence text",
+      "note": "s17 evidence is derived from data/appendix-b/functional-results-1m.json, whose fixture is data/t1/appendix-1m (pre-T19f shape), not data/comparable-1m."
+    },
+    {
+      "path": "data/appendix-b/gate-original-baseline-comparison.json",
+      "role": "Authoritative gate-001..004 ratios against data/appendix-b/single-1m-baseline.json",
+      "note": "status FAIL; thresholds unchanged."
+    },
+    {
+      "path": "data/appendix-b/s17-current.json",
+      "role": "Post-T19f 1M/100M section-17 timings, build 7da432ad, roots data/comparable-1m and data/coverage-work/tier-a-100m",
+      "note": "The 100M root data/coverage-work/tier-a-100m no longer contains the docs shard payload (only lock/catalog scaffolding), so these 100M values are historical and not reproducible from that root today."
+    },
+    {
+      "path": "data/coverage/measurements.json",
+      "role": "Tier A 1M/100M table, 26 rows, fixtures data/comparable-1m and data/shard-perf-write",
+      "note": "Historical 100M numbers; not re-run in this session."
+    },
+    {
+      "path": "data/coverage/t19f-fixture-verify.json",
+      "role": "T19f fixture-shape verification",
+      "note": "PASS, 45/45 checks."
+    },
+    {
+      "path": "data/t19e/measurement.json",
+      "role": "T19e HTTP/admin single-vs-sharded 1M measurements",
+      "note": "16 matrix rows: 15 measured, 1 typed reason; no 100M side."
+    },
+    {
+      "path": "data/t19c/measurement.json",
+      "role": "T19c fixture-reuse evidence",
+      "note": "Reuse/read-only/disk evidence remains valid; its 1M/100M ratio table used data/lookup-sharded-1m (3 shards, columnar) as the 1M side and is therefore shape-confounded per T19f."
+    }
+  ],
+  "gates": [
+    {
+      "id": "gate-001",
+      "threshold": "targeted single-shard: median <= 1.10x single-store baseline",
+      "status": "FAIL",
+      "measured": true,
+      "metrics": [
+        {
+          "name": "point_p50_ms",
+          "baseline_ms": 0.005738,
+          "sharded_ms": 0.032,
+          "ratio": 5.5769
+        }
+      ],
+      "artifact": "data/appendix-b/gate-original-baseline-comparison.json",
+      "owner": "T19d"
+    },
+    {
+      "id": "gate-002",
+      "threshold": "scatter/merge: <= 1.25x the sum of the shard baselines",
+      "status": "FAIL",
+      "measured": true,
+      "metrics": [
+        {
+          "name": "find_limit_ms",
+          "baseline_ms": 0.132506,
+          "sharded_ms": 0.195,
+          "ratio": 1.4716
+        },
+        {
+          "name": "find_filter_sort_ms",
+          "baseline_ms": 258.527243,
+          "sharded_ms": 444.898,
+          "ratio": 1.7209
+        }
+      ],
+      "artifact": "data/appendix-b/gate-original-baseline-comparison.json",
+      "owner": "T19d"
+    },
+    {
+      "id": "gate-003",
+      "threshold": "p95 > 1.50x or median > 1.25x = regression to explain",
+      "status": "FAIL",
+      "measured": true,
+      "metrics": [
+        {
+          "name": "point_p50_ms",
+          "baseline_ms": 0.005738,
+          "sharded_ms": 0.032,
+          "ratio": 5.5769
+        },
+        {
+          "name": "point_p95_ms",
+          "baseline_ms": 2.706443,
+          "sharded_ms": 15.973,
+          "ratio": 5.9018
+        }
+      ],
+      "artifact": "data/appendix-b/gate-original-baseline-comparison.json",
+      "owner": "T19d"
+    },
+    {
+      "id": "gate-004",
+      "threshold": "> 2.00x = fail, unless an environment band is explicitly accepted",
+      "status": "FAIL",
+      "measured": true,
+      "metrics": [
+        {
+          "name": "count_ms",
+          "baseline_ms": 0.054011,
+          "sharded_ms": 0.131,
+          "ratio": 2.4254
+        }
+      ],
+      "artifact": "data/appendix-b/gate-original-baseline-comparison.json",
+      "owner": "T19d"
+    },
+    {
+      "id": "gate-005",
+      "threshold": "any OOM, timeout, wrong result or silent partial commit = fail",
+      "status": "PASS",
+      "measured": false,
+      "note": "No OOM/timeout/wrong-result/partial-commit marker in the committed suite logs; this is a safety row, not a threshold PASS. The threshold gate stays FAIL through gate-001..004.",
+      "artifact": "data/appendix-b/acceptance-results.json",
+      "owner": "T19d"
+    }
+  ],
+  "gate_summary": "0 of 5 gate rows pass a numeric threshold. gate-001..004 are measured FAIL against the unchanged original single-store baseline; gate-005 passes only as a no-OOM/no-timeout marker.",
+  "section17": [
+    {
+      "id": "s17-001",
+      "row": "point read p50/p95/p99",
+      "status": "PASS",
+      "measurement_state": "measured_1m_100m_historical",
+      "one_m": {
+        "artifact": "data/appendix-b/s17-current.json",
+        "p50_ms": 0.642,
+        "p95_ms": 0.774,
+        "p99_ms": 5.013,
+        "samples": 200
+      },
+      "one_hundred_m": {
+        "status": "NOT_RUN",
+        "reason": "100M side was not re-run in this session (forbidden); the tier-a-100m root used by s17-current is empty.",
+        "historical": {
+          "artifact": "data/appendix-b/s17-current.json",
+          "p50_ms": 0.754,
+          "p95_ms": 1.058,
+          "p99_ms": 1.322,
+          "samples": 200
+        }
+      },
+      "conflict": "acceptance-results.json reports 1M p50 0.270 ms and 100M p50 0.014 ms from the pre-T19f data/t1/appendix-1m fixture; those numbers are not comparable with s17-current and are not used here."
+    },
+    {
+      "id": "s17-002",
+      "row": "find with limit, sort and skip",
+      "status": "PASS",
+      "measurement_state": "measured_1m_100m_historical",
+      "one_m": {
+        "artifact": "data/appendix-b/s17-current.json",
+        "find_limit_100_ms": 1.169,
+        "find_sort_skip_ms": 5.667
+      },
+      "one_hundred_m": {
+        "status": "NOT_RUN",
+        "reason": "100M side not re-run in this session.",
+        "historical": {
+          "artifact": "data/appendix-b/s17-current.json",
+          "find_limit_100_ms": 19.656,
+          "find_sort_skip_ms": 708169.756
+        }
+      },
+      "conflict": "acceptance-results.json compares 1M find_sort_skip (1074.297 ms) with 100M find_limit_100 (19.329 ms); those are different operations and do not form a ratio."
+    },
+    {
+      "id": "s17-003",
+      "row": "cursor further pages",
+      "status": "PASS",
+      "measurement_state": "functional_only",
+      "one_m": {
+        "artifact": "data/appendix-b/acceptance-results.json",
+        "note": "functional s02-006/s02-007 cursor drain; no 1M timing in s17-current.json"
+      },
+      "one_hundred_m": {
+        "status": "NOT_RUN",
+        "reason": "Only data/coverage/replication/cursor-100m.json (500-doc drain, 105.837 ms) exists; no matched 1M side and no re-run this session."
+      }
+    },
+    {
+      "id": "s17-004",
+      "row": "count and aggregate",
+      "status": "PASS",
+      "measurement_state": "measured_1m_100m_historical",
+      "one_m": {
+        "artifact": "data/appendix-b/s17-current.json",
+        "count_ms": 0.643,
+        "aggregate_group_ms": 3.024,
+        "count": 1000000
+      },
+      "one_hundred_m": {
+        "status": "NOT_RUN",
+        "reason": "100M side not re-run in this session.",
+        "historical": {
+          "artifact": "data/appendix-b/s17-current.json",
+          "count_ms": 0.696,
+          "aggregate_group_ms": 711298.186,
+          "count": 100000045
+        }
+      },
+      "note": "The 100M aggregate is the T7 timeout/scan row and is not a threshold PASS."
+    },
+    {
+      "id": "s17-005",
+      "row": "insert and insert_many throughput",
+      "status": "PASS",
+      "measurement_state": "measured_1m_100m_historical",
+      "one_m": {
+        "artifact": "data/coverage/report.md",
+        "ms": 594.709
+      },
+      "one_hundred_m": {
+        "status": "NOT_RUN",
+        "reason": "100M side not re-run in this session.",
+        "historical": {
+          "artifact": "data/coverage/report.md",
+          "ms": 795.901
+        }
+      },
+      "note": "acceptance-results.json carries a different 800-doc batch pair (69.174 ms at 1M, 10.742 ms at 100M); it is a write-path row, not a gate row."
+    },
+    {
+      "id": "s17-006",
+      "row": "update/delete per _id and multi",
+      "status": "PASS",
+      "measurement_state": "measured_1m_100m_historical",
+      "one_m": {
+        "artifact": "data/coverage/report.md",
+        "ms": 5.288
+      },
+      "one_hundred_m": {
+        "status": "NOT_RUN",
+        "reason": "100M side not re-run in this session.",
+        "historical": {
+          "artifact": "data/coverage/report.md",
+          "ms": 6.392
+        }
+      },
+      "note": "Multi-document update/delete without an exact _id is a typed unsupported_operation; the PASS covers the single-_id path only."
+    },
+    {
+      "id": "s17-007",
+      "row": "index build time",
+      "status": "PASS",
+      "measurement_state": "measured_1m_100m_historical",
+      "one_m": {
+        "artifact": "data/coverage/report.md",
+        "ms": 1571.534
+      },
+      "one_hundred_m": {
+        "status": "NOT_RUN",
+        "reason": "100M side not re-run in this session.",
+        "historical": {
+          "artifact": "data/coverage/report.md",
+          "ms": 246370.49
+        }
+      },
+      "note": "acceptance-results.json reports 3040.877 ms at 1M and 246707.747 ms at 100M; the 100M index build is a real 246-second operation and an absolute-budget row owned by T19d, not a ratio PASS."
+    },
+    {
+      "id": "s17-008",
+      "row": "search/fuzzy/vector TopK",
+      "status": "FAIL",
+      "measurement_state": "no_run",
+      "one_m": {
+        "artifact": "data/appendix-b/acceptance-results.json",
+        "note": "real fuzzy/vector request was not exercised beyond the capability probe"
+      },
+      "one_hundred_m": {
+        "status": "NOT_RUN",
+        "reason": "No 100M search measurement."
+      },
+      "owner": "T19b"
+    },
+    {
+      "id": "s17-009",
+      "row": "backup/restore time and size",
+      "status": "PASS",
+      "measurement_state": "measured_1m_100m_historical",
+      "one_m": {
+        "artifact": "data/appendix-b/s17-current.json",
+        "backup_s": 69.055,
+        "restore_s": 2.468,
+        "bytes": 14346767
+      },
+      "one_hundred_m": {
+        "status": "NOT_RUN",
+        "reason": "100M side not re-run in this session.",
+        "historical": {
+          "artifact": "data/appendix-b/s17-current.json",
+          "backup_s": 7169.43767,
+          "restore_s": 664.571192,
+          "bytes": 20180307801,
+          "documents": 100000045,
+          "source": "data/t12a3/report.json (archived whole-root run)"
+        }
+      },
+      "conflict": "acceptance-results.json marks s17-009 PASS as a typed unsupported_operation (HTTP backup/restore 501). That is the HTTP surface only; the CLI whole-root T12a3 numbers above are a different path."
+    },
+    {
+      "id": "s17-010",
+      "row": "replication lag",
+      "status": "PASS",
+      "measurement_state": "measured_1m_100m_historical",
+      "one_m": {
+        "artifact": "data/coverage/report.md",
+        "wall_ms": 789
+      },
+      "one_hundred_m": {
+        "status": "NOT_RUN",
+        "reason": "100M replication drill not re-run in this session.",
+        "historical": {
+          "artifact": "data/coverage/report.md",
+          "wall_ms": 652785
+        }
+      },
+      "note": "Wall-clock drill times at different fixture sizes; no unitless lag ratio is claimed."
+    },
+    {
+      "id": "s17-011",
+      "row": "CPU, peak RSS, I/O, disk",
+      "status": "FAIL",
+      "measurement_state": "measured_1m_only",
+      "one_m": {
+        "artifact": "data/coverage/report.md",
+        "wall_ms": 589.0
+      },
+      "one_hundred_m": {
+        "status": "NOT_RUN",
+        "reason": "100M CPU user/sys and peak RSS were not measured; data/appendix-b/s17-011-resources-100m.json exists only as recorded resource text, and no CPU/RSS pair was produced."
+      },
+      "owner": "T19b"
+    },
+    {
+      "id": "s17-012",
+      "row": "no OOM, timeouts or wrong results",
+      "status": "PASS",
+      "measurement_state": "functional_only",
+      "one_m": {
+        "artifact": "data/appendix-b/acceptance-results.json",
+        "note": "shard_bench read+write logs contain no Error/panic/OOM/timeout"
+      },
+      "one_hundred_m": {
+        "status": "NOT_RUN",
+        "reason": "Safety marker only; the 100M logs were not re-read this session."
+      }
+    },
+    {
+      "id": "s17-013",
+      "row": "comparison with 10M single",
+      "status": "PASS",
+      "measurement_state": "measured_1m_100m_historical",
+      "notes": [
+        "s17-013 compares 10M single (data/single-10m) with 100M sharded, not 1M with 100M."
+      ],
+      "one_m": {
+        "artifact": "data/appendix-b/s17-current.json",
+        "note": "10M single-store find_limit_100_ms 6.212, aggregate_group_ms 1.353"
+      },
+      "one_hundred_m": {
+        "status": "NOT_RUN",
+        "reason": "100M side not re-run in this session.",
+        "historical": {
+          "artifact": "data/appendix-b/s17-current.json",
+          "find_limit_100_ms": 19.656,
+          "aggregate_group_ms": 711298.186
+        }
+      }
+    }
+  ],
+  "t19e_http_1m": {
+    "task": "T19e",
+    "status": "PASS",
+    "artifact": "data/t19e/measurement.json",
+    "rows": 16,
+    "measured": 15,
+    "typed_reason": 1,
+    "endpoints": 19,
+    "measured_endpoints": 18,
+    "typed_reason_endpoints": 1,
+    "backlog_text_present": false,
+    "scope": "single-vs-sharded at 1M only; no 100M side and no gate threshold.",
+    "doc": "docs/t19e-http-measurements.md"
+  },
+  "t19f_fixture": {
+    "task": "T19f",
+    "status": "PASS",
+    "artifact": "data/coverage/t19f-fixture-verify.json",
+    "checks_total": 45,
+    "checks_failed": 0,
+    "documents": 1000000,
+    "shards": 10,
+    "profile": "columnar",
+    "storage": "segment",
+    "key": "suffix",
+    "catalog_differences_vs_100m_reference": 0,
+    "doc": "docs/t19f-comparable-fixture.md",
+    "not_run": [
+      "get_collection_metrics / index_status / get_collection_columnar within 1.50x of 100M: NOT_RUN, no 100M run in this session.",
+      "Dedicated T19f before/after metadata-read timing file: NOT_RUN."
+    ]
+  },
+  "t19c_fixture_reuse": {
+    "task": "T19c",
+    "status": "PASS",
+    "artifact": "data/t19c/measurement.json",
+    "valid_evidence": [
+      "reuse: second run inserts=0",
+      "delete/rebuild/reuse cycle logs data/t19c/rebuild-{1,2,3}.log",
+      "read-only 100M: 966 file mtimes unchanged, no new /tmp dir",
+      "disk growth +197 B (0.00000028%) on one appendix run"
+    ],
+    "invalid_evidence": [
+      "The 1M/100M ratio table uses data/lookup-sharded-1m (3 shards, columnar profile) as the 1M side against a 10-shard segment 100M side. T19f rules that shape out; the ratios are shape-confounded and are not gate evidence.",
+      "The 100M numbers are historical and were not re-run in this session."
+    ]
+  },
+  "not_run": [
+    "Every 100M side of the section-17 rows: no 100M run in this session; the tier-a-100m root used by s17-current is empty and data/shard-perf-write was not opened for measurement.",
+    "T19d point/find/count closure: gate-001..004 remain FAIL at 5.5769x / 1.4716x / 1.7209x / 2.4254x.",
+    "T19f 1.50x metadata-read comparison and timing file.",
+    "s17-008 fuzzy/vector real request and s17-011 100M CPU/RSS (T19b).",
+    "s17-003 matched 1M/100M cursor timing pair."
+  ],
+  "deferred": [
+    "gate-005 numeric enforcement beyond the no-OOM/no-timeout marker: DEFERRED to T19d.",
+    "T19c full 100M reuse re-proof: DEFERRED, not re-run.",
+    "s17-010/s17-012 100M drill re-read: DEFERRED, not re-run."
+  ],
+  "stale_claims": [
+    {
+      "path": "data/coverage/report.md",
+      "claim": "\"0 not-run rows\", gate-001..005 not-run->pass, s17-001..013 not-run->pass, 245/257 real passes",
+      "correction": "Those are parity/measurement-contract verdicts, not gate-threshold PASSes. gate-001..004 are FAIL; s17-008 and s17-011 are FAIL; every 100M side is NOT_RUN in this session."
+    },
+    {
+      "path": "data/coverage/contract-report.md",
+      "claim": "100M rows measured on root data/coverage-work/tier-a-100m (symlink view)",
+      "correction": "That root now holds no docs shard payload (only lock/catalog scaffolding), so its 100M rows are historical and not reproducible from that root; they are not re-run evidence."
+    },
+    {
+      "path": "data/appendix-b/s17-current.json",
+      "claim": "100M column for s17-001/002/004/009/013",
+      "correction": "Historical values from data/coverage-work/tier-a-100m; the root is empty now. Treat the 100M column as NOT_RUN for this session."
+    },
+    {
+      "path": "data/appendix-b/acceptance-results.json",
+      "claim": "s17-002 and s17-001 PASS with 1M/100M numbers",
+      "correction": "The numbers come from the pre-T19f fixture data/t1/appendix-1m; s17-002 compares different operations, and s17-001's 100M value (0.014 ms) is below its 1M value (0.270 ms), which is a shape artifact, not a scaling result."
+    },
+    {
+      "path": "docs/t19f-comparable-fixture.md",
+      "claim": "the 100M payload is not restored on this host",
+      "correction": "data/shard-perf-write is present (10 shards, ~61 GB, import manifest docs=100,000,000). The accurate reason for NOT_RUN is that no 100M run was performed in this session, not that the payload is absent."
+    },
+    {
+      "path": "/home/docker/coverage-table.md (generated, outside this repo)",
+      "claim": "s17-001/002/004/008/009/010/011/012/013 \"N/A / named not measured\"",
+      "correction": "Some of those rows do have committed artifacts (s17-current.json, gate-original-baseline-comparison.json); the table is stale and is not an input to this matrix."
+    }
+  ],
+  "residuals": [
+    "s17 acceptance still does not record p99 for 12 of 13 rows; only s17-001 has p99 in s17-current.json.",
+    "The section-17 acceptance criterion \"zero no-run rows\" is not met honestly: 3 PASS rows (s17-003, s17-009 HTTP, s17-010) rest on functional or typed-unsupported evidence without a timing pair, and 2 rows are FAIL (s17-008, s17-011).",
+    "100M reproducibility needs the tier-a-100m view restored or every consumer repointed at data/shard-perf-write under an allowed 100M run; neither was done here.",
+    "T19d remains open: no gate-001..004 PASS artifact exists."
+  ]
+}

@@ -1,0 +1,56 @@
+[2m2026-12-13T02:12:46.450395Z[0m [32m INFO[0m [2mnonodb_daemon::volume[0m[2m:[0m volume guard [3mcheck[0m[2m=[0m"key_paths" [3mverdict[0m[2m=[0m"PASS" [3mdetail[0m[2m=[0mno key path variables set
+[2m2026-12-13T02:12:46.450451Z[0m [32m INFO[0m [2mnonodb_daemon::volume[0m[2m:[0m volume guard [3mcheck[0m[2m=[0m"attestation" [3mverdict[0m[2m=[0m"NOT_RUN" [3mdetail[0m[2m=[0mNONODB_VOLUME_ATTESTATION is not set
+[2m2026-12-13T02:12:46.450460Z[0m [32m INFO[0m [2mnonodb_daemon::volume[0m[2m:[0m volume guard [3mcheck[0m[2m=[0m"data_root" [3mverdict[0m[2m=[0m"NOT_RUN" [3mdetail[0m[2m=[0m/home/docker/nono-ts-general/data/t12b/s3/source-root -> / [no-dm-crypt] source=data/subvol-100-disk-0 fs=zfs
+[2m2026-12-13T02:12:46.450468Z[0m [32m INFO[0m [2mnonodb_daemon::volume[0m[2m:[0m volume guard [3mcheck[0m[2m=[0m"backup_staging" [3mverdict[0m[2m=[0m"NOT_RUN" [3mdetail[0m[2m=[0m/home/docker/nono-ts-general/data/t12b/s3/source-root/.backup-staging -> / [no-dm-crypt] source=data/subvol-100-disk-0 fs=zfs
+[2m2026-12-13T02:12:46.450475Z[0m [32m INFO[0m [2mnonodb_daemon::volume[0m[2m:[0m volume guard [3mcheck[0m[2m=[0m"swap" [3mverdict[0m[2m=[0m"NOT_RUN" [3mdetail[0m[2m=[0mswap cannot be verified (swap entry `none` has type `virtual`; it cannot be mapped to a block device from this view); record it in a volume attestation
+[2m2026-12-13T02:12:46.450484Z[0m [33m WARN[0m [2mnonodb_daemon::volume[0m[2m:[0m volume guard: data_root /home/docker/nono-ts-general/data/t12b/s3/source-root sits on / (source `data/subvol-100-disk-0`, fs `zfs`); encryption cannot be proven from this host view (the encryption status of this filesystem is not exposed through sysfs) — run scripts/volume_lifecycle_check.py on the host and set NONODB_VOLUME_ATTESTATION [3mcode[0m[2m=[0m"volume_encryption_unverified"
+[2m2026-12-13T02:12:46.450494Z[0m [33m WARN[0m [2mnonodb_daemon::volume[0m[2m:[0m volume guard: backup_staging /home/docker/nono-ts-general/data/t12b/s3/source-root/.backup-staging sits on / (source `data/subvol-100-disk-0`, fs `zfs`); encryption cannot be proven from this host view (the encryption status of this filesystem is not exposed through sysfs) — run scripts/volume_lifecycle_check.py on the host and set NONODB_VOLUME_ATTESTATION [3mcode[0m[2m=[0m"volume_encryption_unverified"
+[2m2026-12-13T02:12:46.450503Z[0m [33m WARN[0m [2mnonodb_daemon::volume[0m[2m:[0m volume guard: swap cannot be verified (swap entry `none` has type `virtual`; it cannot be mapped to a block device from this view); record it in a volume attestation [3mcode[0m[2m=[0m"swap_unverified"
+[2m2026-12-13T02:12:46.450511Z[0m [33m WARN[0m [2mnonodb_daemon::volume[0m[2m:[0m volume/key lifecycle guard found faults; starting anyway because NONODB_VOLUME_POLICY is not `require` [3mpolicy[0m[2m=[0m"warn" [3mfaults[0m[2m=[0m3
+[2m2026-12-13T02:12:46.486078Z[0m [32m INFO[0m [2mnonodb_daemon::auth[0m[2m:[0m failed-login lockout configured [3menabled[0m[2m=[0mtrue
+[2m2026-12-13T02:12:46.486103Z[0m [32m INFO[0m [2mnonodb_daemon::auth[0m[2m:[0m auth registry loaded [3mpath[0m[2m=[0m/home/docker/nono-ts-general/data/t12b/s3/work/auth.json [3mprincipals[0m[2m=[0m1 [3mtokens[0m[2m=[0m1 [3mcertificates[0m[2m=[0m0
+[2m2026-12-13T02:12:46.493984Z[0m [32m INFO[0m [2mnonodb_daemon::auth[0m[2m:[0m auth registry reloaded [3mpath[0m[2m=[0m/home/docker/nono-ts-general/data/t12b/s3/work/auth.json [3mprincipals[0m[2m=[0m2 [3mgeneration[0m[2m=[0m1
+[2m2026-12-13T02:12:46.494203Z[0m [33m WARN[0m [2mnonodb_daemon[0m[2m:[0m NONODB_TCP without TLS (missing NONODB_TLS_CERT/KEY)
+[2m2026-12-13T02:12:46.494320Z[0m [32m INFO[0m [2mnonodb_daemon[0m[2m:[0m nonodb daemon listening [3mversion[0m[2m=[0m"0.35.0" [3mdata[0m[2m=[0m/home/docker/nono-ts-general/data/t12b/s3/source-root [3msock[0m[2m=[0m/home/docker/nono-ts-general/data/t12b/s3/work/source.sock [3mmongo[0m[2m=[0m""
+[2m2026-12-13T02:12:46.494363Z[0m [32m INFO[0m [2mnonodb_daemon[0m[2m:[0m TCP listener [3maddr[0m[2m=[0m127.0.0.1:57995 [3mtls[0m[2m=[0mfalse [3mmtls[0m[2m=[0mfalse
+[2m2026-12-13T02:12:46.496317Z[0m [32m INFO[0m [2mnonodb_daemon::control_plane[0m[2m:[0m cluster control-plane snapshot published [3mrevision[0m[2m=[0m1797127966494 [3mdatabases[0m[2m=[0m0
+[2m2026-12-13T02:12:46.643899Z[0m [32m INFO[0m [2mnonodb_daemon[0m[2m:[0m http request [3mhttp.method[0m[2m=[0mPOST [3mhttp.path[0m[2m=[0m/v1/exec [3mhttp.status[0m[2m=[0m200 [3mduration_ms[0m[2m=[0m51.426299
+[2m2026-12-13T02:12:46.652681Z[0m [32m INFO[0m [2mnonodb_daemon[0m[2m:[0m http request [3mhttp.method[0m[2m=[0mPOST [3mhttp.path[0m[2m=[0m/v1/exec [3mhttp.status[0m[2m=[0m200 [3mduration_ms[0m[2m=[0m7.021317
+[2m2026-12-13T02:12:46.667729Z[0m [32m INFO[0m [2mnonodb_daemon[0m[2m:[0m http request [3mhttp.method[0m[2m=[0mPOST [3mhttp.path[0m[2m=[0m/v1/exec [3mhttp.status[0m[2m=[0m200 [3mduration_ms[0m[2m=[0m13.248476
+[2m2026-12-13T02:12:46.673337Z[0m [32m INFO[0m [2mnonodb_daemon[0m[2m:[0m http request [3mhttp.method[0m[2m=[0mPOST [3mhttp.path[0m[2m=[0m/v1/exec [3mhttp.status[0m[2m=[0m200 [3mduration_ms[0m[2m=[0m4.352515
+[2m2026-12-13T02:12:46.701835Z[0m [32m INFO[0m [2mnonodb_daemon[0m[2m:[0m http request [3mhttp.method[0m[2m=[0mPOST [3mhttp.path[0m[2m=[0m/v1/exec [3mhttp.status[0m[2m=[0m200 [3mduration_ms[0m[2m=[0m27.307312
+[2m2026-12-13T02:12:46.708400Z[0m [32m INFO[0m [2mnonodb_daemon[0m[2m:[0m http request [3mhttp.method[0m[2m=[0mPOST [3mhttp.path[0m[2m=[0m/v1/exec [3mhttp.status[0m[2m=[0m200 [3mduration_ms[0m[2m=[0m5.236707999999999
+[2m2026-12-13T02:12:46.714793Z[0m [32m INFO[0m [2mnonodb_daemon[0m[2m:[0m http request [3mhttp.method[0m[2m=[0mPOST [3mhttp.path[0m[2m=[0m/v1/exec [3mhttp.status[0m[2m=[0m200 [3mduration_ms[0m[2m=[0m4.857397000000001
+[2m2026-12-13T02:12:46.721253Z[0m [32m INFO[0m [2mnonodb_daemon[0m[2m:[0m http request [3mhttp.method[0m[2m=[0mPOST [3mhttp.path[0m[2m=[0m/v1/exec [3mhttp.status[0m[2m=[0m200 [3mduration_ms[0m[2m=[0m4.694631
+[2m2026-12-13T02:12:46.727037Z[0m [32m INFO[0m [2mnonodb_daemon[0m[2m:[0m http request [3mhttp.method[0m[2m=[0mPOST [3mhttp.path[0m[2m=[0m/v1/exec [3mhttp.status[0m[2m=[0m200 [3mduration_ms[0m[2m=[0m4.32109
+[2m2026-12-13T02:12:46.733226Z[0m [32m INFO[0m [2mnonodb_daemon[0m[2m:[0m http request [3mhttp.method[0m[2m=[0mPOST [3mhttp.path[0m[2m=[0m/v1/exec [3mhttp.status[0m[2m=[0m200 [3mduration_ms[0m[2m=[0m4.905373
+[2m2026-12-13T02:12:46.738161Z[0m [32m INFO[0m [2mnonodb_daemon[0m[2m:[0m http request [3mhttp.method[0m[2m=[0mPOST [3mhttp.path[0m[2m=[0m/v1/exec [3mhttp.status[0m[2m=[0m200 [3mduration_ms[0m[2m=[0m3.79734
+[2m2026-12-13T02:12:46.755472Z[0m [32m INFO[0m [2mnonodb_daemon[0m[2m:[0m http request [3mhttp.method[0m[2m=[0mPOST [3mhttp.path[0m[2m=[0m/v1/exec [3mhttp.status[0m[2m=[0m200 [3mduration_ms[0m[2m=[0m1.189049
+[2m2026-12-13T02:12:46.774418Z[0m [32m INFO[0m [2mnonodb_daemon[0m[2m:[0m http request [3mhttp.method[0m[2m=[0mPOST [3mhttp.path[0m[2m=[0m/v1/backups/jobs [3mhttp.status[0m[2m=[0m200 [3mduration_ms[0m[2m=[0m1.281096
+[2m2026-12-13T02:12:46.776401Z[0m [32m INFO[0m [2mnonodb_daemon[0m[2m:[0m http request [3mhttp.method[0m[2m=[0mPOST [3mhttp.path[0m[2m=[0m/v1/backups/jobs/t12b-s3/run [3mhttp.status[0m[2m=[0m200 [3mduration_ms[0m[2m=[0m1.179779
+[2m2026-12-13T02:12:46.779139Z[0m [32m INFO[0m [2mnonodb_daemon[0m[2m:[0m http request [3mhttp.method[0m[2m=[0mGET [3mhttp.path[0m[2m=[0m/v1/backups [3mhttp.status[0m[2m=[0m200 [3mduration_ms[0m[2m=[0m0.062130000000000005
+single: default (0 collections, 0 documents)
+shard: docs/shard-0000 (210 documents)
+shard: docs/shard-0001 (210 documents)
+shard: docs/shard-0002 (183 documents)
+shard: docs/shard-0003 (183 documents)
+shard: docs/shard-0004 (207 documents)
+shard: docs/shard-0005 (207 documents)
+shard: docs/shard-0006 (205 documents)
+shard: docs/shard-0007 (205 documents)
+shard: docs/shard-0008 (195 documents)
+shard: docs/shard-0009 (195 documents)
+sharded: docs (catalog v1, 10 shards, 2000 documents)
+database: default (0 local documents, 1 sharded collections, 2000 documents)
+[2m2026-12-13T02:12:47.030298Z[0m [32m INFO[0m [2mnonodb_daemon[0m[2m:[0m http request [3mhttp.method[0m[2m=[0mGET [3mhttp.path[0m[2m=[0m/v1/backups [3mhttp.status[0m[2m=[0m200 [3mduration_ms[0m[2m=[0m0.087436
+[2m2026-12-13T02:12:47.174194Z[0m [32m INFO[0m [2mnonodb_daemon::backups[0m[2m:[0m scheduled sharded backup published [3mjob[0m[2m=[0mt12b-s3 [3mdatabases[0m[2m=[0m1 [3mshards[0m[2m=[0m10 [3mdocuments[0m[2m=[0m2000
+[2m2026-12-13T02:12:47.175347Z[0m [32m INFO[0m [2mnonodb_daemon::backups[0m[2m:[0m backup completed [3mjob[0m[2m=[0mt12b-s3 [3mdatabases[0m[2m=[0mdefault [3mbytes[0m[2m=[0m23399
+[2m2026-12-13T02:12:47.281489Z[0m [32m INFO[0m [2mnonodb_daemon[0m[2m:[0m http request [3mhttp.method[0m[2m=[0mGET [3mhttp.path[0m[2m=[0m/v1/backups [3mhttp.status[0m[2m=[0m200 [3mduration_ms[0m[2m=[0m0.083013
+[2m2026-12-13T02:12:47.282227Z[0m [32m INFO[0m [2mnonodb_daemon[0m[2m:[0m shutdown signal received; draining
+[2m2026-12-13T02:12:47.282257Z[0m [32m INFO[0m [2mnonodb_daemon::replicator[0m[2m:[0m replication pull loop stopped
+[2m2026-12-13T02:12:47.282283Z[0m [32m INFO[0m [2mnonodb_daemon::stream_retention[0m[2m:[0m stream retention loop stopped
+[2m2026-12-13T02:12:47.282295Z[0m [32m INFO[0m [2mnonodb_daemon[0m[2m:[0m connections drained [3mlistener[0m[2m=[0m"tcp" [3melapsed_ms[0m[2m=[0m0
+[2m2026-12-13T02:12:47.282304Z[0m [32m INFO[0m [2mnonodb_daemon::control_plane[0m[2m:[0m control-plane loop stopped
+[2m2026-12-13T02:12:47.282363Z[0m [32m INFO[0m [2mnonodb_daemon[0m[2m:[0m connections drained [3mlistener[0m[2m=[0m"uds" [3melapsed_ms[0m[2m=[0m0
+[2m2026-12-13T02:12:47.393317Z[0m [32m INFO[0m [2mnonodb_daemon[0m[2m:[0m writer drained [3melapsed_ms[0m[2m=[0m110
+[2m2026-12-13T02:12:47.393402Z[0m [32m INFO[0m [2mnonodb_daemon[0m[2m:[0m nonodb daemon stopped

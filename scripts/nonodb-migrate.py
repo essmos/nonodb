@@ -38,8 +38,22 @@ from pymongo.errors import PyMongoError
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "client"))
+sys.path.insert(0, str(ROOT / "scripts"))
 
 from nonodb import NonoDB, NonoDBError  # noqa: E402
+from migration_common import (  # noqa: E402
+    CHECKSUM_ALGO,
+    ContentChecksum,
+    create_target,
+    document_bytes,
+    insert_batch,
+    load_json_state,
+    route_shard,
+    scan_target,
+    shard_progress,
+    sharded_index_rejection,
+    atomic_write_json,
+)
 
 
 class MigrationFailure(Exception):
@@ -63,9 +77,17 @@ class CollectionPlan:
     ttl_field: str | None = None
     indexes: list[IndexPlan] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    errors: list[dict[str, Any]] = field(default_factory=list)
     count: int = 0
     bytes: int = 0
     checksum: str = ""
+    content: dict[str, Any] = field(default_factory=dict)
+    timeseries: dict[str, Any] | None = None
+    sharded: bool = False
+    shards: list[dict[str, Any]] | None = None
+    evenness: dict[str, Any] | None = None
+    resumed_from: Any = None
+    last_id: str | None = None
 
 
 def fail(message: str) -> None:
@@ -100,19 +122,6 @@ def normalized(value: Any) -> Any:
     return value
 
 
-def document_bytes(doc: dict[str, Any]) -> bytes:
-    # NonoDB may return canonical Extended JSON ($date/$numberLong), while a
-    # source PyMongo document is encoded as relaxed Extended JSON ($date ISO).
-    # Round-trip through bson.json_util so both sides use one representation.
-    decoded = json_util.loads(json.dumps(doc))
-    canonical = json.loads(
-        json_util.dumps(decoded, json_options=json_util.RELAXED_JSON_OPTIONS)
-    )
-    return json.dumps(
-        normalized(canonical), sort_keys=True, separators=(",", ":"), ensure_ascii=False
-    ).encode("utf-8")
-
-
 def validate_id(doc: dict[str, Any], where: str) -> None:
     if "_id" not in doc:
         fail(f"{where}: document has no _id")
@@ -139,6 +148,21 @@ def discover(db: Any, include: set[str], exclude: set[str]) -> list[CollectionPl
             continue
 
         plan = CollectionPlan(name=name)
+        if info.get("type") == "timeseries":
+            options = info.get("options") or {}
+            time_field = options.get("timeField")
+            if not isinstance(time_field, str) or not time_field:
+                fail(f"collection {name!r}: time-series collection has no timeField")
+            plan.timeseries = {
+                key: options[key]
+                for key in (
+                    "timeField",
+                    "metaField",
+                    "granularity",
+                    "expireAfterSeconds",
+                )
+                if key in options
+            }
         collection = db[name]
         ttl_values: list[int] = []
         for index_name, index in collection.index_information().items():
@@ -228,6 +252,20 @@ def iter_documents(collection: Any, batch_size: int) -> Iterable[tuple[dict[str,
         yield converted, document_bytes(converted)
 
 
+def _id_state(value: Any) -> str:
+    """Serialize a source `_id` for the resume checkpoint."""
+    return json_util.dumps(value)
+
+
+def _id_from_state(value: str) -> Any:
+    return json_util.loads(value)
+
+
+def _batch_key(name: str, first_id: Any, last_id: Any, count: int) -> str:
+    raw = f"{name}\0{_id_state(first_id)}\0{_id_state(last_id)}\0{count}".encode("utf-8")
+    return "mig-" + hashlib.sha256(raw).hexdigest()[:40]
+
+
 def copy_collection(
     source: Any,
     target_db: NonoDB,
@@ -236,105 +274,228 @@ def copy_collection(
     batch_size: int,
     max_bytes: int,
     drop: bool,
+    profile: str,
+    columnar: dict[str, Any] | None,
+    sharded: dict[str, Any] | None = None,
+    resume_state: dict[str, Any] | None = None,
+    skip_unsupported_indexes: bool = False,
 ) -> None:
     target_names = set(target_db.collections())
+    existing = target_db.collection_info(plan.name)
     if plan.name in target_names:
+        if sharded is not None and existing is not None and not existing.get("sharded"):
+            fail(
+                f"target collection {plan.name!r} already exists and is not sharded; "
+                "use --drop or an empty target"
+            )
         if drop:
             target_db.exec({"op": "drop_collection", "coll": plan.name})
+            target_names.discard(plan.name)
+            existing = None
         else:
-            existing = target_db.collection(plan.name).count()
-            if existing:
+            current = target_db.collection(plan.name).count()
+            resumed_docs = int((resume_state or {}).get("docs", 0))
+            if current and current < resumed_docs:
                 fail(
-                    f"target collection {plan.name!r} already has {existing} documents; "
+                    f"target collection {plan.name!r} already has {current} documents; "
+                    f"the checkpoint expects at least {resumed_docs}; the target was "
+                    "truncated, so it cannot be resumed"
+                )
+            if current and resume_state is None:
+                fail(
+                    f"target collection {plan.name!r} already has {current} documents; "
                     "use --drop or an empty target"
                 )
 
-    if plan.ttl_seconds is not None and plan.ttl_field is None:
-        if plan.name in target_db.collections():
-            target_db.set_collection_ttl(plan.name, plan.ttl_seconds)
-        else:
-            target_db.create_collection(plan.name, ttl_seconds=plan.ttl_seconds)
+    timeseries = plan.timeseries
+    if sharded is not None and timeseries is not None and not timeseries.get("metaField"):
+        fail(
+            f"collection {plan.name!r}: a sharded time-series target requires a "
+            "source `metaField`; the shard key is hash(metaField)"
+        )
+    created = create_target(
+        target_db,
+        plan.name,
+        sharded=sharded,
+        timeseries=timeseries,
+        profile=None if (sharded is not None or timeseries is not None) else profile,
+        ttl_seconds=(
+            plan.ttl_seconds if plan.ttl_field is None else None
+        ),
+        columnar=columnar if (sharded is not None or timeseries is None) else None,
+    )
+    # `create_collection` wraps an ordinary columnar collection in a one-shard
+    # sharded catalog, so a target is sharded even when the caller did not pass
+    # `--target-sharded`. Read the effective shape back from the daemon instead
+    # of guessing from the request: the same ObjectId-to-string conversion and
+    # unique-index rules apply to an implicit one-shard catalog.
+    effective_sharded = created.get("sharded") is True
+    plan.sharded = effective_sharded
+
+    rejected: list[dict[str, Any]] = []
+    if effective_sharded:
+        for index in plan.indexes:
+            reason = sharded_index_rejection(
+                {
+                    "fields": index.fields,
+                    "unique": index.unique,
+                }
+            )
+            if reason is not None:
+                rejected.append({"fields": index.fields, "reason": reason})
+        if rejected and not skip_unsupported_indexes:
+            fields = ", ".join("+".join(item["fields"]) for item in rejected)
+            fail(
+                f"collection {plan.name!r}: a sharded collection cannot enforce a "
+                f"unique index on {fields} globally; pass "
+                "--skip-unsupported-indexes to migrate the documents and record "
+                "the index as skipped"
+            )
+        for item in rejected:
+            plan.warnings.append(f"index {item['fields']}: skipped ({item['reason']})")
 
     target = target_db.collection(plan.name)
     source_collection = source[plan.name]
-    digest = hashlib.sha256()
+    content = ContentChecksum.from_state((resume_state or {}).get("content", {}))
+    plan.count = int((resume_state or {}).get("docs", 0))
+    plan.bytes = int((resume_state or {}).get("bytes", 0))
+    last_id = (
+        _id_from_state(resume_state["last_id"])
+        if resume_state is not None and resume_state.get("last_id")
+        else None
+    )
+    plan.resumed_from = last_id
+
+    query: dict[str, Any] = {}
+    if last_id is not None:
+        query = {"_id": {"$gt": last_id}}
+    cursor = source_collection.find(query).sort([("_id", 1)]).batch_size(batch_size)
+
     batch: list[dict[str, Any]] = []
     batch_bytes = 0
-    count = 0
-    total_bytes = 0
+    batch_ids: list[Any] = []
     first_id: Any = None
     pretty_first_id = ""
 
     def flush() -> None:
-        nonlocal batch, batch_bytes
+        nonlocal batch, batch_bytes, batch_ids
         if not batch:
             return
+        request_id = _batch_key(plan.name, batch_ids[0], batch_ids[-1], len(batch))
         try:
-            target.insert_many(batch)
+            insert_batch(target, batch, request_id=request_id)
         except NonoDBError as exc:
+            if exc.code == "duplicate_key":
+                shard = route_shard(target_db, plan.name, batch[0].get("_id"))
+                plan.errors.append(
+                    {
+                        "collection": plan.name,
+                        "id": batch[0].get("_id"),
+                        "shard": shard,
+                        "code": exc.code,
+                        "message": exc.message,
+                    }
+                )
+                fail(
+                    f"collection {plan.name!r}, first _id {pretty_first_id!r}"
+                    + (f" (shard {shard})" if shard is not None else "")
+                    + f": insert_many failed: {exc.code}: {exc.message}"
+                )
             raise MigrationFailure(
                 f"collection {plan.name!r}, first _id {pretty_first_id!r}: "
                 f"insert_many failed: {exc.code}: {exc.message}"
             ) from exc
+        for doc in batch:
+            content.add(doc)
+        plan.count += len(batch)
+        plan.last_id = _id_state(batch_ids[-1])
         batch = []
         batch_bytes = 0
+        batch_ids = []
 
-    for doc, data in iter_documents(source_collection, batch_size):
-        size = len(data)
-        if first_id is None:
-            first_id = doc.get("_id")
-            pretty_first_id = json.dumps(normalized(first_id), sort_keys=True)
-        if batch and (len(batch) >= batch_size or batch_bytes + size > max_bytes):
-            flush()
-        batch.append(doc)
-        batch_bytes += size
-        count += 1
-        total_bytes += size
-        digest.update(size.to_bytes(8, "big"))
-        digest.update(data)
-
+    try:
+        for doc in cursor:
+            validate_id(doc, f"collection {plan.name!r}")
+            converted = extended(doc)
+            if effective_sharded:
+                # A sharded collection routes by a string `_id`; the shard
+                # writer rejects an ObjectId-shaped `_id`. The canonical
+                # 24-hex form keeps the value and the routing stable.
+                oid = converted.get("_id")
+                if isinstance(oid, dict) and set(oid) == {"$oid"}:
+                    converted["_id"] = oid["$oid"]
+            size = len(document_bytes(converted))
+            plan.bytes += size
+            if first_id is None:
+                first_id = converted.get("_id")
+                pretty_first_id = json.dumps(normalized(first_id), sort_keys=True)
+            if batch and (len(batch) >= batch_size or batch_bytes + size > max_bytes):
+                flush()
+            batch.append(converted)
+            batch_ids.append(doc.get("_id"))
+            batch_bytes += size
+    finally:
+        cursor.close()
     flush()
 
     source_count = source_collection.count_documents({})
-    if source_count != count:
+    if source_count != plan.count:
         fail(
             f"collection {plan.name!r}: source changed during migration "
-            f"({source_count} counted, {count} copied)"
+            f"({source_count} counted, {plan.count} copied)"
         )
-    target_count = target.count()
-    if target_count != count:
+
+    target_checksum, target_count = scan_target(target)
+    if target_count != plan.count:
         fail(
-            f"collection {plan.name!r}: target count {target_count} != copied {count}"
+            f"collection {plan.name!r}: target count {target_count} != copied {plan.count}"
+        )
+    if target_checksum.hex() != content.hex():
+        fail(
+            f"collection {plan.name!r}: target content checksum "
+            f"{target_checksum.hex()} != source {content.hex()}"
         )
 
-    target_digest = hashlib.sha256()
-    for doc in target.find({}, sort=[("_id", 1)]):
-        data = document_bytes(doc)
-        target_digest.update(len(data).to_bytes(8, "big"))
-        target_digest.update(data)
-    if target_digest.digest() != digest.digest():
-        fail(f"collection {plan.name!r}: target checksum differs from source")
+    plan.content = content.to_state()
+    plan.checksum = content.hex()
 
-    plan.count = count
-    plan.bytes = total_bytes
-    plan.checksum = digest.hexdigest()
-
-    for index in plan.indexes:
-        if index.text:
-            target.create_text_index(index.fields[0])
-        elif index.geo:
-            target.create_index(field=index.fields[0], geo=True)
-        else:
-            target.create_indexes(
-                [
-                    {
-                        "fields": index.fields,
-                        "unique": index.unique,
-                        "sparse": index.sparse,
-                        "partial_filter_expression": index.partial_filter_expression,
-                    }
-                ]
+    progress = shard_progress(target_db, plan.name)
+    if progress is not None:
+        plan.shards = progress["shards"]
+        plan.evenness = progress["evenness"]
+        if progress["total_rows"] != plan.count:
+            fail(
+                f"collection {plan.name!r}: per-shard rows "
+                f"{progress['total_rows']} != copied {plan.count}"
             )
+
+    rejected_fields = {tuple(item["fields"]) for item in rejected}
+    for index in plan.indexes:
+        if tuple(index.fields) in rejected_fields:
+            continue
+        try:
+            if index.text:
+                target.create_text_index(index.fields[0])
+            elif index.geo:
+                target.create_index(field=index.fields[0], geo=True)
+            else:
+                target.create_indexes(
+                    [
+                        {
+                            "fields": index.fields,
+                            "unique": index.unique,
+                            "sparse": index.sparse,
+                            "partial_filter_expression": index.partial_filter_expression,
+                        }
+                    ]
+                )
+        except NonoDBError as exc:
+            if effective_sharded and exc.code == "unsupported_operation":
+                plan.warnings.append(
+                    f"index {index.fields}: skipped ({exc.message})"
+                )
+                continue
+            raise
 
     if plan.ttl_seconds is not None and plan.ttl_field is not None:
         target_db.set_collection_ttl_after(
@@ -343,7 +504,6 @@ def copy_collection(
         target_db.backfill_collection_ttl_all(
             plan.name, plan.ttl_field, plan.ttl_seconds
         )
-
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
@@ -367,8 +527,64 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--exclude", action="append", default=[], help="skip these collections (repeatable)"
     )
+    parser.add_argument(
+        "--target-profile",
+        choices=["standard", "columnar"],
+        default="columnar",
+        help=(
+            "storage profile for newly created target collections "
+            "(columnar by default; `standard` is a legacy alias and is "
+            "normalised to columnar)"
+        ),
+    )
+    parser.add_argument(
+        "--columnar-bucket-max-docs",
+        type=int,
+        default=512,
+        help="columnar bucket row limit (only with --target-profile columnar)",
+    )
+    parser.add_argument(
+        "--columnar-bucket-max-bytes",
+        type=int,
+        default=524288,
+        help="columnar bucket byte limit (only with --target-profile columnar)",
+    )
+    parser.add_argument(
+        "--columnar-compression",
+        choices=["fast", "balanced", "max"],
+        default="balanced",
+        help="columnar compression codec",
+    )
+    parser.add_argument(
+        "--target-sharded",
+        type=int,
+        metavar="N",
+        help="create every target collection as a logical sharded collection with N shards",
+    )
+    parser.add_argument(
+        "--shard-key",
+        choices=["hash", "suffix"],
+        default="hash",
+        help="shard key for --target-sharded (default: hash; suffix needs NONODB_ALLOW_SUFFIX_SHARD_KEY=1)",
+    )
+    parser.add_argument(
+        "--skip-unsupported-indexes",
+        action="store_true",
+        help="on a sharded target, migrate documents and record unique non-_id indexes as skipped",
+    )
+    parser.add_argument(
+        "--resume-state",
+        type=Path,
+        help="checkpoint file; resume each collection after its last committed _id",
+    )
     parser.add_argument("--batch-size", type=int, default=500)
     parser.add_argument("--max-bytes", type=int, default=3_000_000)
+    parser.add_argument(
+        "--timeout",
+        type=float,
+        default=120.0,
+        help="NonoDB per-request timeout in seconds (default: 120)",
+    )
     parser.add_argument(
         "--drop", action="store_true", help="drop non-empty target collections first"
     )
@@ -381,11 +597,27 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.target_profile == "standard":
+        print(
+            "note: standard is legacy; new collections are columnar "
+            "(see nonodb-cli migrate-collection)",
+            file=sys.stderr,
+        )
+        args.target_profile = "columnar"
     if args.batch_size <= 0:
         print("--batch-size must be positive", file=sys.stderr)
         return 2
     if args.max_bytes <= 0:
         print("--max-bytes must be positive", file=sys.stderr)
+        return 2
+    if args.columnar_bucket_max_docs <= 0 or args.columnar_bucket_max_bytes <= 0:
+        print("columnar bucket limits must be positive", file=sys.stderr)
+        return 2
+    if args.target_sharded is not None and args.target_sharded < 1:
+        print("--target-sharded must be a positive integer", file=sys.stderr)
+        return 2
+    if args.resume_state is not None and args.drop:
+        print("--resume-state cannot be combined with --drop", file=sys.stderr)
         return 2
 
     include = set(args.include)
@@ -395,6 +627,15 @@ def main(argv: list[str] | None = None) -> int:
     source = source_client[args.source_db]
     target_db: NonoDB | None = None
     plans: list[CollectionPlan] = []
+    sharded = (
+        {"shards": args.target_sharded, "shard_key": args.shard_key}
+        if args.target_sharded is not None
+        else None
+    )
+    resume_state: dict[str, Any] = {"version": 1, "collections": {}}
+    if args.resume_state is not None:
+        resume_state = load_json_state(args.resume_state) or resume_state
+        resume_state.setdefault("collections", {})
     report: dict[str, Any] = {
         "version": 1,
         "started_at": started,
@@ -402,7 +643,12 @@ def main(argv: list[str] | None = None) -> int:
             "database": args.source_db,
             "uri": redact_uri(args.mongo_uri),
         },
-        "target": {"database": args.database, "dry_run": args.dry_run},
+        "target": {
+            "database": args.database,
+            "profile": args.target_profile,
+            "dry_run": args.dry_run,
+            "sharded": sharded,
+        },
         "collections": [],
         "ok": False,
     }
@@ -417,6 +663,7 @@ def main(argv: list[str] | None = None) -> int:
                     socket_path=args.socket,
                     base_url=args.url,
                     token=args.token,
+                    timeout=args.timeout,
                 )
                 try:
                     admin.exec({"op": "create_database", "name": args.database})
@@ -430,6 +677,7 @@ def main(argv: list[str] | None = None) -> int:
                 base_url=args.url,
                 token=args.token,
                 database=args.database,
+                timeout=args.timeout,
             )
             if not target_db.health():
                 fail("NonoDB health check failed")
@@ -443,11 +691,29 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"  TTL: {plan.ttl_seconds}s{suffix}", flush=True)
             for warning in plan.warnings:
                 print(f"  warning: {warning}", flush=True)
+            collection_state = None
+            if args.resume_state is not None:
+                collection_state = resume_state["collections"].get(plan.name)
             if args.dry_run:
                 plan.count = source[plan.name].count_documents({})
                 for doc in source[plan.name].find({}).sort([("_id", 1)]):
                     validate_id(doc, f"collection {plan.name!r}")
+                if sharded is not None and plan.timeseries is not None and not plan.timeseries.get("metaField"):
+                    fail(
+                        f"collection {plan.name!r}: a sharded time-series target "
+                        "requires a source `metaField`"
+                    )
                 print(f"  dry-run: {plan.count} documents", flush=True)
+            elif collection_state is not None and collection_state.get("complete"):
+                plan.count = int(collection_state.get("docs", 0))
+                plan.bytes = int(collection_state.get("bytes", 0))
+                plan.content = collection_state.get("content", {})
+                plan.checksum = plan.content.get("value", "")
+                print(
+                    f"  already complete: {plan.count} documents "
+                    f"({plan.checksum})",
+                    flush=True,
+                )
             else:
                 assert target_db is not None
                 copy_collection(
@@ -457,18 +723,58 @@ def main(argv: list[str] | None = None) -> int:
                     batch_size=args.batch_size,
                     max_bytes=args.max_bytes,
                     drop=args.drop,
+                    profile=args.target_profile,
+                    columnar=(
+                        {
+                            "bucket_max_docs": args.columnar_bucket_max_docs,
+                            "bucket_max_bytes": args.columnar_bucket_max_bytes,
+                            "compression": args.columnar_compression,
+                        }
+                        if (
+                            args.target_profile == "columnar"
+                            or (sharded is not None and plan.timeseries is None)
+                        )
+                        else None
+                    ),
+                    sharded=sharded,
+                    resume_state=collection_state,
+                    skip_unsupported_indexes=args.skip_unsupported_indexes,
                 )
                 print(
                     f"  copied {plan.count} documents, {plan.bytes} bytes, "
-                    f"sha256={plan.checksum}",
+                    f"{CHECKSUM_ALGO}={plan.checksum}"
+                    + (
+                        f", shard rows [{ ' '.join(str(row['rows']) for row in plan.shards) }]"
+                        if plan.shards
+                        else ""
+                    ),
                     flush=True,
                 )
+                if args.resume_state is not None:
+                    resume_state["collections"][plan.name] = {
+                        "complete": True,
+                        "docs": plan.count,
+                        "bytes": plan.bytes,
+                        "content": plan.content,
+                        "last_id": plan.last_id,
+                    }
+                    atomic_write_json(args.resume_state, resume_state)
             report["collections"].append(
                 {
                     "name": plan.name,
                     "count": plan.count,
                     "bytes": plan.bytes,
                     "sha256": plan.checksum,
+                    "checksum": plan.content,
+                    "timeseries": plan.timeseries,
+                    "sharded": plan.sharded,
+                    "shards": plan.shards,
+                    "evenness": plan.evenness,
+                    "resumed_from": (
+                        json.loads(_id_state(plan.resumed_from))
+                        if plan.resumed_from is not None
+                        else None
+                    ),
                     "ttl_seconds": plan.ttl_seconds,
                     "ttl_field": plan.ttl_field,
                     "indexes": [
@@ -483,13 +789,13 @@ def main(argv: list[str] | None = None) -> int:
                         for index in plan.indexes
                     ],
                     "warnings": plan.warnings,
+                    "errors": plan.errors,
                 }
             )
         report["ok"] = True
         report["finished_at"] = datetime.now(timezone.utc).isoformat()
         if args.report:
-            args.report.parent.mkdir(parents=True, exist_ok=True)
-            args.report.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
+            atomic_write_json(args.report, report)
         print(
             f"{'Validated' if args.dry_run else 'Migrated'} "
             f"{sum(plan.count for plan in plans)} documents in {len(plans)} collections."
@@ -499,8 +805,7 @@ def main(argv: list[str] | None = None) -> int:
         report["error"] = str(exc)
         report["finished_at"] = datetime.now(timezone.utc).isoformat()
         if args.report:
-            args.report.parent.mkdir(parents=True, exist_ok=True)
-            args.report.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
+            atomic_write_json(args.report, report)
         print(f"migration failed: {exc}", file=sys.stderr)
         return 1
     finally:

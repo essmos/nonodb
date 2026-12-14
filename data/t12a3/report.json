@@ -1,0 +1,26 @@
+{
+  "fixture": "data/shard-perf-write via data/t12a3-source/docs",
+  "documents": 100000045,
+  "shards": 10,
+  "archive_bytes": 20180307801,
+  "uncompressed_bytes": 64153383141,
+  "compression": "zstd",
+  "compression_level": 19,
+  "compression_ratio": "3.179009",
+  "backup_wall_seconds": 7169.43767,
+  "backup_wall_minutes": 119.49,
+  "archive_wall_seconds": 6547.574413596,
+  "restore_wall_seconds": 664.571192,
+  "restore_wall_minutes": 11.08,
+  "budget": {
+    "archive_bytes_max": 18000000000,
+    "backup_seconds_max": 3600,
+    "restore_seconds_max": 900
+  },
+  "budget_status": {
+    "archive_size": "FAIL (20,180,307,801 > 18,000,000,000)",
+    "backup_time": "FAIL (7169.44 s > 3600 s)",
+    "restore_time": "PASS (664.57 s <= 900 s)"
+  },
+  "notes": "Archive is a single NOARCH01 zstd file; restore was run after deleting the source tree and completed from the archive alone. Second 100M run was not executed after the size/time budget failed; the integration test checks two identical small archives stay within 5%."
+}

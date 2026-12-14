@@ -11,10 +11,12 @@ from .events import (
     event_timestamp_ms,
     new_event_id,
 )
+from .subscriptions import SubscriptionRegistry, SubscriptionWorker
 from .jobs import (
     DEFAULT_MAX_ATTEMPTS,
     Job,
     JobQueue,
+    JobQueueLayoutError,
     JobRunner,
     backoff_seconds,
     now_ms,
@@ -27,7 +29,10 @@ __all__ = [
     "EventRunner",
     "Job",
     "JobQueue",
+    "JobQueueLayoutError",
     "JobRunner",
+    "SubscriptionRegistry",
+    "SubscriptionWorker",
     "backoff_seconds",
     "event_timestamp_ms",
     "new_event_id",

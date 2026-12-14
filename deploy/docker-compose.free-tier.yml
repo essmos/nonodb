@@ -32,6 +32,12 @@ services:
       NONODB_AUTH_FILE: /run/secrets/nonodb_auth
       NONODB_TCP: 0.0.0.0:7878
       RUST_LOG: ${RUST_LOG:-info}
+      # T16a volume lifecycle guard. `warn` is the free-tier default because a
+      # free VM often has no encrypted volume yet; it logs every fault and never
+      # reports PASS. Set NONODB_VOLUME_POLICY=require once the volume is
+      # encrypted and proven with scripts/volume_lifecycle_check.py, and point
+      # NONODB_VOLUME_ATTESTATION at the file it writes.
+      NONODB_VOLUME_POLICY: ${NONODB_VOLUME_POLICY:-warn}
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
       AWS_SESSION_TOKEN: ${AWS_SESSION_TOKEN:-}

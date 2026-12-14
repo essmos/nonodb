@@ -48,6 +48,25 @@ db := nonodb.New(nonodb.WithDatabase("app1"))
 
 See [Multiple databases](../docs/multi-database.md).
 
+## Sharded collections
+
+All four clients create sharded collections explicitly and read the sharded
+metadata back (`sharded`, `shard_count`, `shard_key`, `catalog_version`). The
+daemon routes `_id` to one shard and merges reads, so clients keep writing to the
+single endpoint above and never learn a per-shard primary map. Cursors page with
+a global `_id` order; batch lookups preserve the caller's order; a multi-shard
+`write_batch` is refused with `unsupported_operation` and no partial write.
+
+```python
+db.create_sharded_collection("events", shards=10)
+assert db.collection_info("events")["sharded"] is True
+```
+
+Every unsupported operation is the same typed error in each language:
+`NonoDBError.is_unsupported` (Python), `Error::is_unsupported` (Rust),
+`NonoDBError.isUnsupported` (Node.js), `APIError.IsUnsupported()` (Go). See
+[Sharded collections](../docs/clients.md#sharded-collections).
+
 ## Batch lookups
 
 All clients expose `lookup`/`lookup_one` for ordered point lookups by `_id` or a

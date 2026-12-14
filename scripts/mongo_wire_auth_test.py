@@ -107,7 +107,7 @@ def main() -> int:
             assert client.admin.command("ping")["ok"] == 1.0
             db = client[DATABASE]
             orders = db.orders
-            inserted = orders.insert_one({"state": "new"})
+            inserted = orders.insert_one({"_id": "order-1", "state": "new"})
             assert orders.find_one({"_id": inserted.inserted_id})["state"] == "new"
             assert "orders" in db.list_collection_names()
             assert DATABASE in client.list_database_names()

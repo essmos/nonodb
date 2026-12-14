@@ -1,0 +1,3485 @@
+{
+  "ack_and_prune": {
+    "acks_recorded": [
+      {
+        "ack_seq": 10050,
+        "relative": "docs/shard-0000",
+        "stored": [
+          [
+            "node-b",
+            10050
+          ]
+        ]
+      },
+      {
+        "ack_seq": 10050,
+        "relative": "docs/shard-0001",
+        "stored": [
+          [
+            "node-b",
+            10050
+          ]
+        ]
+      },
+      {
+        "ack_seq": 10050,
+        "relative": "docs/shard-0002",
+        "stored": [
+          [
+            "node-b",
+            10050
+          ]
+        ]
+      },
+      {
+        "ack_seq": 10050,
+        "relative": "docs/shard-0003",
+        "stored": [
+          [
+            "node-b",
+            10050
+          ]
+        ]
+      },
+      {
+        "ack_seq": 10050,
+        "relative": "docs/shard-0004",
+        "stored": [
+          [
+            "node-b",
+            10050
+          ]
+        ]
+      },
+      {
+        "ack_seq": 10050,
+        "relative": "docs/shard-0005",
+        "stored": [
+          [
+            "node-b",
+            10050
+          ]
+        ]
+      },
+      {
+        "ack_seq": 10050,
+        "relative": "docs/shard-0006",
+        "stored": [
+          [
+            "node-b",
+            10050
+          ]
+        ]
+      },
+      {
+        "ack_seq": 10050,
+        "relative": "docs/shard-0007",
+        "stored": [
+          [
+            "node-b",
+            10050
+          ]
+        ]
+      },
+      {
+        "ack_seq": 10050,
+        "relative": "docs/shard-0008",
+        "stored": [
+          [
+            "node-b",
+            10050
+          ]
+        ]
+      },
+      {
+        "ack_seq": 10050,
+        "relative": "docs/shard-0009",
+        "stored": [
+          [
+            "node-b",
+            10050
+          ]
+        ]
+      }
+    ],
+    "divergence": {
+      "diverged_shards": 0,
+      "equal": true,
+      "replica_total_rows": 20100000,
+      "shards": [
+        {
+          "equal": true,
+          "replica_id_sha256": "2d4091ae0515d6acf0b7539f47e918adb2303e14a99da49f61f5abb6b336530f",
+          "replica_rows": 2010284,
+          "shard": 0,
+          "source_id_sha256": "2d4091ae0515d6acf0b7539f47e918adb2303e14a99da49f61f5abb6b336530f",
+          "source_rows": 2010284
+        },
+        {
+          "equal": true,
+          "replica_id_sha256": "7d3fa877725a4aacc97fdf9ae11bffc6ef356bff7f9b2fc22d68e2eee367291e",
+          "replica_rows": 2010285,
+          "shard": 1,
+          "source_id_sha256": "7d3fa877725a4aacc97fdf9ae11bffc6ef356bff7f9b2fc22d68e2eee367291e",
+          "source_rows": 2010285
+        },
+        {
+          "equal": true,
+          "replica_id_sha256": "fdcaf9d815927589924f342facdabb703f132c455f4385aa3b1c60ae3afd0987",
+          "replica_rows": 2010750,
+          "shard": 2,
+          "source_id_sha256": "fdcaf9d815927589924f342facdabb703f132c455f4385aa3b1c60ae3afd0987",
+          "source_rows": 2010750
+        },
+        {
+          "equal": true,
+          "replica_id_sha256": "006fc653585508df36695384a1f4bbb665e03d2fd61cbd82f171d085218861f2",
+          "replica_rows": 2010750,
+          "shard": 3,
+          "source_id_sha256": "006fc653585508df36695384a1f4bbb665e03d2fd61cbd82f171d085218861f2",
+          "source_rows": 2010750
+        },
+        {
+          "equal": true,
+          "replica_id_sha256": "eb7d4cfd8eeee21441aa560af05cd9450e1fe473316b55bbaad50ed1aef542aa",
+          "replica_rows": 2009642,
+          "shard": 4,
+          "source_id_sha256": "eb7d4cfd8eeee21441aa560af05cd9450e1fe473316b55bbaad50ed1aef542aa",
+          "source_rows": 2009642
+        },
+        {
+          "equal": true,
+          "replica_id_sha256": "939978a1ec0bacd8cc100ebdd220e7673531e42ecdbdf82890a3b157b34973ae",
+          "replica_rows": 2009642,
+          "shard": 5,
+          "source_id_sha256": "939978a1ec0bacd8cc100ebdd220e7673531e42ecdbdf82890a3b157b34973ae",
+          "source_rows": 2009642
+        },
+        {
+          "equal": true,
+          "replica_id_sha256": "db6c1c969084eb76f131d65d2875ed2fbf3f30167a81bd0d5075f7ffafe8e893",
+          "replica_rows": 2009814,
+          "shard": 6,
+          "source_id_sha256": "db6c1c969084eb76f131d65d2875ed2fbf3f30167a81bd0d5075f7ffafe8e893",
+          "source_rows": 2009814
+        },
+        {
+          "equal": true,
+          "replica_id_sha256": "dfc56c6982ee7134a05b863b5ac7b8a9f7823c32e288e8c959b10af2a8832bbf",
+          "replica_rows": 2009813,
+          "shard": 7,
+          "source_id_sha256": "dfc56c6982ee7134a05b863b5ac7b8a9f7823c32e288e8c959b10af2a8832bbf",
+          "source_rows": 2009813
+        },
+        {
+          "equal": true,
+          "replica_id_sha256": "0e5611763408323312ebb595eb11dfd90f353759cbee79bd591abebc3884a5c3",
+          "replica_rows": 2009510,
+          "shard": 8,
+          "source_id_sha256": "0e5611763408323312ebb595eb11dfd90f353759cbee79bd591abebc3884a5c3",
+          "source_rows": 2009510
+        },
+        {
+          "equal": true,
+          "replica_id_sha256": "a4921ecde607e06aa371c52e5769d4b7a2bcc21b52d56d3ce0ddbbf5553a3f57",
+          "replica_rows": 2009510,
+          "shard": 9,
+          "source_id_sha256": "a4921ecde607e06aa371c52e5769d4b7a2bcc21b52d56d3ce0ddbbf5553a3f57",
+          "source_rows": 2009510
+        }
+      ],
+      "shards_compared": 10,
+      "source_total_rows": 20100000
+    },
+    "lag_after_prune": {
+      "caught_up": true,
+      "generated_at_ms": 1797122637608,
+      "max_lag": 0,
+      "shards": [
+        {
+          "applied": 10050,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0000",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 0,
+          "state": "active"
+        },
+        {
+          "applied": 10050,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0001",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 1,
+          "state": "active"
+        },
+        {
+          "applied": 10050,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0002",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 2,
+          "state": "active"
+        },
+        {
+          "applied": 10050,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0003",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 3,
+          "state": "active"
+        },
+        {
+          "applied": 10050,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0004",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 4,
+          "state": "active"
+        },
+        {
+          "applied": 10050,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0005",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 5,
+          "state": "active"
+        },
+        {
+          "applied": 10050,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0006",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 6,
+          "state": "active"
+        },
+        {
+          "applied": 10050,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0007",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 7,
+          "state": "active"
+        },
+        {
+          "applied": 10050,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0008",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 8,
+          "state": "active"
+        },
+        {
+          "applied": 10050,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0009",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 9,
+          "state": "active"
+        }
+      ],
+      "watermark": 10050
+    },
+    "plan": {
+      "require_acks": true,
+      "shards": [
+        {
+          "acked": 10050,
+          "applied": 0,
+          "relative": "docs/shard-0000",
+          "safe_point": 0
+        },
+        {
+          "acked": 10050,
+          "applied": 0,
+          "relative": "docs/shard-0001",
+          "safe_point": 0
+        },
+        {
+          "acked": 10050,
+          "applied": 0,
+          "relative": "docs/shard-0002",
+          "safe_point": 0
+        },
+        {
+          "acked": 10050,
+          "applied": 0,
+          "relative": "docs/shard-0003",
+          "safe_point": 0
+        },
+        {
+          "acked": 10050,
+          "applied": 0,
+          "relative": "docs/shard-0004",
+          "safe_point": 0
+        },
+        {
+          "acked": 10050,
+          "applied": 0,
+          "relative": "docs/shard-0005",
+          "safe_point": 0
+        },
+        {
+          "acked": 10050,
+          "applied": 0,
+          "relative": "docs/shard-0006",
+          "safe_point": 0
+        },
+        {
+          "acked": 10050,
+          "applied": 0,
+          "relative": "docs/shard-0007",
+          "safe_point": 0
+        },
+        {
+          "acked": 10050,
+          "applied": 0,
+          "relative": "docs/shard-0008",
+          "safe_point": 0
+        },
+        {
+          "acked": 10050,
+          "applied": 0,
+          "relative": "docs/shard-0009",
+          "safe_point": 0
+        }
+      ],
+      "watermark": 0
+    },
+    "plan_without_acks": {
+      "code": "no_replica_acks",
+      "message": "no replica has acknowledged shard default/docs/0",
+      "partial": false,
+      "partial_report": null,
+      "shard": "default/docs/0"
+    },
+    "prune_ms": 15,
+    "prune_report": {
+      "pruned_records": 0,
+      "shards": [
+        {
+          "acked": 10050,
+          "applied": 0,
+          "key": "default/docs/0",
+          "pruned": 0
+        },
+        {
+          "acked": 10050,
+          "applied": 0,
+          "key": "default/docs/1",
+          "pruned": 0
+        },
+        {
+          "acked": 10050,
+          "applied": 0,
+          "key": "default/docs/2",
+          "pruned": 0
+        },
+        {
+          "acked": 10050,
+          "applied": 0,
+          "key": "default/docs/3",
+          "pruned": 0
+        },
+        {
+          "acked": 10050,
+          "applied": 0,
+          "key": "default/docs/4",
+          "pruned": 0
+        },
+        {
+          "acked": 10050,
+          "applied": 0,
+          "key": "default/docs/5",
+          "pruned": 0
+        },
+        {
+          "acked": 10050,
+          "applied": 0,
+          "key": "default/docs/6",
+          "pruned": 0
+        },
+        {
+          "acked": 10050,
+          "applied": 0,
+          "key": "default/docs/7",
+          "pruned": 0
+        },
+        {
+          "acked": 10050,
+          "applied": 0,
+          "key": "default/docs/8",
+          "pruned": 0
+        },
+        {
+          "acked": 10050,
+          "applied": 0,
+          "key": "default/docs/9",
+          "pruned": 0
+        }
+      ],
+      "watermark": 0
+    },
+    "replica_snapshot": {
+      "root": "data/t13a/replica",
+      "shards": [
+        {
+          "applied": 10050,
+          "epoch": 1,
+          "head": 10050,
+          "id_sha256": "2d4091ae0515d6acf0b7539f47e918adb2303e14a99da49f61f5abb6b336530f",
+          "relative": "docs/shard-0000",
+          "rows": 2010284,
+          "shard": 0
+        },
+        {
+          "applied": 10050,
+          "epoch": 1,
+          "head": 10050,
+          "id_sha256": "7d3fa877725a4aacc97fdf9ae11bffc6ef356bff7f9b2fc22d68e2eee367291e",
+          "relative": "docs/shard-0001",
+          "rows": 2010285,
+          "shard": 1
+        },
+        {
+          "applied": 10050,
+          "epoch": 1,
+          "head": 10050,
+          "id_sha256": "fdcaf9d815927589924f342facdabb703f132c455f4385aa3b1c60ae3afd0987",
+          "relative": "docs/shard-0002",
+          "rows": 2010750,
+          "shard": 2
+        },
+        {
+          "applied": 10050,
+          "epoch": 1,
+          "head": 10050,
+          "id_sha256": "006fc653585508df36695384a1f4bbb665e03d2fd61cbd82f171d085218861f2",
+          "relative": "docs/shard-0003",
+          "rows": 2010750,
+          "shard": 3
+        },
+        {
+          "applied": 10050,
+          "epoch": 1,
+          "head": 10050,
+          "id_sha256": "eb7d4cfd8eeee21441aa560af05cd9450e1fe473316b55bbaad50ed1aef542aa",
+          "relative": "docs/shard-0004",
+          "rows": 2009642,
+          "shard": 4
+        },
+        {
+          "applied": 10050,
+          "epoch": 1,
+          "head": 10050,
+          "id_sha256": "939978a1ec0bacd8cc100ebdd220e7673531e42ecdbdf82890a3b157b34973ae",
+          "relative": "docs/shard-0005",
+          "rows": 2009642,
+          "shard": 5
+        },
+        {
+          "applied": 10050,
+          "epoch": 1,
+          "head": 10050,
+          "id_sha256": "db6c1c969084eb76f131d65d2875ed2fbf3f30167a81bd0d5075f7ffafe8e893",
+          "relative": "docs/shard-0006",
+          "rows": 2009814,
+          "shard": 6
+        },
+        {
+          "applied": 10050,
+          "epoch": 1,
+          "head": 10050,
+          "id_sha256": "dfc56c6982ee7134a05b863b5ac7b8a9f7823c32e288e8c959b10af2a8832bbf",
+          "relative": "docs/shard-0007",
+          "rows": 2009813,
+          "shard": 7
+        },
+        {
+          "applied": 10050,
+          "epoch": 1,
+          "head": 10050,
+          "id_sha256": "0e5611763408323312ebb595eb11dfd90f353759cbee79bd591abebc3884a5c3",
+          "relative": "docs/shard-0008",
+          "rows": 2009510,
+          "shard": 8
+        },
+        {
+          "applied": 10050,
+          "epoch": 1,
+          "head": 10050,
+          "id_sha256": "a4921ecde607e06aa371c52e5769d4b7a2bcc21b52d56d3ce0ddbbf5553a3f57",
+          "relative": "docs/shard-0009",
+          "rows": 2009510,
+          "shard": 9
+        }
+      ],
+      "total_rows": 20100000
+    },
+    "resync_after_prune_report": {
+      "applied_transactions": 0,
+      "catalog_version": 1,
+      "catalogs": [],
+      "copied_shards": 0,
+      "full_root_copy": false,
+      "max_lag_after": 0,
+      "max_lag_before": 0,
+      "origin": "node-a",
+      "partial": false,
+      "replica": "data/t13a/replica",
+      "routing_epoch": 1,
+      "shards_after": [
+        {
+          "applied": 10050,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0000",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 0,
+          "state": "active"
+        },
+        {
+          "applied": 10050,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0001",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 1,
+          "state": "active"
+        },
+        {
+          "applied": 10050,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0002",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 2,
+          "state": "active"
+        },
+        {
+          "applied": 10050,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0003",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 3,
+          "state": "active"
+        },
+        {
+          "applied": 10050,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0004",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 4,
+          "state": "active"
+        },
+        {
+          "applied": 10050,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0005",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 5,
+          "state": "active"
+        },
+        {
+          "applied": 10050,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0006",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 6,
+          "state": "active"
+        },
+        {
+          "applied": 10050,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0007",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 7,
+          "state": "active"
+        },
+        {
+          "applied": 10050,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0008",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 8,
+          "state": "active"
+        },
+        {
+          "applied": 10050,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0009",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 9,
+          "state": "active"
+        }
+      ],
+      "shards_before": [
+        {
+          "applied": 10050,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0000",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 0,
+          "state": "active"
+        },
+        {
+          "applied": 10050,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0001",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 1,
+          "state": "active"
+        },
+        {
+          "applied": 10050,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0002",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 2,
+          "state": "active"
+        },
+        {
+          "applied": 10050,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0003",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 3,
+          "state": "active"
+        },
+        {
+          "applied": 10050,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0004",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 4,
+          "state": "active"
+        },
+        {
+          "applied": 10050,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0005",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 5,
+          "state": "active"
+        },
+        {
+          "applied": 10050,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0006",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 6,
+          "state": "active"
+        },
+        {
+          "applied": 10050,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0007",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 7,
+          "state": "active"
+        },
+        {
+          "applied": 10050,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0008",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 8,
+          "state": "active"
+        },
+        {
+          "applied": 10050,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0009",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 9,
+          "state": "active"
+        }
+      ],
+      "source": "data/t13a/primary",
+      "watermark": 10050
+    },
+    "source_snapshot": {
+      "root": "data/t13a/primary",
+      "shards": [
+        {
+          "applied": 0,
+          "epoch": 0,
+          "head": 10050,
+          "id_sha256": "2d4091ae0515d6acf0b7539f47e918adb2303e14a99da49f61f5abb6b336530f",
+          "relative": "docs/shard-0000",
+          "rows": 2010284,
+          "shard": 0
+        },
+        {
+          "applied": 0,
+          "epoch": 0,
+          "head": 10050,
+          "id_sha256": "7d3fa877725a4aacc97fdf9ae11bffc6ef356bff7f9b2fc22d68e2eee367291e",
+          "relative": "docs/shard-0001",
+          "rows": 2010285,
+          "shard": 1
+        },
+        {
+          "applied": 0,
+          "epoch": 0,
+          "head": 10050,
+          "id_sha256": "fdcaf9d815927589924f342facdabb703f132c455f4385aa3b1c60ae3afd0987",
+          "relative": "docs/shard-0002",
+          "rows": 2010750,
+          "shard": 2
+        },
+        {
+          "applied": 0,
+          "epoch": 0,
+          "head": 10050,
+          "id_sha256": "006fc653585508df36695384a1f4bbb665e03d2fd61cbd82f171d085218861f2",
+          "relative": "docs/shard-0003",
+          "rows": 2010750,
+          "shard": 3
+        },
+        {
+          "applied": 0,
+          "epoch": 0,
+          "head": 10050,
+          "id_sha256": "eb7d4cfd8eeee21441aa560af05cd9450e1fe473316b55bbaad50ed1aef542aa",
+          "relative": "docs/shard-0004",
+          "rows": 2009642,
+          "shard": 4
+        },
+        {
+          "applied": 0,
+          "epoch": 0,
+          "head": 10050,
+          "id_sha256": "939978a1ec0bacd8cc100ebdd220e7673531e42ecdbdf82890a3b157b34973ae",
+          "relative": "docs/shard-0005",
+          "rows": 2009642,
+          "shard": 5
+        },
+        {
+          "applied": 0,
+          "epoch": 0,
+          "head": 10050,
+          "id_sha256": "db6c1c969084eb76f131d65d2875ed2fbf3f30167a81bd0d5075f7ffafe8e893",
+          "relative": "docs/shard-0006",
+          "rows": 2009814,
+          "shard": 6
+        },
+        {
+          "applied": 0,
+          "epoch": 0,
+          "head": 10050,
+          "id_sha256": "dfc56c6982ee7134a05b863b5ac7b8a9f7823c32e288e8c959b10af2a8832bbf",
+          "relative": "docs/shard-0007",
+          "rows": 2009813,
+          "shard": 7
+        },
+        {
+          "applied": 0,
+          "epoch": 0,
+          "head": 10050,
+          "id_sha256": "0e5611763408323312ebb595eb11dfd90f353759cbee79bd591abebc3884a5c3",
+          "relative": "docs/shard-0008",
+          "rows": 2009510,
+          "shard": 8
+        },
+        {
+          "applied": 0,
+          "epoch": 0,
+          "head": 10050,
+          "id_sha256": "a4921ecde607e06aa371c52e5769d4b7a2bcc21b52d56d3ce0ddbbf5553a3f57",
+          "relative": "docs/shard-0009",
+          "rows": 2009510,
+          "shard": 9
+        }
+      ],
+      "total_rows": 20100000
+    }
+  },
+  "bootstrap_sync": {
+    "divergence": {
+      "diverged_shards": 0,
+      "equal": true,
+      "replica_total_rows": 20000000,
+      "shards": [
+        {
+          "equal": true,
+          "replica_id_sha256": "09330bb7c806afd66e28da71463c9c14280c1d9acc4971f3b6cefc75ab59b009",
+          "replica_rows": 2000276,
+          "shard": 0,
+          "source_id_sha256": "09330bb7c806afd66e28da71463c9c14280c1d9acc4971f3b6cefc75ab59b009",
+          "source_rows": 2000276
+        },
+        {
+          "equal": true,
+          "replica_id_sha256": "47a1afa4fc39170d7d22bc81bfa5cf72ca5361ecbda8bff21fcb0f58d3f4e19d",
+          "replica_rows": 2000277,
+          "shard": 1,
+          "source_id_sha256": "47a1afa4fc39170d7d22bc81bfa5cf72ca5361ecbda8bff21fcb0f58d3f4e19d",
+          "source_rows": 2000277
+        },
+        {
+          "equal": true,
+          "replica_id_sha256": "956321b52cedebef63e9b8d3f1fdb2f03895b90872d1cb77db17646d982109a7",
+          "replica_rows": 2000733,
+          "shard": 2,
+          "source_id_sha256": "956321b52cedebef63e9b8d3f1fdb2f03895b90872d1cb77db17646d982109a7",
+          "source_rows": 2000733
+        },
+        {
+          "equal": true,
+          "replica_id_sha256": "fc9ec2e80ce6792364645ac672317c7b4f527459aeb1dc931395beda628b2442",
+          "replica_rows": 2000733,
+          "shard": 3,
+          "source_id_sha256": "fc9ec2e80ce6792364645ac672317c7b4f527459aeb1dc931395beda628b2442",
+          "source_rows": 2000733
+        },
+        {
+          "equal": true,
+          "replica_id_sha256": "aa7bae5d080d9749652cbc2be4da8ac4f732f3edda3b15f3327502fbba87c1e8",
+          "replica_rows": 1999625,
+          "shard": 4,
+          "source_id_sha256": "aa7bae5d080d9749652cbc2be4da8ac4f732f3edda3b15f3327502fbba87c1e8",
+          "source_rows": 1999625
+        },
+        {
+          "equal": true,
+          "replica_id_sha256": "6bfa427832733b77981bdf08d1429208b0d197019333aa9c212e15239c9dd600",
+          "replica_rows": 1999625,
+          "shard": 5,
+          "source_id_sha256": "6bfa427832733b77981bdf08d1429208b0d197019333aa9c212e15239c9dd600",
+          "source_rows": 1999625
+        },
+        {
+          "equal": true,
+          "replica_id_sha256": "959fe4b67a5ec11753fa10eec3b4213c62f562693a3627a7d3787e41341c8918",
+          "replica_rows": 1999823,
+          "shard": 6,
+          "source_id_sha256": "959fe4b67a5ec11753fa10eec3b4213c62f562693a3627a7d3787e41341c8918",
+          "source_rows": 1999823
+        },
+        {
+          "equal": true,
+          "replica_id_sha256": "e83bd9c8b9daa5dfa2e7f92e0deefca81081db9faaae45c73f542c34a0500159",
+          "replica_rows": 1999822,
+          "shard": 7,
+          "source_id_sha256": "e83bd9c8b9daa5dfa2e7f92e0deefca81081db9faaae45c73f542c34a0500159",
+          "source_rows": 1999822
+        },
+        {
+          "equal": true,
+          "replica_id_sha256": "db95eb53b6063e37d77673acdd4dcc43395dd0deaa4a7d089ffd09961235d22c",
+          "replica_rows": 1999543,
+          "shard": 8,
+          "source_id_sha256": "db95eb53b6063e37d77673acdd4dcc43395dd0deaa4a7d089ffd09961235d22c",
+          "source_rows": 1999543
+        },
+        {
+          "equal": true,
+          "replica_id_sha256": "1ac3dd4945e4bf31a2c9e4137e227d8e8ca09a6839089c44c71cc8b4d7cb7880",
+          "replica_rows": 1999543,
+          "shard": 9,
+          "source_id_sha256": "1ac3dd4945e4bf31a2c9e4137e227d8e8ca09a6839089c44c71cc8b4d7cb7880",
+          "source_rows": 1999543
+        }
+      ],
+      "shards_compared": 10,
+      "source_total_rows": 20000000
+    },
+    "elapsed_ms": 28914,
+    "lag_after": {
+      "caught_up": true,
+      "generated_at_ms": 1797122416173,
+      "max_lag": 0,
+      "shards": [
+        {
+          "applied": 10000,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10000,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0000",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 0,
+          "state": "active"
+        },
+        {
+          "applied": 10000,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10000,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0001",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 1,
+          "state": "active"
+        },
+        {
+          "applied": 10000,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10000,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0002",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 2,
+          "state": "active"
+        },
+        {
+          "applied": 10000,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10000,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0003",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 3,
+          "state": "active"
+        },
+        {
+          "applied": 10000,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10000,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0004",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 4,
+          "state": "active"
+        },
+        {
+          "applied": 10000,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10000,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0005",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 5,
+          "state": "active"
+        },
+        {
+          "applied": 10000,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10000,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0006",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 6,
+          "state": "active"
+        },
+        {
+          "applied": 10000,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10000,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0007",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 7,
+          "state": "active"
+        },
+        {
+          "applied": 10000,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10000,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0008",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 8,
+          "state": "active"
+        },
+        {
+          "applied": 10000,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10000,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0009",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 9,
+          "state": "active"
+        }
+      ],
+      "watermark": 10000
+    },
+    "replica_snapshot": {
+      "root": "data/t13a/replica",
+      "shards": [
+        {
+          "applied": 10000,
+          "epoch": 1,
+          "head": 10000,
+          "id_sha256": "09330bb7c806afd66e28da71463c9c14280c1d9acc4971f3b6cefc75ab59b009",
+          "relative": "docs/shard-0000",
+          "rows": 2000276,
+          "shard": 0
+        },
+        {
+          "applied": 10000,
+          "epoch": 1,
+          "head": 10000,
+          "id_sha256": "47a1afa4fc39170d7d22bc81bfa5cf72ca5361ecbda8bff21fcb0f58d3f4e19d",
+          "relative": "docs/shard-0001",
+          "rows": 2000277,
+          "shard": 1
+        },
+        {
+          "applied": 10000,
+          "epoch": 1,
+          "head": 10000,
+          "id_sha256": "956321b52cedebef63e9b8d3f1fdb2f03895b90872d1cb77db17646d982109a7",
+          "relative": "docs/shard-0002",
+          "rows": 2000733,
+          "shard": 2
+        },
+        {
+          "applied": 10000,
+          "epoch": 1,
+          "head": 10000,
+          "id_sha256": "fc9ec2e80ce6792364645ac672317c7b4f527459aeb1dc931395beda628b2442",
+          "relative": "docs/shard-0003",
+          "rows": 2000733,
+          "shard": 3
+        },
+        {
+          "applied": 10000,
+          "epoch": 1,
+          "head": 10000,
+          "id_sha256": "aa7bae5d080d9749652cbc2be4da8ac4f732f3edda3b15f3327502fbba87c1e8",
+          "relative": "docs/shard-0004",
+          "rows": 1999625,
+          "shard": 4
+        },
+        {
+          "applied": 10000,
+          "epoch": 1,
+          "head": 10000,
+          "id_sha256": "6bfa427832733b77981bdf08d1429208b0d197019333aa9c212e15239c9dd600",
+          "relative": "docs/shard-0005",
+          "rows": 1999625,
+          "shard": 5
+        },
+        {
+          "applied": 10000,
+          "epoch": 1,
+          "head": 10000,
+          "id_sha256": "959fe4b67a5ec11753fa10eec3b4213c62f562693a3627a7d3787e41341c8918",
+          "relative": "docs/shard-0006",
+          "rows": 1999823,
+          "shard": 6
+        },
+        {
+          "applied": 10000,
+          "epoch": 1,
+          "head": 10000,
+          "id_sha256": "e83bd9c8b9daa5dfa2e7f92e0deefca81081db9faaae45c73f542c34a0500159",
+          "relative": "docs/shard-0007",
+          "rows": 1999822,
+          "shard": 7
+        },
+        {
+          "applied": 10000,
+          "epoch": 1,
+          "head": 10000,
+          "id_sha256": "db95eb53b6063e37d77673acdd4dcc43395dd0deaa4a7d089ffd09961235d22c",
+          "relative": "docs/shard-0008",
+          "rows": 1999543,
+          "shard": 8
+        },
+        {
+          "applied": 10000,
+          "epoch": 1,
+          "head": 10000,
+          "id_sha256": "1ac3dd4945e4bf31a2c9e4137e227d8e8ca09a6839089c44c71cc8b4d7cb7880",
+          "relative": "docs/shard-0009",
+          "rows": 1999543,
+          "shard": 9
+        }
+      ],
+      "total_rows": 20000000
+    },
+    "report": {
+      "applied_transactions": 0,
+      "catalog_version": 1,
+      "catalogs": [],
+      "copied_shards": 10,
+      "full_root_copy": true,
+      "max_lag_after": 0,
+      "max_lag_before": 10000,
+      "origin": "node-a",
+      "partial": false,
+      "replica": "data/t13a/replica",
+      "routing_epoch": 1,
+      "shards_after": [
+        {
+          "applied": 10000,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10000,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0000",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 0,
+          "state": "active"
+        },
+        {
+          "applied": 10000,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10000,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0001",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 1,
+          "state": "active"
+        },
+        {
+          "applied": 10000,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10000,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0002",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 2,
+          "state": "active"
+        },
+        {
+          "applied": 10000,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10000,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0003",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 3,
+          "state": "active"
+        },
+        {
+          "applied": 10000,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10000,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0004",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 4,
+          "state": "active"
+        },
+        {
+          "applied": 10000,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10000,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0005",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 5,
+          "state": "active"
+        },
+        {
+          "applied": 10000,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10000,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0006",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 6,
+          "state": "active"
+        },
+        {
+          "applied": 10000,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10000,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0007",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 7,
+          "state": "active"
+        },
+        {
+          "applied": 10000,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10000,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0008",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 8,
+          "state": "active"
+        },
+        {
+          "applied": 10000,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10000,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0009",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 9,
+          "state": "active"
+        }
+      ],
+      "shards_before": [
+        {
+          "applied": 0,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 0,
+          "head": 10000,
+          "index_count": 0,
+          "lag": 10000,
+          "origin": "node-a",
+          "relative": "docs/shard-0000",
+          "replica_present": false,
+          "routing_epoch": 1,
+          "shard": 0,
+          "state": "active"
+        },
+        {
+          "applied": 0,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 0,
+          "head": 10000,
+          "index_count": 0,
+          "lag": 10000,
+          "origin": "node-a",
+          "relative": "docs/shard-0001",
+          "replica_present": false,
+          "routing_epoch": 1,
+          "shard": 1,
+          "state": "active"
+        },
+        {
+          "applied": 0,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 0,
+          "head": 10000,
+          "index_count": 0,
+          "lag": 10000,
+          "origin": "node-a",
+          "relative": "docs/shard-0002",
+          "replica_present": false,
+          "routing_epoch": 1,
+          "shard": 2,
+          "state": "active"
+        },
+        {
+          "applied": 0,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 0,
+          "head": 10000,
+          "index_count": 0,
+          "lag": 10000,
+          "origin": "node-a",
+          "relative": "docs/shard-0003",
+          "replica_present": false,
+          "routing_epoch": 1,
+          "shard": 3,
+          "state": "active"
+        },
+        {
+          "applied": 0,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 0,
+          "head": 10000,
+          "index_count": 0,
+          "lag": 10000,
+          "origin": "node-a",
+          "relative": "docs/shard-0004",
+          "replica_present": false,
+          "routing_epoch": 1,
+          "shard": 4,
+          "state": "active"
+        },
+        {
+          "applied": 0,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 0,
+          "head": 10000,
+          "index_count": 0,
+          "lag": 10000,
+          "origin": "node-a",
+          "relative": "docs/shard-0005",
+          "replica_present": false,
+          "routing_epoch": 1,
+          "shard": 5,
+          "state": "active"
+        },
+        {
+          "applied": 0,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 0,
+          "head": 10000,
+          "index_count": 0,
+          "lag": 10000,
+          "origin": "node-a",
+          "relative": "docs/shard-0006",
+          "replica_present": false,
+          "routing_epoch": 1,
+          "shard": 6,
+          "state": "active"
+        },
+        {
+          "applied": 0,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 0,
+          "head": 10000,
+          "index_count": 0,
+          "lag": 10000,
+          "origin": "node-a",
+          "relative": "docs/shard-0007",
+          "replica_present": false,
+          "routing_epoch": 1,
+          "shard": 7,
+          "state": "active"
+        },
+        {
+          "applied": 0,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 0,
+          "head": 10000,
+          "index_count": 0,
+          "lag": 10000,
+          "origin": "node-a",
+          "relative": "docs/shard-0008",
+          "replica_present": false,
+          "routing_epoch": 1,
+          "shard": 8,
+          "state": "active"
+        },
+        {
+          "applied": 0,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 0,
+          "head": 10000,
+          "index_count": 0,
+          "lag": 10000,
+          "origin": "node-a",
+          "relative": "docs/shard-0009",
+          "replica_present": false,
+          "routing_epoch": 1,
+          "shard": 9,
+          "state": "active"
+        }
+      ],
+      "source": "data/t13a/primary",
+      "watermark": 10000
+    },
+    "source_snapshot": {
+      "root": "data/t13a/primary",
+      "shards": [
+        {
+          "applied": 0,
+          "epoch": 0,
+          "head": 10000,
+          "id_sha256": "09330bb7c806afd66e28da71463c9c14280c1d9acc4971f3b6cefc75ab59b009",
+          "relative": "docs/shard-0000",
+          "rows": 2000276,
+          "shard": 0
+        },
+        {
+          "applied": 0,
+          "epoch": 0,
+          "head": 10000,
+          "id_sha256": "47a1afa4fc39170d7d22bc81bfa5cf72ca5361ecbda8bff21fcb0f58d3f4e19d",
+          "relative": "docs/shard-0001",
+          "rows": 2000277,
+          "shard": 1
+        },
+        {
+          "applied": 0,
+          "epoch": 0,
+          "head": 10000,
+          "id_sha256": "956321b52cedebef63e9b8d3f1fdb2f03895b90872d1cb77db17646d982109a7",
+          "relative": "docs/shard-0002",
+          "rows": 2000733,
+          "shard": 2
+        },
+        {
+          "applied": 0,
+          "epoch": 0,
+          "head": 10000,
+          "id_sha256": "fc9ec2e80ce6792364645ac672317c7b4f527459aeb1dc931395beda628b2442",
+          "relative": "docs/shard-0003",
+          "rows": 2000733,
+          "shard": 3
+        },
+        {
+          "applied": 0,
+          "epoch": 0,
+          "head": 10000,
+          "id_sha256": "aa7bae5d080d9749652cbc2be4da8ac4f732f3edda3b15f3327502fbba87c1e8",
+          "relative": "docs/shard-0004",
+          "rows": 1999625,
+          "shard": 4
+        },
+        {
+          "applied": 0,
+          "epoch": 0,
+          "head": 10000,
+          "id_sha256": "6bfa427832733b77981bdf08d1429208b0d197019333aa9c212e15239c9dd600",
+          "relative": "docs/shard-0005",
+          "rows": 1999625,
+          "shard": 5
+        },
+        {
+          "applied": 0,
+          "epoch": 0,
+          "head": 10000,
+          "id_sha256": "959fe4b67a5ec11753fa10eec3b4213c62f562693a3627a7d3787e41341c8918",
+          "relative": "docs/shard-0006",
+          "rows": 1999823,
+          "shard": 6
+        },
+        {
+          "applied": 0,
+          "epoch": 0,
+          "head": 10000,
+          "id_sha256": "e83bd9c8b9daa5dfa2e7f92e0deefca81081db9faaae45c73f542c34a0500159",
+          "relative": "docs/shard-0007",
+          "rows": 1999822,
+          "shard": 7
+        },
+        {
+          "applied": 0,
+          "epoch": 0,
+          "head": 10000,
+          "id_sha256": "db95eb53b6063e37d77673acdd4dcc43395dd0deaa4a7d089ffd09961235d22c",
+          "relative": "docs/shard-0008",
+          "rows": 1999543,
+          "shard": 8
+        },
+        {
+          "applied": 0,
+          "epoch": 0,
+          "head": 10000,
+          "id_sha256": "1ac3dd4945e4bf31a2c9e4137e227d8e8ca09a6839089c44c71cc8b4d7cb7880",
+          "relative": "docs/shard-0009",
+          "rows": 1999543,
+          "shard": 9
+        }
+      ],
+      "total_rows": 20000000
+    }
+  },
+  "disk": {
+    "primary_du_bytes": 5554716996,
+    "replica_du_bytes": 5561386427
+  },
+  "epoch": 1,
+  "generated_at_ms": 1797122387255,
+  "incremental_and_resume": {
+    "divergence": {
+      "diverged_shards": 0,
+      "equal": true,
+      "replica_total_rows": 20100000,
+      "shards": [
+        {
+          "equal": true,
+          "replica_id_sha256": "2d4091ae0515d6acf0b7539f47e918adb2303e14a99da49f61f5abb6b336530f",
+          "replica_rows": 2010284,
+          "shard": 0,
+          "source_id_sha256": "2d4091ae0515d6acf0b7539f47e918adb2303e14a99da49f61f5abb6b336530f",
+          "source_rows": 2010284
+        },
+        {
+          "equal": true,
+          "replica_id_sha256": "7d3fa877725a4aacc97fdf9ae11bffc6ef356bff7f9b2fc22d68e2eee367291e",
+          "replica_rows": 2010285,
+          "shard": 1,
+          "source_id_sha256": "7d3fa877725a4aacc97fdf9ae11bffc6ef356bff7f9b2fc22d68e2eee367291e",
+          "source_rows": 2010285
+        },
+        {
+          "equal": true,
+          "replica_id_sha256": "fdcaf9d815927589924f342facdabb703f132c455f4385aa3b1c60ae3afd0987",
+          "replica_rows": 2010750,
+          "shard": 2,
+          "source_id_sha256": "fdcaf9d815927589924f342facdabb703f132c455f4385aa3b1c60ae3afd0987",
+          "source_rows": 2010750
+        },
+        {
+          "equal": true,
+          "replica_id_sha256": "006fc653585508df36695384a1f4bbb665e03d2fd61cbd82f171d085218861f2",
+          "replica_rows": 2010750,
+          "shard": 3,
+          "source_id_sha256": "006fc653585508df36695384a1f4bbb665e03d2fd61cbd82f171d085218861f2",
+          "source_rows": 2010750
+        },
+        {
+          "equal": true,
+          "replica_id_sha256": "eb7d4cfd8eeee21441aa560af05cd9450e1fe473316b55bbaad50ed1aef542aa",
+          "replica_rows": 2009642,
+          "shard": 4,
+          "source_id_sha256": "eb7d4cfd8eeee21441aa560af05cd9450e1fe473316b55bbaad50ed1aef542aa",
+          "source_rows": 2009642
+        },
+        {
+          "equal": true,
+          "replica_id_sha256": "939978a1ec0bacd8cc100ebdd220e7673531e42ecdbdf82890a3b157b34973ae",
+          "replica_rows": 2009642,
+          "shard": 5,
+          "source_id_sha256": "939978a1ec0bacd8cc100ebdd220e7673531e42ecdbdf82890a3b157b34973ae",
+          "source_rows": 2009642
+        },
+        {
+          "equal": true,
+          "replica_id_sha256": "db6c1c969084eb76f131d65d2875ed2fbf3f30167a81bd0d5075f7ffafe8e893",
+          "replica_rows": 2009814,
+          "shard": 6,
+          "source_id_sha256": "db6c1c969084eb76f131d65d2875ed2fbf3f30167a81bd0d5075f7ffafe8e893",
+          "source_rows": 2009814
+        },
+        {
+          "equal": true,
+          "replica_id_sha256": "dfc56c6982ee7134a05b863b5ac7b8a9f7823c32e288e8c959b10af2a8832bbf",
+          "replica_rows": 2009813,
+          "shard": 7,
+          "source_id_sha256": "dfc56c6982ee7134a05b863b5ac7b8a9f7823c32e288e8c959b10af2a8832bbf",
+          "source_rows": 2009813
+        },
+        {
+          "equal": true,
+          "replica_id_sha256": "0e5611763408323312ebb595eb11dfd90f353759cbee79bd591abebc3884a5c3",
+          "replica_rows": 2009510,
+          "shard": 8,
+          "source_id_sha256": "0e5611763408323312ebb595eb11dfd90f353759cbee79bd591abebc3884a5c3",
+          "source_rows": 2009510
+        },
+        {
+          "equal": true,
+          "replica_id_sha256": "a4921ecde607e06aa371c52e5769d4b7a2bcc21b52d56d3ce0ddbbf5553a3f57",
+          "replica_rows": 2009510,
+          "shard": 9,
+          "source_id_sha256": "a4921ecde607e06aa371c52e5769d4b7a2bcc21b52d56d3ce0ddbbf5553a3f57",
+          "source_rows": 2009510
+        }
+      ],
+      "shards_compared": 10,
+      "source_total_rows": 20100000
+    },
+    "lag_after_interrupt": {
+      "caught_up": false,
+      "generated_at_ms": 1797122532647,
+      "max_lag": 30,
+      "shards": [
+        {
+          "applied": 10020,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 30,
+          "origin": "node-a",
+          "relative": "docs/shard-0000",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 0,
+          "state": "active"
+        },
+        {
+          "applied": 10020,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 30,
+          "origin": "node-a",
+          "relative": "docs/shard-0001",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 1,
+          "state": "active"
+        },
+        {
+          "applied": 10020,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 30,
+          "origin": "node-a",
+          "relative": "docs/shard-0002",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 2,
+          "state": "active"
+        },
+        {
+          "applied": 10020,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 30,
+          "origin": "node-a",
+          "relative": "docs/shard-0003",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 3,
+          "state": "active"
+        },
+        {
+          "applied": 10020,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 30,
+          "origin": "node-a",
+          "relative": "docs/shard-0004",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 4,
+          "state": "active"
+        },
+        {
+          "applied": 10020,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 30,
+          "origin": "node-a",
+          "relative": "docs/shard-0005",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 5,
+          "state": "active"
+        },
+        {
+          "applied": 10020,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 30,
+          "origin": "node-a",
+          "relative": "docs/shard-0006",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 6,
+          "state": "active"
+        },
+        {
+          "applied": 10020,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 30,
+          "origin": "node-a",
+          "relative": "docs/shard-0007",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 7,
+          "state": "active"
+        },
+        {
+          "applied": 10020,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 30,
+          "origin": "node-a",
+          "relative": "docs/shard-0008",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 8,
+          "state": "active"
+        },
+        {
+          "applied": 10020,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 30,
+          "origin": "node-a",
+          "relative": "docs/shard-0009",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 9,
+          "state": "active"
+        }
+      ],
+      "watermark": 10020
+    },
+    "lag_after_resume": {
+      "caught_up": true,
+      "generated_at_ms": 1797122571115,
+      "max_lag": 0,
+      "shards": [
+        {
+          "applied": 10050,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0000",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 0,
+          "state": "active"
+        },
+        {
+          "applied": 10050,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0001",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 1,
+          "state": "active"
+        },
+        {
+          "applied": 10050,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0002",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 2,
+          "state": "active"
+        },
+        {
+          "applied": 10050,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0003",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 3,
+          "state": "active"
+        },
+        {
+          "applied": 10050,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0004",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 4,
+          "state": "active"
+        },
+        {
+          "applied": 10050,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0005",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 5,
+          "state": "active"
+        },
+        {
+          "applied": 10050,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0006",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 6,
+          "state": "active"
+        },
+        {
+          "applied": 10050,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0007",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 7,
+          "state": "active"
+        },
+        {
+          "applied": 10050,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0008",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 8,
+          "state": "active"
+        },
+        {
+          "applied": 10050,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0009",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 9,
+          "state": "active"
+        }
+      ],
+      "watermark": 10050
+    },
+    "lag_after_tail": {
+      "caught_up": false,
+      "generated_at_ms": 1797122504519,
+      "max_lag": 50,
+      "shards": [
+        {
+          "applied": 10000,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 50,
+          "origin": "node-a",
+          "relative": "docs/shard-0000",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 0,
+          "state": "active"
+        },
+        {
+          "applied": 10000,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 50,
+          "origin": "node-a",
+          "relative": "docs/shard-0001",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 1,
+          "state": "active"
+        },
+        {
+          "applied": 10000,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 50,
+          "origin": "node-a",
+          "relative": "docs/shard-0002",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 2,
+          "state": "active"
+        },
+        {
+          "applied": 10000,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 50,
+          "origin": "node-a",
+          "relative": "docs/shard-0003",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 3,
+          "state": "active"
+        },
+        {
+          "applied": 10000,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 50,
+          "origin": "node-a",
+          "relative": "docs/shard-0004",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 4,
+          "state": "active"
+        },
+        {
+          "applied": 10000,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 50,
+          "origin": "node-a",
+          "relative": "docs/shard-0005",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 5,
+          "state": "active"
+        },
+        {
+          "applied": 10000,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 50,
+          "origin": "node-a",
+          "relative": "docs/shard-0006",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 6,
+          "state": "active"
+        },
+        {
+          "applied": 10000,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 50,
+          "origin": "node-a",
+          "relative": "docs/shard-0007",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 7,
+          "state": "active"
+        },
+        {
+          "applied": 10000,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 50,
+          "origin": "node-a",
+          "relative": "docs/shard-0008",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 8,
+          "state": "active"
+        },
+        {
+          "applied": 10000,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 50,
+          "origin": "node-a",
+          "relative": "docs/shard-0009",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 9,
+          "state": "active"
+        }
+      ],
+      "watermark": 10000
+    },
+    "partial_apply": [
+      {
+        "cursor_before": 10000,
+        "relative": "docs/shard-0000",
+        "source_head_after_tail": 10050,
+        "transactions_applied": 20,
+        "transactions_fetched": 20
+      },
+      {
+        "cursor_before": 10000,
+        "relative": "docs/shard-0001",
+        "source_head_after_tail": 10050,
+        "transactions_applied": 20,
+        "transactions_fetched": 20
+      },
+      {
+        "cursor_before": 10000,
+        "relative": "docs/shard-0002",
+        "source_head_after_tail": 10050,
+        "transactions_applied": 20,
+        "transactions_fetched": 20
+      },
+      {
+        "cursor_before": 10000,
+        "relative": "docs/shard-0003",
+        "source_head_after_tail": 10050,
+        "transactions_applied": 20,
+        "transactions_fetched": 20
+      },
+      {
+        "cursor_before": 10000,
+        "relative": "docs/shard-0004",
+        "source_head_after_tail": 10050,
+        "transactions_applied": 20,
+        "transactions_fetched": 20
+      },
+      {
+        "cursor_before": 10000,
+        "relative": "docs/shard-0005",
+        "source_head_after_tail": 10050,
+        "transactions_applied": 20,
+        "transactions_fetched": 20
+      },
+      {
+        "cursor_before": 10000,
+        "relative": "docs/shard-0006",
+        "source_head_after_tail": 10050,
+        "transactions_applied": 20,
+        "transactions_fetched": 20
+      },
+      {
+        "cursor_before": 10000,
+        "relative": "docs/shard-0007",
+        "source_head_after_tail": 10050,
+        "transactions_applied": 20,
+        "transactions_fetched": 20
+      },
+      {
+        "cursor_before": 10000,
+        "relative": "docs/shard-0008",
+        "source_head_after_tail": 10050,
+        "transactions_applied": 20,
+        "transactions_fetched": 20
+      },
+      {
+        "cursor_before": 10000,
+        "relative": "docs/shard-0009",
+        "source_head_after_tail": 10050,
+        "transactions_applied": 20,
+        "transactions_fetched": 20
+      }
+    ],
+    "replica_snapshot": {
+      "root": "data/t13a/replica",
+      "shards": [
+        {
+          "applied": 10050,
+          "epoch": 1,
+          "head": 10050,
+          "id_sha256": "2d4091ae0515d6acf0b7539f47e918adb2303e14a99da49f61f5abb6b336530f",
+          "relative": "docs/shard-0000",
+          "rows": 2010284,
+          "shard": 0
+        },
+        {
+          "applied": 10050,
+          "epoch": 1,
+          "head": 10050,
+          "id_sha256": "7d3fa877725a4aacc97fdf9ae11bffc6ef356bff7f9b2fc22d68e2eee367291e",
+          "relative": "docs/shard-0001",
+          "rows": 2010285,
+          "shard": 1
+        },
+        {
+          "applied": 10050,
+          "epoch": 1,
+          "head": 10050,
+          "id_sha256": "fdcaf9d815927589924f342facdabb703f132c455f4385aa3b1c60ae3afd0987",
+          "relative": "docs/shard-0002",
+          "rows": 2010750,
+          "shard": 2
+        },
+        {
+          "applied": 10050,
+          "epoch": 1,
+          "head": 10050,
+          "id_sha256": "006fc653585508df36695384a1f4bbb665e03d2fd61cbd82f171d085218861f2",
+          "relative": "docs/shard-0003",
+          "rows": 2010750,
+          "shard": 3
+        },
+        {
+          "applied": 10050,
+          "epoch": 1,
+          "head": 10050,
+          "id_sha256": "eb7d4cfd8eeee21441aa560af05cd9450e1fe473316b55bbaad50ed1aef542aa",
+          "relative": "docs/shard-0004",
+          "rows": 2009642,
+          "shard": 4
+        },
+        {
+          "applied": 10050,
+          "epoch": 1,
+          "head": 10050,
+          "id_sha256": "939978a1ec0bacd8cc100ebdd220e7673531e42ecdbdf82890a3b157b34973ae",
+          "relative": "docs/shard-0005",
+          "rows": 2009642,
+          "shard": 5
+        },
+        {
+          "applied": 10050,
+          "epoch": 1,
+          "head": 10050,
+          "id_sha256": "db6c1c969084eb76f131d65d2875ed2fbf3f30167a81bd0d5075f7ffafe8e893",
+          "relative": "docs/shard-0006",
+          "rows": 2009814,
+          "shard": 6
+        },
+        {
+          "applied": 10050,
+          "epoch": 1,
+          "head": 10050,
+          "id_sha256": "dfc56c6982ee7134a05b863b5ac7b8a9f7823c32e288e8c959b10af2a8832bbf",
+          "relative": "docs/shard-0007",
+          "rows": 2009813,
+          "shard": 7
+        },
+        {
+          "applied": 10050,
+          "epoch": 1,
+          "head": 10050,
+          "id_sha256": "0e5611763408323312ebb595eb11dfd90f353759cbee79bd591abebc3884a5c3",
+          "relative": "docs/shard-0008",
+          "rows": 2009510,
+          "shard": 8
+        },
+        {
+          "applied": 10050,
+          "epoch": 1,
+          "head": 10050,
+          "id_sha256": "a4921ecde607e06aa371c52e5769d4b7a2bcc21b52d56d3ce0ddbbf5553a3f57",
+          "relative": "docs/shard-0009",
+          "rows": 2009510,
+          "shard": 9
+        }
+      ],
+      "total_rows": 20100000
+    },
+    "resume_ms": 38461,
+    "resume_report": {
+      "applied_transactions": 300,
+      "catalog_version": 1,
+      "catalogs": [],
+      "copied_shards": 0,
+      "full_root_copy": false,
+      "max_lag_after": 0,
+      "max_lag_before": 30,
+      "origin": "node-a",
+      "partial": false,
+      "replica": "data/t13a/replica",
+      "routing_epoch": 1,
+      "shards_after": [
+        {
+          "applied": 10050,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0000",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 0,
+          "state": "active"
+        },
+        {
+          "applied": 10050,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0001",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 1,
+          "state": "active"
+        },
+        {
+          "applied": 10050,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0002",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 2,
+          "state": "active"
+        },
+        {
+          "applied": 10050,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0003",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 3,
+          "state": "active"
+        },
+        {
+          "applied": 10050,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0004",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 4,
+          "state": "active"
+        },
+        {
+          "applied": 10050,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0005",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 5,
+          "state": "active"
+        },
+        {
+          "applied": 10050,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0006",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 6,
+          "state": "active"
+        },
+        {
+          "applied": 10050,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0007",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 7,
+          "state": "active"
+        },
+        {
+          "applied": 10050,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0008",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 8,
+          "state": "active"
+        },
+        {
+          "applied": 10050,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 0,
+          "origin": "node-a",
+          "relative": "docs/shard-0009",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 9,
+          "state": "active"
+        }
+      ],
+      "shards_before": [
+        {
+          "applied": 10020,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 30,
+          "origin": "node-a",
+          "relative": "docs/shard-0000",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 0,
+          "state": "active"
+        },
+        {
+          "applied": 10020,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 30,
+          "origin": "node-a",
+          "relative": "docs/shard-0001",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 1,
+          "state": "active"
+        },
+        {
+          "applied": 10020,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 30,
+          "origin": "node-a",
+          "relative": "docs/shard-0002",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 2,
+          "state": "active"
+        },
+        {
+          "applied": 10020,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 30,
+          "origin": "node-a",
+          "relative": "docs/shard-0003",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 3,
+          "state": "active"
+        },
+        {
+          "applied": 10020,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 30,
+          "origin": "node-a",
+          "relative": "docs/shard-0004",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 4,
+          "state": "active"
+        },
+        {
+          "applied": 10020,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 30,
+          "origin": "node-a",
+          "relative": "docs/shard-0005",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 5,
+          "state": "active"
+        },
+        {
+          "applied": 10020,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 30,
+          "origin": "node-a",
+          "relative": "docs/shard-0006",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 6,
+          "state": "active"
+        },
+        {
+          "applied": 10020,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 30,
+          "origin": "node-a",
+          "relative": "docs/shard-0007",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 7,
+          "state": "active"
+        },
+        {
+          "applied": 10020,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 30,
+          "origin": "node-a",
+          "relative": "docs/shard-0008",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 8,
+          "state": "active"
+        },
+        {
+          "applied": 10020,
+          "catalog_version": 1,
+          "collection": "docs",
+          "database": "default",
+          "epoch": 1,
+          "head": 10050,
+          "index_count": 0,
+          "lag": 30,
+          "origin": "node-a",
+          "relative": "docs/shard-0009",
+          "replica_present": true,
+          "routing_epoch": 1,
+          "shard": 9,
+          "state": "active"
+        }
+      ],
+      "source": "data/t13a/primary",
+      "watermark": 10050
+    },
+    "source_snapshot": {
+      "root": "data/t13a/primary",
+      "shards": [
+        {
+          "applied": 0,
+          "epoch": 0,
+          "head": 10050,
+          "id_sha256": "2d4091ae0515d6acf0b7539f47e918adb2303e14a99da49f61f5abb6b336530f",
+          "relative": "docs/shard-0000",
+          "rows": 2010284,
+          "shard": 0
+        },
+        {
+          "applied": 0,
+          "epoch": 0,
+          "head": 10050,
+          "id_sha256": "7d3fa877725a4aacc97fdf9ae11bffc6ef356bff7f9b2fc22d68e2eee367291e",
+          "relative": "docs/shard-0001",
+          "rows": 2010285,
+          "shard": 1
+        },
+        {
+          "applied": 0,
+          "epoch": 0,
+          "head": 10050,
+          "id_sha256": "fdcaf9d815927589924f342facdabb703f132c455f4385aa3b1c60ae3afd0987",
+          "relative": "docs/shard-0002",
+          "rows": 2010750,
+          "shard": 2
+        },
+        {
+          "applied": 0,
+          "epoch": 0,
+          "head": 10050,
+          "id_sha256": "006fc653585508df36695384a1f4bbb665e03d2fd61cbd82f171d085218861f2",
+          "relative": "docs/shard-0003",
+          "rows": 2010750,
+          "shard": 3
+        },
+        {
+          "applied": 0,
+          "epoch": 0,
+          "head": 10050,
+          "id_sha256": "eb7d4cfd8eeee21441aa560af05cd9450e1fe473316b55bbaad50ed1aef542aa",
+          "relative": "docs/shard-0004",
+          "rows": 2009642,
+          "shard": 4
+        },
+        {
+          "applied": 0,
+          "epoch": 0,
+          "head": 10050,
+          "id_sha256": "939978a1ec0bacd8cc100ebdd220e7673531e42ecdbdf82890a3b157b34973ae",
+          "relative": "docs/shard-0005",
+          "rows": 2009642,
+          "shard": 5
+        },
+        {
+          "applied": 0,
+          "epoch": 0,
+          "head": 10050,
+          "id_sha256": "db6c1c969084eb76f131d65d2875ed2fbf3f30167a81bd0d5075f7ffafe8e893",
+          "relative": "docs/shard-0006",
+          "rows": 2009814,
+          "shard": 6
+        },
+        {
+          "applied": 0,
+          "epoch": 0,
+          "head": 10050,
+          "id_sha256": "dfc56c6982ee7134a05b863b5ac7b8a9f7823c32e288e8c959b10af2a8832bbf",
+          "relative": "docs/shard-0007",
+          "rows": 2009813,
+          "shard": 7
+        },
+        {
+          "applied": 0,
+          "epoch": 0,
+          "head": 10050,
+          "id_sha256": "0e5611763408323312ebb595eb11dfd90f353759cbee79bd591abebc3884a5c3",
+          "relative": "docs/shard-0008",
+          "rows": 2009510,
+          "shard": 8
+        },
+        {
+          "applied": 0,
+          "epoch": 0,
+          "head": 10050,
+          "id_sha256": "a4921ecde607e06aa371c52e5769d4b7a2bcc21b52d56d3ce0ddbbf5553a3f57",
+          "relative": "docs/shard-0009",
+          "rows": 2009510,
+          "shard": 9
+        }
+      ],
+      "total_rows": 20100000
+    },
+    "tail_chunk": 2000,
+    "tail_rows": 100000,
+    "tail_transactions_per_shard": 50,
+    "tail_write_ms": 21807
+  },
+  "map_size_bytes": 2147483648,
+  "origin": "node-a",
+  "primary": "data/t13a/primary",
+  "promotion": {
+    "attempt": {
+      "promoted": true,
+      "report": {
+        "epoch": 1,
+        "fencing": {
+          "fenced_at_ms": 1797122704169,
+          "method": "manual_operator_t13a_offline",
+          "peer_token_sha256": "t13a-no-remote-peer-configured"
+        },
+        "max_lag": 0,
+        "node_id": "node-b",
+        "origin": "node-a",
+        "promoted": true,
+        "role": "primary",
+        "shards": [
+          {
+            "applied": 10050,
+            "catalog_version": 1,
+            "collection": "docs",
+            "database": "default",
+            "epoch": 1,
+            "head": 10050,
+            "index_count": 0,
+            "lag": 0,
+            "origin": "node-a",
+            "relative": "docs/shard-0000",
+            "replica_present": true,
+            "routing_epoch": 1,
+            "shard": 0,
+            "state": "active"
+          },
+          {
+            "applied": 10050,
+            "catalog_version": 1,
+            "collection": "docs",
+            "database": "default",
+            "epoch": 1,
+            "head": 10050,
+            "index_count": 0,
+            "lag": 0,
+            "origin": "node-a",
+            "relative": "docs/shard-0001",
+            "replica_present": true,
+            "routing_epoch": 1,
+            "shard": 1,
+            "state": "active"
+          },
+          {
+            "applied": 10050,
+            "catalog_version": 1,
+            "collection": "docs",
+            "database": "default",
+            "epoch": 1,
+            "head": 10050,
+            "index_count": 0,
+            "lag": 0,
+            "origin": "node-a",
+            "relative": "docs/shard-0002",
+            "replica_present": true,
+            "routing_epoch": 1,
+            "shard": 2,
+            "state": "active"
+          },
+          {
+            "applied": 10050,
+            "catalog_version": 1,
+            "collection": "docs",
+            "database": "default",
+            "epoch": 1,
+            "head": 10050,
+            "index_count": 0,
+            "lag": 0,
+            "origin": "node-a",
+            "relative": "docs/shard-0003",
+            "replica_present": true,
+            "routing_epoch": 1,
+            "shard": 3,
+            "state": "active"
+          },
+          {
+            "applied": 10050,
+            "catalog_version": 1,
+            "collection": "docs",
+            "database": "default",
+            "epoch": 1,
+            "head": 10050,
+            "index_count": 0,
+            "lag": 0,
+            "origin": "node-a",
+            "relative": "docs/shard-0004",
+            "replica_present": true,
+            "routing_epoch": 1,
+            "shard": 4,
+            "state": "active"
+          },
+          {
+            "applied": 10050,
+            "catalog_version": 1,
+            "collection": "docs",
+            "database": "default",
+            "epoch": 1,
+            "head": 10050,
+            "index_count": 0,
+            "lag": 0,
+            "origin": "node-a",
+            "relative": "docs/shard-0005",
+            "replica_present": true,
+            "routing_epoch": 1,
+            "shard": 5,
+            "state": "active"
+          },
+          {
+            "applied": 10050,
+            "catalog_version": 1,
+            "collection": "docs",
+            "database": "default",
+            "epoch": 1,
+            "head": 10050,
+            "index_count": 0,
+            "lag": 0,
+            "origin": "node-a",
+            "relative": "docs/shard-0006",
+            "replica_present": true,
+            "routing_epoch": 1,
+            "shard": 6,
+            "state": "active"
+          },
+          {
+            "applied": 10050,
+            "catalog_version": 1,
+            "collection": "docs",
+            "database": "default",
+            "epoch": 1,
+            "head": 10050,
+            "index_count": 0,
+            "lag": 0,
+            "origin": "node-a",
+            "relative": "docs/shard-0007",
+            "replica_present": true,
+            "routing_epoch": 1,
+            "shard": 7,
+            "state": "active"
+          },
+          {
+            "applied": 10050,
+            "catalog_version": 1,
+            "collection": "docs",
+            "database": "default",
+            "epoch": 1,
+            "head": 10050,
+            "index_count": 0,
+            "lag": 0,
+            "origin": "node-a",
+            "relative": "docs/shard-0008",
+            "replica_present": true,
+            "routing_epoch": 1,
+            "shard": 8,
+            "state": "active"
+          },
+          {
+            "applied": 10050,
+            "catalog_version": 1,
+            "collection": "docs",
+            "database": "default",
+            "epoch": 1,
+            "head": 10050,
+            "index_count": 0,
+            "lag": 0,
+            "origin": "node-a",
+            "relative": "docs/shard-0009",
+            "replica_present": true,
+            "routing_epoch": 1,
+            "shard": 9,
+            "state": "active"
+          }
+        ],
+        "watermark": 10050
+      }
+    },
+    "catalog_after": {
+      "epoch": 1,
+      "fenced": true,
+      "node_id": "node-b",
+      "origin": "node-a",
+      "peer_token_sha256": "t13a-no-remote-peer-configured",
+      "promoted_at_ms": 1797122704171,
+      "role": "primary",
+      "shards": {
+        "default/docs/0": {
+          "applied": 10050,
+          "epoch": 1,
+          "head": 10050,
+          "lag": 0
+        },
+        "default/docs/1": {
+          "applied": 10050,
+          "epoch": 1,
+          "head": 10050,
+          "lag": 0
+        },
+        "default/docs/2": {
+          "applied": 10050,
+          "epoch": 1,
+          "head": 10050,
+          "lag": 0
+        },
+        "default/docs/3": {
+          "applied": 10050,
+          "epoch": 1,
+          "head": 10050,
+          "lag": 0
+        },
+        "default/docs/4": {
+          "applied": 10050,
+          "epoch": 1,
+          "head": 10050,
+          "lag": 0
+        },
+        "default/docs/5": {
+          "applied": 10050,
+          "epoch": 1,
+          "head": 10050,
+          "lag": 0
+        },
+        "default/docs/6": {
+          "applied": 10050,
+          "epoch": 1,
+          "head": 10050,
+          "lag": 0
+        },
+        "default/docs/7": {
+          "applied": 10050,
+          "epoch": 1,
+          "head": 10050,
+          "lag": 0
+        },
+        "default/docs/8": {
+          "applied": 10050,
+          "epoch": 1,
+          "head": 10050,
+          "lag": 0
+        },
+        "default/docs/9": {
+          "applied": 10050,
+          "epoch": 1,
+          "head": 10050,
+          "lag": 0
+        }
+      },
+      "version": 1,
+      "watermark": 10050
+    }
+  },
+  "replica": "data/t13a/replica",
+  "scope": "local second data root (offline per-shard replication path)",
+  "shards": 10,
+  "status_before": {
+    "caught_up": false,
+    "generated_at_ms": 1797122387256,
+    "max_lag": 10000,
+    "shards": [
+      {
+        "applied": 0,
+        "catalog_version": 1,
+        "collection": "docs",
+        "database": "default",
+        "epoch": 0,
+        "head": 10000,
+        "index_count": 0,
+        "lag": 10000,
+        "origin": "node-a",
+        "relative": "docs/shard-0000",
+        "replica_present": false,
+        "routing_epoch": 1,
+        "shard": 0,
+        "state": "active"
+      },
+      {
+        "applied": 0,
+        "catalog_version": 1,
+        "collection": "docs",
+        "database": "default",
+        "epoch": 0,
+        "head": 10000,
+        "index_count": 0,
+        "lag": 10000,
+        "origin": "node-a",
+        "relative": "docs/shard-0001",
+        "replica_present": false,
+        "routing_epoch": 1,
+        "shard": 1,
+        "state": "active"
+      },
+      {
+        "applied": 0,
+        "catalog_version": 1,
+        "collection": "docs",
+        "database": "default",
+        "epoch": 0,
+        "head": 10000,
+        "index_count": 0,
+        "lag": 10000,
+        "origin": "node-a",
+        "relative": "docs/shard-0002",
+        "replica_present": false,
+        "routing_epoch": 1,
+        "shard": 2,
+        "state": "active"
+      },
+      {
+        "applied": 0,
+        "catalog_version": 1,
+        "collection": "docs",
+        "database": "default",
+        "epoch": 0,
+        "head": 10000,
+        "index_count": 0,
+        "lag": 10000,
+        "origin": "node-a",
+        "relative": "docs/shard-0003",
+        "replica_present": false,
+        "routing_epoch": 1,
+        "shard": 3,
+        "state": "active"
+      },
+      {
+        "applied": 0,
+        "catalog_version": 1,
+        "collection": "docs",
+        "database": "default",
+        "epoch": 0,
+        "head": 10000,
+        "index_count": 0,
+        "lag": 10000,
+        "origin": "node-a",
+        "relative": "docs/shard-0004",
+        "replica_present": false,
+        "routing_epoch": 1,
+        "shard": 4,
+        "state": "active"
+      },
+      {
+        "applied": 0,
+        "catalog_version": 1,
+        "collection": "docs",
+        "database": "default",
+        "epoch": 0,
+        "head": 10000,
+        "index_count": 0,
+        "lag": 10000,
+        "origin": "node-a",
+        "relative": "docs/shard-0005",
+        "replica_present": false,
+        "routing_epoch": 1,
+        "shard": 5,
+        "state": "active"
+      },
+      {
+        "applied": 0,
+        "catalog_version": 1,
+        "collection": "docs",
+        "database": "default",
+        "epoch": 0,
+        "head": 10000,
+        "index_count": 0,
+        "lag": 10000,
+        "origin": "node-a",
+        "relative": "docs/shard-0006",
+        "replica_present": false,
+        "routing_epoch": 1,
+        "shard": 6,
+        "state": "active"
+      },
+      {
+        "applied": 0,
+        "catalog_version": 1,
+        "collection": "docs",
+        "database": "default",
+        "epoch": 0,
+        "head": 10000,
+        "index_count": 0,
+        "lag": 10000,
+        "origin": "node-a",
+        "relative": "docs/shard-0007",
+        "replica_present": false,
+        "routing_epoch": 1,
+        "shard": 7,
+        "state": "active"
+      },
+      {
+        "applied": 0,
+        "catalog_version": 1,
+        "collection": "docs",
+        "database": "default",
+        "epoch": 0,
+        "head": 10000,
+        "index_count": 0,
+        "lag": 10000,
+        "origin": "node-a",
+        "relative": "docs/shard-0008",
+        "replica_present": false,
+        "routing_epoch": 1,
+        "shard": 8,
+        "state": "active"
+      },
+      {
+        "applied": 0,
+        "catalog_version": 1,
+        "collection": "docs",
+        "database": "default",
+        "epoch": 0,
+        "head": 10000,
+        "index_count": 0,
+        "lag": 10000,
+        "origin": "node-a",
+        "relative": "docs/shard-0009",
+        "replica_present": false,
+        "routing_epoch": 1,
+        "shard": 9,
+        "state": "active"
+      }
+    ],
+    "watermark": 0
+  },
+  "task": "T13a",
+  "verdict": {
+    "bootstrap_elapsed_ms": 28914,
+    "bootstrap_max_lag_after": 0,
+    "diverged_shards_after_prune": 0,
+    "diverged_shards_after_resume": 0,
+    "diverged_shards_over_20m": 0,
+    "equal_over_20m": true,
+    "max_lag_after_prune": 0,
+    "max_lag_after_resume": 0,
+    "max_lag_at_interrupt": 30,
+    "max_lag_before": 10000,
+    "promoted": true,
+    "prune_watermark": 0,
+    "pruned_records": 0,
+    "replica_total_rows_20m": 20000000,
+    "resume_applied_transactions": 300,
+    "resync_after_prune_applied": 0,
+    "source_total_rows_20m": 20000000,
+    "tail_rows": 100000,
+    "wall_ms": 316918
+  },
+  "version": 1
+}

@@ -1,0 +1,15 @@
+metadata op=get_collection_ttl ms=0.080 ok=true value=[null,null,false]
+metadata op=set_collection_ttl ms=15.588 ok=true value=2
+metadata op=get_collection_ttl_after_set ms=0.013 ok=true value=[3600,null,false]
+metadata op=set_collection_ttl_after ms=19.553 ok=true value=3
+metadata op=backfill_collection_ttl ms=762.337 ok=true value={"scanned":1000,"shards":10}
+metadata op=set_collection_history ms=20.878 ok=true value=5
+metadata op=get_collection_history ms=0.045 ok=true value=5
+metadata op=set_collection_columnar ms=1.612 ok=true value=5
+metadata op=get_collection_columnar ms=57814.126 ok=true value={"settings":{"bucket_max_bytes":524288,"bucket_max_docs":512,"compression":"balanced","storage":"segment"},"shards":10,"write_profile":"segment"}
+metadata op=set_collection_timeseries ms=8.056 ok=true value=6
+metadata op=get_collection_timeseries ms=0.076 ok=true value={"bucket_max_bytes":524288,"bucket_max_docs":2048,"compression":"balanced","granularity":"seconds","time_field":"ts"}
+metadata op=get_collection_metrics ms=57784.811 ok=true value={"buckets":870,"data_bytes":29571458604,"id_bytes":5600021085,"open_bytes":84260,"rows":100000045,"sealed_bytes":29571374344,"shards":10}
+metadata op=index_status ms=6.537 ok=true value=1
+metadata op=retain_timeseries ms=12805.248 ok=true value={"dropped_buckets":0,"dropped_rows":0,"remaining_rows":100000045,"tombstoned_buckets":0}
+metadata op=create_collection ms=36.747 ok=true shards=10

@@ -15,12 +15,15 @@ use std::time::{Duration, Instant};
 
 use nonodb_core::heed::types::Bytes;
 use nonodb_core::heed::{CompactionOption, EnvFlags, EnvOpenOptions};
+use nonodb_core::{archive, archive_age, backup_tree};
 use serde_json::{json, Value};
 
 mod branch;
 mod docs;
 mod gui;
 mod help;
+mod restore_tree;
+mod shard_replication;
 
 fn main() {
     if let Err(err) = run() {
@@ -95,6 +98,9 @@ fn run() -> Result<(), String> {
             file.sync_all().map_err(|e| e.to_string())?;
             println!("{recipient}");
             eprintln!("identity: {}", path.display());
+        }
+        "shard-replication" | "shard_replication" => {
+            shard_replication::run(&args[1..])?;
         }
         "replication" => {
             let action = args.get(1).map(String::as_str).unwrap_or("status");
@@ -375,22 +381,25 @@ fn run() -> Result<(), String> {
                 "list" => json!({"op": "list_databases"}),
                 "create" => json!({
                     "op": "create_database",
-                    "name": args.get(2).ok_or("użycie: nonodb-cli databases create <nazwa>")?,
+                    "name": args.get(2).ok_or("usage: nonodb-cli databases create <name>")?,
                 }),
                 "drop" => json!({
                     "op": "drop_database",
-                    "name": args.get(2).ok_or("użycie: nonodb-cli databases drop <nazwa>")?,
+                    "name": args.get(2).ok_or("usage: nonodb-cli databases drop <name>")?,
                 }),
-                other => return Err(format!("nieznana akcja databases: {other}")),
+                other => return Err(format!("unknown action databases: {other}")),
             };
             let res = http_post("/v1/exec", &payload)?;
             print_result(&res);
         }
         "exec" => {
-            let raw = args.get(1).ok_or("użycie: nonodb-cli exec '<json>'")?;
+            let raw = args.get(1).ok_or("usage: nonodb-cli exec '<json>'")?;
             let payload: Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
-            let res = http_post("/v1/exec", &payload)?;
+            let (status, res) = http_request_response("POST", "/v1/exec", Some(&payload))?;
             println!("{}", serde_json::to_string_pretty(&res).unwrap());
+            if !status.contains(" 200 ") && !status.contains(" 201 ") {
+                std::process::exit(1);
+            }
         }
         "quota" => quota_cmd(&args[1..])?,
         "collections" => {
@@ -398,10 +407,23 @@ fn run() -> Result<(), String> {
             print_result(&res);
         }
         "create-collection" | "create_collection" => create_collection_cmd(&args[1..])?,
+        "get-collection-columnar" | "get_collection_columnar" => {
+            let coll = args
+                .get(1)
+                .ok_or("usage: nonodb-cli get-collection-columnar <collection>")?;
+            let res = http_post(
+                "/v1/exec",
+                &json!({"op": "get_collection_columnar", "coll": coll}),
+            )?;
+            print_result(&res);
+        }
+        "set-collection-columnar" | "set_collection_columnar" => {
+            set_collection_columnar_cmd(&args[1..])?
+        }
         "get-collection-timeseries" | "get_collection_timeseries" => {
             let coll = args
                 .get(1)
-                .ok_or("użycie: nonodb-cli get-collection-timeseries <kolekcja>")?;
+                .ok_or("usage: nonodb-cli get-collection-timeseries <collection>")?;
             let res = http_post(
                 "/v1/exec",
                 &json!({"op": "get_collection_timeseries", "coll": coll}),
@@ -414,7 +436,7 @@ fn run() -> Result<(), String> {
         "count" => {
             let coll = args
                 .get(1)
-                .ok_or("użycie: nonodb-cli count <kolekcja> [filtr-json]")?;
+                .ok_or("usage: nonodb-cli count <collection> [filter-json]")?;
             let filter = parse_json_arg(args.get(2))?;
             let res = http_post(
                 "/v1/exec",
@@ -424,7 +446,7 @@ fn run() -> Result<(), String> {
         }
         "find" => {
             let coll = args.get(1).ok_or(
-                "użycie: nonodb-cli find <kolekcja> [filtr-json] [--sort pole:asc] [--limit N]",
+                "usage: nonodb-cli find <collection> [filter-json] [--sort field:asc] [--limit N]",
             )?;
             let mut i = 2;
             let filter = if args.get(2).is_some_and(|s| !s.starts_with("--")) {
@@ -439,7 +461,7 @@ fn run() -> Result<(), String> {
             while i < args.len() {
                 match args[i].as_str() {
                     "--sort" => {
-                        let spec = args.get(i + 1).ok_or("--sort wymaga pole:asc|desc")?;
+                        let spec = args.get(i + 1).ok_or("--sort requires field:asc|desc")?;
                         let (field, dir) = spec.split_once(':').unwrap_or((spec, "asc"));
                         sort.push(json!([
                             field,
@@ -454,7 +476,7 @@ fn run() -> Result<(), String> {
                     "--limit" => {
                         limit = args
                             .get(i + 1)
-                            .ok_or("--limit wymaga liczby")?
+                            .ok_or("--limit requires number")?
                             .parse()
                             .map_err(|e| format!("limit: {e}"))?;
                         i += 2;
@@ -462,12 +484,12 @@ fn run() -> Result<(), String> {
                     "--skip" => {
                         skip = args
                             .get(i + 1)
-                            .ok_or("--skip wymaga liczby")?
+                            .ok_or("--skip requires number")?
                             .parse()
                             .map_err(|e| format!("skip: {e}"))?;
                         i += 2;
                     }
-                    other => return Err(format!("nieznana opcja: {other}")),
+                    other => return Err(format!("unknown option: {other}")),
                 }
             }
             let res = http_post(
@@ -480,12 +502,16 @@ fn run() -> Result<(), String> {
             print_result(&res);
         }
         "indexes" => {
-            let coll = args.get(1).ok_or("użycie: nonodb-cli indexes <kolekcja>")?;
+            let coll = args
+                .get(1)
+                .ok_or("usage: nonodb-cli indexes <collection>")?;
             let res = http_post("/v1/exec", &json!({"op": "list_indexes", "coll": coll}))?;
             print_result(&res);
         }
         "reindex" => {
-            let coll = args.get(1).ok_or("użycie: nonodb-cli reindex <kolekcja>")?;
+            let coll = args
+                .get(1)
+                .ok_or("usage: nonodb-cli reindex <collection>")?;
             let res = http_post("/v1/exec", &json!({"op": "reindex", "coll": coll}))?;
             print_result(&res);
         }
@@ -506,7 +532,7 @@ fn run() -> Result<(), String> {
             }
             let coll = args
                 .get(1)
-                .ok_or("użycie: nonodb-cli events <kolekcja> [on|off] [pole...]")?;
+                .ok_or("usage: nonodb-cli events <collection> [on|off] [field...]")?;
             let res = match args.get(2).map(String::as_str) {
                 None => http_post(
                     "/v1/exec",
@@ -524,16 +550,14 @@ fn run() -> Result<(), String> {
                         }),
                     )?
                 }
-                Some(other) => {
-                    return Err(format!("nieznany stan `{other}`; użyj `on` albo `off`"))
-                }
+                Some(other) => return Err(format!("unknown stan `{other}`; use `on` or `off`")),
             };
             print_result(&res);
         }
         "subscriptions" => {
             let coll = args
                 .get(1)
-                .ok_or("użycie: nonodb-cli subscriptions <kolekcja>")?;
+                .ok_or("usage: nonodb-cli subscriptions <collection>")?;
             let res = http_post(
                 "/v1/exec",
                 &json!({"op": "list_subscriptions", "coll": coll}),
@@ -544,17 +568,17 @@ fn run() -> Result<(), String> {
         "subscription-ping" => {
             let coll = args
                 .get(1)
-                .ok_or("użycie: nonodb-cli subscription-ping <kolekcja> <nazwa> [sekundy]")?;
+                .ok_or("usage: nonodb-cli subscription-ping <collection> <name> [seconds]")?;
             let name = args
                 .get(2)
-                .ok_or("użycie: nonodb-cli subscription-ping <kolekcja> <nazwa> [sekundy]")?;
+                .ok_or("usage: nonodb-cli subscription-ping <collection> <name> [seconds]")?;
             let mut payload = json!({
                 "op": "renew_subscription",
                 "coll": coll,
                 "name": name,
             });
             if let Some(raw) = args.get(3) {
-                let lease: u64 = raw.parse().map_err(|e| format!("sekundy: {e}"))?;
+                let lease: u64 = raw.parse().map_err(|e| format!("seconds: {e}"))?;
                 payload["lease_seconds"] = json!(lease);
             }
             let res = http_post("/v1/exec", &payload)?;
@@ -563,10 +587,10 @@ fn run() -> Result<(), String> {
         "unsubscribe" => {
             let coll = args
                 .get(1)
-                .ok_or("użycie: nonodb-cli unsubscribe <kolekcja> <nazwa>")?;
+                .ok_or("usage: nonodb-cli unsubscribe <collection> <name>")?;
             let name = args
                 .get(2)
-                .ok_or("użycie: nonodb-cli unsubscribe <kolekcja> <nazwa>")?;
+                .ok_or("usage: nonodb-cli unsubscribe <collection> <name>")?;
             let res = http_post(
                 "/v1/exec",
                 &json!({"op": "delete_subscription", "coll": coll, "name": name}),
@@ -576,9 +600,9 @@ fn run() -> Result<(), String> {
         "history" => {
             let coll = args
                 .get(1)
-                .ok_or("użycie: nonodb-cli history <kolekcja> [max_wersji]")?;
+                .ok_or("usage: nonodb-cli history <collection> [max_versions]")?;
             let res = if let Some(raw) = args.get(2) {
-                let max_versions: usize = raw.parse().map_err(|e| format!("max_wersji: {e}"))?;
+                let max_versions: usize = raw.parse().map_err(|e| format!("max_versions: {e}"))?;
                 http_post(
                     "/v1/exec",
                     &json!({
@@ -601,9 +625,9 @@ fn run() -> Result<(), String> {
         "resize" => {
             let raw = args
                 .get(1)
-                .ok_or("użycie: nonodb-cli resize <rozmiar, np. 4GiB>")?;
-            let size = nonodb_core::parse_size(raw)
-                .ok_or_else(|| format!("niepoprawny rozmiar: {raw}"))?;
+                .ok_or("usage: nonodb-cli resize <size, np. 4GiB>")?;
+            let size =
+                nonodb_core::parse_size(raw).ok_or_else(|| format!("invalid size: {raw}"))?;
             let res = http_post("/v1/exec", &json!({"op": "resize_map", "size": size}))?;
             print_result(&res);
         }
@@ -611,41 +635,165 @@ fn run() -> Result<(), String> {
         "backup" => {
             let data = PathBuf::from(
                 args.get(1)
-                    .ok_or("użycie: nonodb-cli backup <data-dir> <out-dir>")?,
+                    .ok_or("usage: nonodb-cli backup <data-dir> <out-dir>")?,
             );
             let out = PathBuf::from(
                 args.get(2)
-                    .ok_or("użycie: nonodb-cli backup <data-dir> <out-dir>")?,
+                    .ok_or("usage: nonodb-cli backup <data-dir> <out-dir>")?,
             );
             let with_sidecars = !args.iter().any(|arg| arg == "--without-search-sidecars");
-            let source = database_dir(&data)?;
-            backup(&source, &out, with_sidecars)?;
-            let manifest = nonodb_core::BackupManifest::from_backup(&out, &source)
-                .map_err(|e| e.to_string())?;
-            nonodb_core::verify::write_manifest(&out, &manifest).map_err(|e| e.to_string())?;
-            nonodb_core::backup_info::write(&out, &manifest).map_err(|e| e.to_string())?;
-            eprintln!(
-                "manifest: {} (sha256 {})",
-                out.join(nonodb_core::MANIFEST_FILE).display(),
-                manifest.sha256
-            );
+            let compression = parse_backup_compression(&args)?;
+            let encryption = parse_backup_encryption(&args)?;
+            let collection = parse_backup_collection(&args)?;
+            let budget = parse_backup_budget(&args)?;
+            let db = explicit_db_filter();
+            if budget.is_set() && compression.as_deref() != Some("zstd") {
+                return Err("--max-bytes/--max-seconds require --compression zstd".into());
+            }
+            if encryption.is_some() && compression.as_deref() != Some("zstd") {
+                return Err(
+                    "--encrypt requires --compression zstd (one age-encrypted archive)".into(),
+                );
+            }
+            // A database directory that owns nested sharded collections is a
+            // mixed root, not a legacy single-store backup: its documents live
+            // in `<collection>/shard-*/data.mdb`, so the legacy `data.mdb`
+            // copy would silently omit every shard.
+            let database_owns_shards = data.join("data.mdb").is_file()
+                && backup_tree::nested_sharded_dirs(&data)
+                    .map(|nested| !nested.is_empty())
+                    .unwrap_or(false);
+            if data.join("data.mdb").is_file() && !database_owns_shards {
+                if compression.is_some() || collection.is_some() || db.is_some() {
+                    return Err(
+                        "--compression/--db/--collection require a whole data root, not one database"
+                            .into(),
+                    );
+                }
+                let source = database_dir(&data)?;
+                backup(&source, &out, with_sidecars)?;
+                let manifest = nonodb_core::BackupManifest::from_backup(&out, &source)
+                    .map_err(|e| e.to_string())?;
+                nonodb_core::verify::write_manifest(&out, &manifest).map_err(|e| e.to_string())?;
+                nonodb_core::backup_info::write(&out, &manifest).map_err(|e| e.to_string())?;
+                eprintln!(
+                    "manifest: {} (sha256 {})",
+                    out.join(nonodb_core::MANIFEST_FILE).display(),
+                    manifest.sha256
+                );
+            } else if compression.as_deref() == Some("zstd") {
+                let filters = backup_tree::Filters { db, collection };
+                let started = Instant::now();
+                let parent = out.parent().unwrap_or_else(|| Path::new("."));
+                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                if let Some(key) = &encryption {
+                    ensure_key_outside(&data, parent, key)?;
+                }
+                let stamp = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0);
+                let tree = parent.join(format!(".backup-tree-{}-{stamp}", std::process::id()));
+                let plain_archive = if encryption.is_some() {
+                    parent.join(format!(
+                        ".backup-archive-{}-{stamp}.tmp",
+                        std::process::id()
+                    ))
+                } else {
+                    out.clone()
+                };
+                let result = (|| -> Result<(), String> {
+                    let manifest =
+                        backup_tree::run_filtered(&data, &tree, with_sidecars, &filters)?;
+                    let report =
+                        backup_tree::tree_report(&data, &manifest, &tree, started.elapsed());
+                    archive::create(&tree, &plain_archive, report, &budget)?;
+                    let mut archive_report = archive::read_report(&plain_archive)?;
+                    if let Some(key) = &encryption {
+                        archive_report =
+                            archive_age::encrypt(&plain_archive, &out, key, archive_report)?;
+                        let _ = std::fs::remove_file(&plain_archive);
+                        if let Ok(meta) = std::fs::metadata(&out) {
+                            archive_report["archive_size_bytes"] = json!(meta.len());
+                        }
+                    }
+                    let sidecar = archive::report_path(&out);
+                    write_json_file(&sidecar, &archive_report)?;
+                    eprintln!(
+                        "archive: {} ({} bytes, {:.2}x, {}, backup {:.1}s, archive {:.1}s)",
+                        out.display(),
+                        archive_report["archive_size_bytes"].as_u64().unwrap_or(0),
+                        archive_report["uncompressed_bytes"].as_f64().unwrap_or(0.0)
+                            / archive_report["archive_size_bytes"].as_f64().unwrap_or(1.0),
+                        if encryption.is_some() {
+                            "age-encrypted, key outside archive"
+                        } else {
+                            "unencrypted"
+                        },
+                        archive_report["backup_wall_seconds"]
+                            .as_f64()
+                            .unwrap_or(0.0),
+                        archive_report["archive_wall_seconds"]
+                            .as_f64()
+                            .unwrap_or(0.0),
+                    );
+                    if budget.is_set() {
+                        let block = &archive_report["budget"];
+                        eprintln!(
+                            "budget: archive {} bytes (limit {}), wall {:.1}s (limit {}) -> {}",
+                            block["archive_size_bytes"].as_u64().unwrap_or(0),
+                            block["max_archive_bytes"]
+                                .as_u64()
+                                .map(|limit| format!("{limit} bytes"))
+                                .unwrap_or_else(|| "none".into()),
+                            block["total_wall_seconds"].as_f64().unwrap_or(0.0),
+                            block["max_seconds"]
+                                .as_f64()
+                                .map(|limit| format!("{limit:.0}s"))
+                                .unwrap_or_else(|| "none".into()),
+                            if block["within_budget"].as_bool().unwrap_or(true) {
+                                "within budget"
+                            } else {
+                                "OVER BUDGET"
+                            },
+                        );
+                    }
+                    archive::check_budget(&archive_report, &budget)?;
+                    Ok(())
+                })();
+                let _ = std::fs::remove_dir_all(&tree);
+                result?;
+            } else if compression.is_some() {
+                return Err(format!(
+                    "unsupported compression `{}` (use zstd)",
+                    compression.as_deref().unwrap_or("")
+                ));
+            } else {
+                let filters = backup_tree::Filters { db, collection };
+                let started = Instant::now();
+                let manifest = backup_tree::run_filtered(&data, &out, with_sidecars, &filters)?;
+                let report = backup_tree::tree_report(&data, &manifest, &out, started.elapsed());
+                write_json_file(&out.join("backup-report.json"), &report)?;
+            }
         }
+        "seg" => seg_cmd(&args[1..])?,
         "compact" => {
             let data = PathBuf::from(
                 args.get(1)
                     .ok_or("usage: nonodb-cli compact <data-dir> [--force]")?,
             );
-            let source = database_dir(&data)?;
-            compact(&source, args.iter().any(|arg| arg == "--force"))?;
+            compact_target(&data, args.iter().any(|arg| arg == "--force"))?;
         }
+        "export" => export_cmd(&args[1..])?,
+        "migrate-collection" | "migrate_collection" => migrate_collection_cmd(&args[1..])?,
         "backup-all" => {
             let data = PathBuf::from(
                 args.get(1)
-                    .ok_or("użycie: nonodb-cli backup-all <data-root> <out-dir>")?,
+                    .ok_or("usage: nonodb-cli backup-all <data-root> <out-dir>")?,
             );
             let out = PathBuf::from(
                 args.get(2)
-                    .ok_or("użycie: nonodb-cli backup-all <data-root> <out-dir>")?,
+                    .ok_or("usage: nonodb-cli backup-all <data-root> <out-dir>")?,
             );
             let with_sidecars = !args.iter().any(|arg| arg == "--without-search-sidecars");
             backup_all(&data, &out, with_sidecars)?;
@@ -663,20 +811,207 @@ fn run() -> Result<(), String> {
             }
             let backup = PathBuf::from(
                 args.get(1)
-                    .ok_or("użycie: nonodb-cli restore-all <backup-dir> <data-root> [--force]")?,
+                    .ok_or("usage: nonodb-cli restore-all <backup-dir> <data-root> [--force] [--verify] [--repair]")?,
             );
             let data = PathBuf::from(
                 args.get(2)
-                    .ok_or("użycie: nonodb-cli restore-all <backup-dir> <data-root> [--force]")?,
+                    .ok_or("usage: nonodb-cli restore-all <backup-dir> <data-root> [--force] [--verify] [--repair]")?,
             );
             let force = args.iter().any(|a| a == "--force");
             let verify = args.iter().any(|a| a == "--verify");
-            restore_all(&backup, &data, force, verify)?;
+            let repair = args.iter().any(|a| a == "--repair");
+            restore_all(&backup, &data, force, verify, repair)?;
         }
-        "verify" => {
+        "shard-repair" | "shard_repair" => {
             let data = PathBuf::from(
                 args.get(1)
-                    .ok_or("użycie: nonodb-cli verify <data-dir> [--json]")?,
+                    .ok_or("usage: nonodb-cli shard-repair <data-root> <collection> [--json]")?,
+            );
+            let name = args
+                .get(2)
+                .ok_or("usage: nonodb-cli shard-repair <data-root> <collection> [--json]")?;
+            let report = nonodb_core::shard::repair_catalog_layout(&data, name)
+                .map_err(|e| e.to_string())?;
+            if args.iter().any(|arg| arg == "--json") {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&report.to_value()).map_err(|e| e.to_string())?
+                );
+            } else {
+                println!(
+                    "shard-repair: {} catalog v{} -> v{}, {}/{} shards present, temp files {}, repaired={}",
+                    report.name,
+                    report.catalog_version_before,
+                    report.catalog_version_after,
+                    report.shards_present,
+                    report.shards_recorded,
+                    report.removed_temp_files,
+                    report.repaired
+                );
+            }
+        }
+        "shard-restore" | "shard_restore" => {
+            let data = PathBuf::from(args.get(1).ok_or(
+                "usage: nonodb-cli shard-restore <data-root> <collection> <shard> <backup-shard-dir> [--json]",
+            )?);
+            let name = args.get(2).ok_or(
+                "usage: nonodb-cli shard-restore <data-root> <collection> <shard> <backup-shard-dir> [--json]",
+            )?;
+            let shard: usize = args
+                .get(3)
+                .ok_or(
+                    "usage: nonodb-cli shard-restore <data-root> <collection> <shard> <backup-shard-dir> [--json]",
+                )?
+                .parse()
+                .map_err(|_| "shard must be a non-negative integer".to_string())?;
+            let backup = PathBuf::from(args.get(4).ok_or(
+                "usage: nonodb-cli shard-restore <data-root> <collection> <shard> <backup-shard-dir> [--json]",
+            )?);
+            let report = nonodb_core::shard::restore_shard_from(&data, name, shard, &backup)
+                .map_err(|e| e.to_string())?;
+            if args.iter().any(|arg| arg == "--json") {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&report.to_value()).map_err(|e| e.to_string())?
+                );
+            } else {
+                println!(
+                    "shard-restore: {}/{name} shard {shard} {} docs, sha256 {}, key-range {}, state {} -> {}, catalog v{} -> v{}",
+                    data.display(),
+                    report.documents,
+                    report.sha256,
+                    report.key_range_checksum,
+                    report.state_before,
+                    report.state_after,
+                    report.catalog_version_before,
+                    report.catalog_version_after
+                );
+            }
+        }
+        "shard-add" | "shard_add" => {
+            let data = PathBuf::from(
+                args.get(1)
+                    .ok_or("usage: nonodb-cli shard-add <data-root> <collection> [--json]")?,
+            );
+            let name = args
+                .get(2)
+                .ok_or("usage: nonodb-cli shard-add <data-root> <collection> [--json]")?;
+            print_reshard_report(
+                &nonodb_core::shard::add_shard(&data, name).map_err(|e| e.to_string())?,
+                args.iter().any(|arg| arg == "--json"),
+            )?;
+        }
+        "shard-resume" | "shard_resume" => {
+            let data = PathBuf::from(
+                args.get(1)
+                    .ok_or("usage: nonodb-cli shard-resume <data-root> <collection> [--json]")?,
+            );
+            let name = args
+                .get(2)
+                .ok_or("usage: nonodb-cli shard-resume <data-root> <collection> [--json]")?;
+            print_reshard_report(
+                &nonodb_core::shard::resume_reshard(&data, name).map_err(|e| e.to_string())?,
+                args.iter().any(|arg| arg == "--json"),
+            )?;
+        }
+        "shard-rollback" | "shard_rollback" => {
+            let data = PathBuf::from(
+                args.get(1)
+                    .ok_or("usage: nonodb-cli shard-rollback <data-root> <collection> [--json]")?,
+            );
+            let name = args
+                .get(2)
+                .ok_or("usage: nonodb-cli shard-rollback <data-root> <collection> [--json]")?;
+            print_reshard_report(
+                &nonodb_core::shard::rollback_reshard(&data, name).map_err(|e| e.to_string())?,
+                args.iter().any(|arg| arg == "--json"),
+            )?;
+        }
+        "catalog-history" | "catalog_history" => {
+            let data = PathBuf::from(
+                args.get(1)
+                    .ok_or("usage: nonodb-cli catalog-history <data-root> <collection> [--json]")?,
+            );
+            let name = args
+                .get(2)
+                .ok_or("usage: nonodb-cli catalog-history <data-root> <collection> [--json]")?;
+            let report =
+                nonodb_core::shard::catalog_history(&data, name).map_err(|e| e.to_string())?;
+            if args.iter().any(|arg| arg == "--json") {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&report.to_value()).map_err(|e| e.to_string())?
+                );
+            } else {
+                println!(
+                    "catalog-history: {}/{name} v{} ({} of at most {} retained)",
+                    data.display(),
+                    report.current_version,
+                    report.retained,
+                    report.limit
+                );
+                for entry in &report.entries {
+                    println!(
+                        "  v{} {} shards={} epoch={} sha256={}",
+                        entry.version,
+                        entry.reason,
+                        entry.shards,
+                        entry.routing_epoch,
+                        entry.checksum
+                    );
+                }
+                if let Some(marker) = &report.last_rollback {
+                    println!(
+                        "  last rollback: v{} -> v{} (restored v{})",
+                        marker.from_version, marker.to_version, marker.restored_from_version
+                    );
+                }
+            }
+        }
+        "catalog-rollback" | "catalog_rollback" => {
+            let data = PathBuf::from(args.get(1).ok_or(
+                "usage: nonodb-cli catalog-rollback <data-root> <collection> [--version N] [--json]",
+            )?);
+            let name = args.get(2).ok_or(
+                "usage: nonodb-cli catalog-rollback <data-root> <collection> [--version N] [--json]",
+            )?;
+            let version = match args.iter().position(|arg| arg == "--version") {
+                Some(index) => Some(
+                    args.get(index + 1)
+                        .ok_or("--version needs a catalog version number")?
+                        .parse::<u64>()
+                        .map_err(|_| "--version must be a non-negative integer".to_string())?,
+                ),
+                None => None,
+            };
+            let report = nonodb_core::shard::catalog_rollback(&data, name, version)
+                .map_err(|e| e.to_string())?;
+            if args.iter().any(|arg| arg == "--json") {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&report.to_value()).map_err(|e| e.to_string())?
+                );
+            } else {
+                println!(
+                    "catalog-rollback: {}/{name} restored v{} as catalog v{} ({} -> {} shards), 0 shard files written",
+                    data.display(),
+                    report.restored_from_version,
+                    report.catalog_version_after,
+                    report.shards_before,
+                    report.shards_after
+                );
+                for shard in &report.orphan_shards {
+                    println!(
+                        "  orphan shard {} ({} rows) left in place: {} — run shard-rollback to move its documents back",
+                        shard.shard, shard.rows, shard.path
+                    );
+                }
+            }
+        }
+        "verify" | "repair" => {
+            let data = PathBuf::from(
+                args.get(1)
+                    .ok_or("usage: nonodb-cli verify <data-dir> [--json]")?,
             );
             let source = database_dir(&data)?;
             let report = nonodb_core::verify_data_dir(&source).map_err(|e| e.to_string())?;
@@ -692,38 +1027,49 @@ fn run() -> Result<(), String> {
         "verify-backup" => {
             let backup = PathBuf::from(
                 args.get(1)
-                    .ok_or("użycie: nonodb-cli verify-backup <backup-dir> [--json]")?,
+                    .ok_or("usage: nonodb-cli verify-backup <backup-dir> [--json]")?,
             );
-            let checked = nonodb_core::verify_backup(&backup).map_err(|e| e.to_string())?;
-            if args.iter().any(|a| a == "--json") {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&checked).map_err(|e| e.to_string())?
-                );
-            } else {
-                eprintln!(
-                    "manifest: source={} created_at_ms={} size={} sha256={}",
-                    checked.manifest.source,
-                    checked.manifest.created_at_ms,
-                    checked.manifest.data_size,
-                    checked.manifest.sha256
-                );
-                print_report(&checked.report);
-            }
+            verify_backup_cmd(&backup, args.iter().any(|a| a == "--json"))?;
         }
         "inspect" => {
             let data = PathBuf::from(
                 args.get(1)
-                    .ok_or("użycie: nonodb-cli inspect <data-dir> [kolekcja]")?,
+                    .ok_or("usage: nonodb-cli inspect <data-dir> [collection]")?,
             );
-            let source = database_dir(&data)?;
-            inspect(&source, args.get(2).map(String::as_str))?;
+            inspect(&data, args.get(2).map(String::as_str))?;
         }
         "restore" => restore_cmd(&args[1..])?,
         "-h" | "--help" => {
             help::usage();
         }
         other => return Err(format!("unknown command: {other}; run `nonodb-cli help`")),
+    }
+    Ok(())
+}
+
+fn print_reshard_report(
+    report: &nonodb_core::shard::ReshardReport,
+    as_json: bool,
+) -> Result<(), String> {
+    if as_json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report.to_value()).map_err(|e| e.to_string())?
+        );
+    } else {
+        println!(
+            "{}: {} catalog v{} -> v{}, shards {} -> {}, moved {}, routing epoch {} -> {}, state={}",
+            report.name,
+            report.operation,
+            report.catalog_version_before,
+            report.catalog_version_after,
+            report.shards_before,
+            report.shards_after,
+            report.moved_documents,
+            report.routing_epoch_before,
+            report.routing_epoch_after,
+            report.state
+        );
     }
     Ok(())
 }
@@ -764,14 +1110,14 @@ fn quota_cmd(args: &[String]) -> Result<(), String> {
                     "--index" => ("index_bytes", args.get(i + 1)),
                     "--history" => ("history_bytes", args.get(i + 1)),
                     "--sidecar" => ("sidecar_bytes", args.get(i + 1)),
-                    other => return Err(format!("nieznana opcja quota: {other}")),
+                    other => return Err(format!("unknown option quota: {other}")),
                 };
-                let raw = raw.ok_or_else(|| format!("{} wymaga rozmiaru", args[i]))?;
+                let raw = raw.ok_or_else(|| format!("{} requires sizeu", args[i]))?;
                 if raw.eq_ignore_ascii_case("unlimited") {
                     limits.remove(key);
                 } else {
                     let value = nonodb_core::parse_size(raw)
-                        .ok_or_else(|| format!("niepoprawny rozmiar: {raw}"))?;
+                        .ok_or_else(|| format!("invalid size: {raw}"))?;
                     if value == 0 {
                         limits.remove(key);
                     } else {
@@ -786,7 +1132,7 @@ fn quota_cmd(args: &[String]) -> Result<(), String> {
             )?;
             print_result(&res);
         }
-        other => return Err(format!("nieznana akcja quota: {other}")),
+        other => return Err(format!("unknown action quota: {other}")),
     }
     Ok(())
 }
@@ -815,15 +1161,31 @@ pub(crate) fn print_report(report: &nonodb_core::VerificationReport) {
             coll.fuzzy_indexes.len()
         );
     }
+    for (name, sharded) in &report.sharded {
+        println!(
+            "  {name}: sharded {} v{}, {} shards, {} docs, catalog {}",
+            sharded.collection,
+            sharded.catalog_version,
+            sharded.shards.len(),
+            sharded.documents,
+            sharded.catalog_sha256
+        );
+        for shard in &sharded.shards {
+            println!(
+                "    shard {}: {} docs, {} bytes, sha256 {}",
+                shard.path, shard.documents, shard.bytes, shard.sha256
+            );
+        }
+    }
 }
 
 fn subscribe_cmd(args: &[String]) -> Result<(), String> {
     let coll = args
         .first()
-        .ok_or("użycie: nonodb-cli subscribe <kolekcja> <nazwa> [opcje]")?;
+        .ok_or("usage: nonodb-cli subscribe <collection> <name> [options]")?;
     let name = args
         .get(1)
-        .ok_or("użycie: nonodb-cli subscribe <kolekcja> <nazwa> [opcje]")?;
+        .ok_or("usage: nonodb-cli subscribe <collection> <name> [options]")?;
     let mut filter = json!({});
     let mut count = None;
     let mut ops = Vec::new();
@@ -834,13 +1196,13 @@ fn subscribe_cmd(args: &[String]) -> Result<(), String> {
     while i < args.len() {
         match args[i].as_str() {
             "--filter" => {
-                filter = serde_json::from_str(args.get(i + 1).ok_or("--filter wymaga JSON")?)
+                filter = serde_json::from_str(args.get(i + 1).ok_or("--filter requires JSON")?)
                     .map_err(|e| e.to_string())?;
                 i += 2;
             }
             "--count" => {
                 count = Some(
-                    serde_json::from_str(args.get(i + 1).ok_or("--count wymaga JSON")?)
+                    serde_json::from_str(args.get(i + 1).ok_or("--count requires JSON")?)
                         .map_err(|e| e.to_string())?,
                 );
                 i += 2;
@@ -848,7 +1210,7 @@ fn subscribe_cmd(args: &[String]) -> Result<(), String> {
             "--ops" => {
                 ops = args
                     .get(i + 1)
-                    .ok_or("--ops wymaga listy insert,update,delete")?
+                    .ok_or("--ops requires list insert,update,delete")?
                     .split(',')
                     .filter(|part| !part.is_empty())
                     .map(str::to_string)
@@ -860,15 +1222,15 @@ fn subscribe_cmd(args: &[String]) -> Result<(), String> {
                 i += 1;
             }
             "--type" => {
-                event_type = Some(args.get(i + 1).ok_or("--type wymaga nazwy")?.clone());
+                event_type = Some(args.get(i + 1).ok_or("--type requires name")?.clone());
                 i += 2;
             }
             "--lease" => {
-                let raw = args.get(i + 1).ok_or("--lease wymaga sekund")?;
+                let raw = args.get(i + 1).ok_or("--lease requires seconds")?;
                 lease_seconds = Some(raw.parse::<u64>().map_err(|e| format!("lease: {e}"))?);
                 i += 2;
             }
-            other => return Err(format!("nieznana opcja: {other}")),
+            other => return Err(format!("unknown option: {other}")),
         }
     }
     let mut payload = json!({
@@ -896,23 +1258,23 @@ fn subscribe_cmd(args: &[String]) -> Result<(), String> {
 fn search_all_cmd(args: &[String]) -> Result<(), String> {
     let coll = args
         .first()
-        .ok_or("użycie: nonodb-cli search-all <kolekcja> [opcje]")?;
+        .ok_or("usage: nonodb-cli search-all <collection> [options]")?;
     let mut payload = json!({"op": "search_all", "coll": coll, "mode": "lexical"});
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
             "--mode" => {
-                payload["mode"] = json!(args.get(i + 1).ok_or("--mode wymaga wartości")?);
+                payload["mode"] = json!(args.get(i + 1).ok_or("--mode requires value")?);
                 i += 2;
             }
             "--query" => {
-                payload["query"] = json!(args.get(i + 1).ok_or("--query wymaga tekstu")?);
+                payload["query"] = json!(args.get(i + 1).ok_or("--query requires tekstu")?);
                 i += 2;
             }
             "--fields" => {
                 payload["fields"] = json!(args
                     .get(i + 1)
-                    .ok_or("--fields wymaga listy pól")?
+                    .ok_or("--fields requires list fields")?
                     .split(',')
                     .filter(|field| !field.is_empty())
                     .collect::<Vec<_>>());
@@ -920,25 +1282,25 @@ fn search_all_cmd(args: &[String]) -> Result<(), String> {
             }
             "--vector" => {
                 payload["vector"] =
-                    serde_json::from_str(args.get(i + 1).ok_or("--vector wymaga JSON")?)
+                    serde_json::from_str(args.get(i + 1).ok_or("--vector requires JSON")?)
                         .map_err(|e| e.to_string())?;
                 i += 2;
             }
             "--vector-field" => {
                 payload["vector_field"] =
-                    json!(args.get(i + 1).ok_or("--vector-field wymaga pola")?);
+                    json!(args.get(i + 1).ok_or("--vector-field requires fields")?);
                 i += 2;
             }
             "--filter" => {
                 payload["filter"] =
-                    serde_json::from_str(args.get(i + 1).ok_or("--filter wymaga JSON")?)
+                    serde_json::from_str(args.get(i + 1).ok_or("--filter requires JSON")?)
                         .map_err(|e| e.to_string())?;
                 i += 2;
             }
             "--skip" => {
                 payload["skip"] = json!(args
                     .get(i + 1)
-                    .ok_or("--skip wymaga liczby")?
+                    .ok_or("--skip requires number")?
                     .parse::<usize>()
                     .map_err(|e| e.to_string())?);
                 i += 2;
@@ -946,7 +1308,7 @@ fn search_all_cmd(args: &[String]) -> Result<(), String> {
             "--limit" => {
                 payload["limit"] = json!(args
                     .get(i + 1)
-                    .ok_or("--limit wymaga liczby")?
+                    .ok_or("--limit requires number")?
                     .parse::<usize>()
                     .map_err(|e| e.to_string())?);
                 i += 2;
@@ -954,7 +1316,7 @@ fn search_all_cmd(args: &[String]) -> Result<(), String> {
             "--max-distance" => {
                 payload["max_distance"] = json!(args
                     .get(i + 1)
-                    .ok_or("--max-distance wymaga liczby")?
+                    .ok_or("--max-distance requires number")?
                     .parse::<usize>()
                     .map_err(|e| e.to_string())?);
                 i += 2;
@@ -962,12 +1324,12 @@ fn search_all_cmd(args: &[String]) -> Result<(), String> {
             "--rrf-k" => {
                 payload["rrf_k"] = json!(args
                     .get(i + 1)
-                    .ok_or("--rrf-k wymaga liczby")?
+                    .ok_or("--rrf-k requires number")?
                     .parse::<usize>()
                     .map_err(|e| e.to_string())?);
                 i += 2;
             }
-            other => return Err(format!("nieznana opcja: {other}")),
+            other => return Err(format!("unknown option: {other}")),
         }
     }
     let res = http_post("/v1/exec", &payload)?;
@@ -1008,7 +1370,7 @@ fn streams_cmd(args: &[String]) -> Result<(), String> {
         "create" => {
             let coll = args
                 .get(1)
-                .ok_or("użycie: nonodb-cli streams create <coll> [--max-events N] [--max-age-ms N] [--min-seq-keep N]")?;
+                .ok_or("usage: nonodb-cli streams create <coll> [--max-events N] [--max-age-ms N] [--min-seq-keep N]")?;
             let mut payload = json!({"op": "create_stream", "coll": coll});
             let mut retention = serde_json::Map::new();
             let mut i = 2;
@@ -1017,11 +1379,11 @@ fn streams_cmd(args: &[String]) -> Result<(), String> {
                     "--max-events" => "max_events",
                     "--max-age-ms" => "max_age_ms",
                     "--min-seq-keep" => "min_seq_keep",
-                    other => return Err(format!("nieznana opcja: {other}")),
+                    other => return Err(format!("unknown option: {other}")),
                 };
                 let value: u64 = args
                     .get(i + 1)
-                    .ok_or_else(|| format!("{key} wymaga liczby"))?
+                    .ok_or_else(|| format!("{key} requires number"))?
                     .parse()
                     .map_err(|e| format!("{key}: {e}"))?;
                 retention.insert(key.to_string(), json!(value));
@@ -1087,7 +1449,11 @@ fn streams_cmd(args: &[String]) -> Result<(), String> {
                         .and_then(Value::as_u64)
                         .map(|value| format!(" truncated_below={value}"))
                         .unwrap_or_default();
-                    let paused = if group.get("paused").and_then(Value::as_bool).unwrap_or(false) {
+                    let paused = if group
+                        .get("paused")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false)
+                    {
                         " paused"
                     } else {
                         ""
@@ -1125,7 +1491,7 @@ fn streams_cmd(args: &[String]) -> Result<(), String> {
         "dead" => {
             let coll = args
                 .get(1)
-                .ok_or("użycie: nonodb-cli streams dead <coll> [group]")?;
+                .ok_or("usage: nonodb-cli streams dead <coll> [group]")?;
             let mut payload = json!({"op": "stream_dead", "coll": coll});
             if let Some(group) = args.get(2) {
                 payload["group"] = json!(group);
@@ -1136,13 +1502,13 @@ fn streams_cmd(args: &[String]) -> Result<(), String> {
         "retry" | "drop" => {
             let coll = args
                 .get(1)
-                .ok_or("użycie: nonodb-cli streams retry|drop <coll> <group> <from_seq>")?;
+                .ok_or("usage: nonodb-cli streams retry|drop <coll> <group> <from_seq>")?;
             let group = args
                 .get(2)
-                .ok_or("użycie: nonodb-cli streams retry|drop <coll> <group> <from_seq>")?;
+                .ok_or("usage: nonodb-cli streams retry|drop <coll> <group> <from_seq>")?;
             let from_seq: u64 = args
                 .get(3)
-                .ok_or("użycie: nonodb-cli streams retry|drop <coll> <group> <from_seq>")?
+                .ok_or("usage: nonodb-cli streams retry|drop <coll> <group> <from_seq>")?
                 .parse()
                 .map_err(|e| format!("from_seq: {e}"))?;
             let op = if action == "retry" {
@@ -1159,10 +1525,10 @@ fn streams_cmd(args: &[String]) -> Result<(), String> {
         "reset" => {
             let coll = args
                 .get(1)
-                .ok_or("użycie: nonodb-cli streams reset <coll> <group> [earliest|latest|<seq>]")?;
+                .ok_or("usage: nonodb-cli streams reset <coll> <group> [earliest|latest|<seq>]")?;
             let group = args
                 .get(2)
-                .ok_or("użycie: nonodb-cli streams reset <coll> <group> [earliest|latest|<seq>]")?;
+                .ok_or("usage: nonodb-cli streams reset <coll> <group> [earliest|latest|<seq>]")?;
             let to = match args.get(3).map(String::as_str) {
                 None | Some("latest") => json!("latest"),
                 Some("earliest") => json!("earliest"),
@@ -1180,10 +1546,10 @@ fn streams_cmd(args: &[String]) -> Result<(), String> {
         "pause" | "resume" => {
             let coll = args
                 .get(1)
-                .ok_or("użycie: nonodb-cli streams pause|resume <coll> <group>")?;
+                .ok_or("uzycie: nonodb-cli streams pause|resume <coll> <group>")?;
             let group = args
                 .get(2)
-                .ok_or("użycie: nonodb-cli streams pause|resume <coll> <group>")?;
+                .ok_or("uzycie: nonodb-cli streams pause|resume <coll> <group>")?;
             let res = http_post(
                 "/v1/exec",
                 &json!({
@@ -1198,19 +1564,20 @@ fn streams_cmd(args: &[String]) -> Result<(), String> {
         "set" => {
             let coll = args
                 .get(1)
-                .ok_or("użycie: nonodb-cli streams set <coll> <group> max-attempts <n>")?;
+                .ok_or("uzycie: nonodb-cli streams set <coll> <group> max-attempts <n>")?;
             let group = args
                 .get(2)
-                .ok_or("użycie: nonodb-cli streams set <coll> <group> max-attempts <n>")?;
+                .ok_or("uzycie: nonodb-cli streams set <coll> <group> max-attempts <n>")?;
             let field = args
                 .get(3)
-                .ok_or("użycie: nonodb-cli streams set <coll> <group> max-attempts <n>")?;
+                .ok_or("uzycie: nonodb-cli streams set <coll> <group> max-attempts <n>")?;
             let value = args
                 .get(4)
-                .ok_or("użycie: nonodb-cli streams set <coll> <group> max-attempts <n>")?;
+                .ok_or("uzycie: nonodb-cli streams set <coll> <group> max-attempts <n>")?;
             let res = match field.as_str() {
                 "max-attempts" | "max_attempts" => {
-                    let max_attempts: u32 = value.parse().map_err(|e| format!("max-attempts: {e}"))?;
+                    let max_attempts: u32 =
+                        value.parse().map_err(|e| format!("max-attempts: {e}"))?;
                     http_post(
                         "/v1/exec",
                         &json!({
@@ -1221,21 +1588,17 @@ fn streams_cmd(args: &[String]) -> Result<(), String> {
                         }),
                     )?
                 }
-                other => {
-                    return Err(format!(
-                        "nieznane pole `{other}` (dostępne: max-attempts)"
-                    ))
-                }
+                other => return Err(format!("nieznane pole `{other}` (dostepne: max-attempts)")),
             };
             print_result(&res);
         }
         "seek" => {
             let coll = args
                 .get(1)
-                .ok_or("użycie: nonodb-cli streams seek <coll> <group> [earliest|latest|<seq>]")?;
+                .ok_or("uzycie: nonodb-cli streams seek <coll> <group> [earliest|latest|<seq>]")?;
             let group = args
                 .get(2)
-                .ok_or("użycie: nonodb-cli streams seek <coll> <group> [earliest|latest|<seq>]")?;
+                .ok_or("uzycie: nonodb-cli streams seek <coll> <group> [earliest|latest|<seq>]")?;
             let to = match args.get(3).map(String::as_str) {
                 None | Some("latest") => json!("latest"),
                 Some("earliest") => json!("earliest"),
@@ -1253,7 +1616,7 @@ fn streams_cmd(args: &[String]) -> Result<(), String> {
         "prune" => {
             let coll = args
                 .get(1)
-                .ok_or("użycie: nonodb-cli streams prune <coll> [batch]")?;
+                .ok_or("usage: nonodb-cli streams prune <coll> [batch]")?;
             let mut payload = json!({"op": "prune_stream", "coll": coll});
             if let Some(batch) = args.get(2) {
                 let batch: usize = batch.parse().map_err(|e| format!("batch: {e}"))?;
@@ -1264,8 +1627,8 @@ fn streams_cmd(args: &[String]) -> Result<(), String> {
         }
         other => {
             return Err(format!(
-                "nieznana akcja streams: {other} (list/create/groups/pause/resume/set/seek/reset/dead/retry/drop/prune)"
-            ))
+                "unknown streams action: {other} (list/create/groups/pause/resume/set/seek/reset/dead/retry/drop/prune)"
+            ));
         }
     }
     Ok(())
@@ -1288,7 +1651,7 @@ fn webhooks_cmd(args: &[String]) -> Result<(), String> {
         Some("retry") => {
             let id = args
                 .get(1)
-                .ok_or("użycie: nonodb-cli webhooks retry <delivery-id>")?;
+                .ok_or("usage: nonodb-cli webhooks retry <delivery-id>")?;
             let res = http_post(
                 "/v1/exec",
                 &json!({"op": "retry_webhook_delivery", "id": id}),
@@ -1298,20 +1661,20 @@ fn webhooks_cmd(args: &[String]) -> Result<(), String> {
         Some("delete") => {
             let name = args
                 .get(1)
-                .ok_or("użycie: nonodb-cli webhooks delete <nazwa>")?;
+                .ok_or("usage: nonodb-cli webhooks delete <name>")?;
             let res = http_post("/v1/exec", &json!({"op": "delete_webhook", "name": name}))?;
             print_result(&res);
         }
         Some("create") | Some("update") => {
             let name = args
                 .get(1)
-                .ok_or("użycie: nonodb-cli webhooks create <nazwa> <kolekcja> <url> [opcje]")?;
+                .ok_or("usage: nonodb-cli webhooks create <name> <collection> <url> [options]")?;
             let coll = args
                 .get(2)
-                .ok_or("użycie: nonodb-cli webhooks create <nazwa> <kolekcja> <url> [opcje]")?;
+                .ok_or("usage: nonodb-cli webhooks create <name> <collection> <url> [options]")?;
             let url = args
                 .get(3)
-                .ok_or("użycie: nonodb-cli webhooks create <nazwa> <kolekcja> <url> [opcje]")?;
+                .ok_or("usage: nonodb-cli webhooks create <name> <collection> <url> [options]")?;
             let mut payload = json!({
                 "op": "create_webhook",
                 "name": name,
@@ -1325,20 +1688,21 @@ fn webhooks_cmd(args: &[String]) -> Result<(), String> {
                 match args[i].as_str() {
                     "--filter" => {
                         payload["filter"] =
-                            serde_json::from_str(args.get(i + 1).ok_or("--filter wymaga JSON")?)
+                            serde_json::from_str(args.get(i + 1).ok_or("--filter requires JSON")?)
                                 .map_err(|e| e.to_string())?;
                         i += 2;
                     }
                     "--threshold" => {
-                        payload["threshold"] =
-                            serde_json::from_str(args.get(i + 1).ok_or("--threshold wymaga JSON")?)
-                                .map_err(|e| e.to_string())?;
+                        payload["threshold"] = serde_json::from_str(
+                            args.get(i + 1).ok_or("--threshold requires JSON")?,
+                        )
+                        .map_err(|e| e.to_string())?;
                         i += 2;
                     }
                     "--ops" => {
                         payload["ops"] = json!(args
                             .get(i + 1)
-                            .ok_or("--ops wymaga listy insert,update,delete")?
+                            .ok_or("--ops requires list insert,update,delete")?
                             .split(',')
                             .filter(|part| !part.is_empty())
                             .collect::<Vec<_>>());
@@ -1351,7 +1715,7 @@ fn webhooks_cmd(args: &[String]) -> Result<(), String> {
                     "--cooldown" => {
                         payload["cooldown_seconds"] = json!(args
                             .get(i + 1)
-                            .ok_or("--cooldown wymaga sekund")?
+                            .ok_or("--cooldown requires seconds")?
                             .parse::<u64>()
                             .map_err(|e| e.to_string())?);
                         i += 2;
@@ -1359,20 +1723,20 @@ fn webhooks_cmd(args: &[String]) -> Result<(), String> {
                     "--secret-env" => {
                         payload["secret_env"] = json!(args
                             .get(i + 1)
-                            .ok_or("--secret-env wymaga nazwy zmiennej")?);
+                            .ok_or("--secret-env requires name zmiennej")?);
                         i += 2;
                     }
                     "--header" => {
-                        let raw = args.get(i + 1).ok_or("--header wymaga name:value")?;
+                        let raw = args.get(i + 1).ok_or("--header requires name:value")?;
                         let (key, value) =
-                            raw.split_once(':').ok_or("--header wymaga name:value")?;
+                            raw.split_once(':').ok_or("--header requires name:value")?;
                         payload["headers"][key.trim()] = json!(value.trim());
                         i += 2;
                     }
                     "--max-attempts" => {
                         payload["max_attempts"] = json!(args
                             .get(i + 1)
-                            .ok_or("--max-attempts wymaga liczby")?
+                            .ok_or("--max-attempts requires number")?
                             .parse::<u64>()
                             .map_err(|e| e.to_string())?);
                         i += 2;
@@ -1380,7 +1744,7 @@ fn webhooks_cmd(args: &[String]) -> Result<(), String> {
                     "--timeout-ms" => {
                         payload["timeout_ms"] = json!(args
                             .get(i + 1)
-                            .ok_or("--timeout-ms wymaga liczby")?
+                            .ok_or("--timeout-ms requires number")?
                             .parse::<u64>()
                             .map_err(|e| e.to_string())?);
                         i += 2;
@@ -1389,13 +1753,13 @@ fn webhooks_cmd(args: &[String]) -> Result<(), String> {
                         payload["enabled"] = json!(false);
                         i += 1;
                     }
-                    other => return Err(format!("nieznana opcja: {other}")),
+                    other => return Err(format!("unknown option: {other}")),
                 }
             }
             let res = http_post("/v1/exec", &payload)?;
             print_result(&res);
         }
-        Some(other) => return Err(format!("nieznana komenda webhooks: {other}")),
+        Some(other) => return Err(format!("unknown command webhooks: {other}")),
     }
     Ok(())
 }
@@ -1410,19 +1774,19 @@ fn events_tail(args: &[String]) -> Result<(), String> {
     while i < args.len() {
         match args[i].as_str() {
             "--coll" => {
-                coll = args.get(i + 1).ok_or("--coll wymaga nazwy")?.clone();
+                coll = args.get(i + 1).ok_or("--coll requires name")?.clone();
                 i += 2;
             }
             "--after" => {
-                after = Some(args.get(i + 1).ok_or("--after wymaga id")?.clone());
+                after = Some(args.get(i + 1).ok_or("--after requires id")?.clone());
                 i += 2;
             }
             "--type" => {
-                types.push(args.get(i + 1).ok_or("--type wymaga nazwy")?.clone());
+                types.push(args.get(i + 1).ok_or("--type requires name")?.clone());
                 i += 2;
             }
             "--filter" => {
-                let raw = args.get(i + 1).ok_or("--filter wymaga JSON")?;
+                let raw = args.get(i + 1).ok_or("--filter requires JSON")?;
                 filter = serde_json::from_str(raw).map_err(|e| e.to_string())?;
                 i += 2;
             }
@@ -1430,7 +1794,7 @@ fn events_tail(args: &[String]) -> Result<(), String> {
                 once = true;
                 i += 1;
             }
-            other => return Err(format!("nieznana opcja: {other}")),
+            other => return Err(format!("unknown option: {other}")),
         }
     }
     loop {
@@ -1474,19 +1838,19 @@ fn sql_cmd(args: &[String]) -> Result<(), String> {
     while i < args.len() {
         match args[i].as_str() {
             "--param" => {
-                let raw = args.get(i + 1).ok_or("--param wymaga wartości")?;
+                let raw = args.get(i + 1).ok_or("--param requires value")?;
                 params
                     .push(serde_json::from_str(raw).unwrap_or_else(|_| Value::String(raw.clone())));
                 i += 2;
             }
             "--file" => {
-                file = Some(args.get(i + 1).ok_or("--file wymaga ścieżki")?.to_string());
+                file = Some(args.get(i + 1).ok_or("--file requires path")?.to_string());
                 i += 2;
             }
-            other if other.starts_with("--") => return Err(format!("nieznana opcja: {other}")),
+            other if other.starts_with("--") => return Err(format!("unknown option: {other}")),
             other => {
                 if query.is_some() {
-                    return Err("sql przyjmuje jedno zapytanie; użyj --file dla pliku".into());
+                    return Err("sql accepts one query; use --file for a file".into());
                 }
                 query = Some(other.to_string());
                 i += 1;
@@ -1495,14 +1859,14 @@ fn sql_cmd(args: &[String]) -> Result<(), String> {
     }
     let query = match (query, file) {
         (Some(_), Some(_)) => {
-            return Err("użyj zapytania albo --file, nie obu jednocześnie".into());
+            return Err("use a query or --file, not both".into());
         }
         (Some(query), None) => query,
         (None, Some(path)) => {
             std::fs::read_to_string(&path).map_err(|e| format!("cannot read {path}: {e}"))?
         }
         (None, None) => {
-            return Err("użycie: nonodb-cli sql <zapytanie> [--param JSON]... [--file plik]".into())
+            return Err("usage: nonodb-cli sql <query> [--param JSON]... [--file file]".into());
         }
     };
     let res = http_post(
@@ -1544,27 +1908,31 @@ fn sql_shell() -> Result<(), String> {
 fn parse_ts_flag(args: &[String], i: usize, flag: &str) -> Result<String, String> {
     args.get(i + 1)
         .cloned()
-        .ok_or_else(|| format!("{flag} wymaga wartości"))
+        .ok_or_else(|| format!("{flag} requires value"))
 }
 
 fn create_collection_payload(args: &[String]) -> Result<Value, String> {
     let name = args
         .first()
         .filter(|value| !value.starts_with("--"))
-        .ok_or("użycie: nonodb-cli create-collection <nazwa> [opcje]")?;
-    let mut profile = "standard".to_string();
+        .ok_or("usage: nonodb-cli create-collection <name> [options]")?;
+    // New collections are columnar inside the daemon; the CLI does not send a
+    // storage profile unless the caller picks a feature profile.
+    let mut requested_profile: Option<String> = None;
     let mut time_field: Option<String> = None;
     let mut meta_field: Option<String> = None;
     let mut granularity = "seconds".to_string();
     let mut compression = "balanced".to_string();
     let mut expire_after: Option<u64> = None;
     let mut ttl: Option<u64> = None;
+    let mut bucket_max_docs: Option<usize> = None;
+    let mut bucket_max_bytes: Option<usize> = None;
     let mut encryption: Option<Value> = None;
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
             "--profile" => {
-                profile = parse_ts_flag(args, i, "--profile")?;
+                requested_profile = Some(parse_ts_flag(args, i, "--profile")?.to_ascii_lowercase());
                 i += 2;
             }
             "--time-field" | "--time_field" => {
@@ -1599,6 +1967,22 @@ fn create_collection_payload(args: &[String]) -> Result<Value, String> {
                 );
                 i += 2;
             }
+            "--bucket-max-docs" | "--bucket_max_docs" => {
+                bucket_max_docs = Some(
+                    parse_ts_flag(args, i, "--bucket-max-docs")?
+                        .parse()
+                        .map_err(|e| format!("bucket-max-docs: {e}"))?,
+                );
+                i += 2;
+            }
+            "--bucket-max-bytes" | "--bucket_max_bytes" => {
+                bucket_max_bytes = Some(
+                    parse_ts_flag(args, i, "--bucket-max-bytes")?
+                        .parse()
+                        .map_err(|e| format!("bucket-max-bytes: {e}"))?,
+                );
+                i += 2;
+            }
             "--encryption-policy" | "--encryption_policy" => {
                 let path = parse_ts_flag(args, i, "--encryption-policy")?;
                 let raw = std::fs::read_to_string(&path)
@@ -1616,14 +2000,34 @@ fn create_collection_payload(args: &[String]) -> Result<Value, String> {
                 );
                 i += 2;
             }
-            other => return Err(format!("nieznana opcja: {other}")),
+            other => return Err(format!("unknown option: {other}")),
         }
     }
-    if !matches!(profile.as_str(), "standard" | "vault" | "timeseries") {
-        return Err(format!("nieznany profil: {profile}"));
+    let profile = match requested_profile.as_deref() {
+        // The storage type is an implementation detail: no profile is sent and
+        // the daemon creates its columnar default.
+        None | Some("") | Some("columnar") => None,
+        // `standard` is legacy read/write only. Accept it from old scripts but
+        // never create one; the daemon records the actual profile as columnar.
+        Some("standard") => {
+            eprintln!(
+                "nonodb-cli: note: `--profile standard` is retired; new collections are columnar (see migrate-collection)"
+            );
+            None
+        }
+        Some("vault") => Some("vault"),
+        Some("timeseries" | "time-series") => Some("timeseries"),
+        Some(other) => {
+            return Err(format!(
+                "unknown profile: {other} (feature profiles: vault, timeseries)"
+            ))
+        }
+    };
+    let mut payload = json!({"op": "create_collection", "coll": name});
+    if let Some(profile) = profile {
+        payload["profile"] = json!(profile);
     }
-    let mut payload = json!({"op": "create_collection", "coll": name, "profile": profile});
-    if profile == "vault" {
+    if profile == Some("vault") {
         let policy = encryption.ok_or("profil vault wymaga --encryption-policy <plik.json>")?;
         payload["encryption"] = policy;
     } else if encryption.is_some() {
@@ -1632,8 +2036,8 @@ fn create_collection_payload(args: &[String]) -> Result<Value, String> {
     if let Some(ttl) = ttl {
         payload["ttl_seconds"] = json!(ttl);
     }
-    if profile == "timeseries" {
-        let time_field = time_field.ok_or("profil timeseries wymaga --time-field")?;
+    if profile == Some("timeseries") {
+        let time_field = time_field.ok_or("timeseries profile requires --time-field")?;
         let mut spec = serde_json::Map::new();
         spec.insert("timeField".into(), json!(time_field));
         if let Some(meta) = meta_field {
@@ -1646,6 +2050,29 @@ fn create_collection_payload(args: &[String]) -> Result<Value, String> {
         }
         payload["timeseries"] = Value::Object(spec);
     }
+    // Bucket settings configure the columnar default; they never select a
+    // storage type and are only sent when the caller sets them explicitly.
+    let columnar_tuned = args.iter().any(|arg| {
+        matches!(
+            arg.as_str(),
+            "--bucket-max-docs"
+                | "--bucket_max_docs"
+                | "--bucket-max-bytes"
+                | "--bucket_max_bytes"
+                | "--compression"
+        )
+    });
+    if profile.is_none() && columnar_tuned {
+        let mut spec = serde_json::Map::new();
+        if let Some(bucket_max_docs) = bucket_max_docs {
+            spec.insert("bucket_max_docs".into(), json!(bucket_max_docs));
+        }
+        if let Some(bucket_max_bytes) = bucket_max_bytes {
+            spec.insert("bucket_max_bytes".into(), json!(bucket_max_bytes));
+        }
+        spec.insert("compression".into(), json!(compression));
+        payload["columnar"] = Value::Object(spec);
+    }
     Ok(payload)
 }
 
@@ -1653,7 +2080,7 @@ fn apply_ts_overrides(current: &Value, args: &[String]) -> Result<Value, String>
     let mut settings = current
         .as_object()
         .cloned()
-        .ok_or("obecne ustawienia time-series są nieprawidłowe")?;
+        .ok_or("obecne ustawienia time-series sa nieprawidlowe")?;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -1704,7 +2131,7 @@ fn apply_ts_overrides(current: &Value, args: &[String]) -> Result<Value, String>
                 }
                 i += 2;
             }
-            other => return Err(format!("nieznana opcja: {other}")),
+            other => return Err(format!("unknown option: {other}")),
         }
     }
     Ok(Value::Object(settings))
@@ -1717,11 +2144,68 @@ fn create_collection_cmd(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn apply_columnar_overrides(current: &Value, args: &[String]) -> Result<Value, String> {
+    let mut settings = current
+        .as_object()
+        .cloned()
+        .ok_or("obecne ustawienia columnar sa nieprawidlowe")?;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--bucket-max-docs" | "--bucket_max_docs" => {
+                let value: usize = parse_ts_flag(args, i, "--bucket-max-docs")?
+                    .parse()
+                    .map_err(|e| format!("bucket-max-docs: {e}"))?;
+                settings.insert("bucket_max_docs".into(), json!(value));
+                i += 2;
+            }
+            "--bucket-max-bytes" | "--bucket_max_bytes" => {
+                let value: usize = parse_ts_flag(args, i, "--bucket-max-bytes")?
+                    .parse()
+                    .map_err(|e| format!("bucket-max-bytes: {e}"))?;
+                settings.insert("bucket_max_bytes".into(), json!(value));
+                i += 2;
+            }
+            "--compression" => {
+                settings.insert(
+                    "compression".into(),
+                    json!(parse_ts_flag(args, i, "--compression")?),
+                );
+                i += 2;
+            }
+            other => return Err(format!("unknown option: {other}")),
+        }
+    }
+    Ok(Value::Object(settings))
+}
+
+fn set_collection_columnar_cmd(args: &[String]) -> Result<(), String> {
+    let coll = args
+        .first()
+        .filter(|value| !value.starts_with("--"))
+        .ok_or("usage: nonodb-cli set-collection-columnar <collection> [options]")?;
+    let current = http_post(
+        "/v1/exec",
+        &json!({"op": "get_collection_columnar", "coll": coll}),
+    )?;
+    if current.get("ok").and_then(Value::as_bool) != Some(true) {
+        print_result(&current);
+        return Ok(());
+    }
+    let merged = apply_columnar_overrides(&current["result"]["columnar"], &args[1..])?;
+    let res = http_post(
+        "/v1/exec",
+        &json!({"op": "set_collection_columnar", "coll": coll, "settings": merged}),
+    )?;
+    print_result(&res);
+    Ok(())
+}
+
 fn set_collection_timeseries_cmd(args: &[String]) -> Result<(), String> {
     let coll = args
         .first()
         .filter(|value| !value.starts_with("--"))
-        .ok_or("użycie: nonodb-cli set-collection-timeseries <kolekcja> [opcje]")?;
+        .ok_or("usage: nonodb-cli set-collection-timeseries <collection> [options]")?;
     let current = http_post(
         "/v1/exec",
         &json!({"op": "get_collection_timeseries", "coll": coll}),
@@ -1765,10 +2249,10 @@ fn tcp_addr() -> Result<String, String> {
     let url = std::env::var("NONODB_URL").unwrap_or_else(|_| "http://127.0.0.1:7878".into());
     let rest = url
         .strip_prefix("http://")
-        .ok_or("NONODB_URL musi zaczynać się od http:// (CLI nie obsługuje TLS)")?;
+        .ok_or("NONODB_URL must start with http:// (the CLI does not support TLS)")?;
     let rest = rest.trim_end_matches('/');
     if rest.is_empty() {
-        return Err("NONODB_URL nie zawiera adresu host:port".into());
+        return Err("NONODB_URL does not contain a host:port address".into());
     }
     Ok(rest.to_string())
 }
@@ -1777,12 +2261,12 @@ fn strip_instance_flags(args: &mut Vec<String>) -> Result<(), String> {
     let mut i = 0;
     while i < args.len() {
         if args[i] == "--socket" {
-            let value = args.get(i + 1).ok_or("--socket wymaga ścieżki")?.clone();
+            let value = args.get(i + 1).ok_or("--socket requires path")?.clone();
             args.drain(i..=i + 1);
             #[cfg(unix)]
             std::env::set_var("NONODB_SOCK", value);
             #[cfg(not(unix))]
-            return Err("--socket jest dostępny tylko na Unix; użyj NONODB_URL".into());
+            return Err("--socket is available only on Unix; use NONODB_URL".into());
             continue;
         }
         if let Some(value) = args[i].strip_prefix("--socket=") {
@@ -1791,13 +2275,13 @@ fn strip_instance_flags(args: &mut Vec<String>) -> Result<(), String> {
             #[cfg(unix)]
             std::env::set_var("NONODB_SOCK", value);
             #[cfg(not(unix))]
-            return Err("--socket jest dostępny tylko na Unix; użyj NONODB_URL".into());
+            return Err("--socket is available only on Unix; use NONODB_URL".into());
             continue;
         }
         if args[i] == "--instance" {
             let selector = args
                 .get(i + 1)
-                .ok_or("--instance wymaga PID albo node_id")?
+                .ok_or("--instance requires PID or node_id")?
                 .clone();
             args.drain(i..=i + 1);
             apply_instance(&selector)?;
@@ -1822,7 +2306,7 @@ fn apply_instance(selector: &str) -> Result<(), String> {
             .record
             .socket
             .as_deref()
-            .ok_or("wybrana instancja nie ma socketu Unix; użyj GUI/API przez TCP")?;
+            .ok_or("selected instance has no Unix socket; use the GUI/API over TCP")?;
         std::env::set_var("NONODB_SOCK", socket);
     }
     #[cfg(not(unix))]
@@ -1832,7 +2316,7 @@ fn apply_instance(selector: &str) -> Result<(), String> {
             .tcp_bound
             .as_deref()
             .or(entry.record.tcp_configured.as_deref())
-            .ok_or("wybrana instancja nie ma adresu TCP")?;
+            .ok_or("selected instance has no TCP address")?;
         std::env::set_var("NONODB_URL", format!("http://{tcp}"));
     }
     Ok(())
@@ -1902,15 +2386,20 @@ fn strip_db_flag(args: &mut Vec<String>) -> Result<(), String> {
     let mut i = 0;
     while i < args.len() {
         if args[i] == "--db" {
-            let value = args.get(i + 1).ok_or("--db wymaga nazwy bazy")?.clone();
+            let value = args
+                .get(i + 1)
+                .ok_or("--db requires database name")?
+                .clone();
             args.drain(i..=i + 1);
             std::env::set_var("NONODB_DB", value);
+            std::env::set_var("NONODB_DB_EXPLICIT", "1");
             continue;
         }
         if let Some(value) = args[i].strip_prefix("--db=") {
             let value = value.to_string();
             args.remove(i);
             std::env::set_var("NONODB_DB", value);
+            std::env::set_var("NONODB_DB_EXPLICIT", "1");
             continue;
         }
         i += 1;
@@ -1936,6 +2425,24 @@ fn http_post(path: &str, body: &Value) -> Result<Value, String> {
 }
 
 fn http_request(method: &str, path: &str, body: Option<&Value>) -> Result<Value, String> {
+    let (status, value) = http_request_response(method, path, body)?;
+    if !status.contains(" 200 ") && !status.contains(" 201 ") {
+        return Err(format!(
+            "HTTP: {status}: {}",
+            serde_json::to_string(&value).unwrap_or_default()
+        ));
+    }
+    Ok(value)
+}
+
+/// Like `http_request` but also returns the status line and the parsed response
+/// body for non-2xx replies. `exec` uses it to pass the API's typed error
+/// through unchanged instead of replacing it with a transport-style string.
+fn http_request_response(
+    method: &str,
+    path: &str,
+    body: Option<&Value>,
+) -> Result<(String, Value), String> {
     let path = if path.starts_with("/v1/") {
         format!("{}{}", db_prefix(), path)
     } else {
@@ -1975,16 +2482,11 @@ fn http_request(method: &str, path: &str, body: Option<&Value>) -> Result<Value,
     let split = raw
         .windows(4)
         .position(|w| w == b"\r\n\r\n")
-        .ok_or("niepoprawna odpowiedź HTTP")?;
+        .ok_or("invalid HTTP response")?;
     let head = String::from_utf8_lossy(&raw[..split]);
-    let status = head.lines().next().unwrap_or("");
-    if !status.contains(" 200 ") && !status.contains(" 201 ") {
-        return Err(format!(
-            "HTTP: {status}: {}",
-            String::from_utf8_lossy(&raw[split + 4..])
-        ));
-    }
-    serde_json::from_slice(&raw[split + 4..]).map_err(|e| e.to_string())
+    let status = head.lines().next().unwrap_or("").to_string();
+    let value = serde_json::from_slice(&raw[split + 4..]).map_err(|e| e.to_string())?;
+    Ok((status, value))
 }
 
 fn auth_path() -> PathBuf {
@@ -2006,7 +2508,7 @@ fn auth_path() -> PathBuf {
 fn auth_cmd(args: &[String]) -> Result<(), String> {
     let path = auth_path();
     let Some(cmd) = args.first().map(String::as_str) else {
-        return Err("użycie: nonodb-cli auth <init|check|principal|token|cert> ...".into());
+        return Err("usage: nonodb-cli auth <init|check|principal|token|cert> ...".into());
     };
     match cmd {
         "init" => {
@@ -2050,7 +2552,7 @@ fn auth_cmd(args: &[String]) -> Result<(), String> {
         "principal" => auth_principal(&path, &args[1..])?,
         "token" => auth_token(&path, &args[1..])?,
         "cert" => auth_cert(&path, &args[1..])?,
-        other => return Err(format!("nieznana komenda auth: {other}")),
+        other => return Err(format!("unknown command auth: {other}")),
     }
     Ok(())
 }
@@ -2084,7 +2586,7 @@ fn auth_load(path: &Path) -> Result<nonodb_auth::AuthFile, String> {
 
 fn auth_principal(path: &Path, args: &[String]) -> Result<(), String> {
     let Some(cmd) = args.first().map(String::as_str) else {
-        return Err("użycie: auth principal <list|add|scopes>".into());
+        return Err("usage: auth principal <list|add|scopes>".into());
     };
     let mut file = auth_load(path)?;
     match cmd {
@@ -2096,10 +2598,10 @@ fn auth_principal(path: &Path, args: &[String]) -> Result<(), String> {
         "add" => {
             let name = args
                 .get(1)
-                .ok_or("użycie: auth principal add <nazwa> <scope,scope>")?;
+                .ok_or("usage: auth principal add <name> <scope,scope>")?;
             let scopes = parse_scopes(
                 args.get(2)
-                    .ok_or("użycie: auth principal add <nazwa> <scope,scope>")?,
+                    .ok_or("usage: auth principal add <name> <scope,scope>")?,
             )?;
             if file.principals.contains_key(name) {
                 return Err(format!("principal `{name}` already exists"));
@@ -2112,10 +2614,10 @@ fn auth_principal(path: &Path, args: &[String]) -> Result<(), String> {
         "scopes" => {
             let name = args
                 .get(1)
-                .ok_or("użycie: auth principal scopes <nazwa> <scope,scope>")?;
+                .ok_or("usage: auth principal scopes <name> <scope,scope>")?;
             let scopes = parse_scopes(
                 args.get(2)
-                    .ok_or("użycie: auth principal scopes <nazwa> <scope,scope>")?,
+                    .ok_or("usage: auth principal scopes <name> <scope,scope>")?,
             )?;
             let def = file
                 .principals
@@ -2125,14 +2627,14 @@ fn auth_principal(path: &Path, args: &[String]) -> Result<(), String> {
             nonodb_auth::save_atomic(path, &file)?;
             eprintln!("scopes for `{name}` updated in {}", path.display());
         }
-        other => return Err(format!("nieznana komenda auth principal: {other}")),
+        other => return Err(format!("unknown command auth principal: {other}")),
     }
     Ok(())
 }
 
 fn auth_token(path: &Path, args: &[String]) -> Result<(), String> {
     let Some(cmd) = args.first().map(String::as_str) else {
-        return Err("użycie: auth token <list|create|disable|enable>".into());
+        return Err("usage: auth token <list|create|disable|enable>".into());
     };
     let mut file = auth_load(path)?;
     match cmd {
@@ -2150,7 +2652,7 @@ fn auth_token(path: &Path, args: &[String]) -> Result<(), String> {
         "create" => {
             let principal = args
                 .get(1)
-                .ok_or("użycie: auth token create <principal> [kid]")?;
+                .ok_or("usage: auth token create <principal> [kid]")?;
             if !file.principals.contains_key(principal) {
                 return Err(format!("unknown principal `{principal}`"));
             }
@@ -2171,7 +2673,7 @@ fn auth_token(path: &Path, args: &[String]) -> Result<(), String> {
         "disable" | "enable" => {
             let kid = args
                 .get(1)
-                .ok_or("użycie: auth token disable|enable <kid>")?;
+                .ok_or("usage: auth token disable|enable <kid>")?;
             let token = file
                 .tokens
                 .iter_mut()
@@ -2181,14 +2683,14 @@ fn auth_token(path: &Path, args: &[String]) -> Result<(), String> {
             nonodb_auth::save_atomic(path, &file)?;
             eprintln!("token `{kid}` {cmd}d in {}", path.display());
         }
-        other => return Err(format!("nieznana komenda auth token: {other}")),
+        other => return Err(format!("unknown command auth token: {other}")),
     }
     Ok(())
 }
 
 fn auth_cert(path: &Path, args: &[String]) -> Result<(), String> {
     let Some(cmd) = args.first().map(String::as_str) else {
-        return Err("użycie: auth cert <list|add|disable|enable>".into());
+        return Err("usage: auth cert <list|add|disable|enable>".into());
     };
     let mut file = auth_load(path)?;
     match cmd {
@@ -2205,10 +2707,10 @@ fn auth_cert(path: &Path, args: &[String]) -> Result<(), String> {
         "add" => {
             let fingerprint = args
                 .get(1)
-                .ok_or("użycie: auth cert add <sha256> <principal>")?;
+                .ok_or("usage: auth cert add <sha256> <principal>")?;
             let principal = args
                 .get(2)
-                .ok_or("użycie: auth cert add <sha256> <principal>")?;
+                .ok_or("usage: auth cert add <sha256> <principal>")?;
             if !file.principals.contains_key(principal) {
                 return Err(format!("unknown principal `{principal}`"));
             }
@@ -2231,7 +2733,7 @@ fn auth_cert(path: &Path, args: &[String]) -> Result<(), String> {
         "disable" | "enable" => {
             let fingerprint = args
                 .get(1)
-                .ok_or("użycie: auth cert disable|enable <sha256>")?;
+                .ok_or("usage: auth cert disable|enable <sha256>")?;
             let fingerprint = nonodb_auth::normalize_fingerprint(fingerprint)?;
             let cert = file
                 .certificates
@@ -2242,7 +2744,7 @@ fn auth_cert(path: &Path, args: &[String]) -> Result<(), String> {
             nonodb_auth::save_atomic(path, &file)?;
             eprintln!("certificate `{fingerprint}` {cmd}d in {}", path.display());
         }
-        other => return Err(format!("nieznana komenda auth cert: {other}")),
+        other => return Err(format!("unknown command auth cert: {other}")),
     }
     Ok(())
 }
@@ -2284,7 +2786,7 @@ fn database_dir(data: &Path) -> Result<PathBuf, String> {
         return Ok(default);
     }
     Err(format!(
-        "brak data.mdb w {} (szukano też {}/<baza>/data.mdb; użyj --db albo podaj katalog bazy)",
+        "missing data.mdb in {} (also looked for {}/<database>/data.mdb; use --db or pass the database directory)",
         data.display(),
         data.display()
     ))
@@ -2361,19 +2863,174 @@ fn instance_databases(data: &Path) -> Result<Vec<(String, PathBuf)>, String> {
     Ok(out)
 }
 
+fn explicit_db_filter() -> Option<String> {
+    std::env::var("NONODB_DB_EXPLICIT")
+        .ok()
+        .filter(|value| value == "1")
+        .map(|_| selected_database())
+}
+
+fn parse_backup_compression(args: &[String]) -> Result<Option<String>, String> {
+    let mut compression = None;
+    let mut index = 0;
+    while index < args.len() {
+        if args[index] == "--compression" {
+            let value = args
+                .get(index + 1)
+                .ok_or("--compression requires a codec")?;
+            compression = Some(value.clone());
+            index += 2;
+        } else if let Some(value) = args[index].strip_prefix("--compression=") {
+            compression = Some(value.to_string());
+            index += 1;
+        } else {
+            index += 1;
+        }
+    }
+    Ok(compression)
+}
+
+fn parse_backup_encryption(args: &[String]) -> Result<Option<PathBuf>, String> {
+    let mut key = None;
+    let mut index = 0;
+    while index < args.len() {
+        if args[index] == "--encrypt" || args[index] == "--age-recipient" {
+            let value = args
+                .get(index + 1)
+                .ok_or("--encrypt requires a recipient file (age1... public key)")?;
+            key = Some(PathBuf::from(value));
+            index += 2;
+        } else if let Some(value) = args[index]
+            .strip_prefix("--encrypt=")
+            .or_else(|| args[index].strip_prefix("--age-recipient="))
+        {
+            key = Some(PathBuf::from(value));
+            index += 1;
+        } else {
+            index += 1;
+        }
+    }
+    Ok(key)
+}
+
+fn parse_backup_collection(args: &[String]) -> Result<Option<String>, String> {
+    let mut collection = None;
+    let mut index = 0;
+    while index < args.len() {
+        if args[index] == "--collection" {
+            let value = args
+                .get(index + 1)
+                .ok_or("--collection requires a collection name")?;
+            collection = Some(value.clone());
+            index += 2;
+        } else if let Some(value) = args[index].strip_prefix("--collection=") {
+            collection = Some(value.to_string());
+            index += 1;
+        } else {
+            index += 1;
+        }
+    }
+    Ok(collection)
+}
+
+fn parse_backup_budget(args: &[String]) -> Result<archive::Budget, String> {
+    let mut budget = archive::Budget::default();
+    let mut index = 0;
+    while index < args.len() {
+        if args[index] == "--max-bytes" || args[index] == "--max-archive-bytes" {
+            let value = args.get(index + 1).ok_or("--max-bytes requires a size")?;
+            let parsed = nonodb_core::parse_size(value)
+                .ok_or_else(|| format!("invalid --max-bytes: {value}"))?;
+            budget.max_bytes = Some(u64::try_from(parsed).map_err(|_| "--max-bytes overflow")?);
+            index += 2;
+        } else if let Some(value) = args[index]
+            .strip_prefix("--max-bytes=")
+            .or_else(|| args[index].strip_prefix("--max-archive-bytes="))
+        {
+            let parsed = nonodb_core::parse_size(value)
+                .ok_or_else(|| format!("invalid --max-bytes: {value}"))?;
+            budget.max_bytes = Some(u64::try_from(parsed).map_err(|_| "--max-bytes overflow")?);
+            index += 1;
+        } else if args[index] == "--max-seconds" {
+            let value = args
+                .get(index + 1)
+                .ok_or("--max-seconds requires a number of seconds")?;
+            let parsed: f64 = value
+                .parse()
+                .map_err(|_| format!("invalid --max-seconds: {value}"))?;
+            budget.max_seconds = Some(parsed);
+            index += 2;
+        } else if let Some(value) = args[index].strip_prefix("--max-seconds=") {
+            let parsed: f64 = value
+                .parse()
+                .map_err(|_| format!("invalid --max-seconds: {value}"))?;
+            budget.max_seconds = Some(parsed);
+            index += 1;
+        } else {
+            index += 1;
+        }
+    }
+    Ok(budget)
+}
+
+/// A backup key must never live inside the data root it protects (it would be
+/// copied into the archive) nor inside the archive destination directory.
+fn ensure_key_outside(data_root: &Path, archive_dir: &Path, key: &Path) -> Result<(), String> {
+    let canonical =
+        |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let key = canonical(key);
+    for (label, root) in [
+        ("key_inside_source", data_root),
+        ("key_inside_archive_dir", archive_dir),
+    ] {
+        let root = canonical(root);
+        if key.starts_with(&root) {
+            return Err(format!(
+                "{label} key={} root={} note=the age key must stay outside the backup and its source",
+                key.display(),
+                root.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn write_json_file(path: &Path, value: &Value) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let tmp = path.with_extension("tmp");
+    std::fs::write(
+        &tmp,
+        serde_json::to_vec_pretty(value).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+}
+
 fn backup_all(data: &Path, out_dir: &Path, with_sidecars: bool) -> Result<(), String> {
     let databases = instance_databases(data)?;
     std::fs::create_dir_all(out_dir).map_err(|e| e.to_string())?;
     let mut entries = Vec::new();
     for (name, source) in databases {
         let db_out = out_dir.join(&name);
-        backup(&source, &db_out, with_sidecars)?;
+        // `backup-all` is the instance equivalent of the whole-root `backup`:
+        // a database entry is the environment plus every database-scoped
+        // sharded collection (`<database>/<collection>/catalog.json`), never
+        // only `data.mdb`. Reuse the same consistent-copy and per-shard
+        // checksum path so both commands tell the same story.
+        let entry =
+            backup_tree::database_or_single_entry(&source, out_dir, &name, with_sidecars, None)?;
         let manifest = nonodb_core::BackupManifest::from_backup(&db_out, &source)
             .map_err(|e| e.to_string())?;
         nonodb_core::verify::write_manifest(&db_out, &manifest).map_err(|e| e.to_string())?;
         nonodb_core::backup_info::write(&db_out, &manifest).map_err(|e| e.to_string())?;
         entries.push(json!({
             "name": name,
+            "kind": entry.get("kind").cloned().unwrap_or_else(|| json!("single")),
+            "documents": entry.get("documents").cloned().unwrap_or(json!(0)),
+            "collections": entry.get("collections").cloned().unwrap_or_else(|| json!([])),
+            "sharded": entry.get("sharded").cloned().unwrap_or_else(|| json!([])),
             "sha256": manifest.sha256,
             "data_size": manifest.data_size,
             "created_at_ms": manifest.created_at_ms,
@@ -2400,7 +3057,13 @@ fn backup_all(data: &Path, out_dir: &Path, with_sidecars: bool) -> Result<(), St
     Ok(())
 }
 
-fn restore_all(backup: &Path, data: &Path, force: bool, verify: bool) -> Result<(), String> {
+fn restore_all(
+    backup: &Path,
+    data: &Path,
+    force: bool,
+    verify: bool,
+    repair: bool,
+) -> Result<(), String> {
     let manifest_path = backup.join("manifest.json");
     let raw = std::fs::read(&manifest_path)
         .map_err(|e| format!("read {}: {e}", manifest_path.display()))?;
@@ -2437,12 +3100,88 @@ fn restore_all(backup: &Path, data: &Path, force: bool, verify: bool) -> Result<
         }
         let target = data.join(name);
         restore_into(&source, &target, force, verify, None)?;
+        // A database entry may also own sharded collections. They are stored
+        // below the database entry, so restore them after the environment and
+        // sidecars have been swapped in.
+        if let Some(sharded) = item.get("sharded").and_then(Value::as_array) {
+            for nested in sharded {
+                let collection = nested
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .ok_or("sharded backup entry has no name")?;
+                if collection.contains('/') || collection.contains('\\') || collection == ".." {
+                    return Err(format!("invalid sharded collection name `{collection}`"));
+                }
+                let from = source.join(collection);
+                let to = target.join(collection);
+                if !from.join("catalog.json").is_file() {
+                    return Err(format!(
+                        "missing sharded catalog for `{name}/{collection}`: {}",
+                        from.display()
+                    ));
+                }
+                if to.exists() {
+                    if !force {
+                        return Err(format!(
+                            "{} already exists; use --force after stopping the daemon",
+                            to.display()
+                        ));
+                    }
+                    std::fs::remove_dir_all(&to).map_err(|e| e.to_string())?;
+                }
+                copy_tree(&from, &to)?;
+            }
+        }
     }
+    repair_after_restore(data, repair)?;
     eprintln!(
         "restore-all: {} databases -> {}",
         databases.len(),
         data.display()
     );
+    Ok(())
+}
+
+fn seg_cmd(args: &[String]) -> Result<(), String> {
+    let action = args.first().map(String::as_str).unwrap_or("verify");
+    let data = PathBuf::from(
+        args.get(1)
+            .ok_or("usage: nonodb-cli seg <verify|repair|gc|compact> <data-dir> <collection>")?,
+    );
+    let collection = args
+        .get(2)
+        .ok_or("usage: nonodb-cli seg <verify|repair|gc|compact> <data-dir> <collection>")?;
+    let store = nonodb_core::Store::open(&data).map_err(|error| error.to_string())?;
+    match action {
+        "verify" => {
+            let entries = store
+                .verify_columnar_segments(collection)
+                .map_err(|error| error.to_string())?;
+            println!("segments verified: {entries} buckets");
+        }
+        "repair" => {
+            let dropped = store
+                .gc_columnar_segments(collection)
+                .map_err(|error| error.to_string())?;
+            let entries = store
+                .verify_columnar_segments(collection)
+                .map_err(|error| error.to_string())?;
+            println!("segment repair dropped: {dropped}; verified: {entries} buckets");
+        }
+        "gc" => {
+            let dropped = store
+                .gc_columnar_segments(collection)
+                .map_err(|error| error.to_string())?;
+            println!("segment gc dropped: {dropped}");
+        }
+        "compact" => {
+            let rows = store
+                .compact_columnar(collection)
+                .map_err(|error| error.to_string())?;
+            println!("segment compact rows: {rows}");
+        }
+        other => return Err(format!("unknown seg action `{other}`")),
+    }
     Ok(())
 }
 
@@ -2508,6 +3247,873 @@ fn compact(data: &Path, force: bool) -> Result<(), String> {
         after as f64 / 1_048_576.0
     );
     Ok(())
+}
+
+/// Compacts a database environment and every sharded collection it owns, or a
+/// single sharded collection directory. Each shard is compacted through its own
+/// writer, so a collection with N shards performs N independent compactions.
+fn compact_target(data: &Path, force: bool) -> Result<(), String> {
+    if data.join("catalog.json").is_file() && !data.join("data.mdb").is_file() {
+        let name = data
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(|| format!("invalid sharded path: {}", data.display()))?;
+        let parent = data.parent().unwrap_or_else(|| Path::new("."));
+        return compact_sharded_collection(parent, name);
+    }
+    if data.join("catalog.json").is_file() && data.join("data.mdb").is_file() {
+        return Err(format!(
+            "{} contains both catalog.json and data.mdb; pass the database or collection directory",
+            data.display()
+        ));
+    }
+    let source = database_dir(data)?;
+    compact(&source, force)?;
+    for name in sharded_collection_dirs(&source)? {
+        compact_sharded_collection(&source, &name)?;
+    }
+    Ok(())
+}
+
+/// Names of collections directly below a database directory that have a
+/// sharded catalog.
+fn sharded_collection_dirs(database: &Path) -> Result<Vec<String>, String> {
+    let mut names = Vec::new();
+    let entries = match std::fs::read_dir(database) {
+        Ok(entries) => entries,
+        Err(error) => return Err(format!("read {}: {error}", database.display())),
+    };
+    for entry in entries {
+        let entry = entry.map_err(|e| e.to_string())?;
+        if !entry.file_type().is_ok_and(|ty| ty.is_dir()) {
+            continue;
+        }
+        if entry.path().join("catalog.json").is_file() {
+            names.push(entry.file_name().to_string_lossy().into_owned());
+        }
+    }
+    names.sort();
+    Ok(names)
+}
+
+fn compact_sharded_collection(database: &Path, name: &str) -> Result<(), String> {
+    // Check the metadata-only layout first so a missing or extra shard is a
+    // typed refusal instead of an LMDB open error naming only the collection.
+    let catalog = nonodb_core::shard::read_catalog(&database.join(name))
+        .map_err(|error| format!("catalog_invalid collection={name} error={error}"))?;
+    let layout = catalog.layout(database);
+    if !layout.missing_shards.is_empty() {
+        return Err(format!(
+            "missing_shard name={name} shards={:?} catalog_version={}",
+            layout.missing_shards, catalog.version
+        ));
+    }
+    if !layout.failed_shards.is_empty() {
+        return Err(format!(
+            "failed_shard name={name} shards={:?} catalog_version={}",
+            layout.failed_shards, catalog.version
+        ));
+    }
+    if !layout.extra_shards.is_empty() {
+        return Err(format!(
+            "extra_shard name={name} shards={:?} catalog_version={}",
+            layout.extra_shards, catalog.version
+        ));
+    }
+    let sharded = nonodb_core::shard::ShardedCollection::open(database, name)
+        .map_err(|error| format!("open sharded collection {name}: {error}"))?;
+    let version = sharded.catalog_version();
+    let shards = sharded.shard_count();
+    let before = sharded
+        .count(&json!({}))
+        .map_err(|error| error.to_string())?;
+    sharded.compact().map_err(|error| error.to_string())?;
+    if sharded.catalog_version() != version {
+        return Err(format!(
+            "catalog_mismatch collection={name} expected_version={version} actual_version={} after compact",
+            sharded.catalog_version()
+        ));
+    }
+    let after = sharded
+        .count(&json!({}))
+        .map_err(|error| error.to_string())?;
+    if after != before {
+        return Err(format!(
+            "document_count_mismatch collection={name} expected={before} actual={after} after compact"
+        ));
+    }
+    println!(
+        "sharded compact: {}/{name} {shards} shards, {after} docs",
+        database.display()
+    );
+    Ok(())
+}
+
+/// Validates and repairs sharded catalogs after a restore. With `--repair` a
+/// stale catalog temp file or an interrupted restore marker is cleared; a
+/// missing or failed shard is refused with a typed error naming the collection
+/// instead of being silently skipped.
+fn repair_after_restore(root: &Path, enabled: bool) -> Result<(), String> {
+    if !enabled {
+        return Ok(());
+    }
+    let mut found = 0usize;
+    // A restored root may itself be one sharded collection directory.
+    if root.join("catalog.json").is_file() {
+        if let Some(name) = root.file_name().and_then(|name| name.to_str()) {
+            let database = root.parent().unwrap_or_else(|| Path::new("."));
+            repair_sharded_catalog(database, name)?;
+            found += 1;
+        }
+    }
+    for database in direct_directories(root)? {
+        if !database.join("data.mdb").is_file() && !database.join("catalog.json").is_file() {
+            continue;
+        }
+        if database.join("catalog.json").is_file() && !database.join("data.mdb").is_file() {
+            let name = database
+                .file_name()
+                .and_then(|name| name.to_str())
+                .ok_or_else(|| format!("invalid sharded path: {}", database.display()))?;
+            repair_sharded_catalog(root, name)?;
+            found += 1;
+        }
+        for name in sharded_collection_dirs(&database)? {
+            repair_sharded_catalog(&database, &name)?;
+            found += 1;
+        }
+    }
+    eprintln!("restore repair: {found} sharded catalogs validated");
+    Ok(())
+}
+
+fn direct_directories(root: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut out = Vec::new();
+    let entries = match std::fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(out),
+        Err(error) => return Err(format!("read {}: {error}", root.display())),
+    };
+    for entry in entries {
+        let entry = entry.map_err(|e| e.to_string())?;
+        if entry.file_type().is_ok_and(|ty| ty.is_dir()) {
+            out.push(entry.path());
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
+fn repair_sharded_catalog(database: &Path, name: &str) -> Result<(), String> {
+    let collection_root = database.join(name);
+    let raw = std::fs::read(collection_root.join("catalog.json")).map_err(|error| {
+        format!(
+            "catalog_invalid collection={name} path={} error={error}",
+            collection_root.join("catalog.json").display()
+        )
+    })?;
+    let catalog: nonodb_core::shard::ShardCatalog =
+        serde_json::from_slice(&raw).map_err(|error| {
+            format!(
+                "catalog_invalid collection={name} path={} error={error}",
+                collection_root.join("catalog.json").display()
+            )
+        })?;
+    if catalog.name != name {
+        return Err(format!(
+            "catalog_mismatch collection={name} field=name expected={name} actual={}",
+            catalog.name
+        ));
+    }
+    let report = nonodb_core::shard::repair_catalog_layout(database, name).map_err(|error| {
+        let text = error.to_string();
+        if text.contains("missing_shard")
+            || text.contains("failed_shard")
+            || text.contains("extra_shard")
+            || text.contains("catalog_busy")
+            || text.contains("CatalogBusy")
+        {
+            text
+        } else {
+            format!("catalog_invalid collection={name} error={text}")
+        }
+    })?;
+    if report.repaired {
+        println!(
+            "restore repair: {}/{name} catalog v{} -> v{}, {}/{} shards present",
+            database.display(),
+            report.catalog_version_before,
+            report.catalog_version_after,
+            report.shards_present,
+            report.shards_recorded
+        );
+    }
+    Ok(())
+}
+
+struct ExportOptions {
+    data: PathBuf,
+    collection: String,
+    format: String,
+    out: Option<PathBuf>,
+    filter: Value,
+    limit: Option<usize>,
+}
+
+enum ExportTarget {
+    Single {
+        database: PathBuf,
+        collection: String,
+    },
+    Sharded {
+        database: PathBuf,
+        collection: String,
+    },
+}
+
+fn export_cmd(args: &[String]) -> Result<(), String> {
+    const USAGE: &str = "usage: nonodb-cli export <data-dir> <collection> [--format json|ndjson|csv] [--out FILE] [--filter JSON] [--limit N]";
+    let mut positional = Vec::new();
+    let mut format = "json".to_string();
+    let mut out = None;
+    let mut filter = json!({});
+    let mut limit = None;
+    let mut index = 0;
+    while index < args.len() {
+        let arg = &args[index];
+        match arg.as_str() {
+            "--format" => {
+                index += 1;
+                format = args
+                    .get(index)
+                    .ok_or("--format requires json, ndjson or csv")?
+                    .clone();
+            }
+            _ if arg.starts_with("--format=") => {
+                format = arg["--format=".len()..].to_string();
+            }
+            "--out" => {
+                index += 1;
+                out = Some(PathBuf::from(
+                    args.get(index).ok_or("--out requires a path")?,
+                ));
+            }
+            _ if arg.starts_with("--out=") => {
+                out = Some(PathBuf::from(&arg["--out=".len()..]));
+            }
+            "--filter" => {
+                index += 1;
+                let raw = args.get(index).ok_or("--filter requires JSON")?;
+                filter =
+                    serde_json::from_str(raw).map_err(|e| format!("invalid --filter JSON: {e}"))?;
+            }
+            _ if arg.starts_with("--filter=") => {
+                filter = serde_json::from_str(&arg["--filter=".len()..])
+                    .map_err(|e| format!("invalid --filter JSON: {e}"))?;
+            }
+            "--limit" => {
+                index += 1;
+                limit = Some(
+                    args.get(index)
+                        .ok_or("--limit requires a number")?
+                        .parse::<usize>()
+                        .map_err(|e| format!("invalid --limit: {e}"))?,
+                );
+            }
+            _ if arg.starts_with("--limit=") => {
+                limit = Some(
+                    arg["--limit=".len()..]
+                        .parse::<usize>()
+                        .map_err(|e| format!("invalid --limit: {e}"))?,
+                );
+            }
+            _ if arg.starts_with('-') => return Err(format!("unknown export option: {arg}")),
+            _ => positional.push(arg.clone()),
+        }
+        index += 1;
+    }
+    if positional.len() != 2 {
+        return Err(USAGE.into());
+    }
+    if !matches!(format.as_str(), "json" | "ndjson" | "csv") {
+        return Err(format!(
+            "unsupported export format `{format}` (use json, ndjson or csv)"
+        ));
+    }
+    let options = ExportOptions {
+        data: PathBuf::from(&positional[0]),
+        collection: positional[1].clone(),
+        format,
+        out,
+        filter,
+        limit,
+    };
+    let target = resolve_export_target(&options.data, &options.collection)?;
+    match target {
+        ExportTarget::Sharded {
+            database,
+            collection,
+        } => {
+            let sharded =
+                nonodb_core::shard::ShardedCollection::open_read_only(&database, &collection)
+                    .map_err(|error| error.to_string())?;
+            let base = options.filter.clone();
+            export_docs(
+                move |cursor, page| {
+                    let query = export_query(base.clone(), cursor, page);
+                    sharded.find(&query).map_err(|error| error.to_string())
+                },
+                &options.format,
+                options.out.as_deref(),
+                options.limit,
+            )
+        }
+        ExportTarget::Single {
+            database,
+            collection,
+        } => {
+            let store =
+                nonodb_core::Store::open_read_only(&database).map_err(|error| error.to_string())?;
+            let coll = store
+                .collection(&collection)
+                .map_err(|error| error.to_string())?;
+            let base = options.filter.clone();
+            export_docs(
+                move |cursor, page| {
+                    let query = export_query(base.clone(), cursor, page);
+                    coll.find(&query).map_err(|error| error.to_string())
+                },
+                &options.format,
+                options.out.as_deref(),
+                options.limit,
+            )
+        }
+    }
+}
+
+/// Offline `standard` → `columnar` migration.
+///
+/// New collections are one-shard columnar sharded catalogs by default;
+/// `standard` is legacy read/write only and is never converted in place. This
+/// command copies one legacy standard collection into a new one-shard sharded
+/// columnar collection in the same database root, verifies
+/// documents/checksum/history/indexes/TTL, and only drops the source when
+/// `--drop-source` is explicit. The daemon must be stopped: the environment is
+/// opened read-write with no daemon lock.
+const MIGRATE_USAGE: &str = "usage: nonodb-cli migrate-collection <data-dir> <source> [target] \
+[--verify] [--drop-source] [--dry-run] [--json]";
+
+struct MigrateOptions {
+    data: PathBuf,
+    source: String,
+    target: Option<String>,
+    verify: bool,
+    drop_source: bool,
+    dry_run: bool,
+    json: bool,
+}
+
+fn parse_migrate_options(args: &[String]) -> Result<MigrateOptions, String> {
+    let mut positional = Vec::new();
+    let mut verify = false;
+    let mut drop_source = false;
+    let mut dry_run = false;
+    let mut json_out = false;
+    for arg in args {
+        match arg.as_str() {
+            "--verify" => verify = true,
+            "--drop-source" | "--drop_source" => drop_source = true,
+            "--dry-run" | "--dry_run" => dry_run = true,
+            "--json" => json_out = true,
+            other if other.starts_with("--") => {
+                return Err(format!("unknown option: {other}\n{MIGRATE_USAGE}"));
+            }
+            other => positional.push(other.to_string()),
+        }
+    }
+    if positional.len() < 2 || positional.len() > 3 {
+        return Err(MIGRATE_USAGE.into());
+    }
+    let data = PathBuf::from(&positional[0]);
+    let source = positional[1].clone();
+    let target = positional.get(2).cloned();
+    if target.as_deref() == Some(source.as_str()) {
+        return Err(format!(
+            "migration_target_invalid: target must differ from the source collection\n{MIGRATE_USAGE}"
+        ));
+    }
+    if dry_run && drop_source {
+        return Err("--drop-source cannot be combined with --dry-run".into());
+    }
+    Ok(MigrateOptions {
+        data,
+        source,
+        target,
+        verify,
+        drop_source,
+        dry_run,
+        json: json_out,
+    })
+}
+
+fn migration_error(code: &str, message: impl Into<String>) -> (String, String) {
+    (code.to_string(), message.into())
+}
+
+fn run_migration(options: &MigrateOptions) -> Result<Value, (String, String)> {
+    let database = database_dir(&options.data).map_err(|err| {
+        migration_error(
+            "migration_data_dir",
+            format!("{} ({err})", options.data.display()),
+        )
+    })?;
+    let store = nonodb_core::Store::open(&database)
+        .map_err(|err| migration_error(err.code(), err.to_string()))?;
+
+    let source_profile = store
+        .collection_profile(&options.source)
+        .map_err(|err| migration_error(err.code(), err.to_string()))?;
+    let Some(source_profile) = source_profile else {
+        return Err(migration_error(
+            "migration_source_missing",
+            format!(
+                "collection `{}` does not exist in {}",
+                options.source,
+                database.display()
+            ),
+        ));
+    };
+    if source_profile != nonodb_core::CollectionProfile::Standard {
+        return Err(migration_error(
+            "migration_source_not_standard",
+            format!(
+                "collection `{}` is `{}`; only legacy standard collections migrate to columnar",
+                options.source,
+                source_profile.as_str()
+            ),
+        ));
+    }
+
+    let target = options
+        .target
+        .clone()
+        .unwrap_or_else(|| format!("{}_columnar", options.source));
+    if store
+        .collection_profile(&target)
+        .map_err(|err| migration_error(err.code(), err.to_string()))?
+        .is_some()
+    {
+        return Err(migration_error(
+            "migration_target_exists",
+            format!(
+                "target collection `{target}` already exists; choose another name (the source is untouched)"
+            ),
+        ));
+    }
+    if store
+        .sharded_catalog(&target)
+        .map_err(|err| migration_error(err.code(), err.to_string()))?
+        .is_some()
+        || database.join(&target).exists()
+    {
+        return Err(migration_error(
+            "migration_target_exists",
+            format!(
+                "target collection `{target}` already exists as a sharded collection or catalog directory"
+            ),
+        ));
+    }
+
+    if options.dry_run {
+        let documents = store
+            .collection(&options.source)
+            .and_then(|coll| coll.count(&json!({})))
+            .map_err(|err| migration_error(err.code(), err.to_string()))?;
+        return Ok(json!({
+            "ok": true,
+            "dry_run": true,
+            "source": options.source,
+            "source_profile": source_profile.as_str(),
+            "target": target,
+            "target_profile": "columnar",
+            "target_sharded": true,
+            "target_shard_count": 1,
+            "documents": documents,
+            "database": database,
+            "verified": false,
+            "note": "no changes written",
+        }));
+    }
+
+    let settings = nonodb_core::columnar::Settings::default();
+    let report = nonodb_core::migration::migrate_to_columnar(
+        &store,
+        &options.source,
+        &store,
+        &target,
+        &settings,
+    )
+    .map_err(|err| migration_error(err.code(), err.to_string()))?;
+
+    let mut dropped = false;
+    if options.drop_source {
+        store
+            .drop_collection(&report.source)
+            .map_err(|err| migration_error(err.code(), err.to_string()))?;
+        dropped = store
+            .collection_profile(&report.source)
+            .map_err(|err| migration_error(err.code(), err.to_string()))?
+            .is_none();
+        if !dropped {
+            return Err(migration_error(
+                "migration_drop_source_failed",
+                format!(
+                    "target `{}` is complete but the source `{}` still exists",
+                    report.target, report.source
+                ),
+            ));
+        }
+    }
+
+    let target_shard_count = store
+        .sharded_catalog(&report.target)
+        .map_err(|err| migration_error(err.code(), err.to_string()))?
+        .map(|catalog| catalog.shards.len())
+        .unwrap_or(0);
+    let mut out = json!({
+        "ok": true,
+        "dry_run": false,
+        "source": report.source,
+        "source_profile": "standard",
+        "target": report.target,
+        "target_profile": "columnar",
+        "target_sharded": target_shard_count == 1,
+        "target_shard_count": target_shard_count,
+        "documents": report.documents,
+        "database": database,
+        "source_dropped": dropped,
+        "verified": true,
+    });
+    if options.verify {
+        out["verification"] = json!({
+            "documents": report.documents,
+            "checksum": report.checksum,
+            "history_ids": report.history_ids,
+            "history_max_versions": report.history_max_versions,
+            "indexes": report.indexes,
+            "text_indexes": report.text_indexes,
+            "fuzzy_indexes": report.fuzzy_indexes,
+            "vector_indexes": report.vector_indexes,
+            "ttl_seconds": report.ttl_seconds,
+            "ttl_field": report.ttl_field,
+            "counts_checksum_history_indexes_ttl": "equal",
+        });
+    }
+    Ok(out)
+}
+
+fn migrate_collection_cmd(args: &[String]) -> Result<(), String> {
+    let options = parse_migrate_options(args)?;
+    match run_migration(&options) {
+        Ok(report) => {
+            if options.json {
+                println!("{}", serde_json::to_string_pretty(&report).unwrap());
+            } else {
+                let target = report["target"].as_str().unwrap_or_default();
+                let source = report["source"].as_str().unwrap_or_default();
+                if report["dry_run"].as_bool() == Some(true) {
+                    println!(
+                        "dry run: {source} -> {target}, {} documents, nothing written",
+                        report["documents"]
+                    );
+                } else {
+                    println!(
+                        "migrated {source} -> {target}: {} documents verified",
+                        report["documents"]
+                    );
+                    if let Some(verification) = report.get("verification") {
+                        println!(
+                            "  checksum {} · history ids {} · indexes {} · ttl {}{}",
+                            verification["checksum"].as_str().unwrap_or("-"),
+                            verification["history_ids"],
+                            verification["indexes"],
+                            verification["ttl_seconds"],
+                            verification["ttl_field"]
+                                .as_str()
+                                .map(|field| format!(" ({field})"))
+                                .unwrap_or_default(),
+                        );
+                    }
+                    if report["source_dropped"].as_bool() == Some(true) {
+                        println!("  source collection dropped (--drop-source)");
+                    } else {
+                        println!("  source untouched; drop it with --drop-source");
+                    }
+                }
+            }
+            Ok(())
+        }
+        Err((code, message)) => {
+            if options.json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&json!({
+                        "ok": false,
+                        "error": {"code": code, "message": message},
+                    }))
+                    .unwrap()
+                );
+                std::process::exit(1);
+            }
+            Err(format!("{code}: {message}"))
+        }
+    }
+}
+
+fn resolve_export_target(data: &Path, collection: &str) -> Result<ExportTarget, String> {
+    let nested = data.join(collection);
+    if nested.join("catalog.json").is_file() {
+        return Ok(ExportTarget::Sharded {
+            database: data.to_path_buf(),
+            collection: collection.to_string(),
+        });
+    }
+    if data.join("catalog.json").is_file()
+        && data.file_name().and_then(|name| name.to_str()) == Some(collection)
+    {
+        return Ok(ExportTarget::Sharded {
+            database: data
+                .parent()
+                .unwrap_or_else(|| Path::new("."))
+                .to_path_buf(),
+            collection: collection.to_string(),
+        });
+    }
+    if data.join("data.mdb").is_file() {
+        return Ok(ExportTarget::Single {
+            database: data.to_path_buf(),
+            collection: collection.to_string(),
+        });
+    }
+    let selected = data.join(selected_database());
+    if selected.join(collection).join("catalog.json").is_file() {
+        return Ok(ExportTarget::Sharded {
+            database: selected,
+            collection: collection.to_string(),
+        });
+    }
+    if selected.join("data.mdb").is_file() {
+        return Ok(ExportTarget::Single {
+            database: selected,
+            collection: collection.to_string(),
+        });
+    }
+    let default = data.join("default");
+    if default.join(collection).join("catalog.json").is_file() {
+        return Ok(ExportTarget::Sharded {
+            database: default,
+            collection: collection.to_string(),
+        });
+    }
+    if default.join("data.mdb").is_file() {
+        return Ok(ExportTarget::Single {
+            database: default,
+            collection: collection.to_string(),
+        });
+    }
+    Err(format!(
+        "missing data.mdb or {collection}/catalog.json in {}",
+        data.display()
+    ))
+}
+
+fn export_query(
+    base: Value,
+    cursor: Option<Value>,
+    limit: usize,
+) -> nonodb_core::collection::FindQuery {
+    let filter = match cursor {
+        Some(cursor) => json!({"$and": [base, {"_id": {"$gt": cursor}}]}),
+        None => base,
+    };
+    nonodb_core::collection::FindQuery {
+        filter,
+        projection: None,
+        sort: vec![("_id".to_string(), 1)],
+        skip: 0,
+        limit: Some(limit),
+        comment: Some("nonodb-cli export".into()),
+        max_time_ms: None,
+        hint: None,
+    }
+}
+
+const EXPORT_PAGE: usize = 1000;
+
+fn export_docs<F>(
+    mut fetch: F,
+    format: &str,
+    out: Option<&Path>,
+    limit: Option<usize>,
+) -> Result<(), String>
+where
+    F: FnMut(Option<Value>, usize) -> Result<Vec<Value>, String>,
+{
+    let mut sink: Box<dyn Write> = match out {
+        Some(path) => Box::new(std::io::BufWriter::new(
+            std::fs::File::create(path).map_err(|e| format!("create {}: {e}", path.display()))?,
+        )),
+        None => Box::new(std::io::BufWriter::new(std::io::stdout())),
+    };
+    if format == "csv" {
+        export_csv(&mut fetch, &mut sink, limit)
+    } else {
+        export_stream(&mut fetch, format, &mut sink, limit)
+    }
+}
+
+fn export_stream<F>(
+    fetch: &mut F,
+    format: &str,
+    sink: &mut dyn Write,
+    limit: Option<usize>,
+) -> Result<(), String>
+where
+    F: FnMut(Option<Value>, usize) -> Result<Vec<Value>, String>,
+{
+    let mut cursor = None;
+    let mut emitted = 0usize;
+    let mut first = true;
+    if format == "json" {
+        sink.write_all(b"[").map_err(|e| e.to_string())?;
+    }
+    loop {
+        let want = match limit {
+            Some(limit) if emitted >= limit => break,
+            Some(limit) => (limit - emitted).clamp(1, EXPORT_PAGE),
+            None => EXPORT_PAGE,
+        };
+        let docs = fetch(cursor.clone(), want)?;
+        let count = docs.len();
+        for doc in docs {
+            if limit.is_some_and(|limit| emitted >= limit) {
+                break;
+            }
+            cursor = doc.get("_id").cloned();
+            match format {
+                "json" => {
+                    if !first {
+                        sink.write_all(b",\n").map_err(|e| e.to_string())?;
+                    }
+                    first = false;
+                    serde_json::to_writer(&mut *sink, &doc).map_err(|e| e.to_string())?;
+                }
+                _ => {
+                    serde_json::to_writer(&mut *sink, &doc).map_err(|e| e.to_string())?;
+                    sink.write_all(b"\n").map_err(|e| e.to_string())?;
+                }
+            }
+            emitted += 1;
+        }
+        if count < want {
+            break;
+        }
+    }
+    if format == "json" {
+        sink.write_all(b"\n]\n").map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn export_csv<F>(fetch: &mut F, sink: &mut dyn Write, limit: Option<usize>) -> Result<(), String>
+where
+    F: FnMut(Option<Value>, usize) -> Result<Vec<Value>, String>,
+{
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|value| value.as_nanos())
+        .unwrap_or(0);
+    let spool = std::env::temp_dir().join(format!(
+        "nonodb-export-{}-{stamp}.ndjson",
+        std::process::id()
+    ));
+    let mut spool_file = std::io::BufWriter::new(
+        std::fs::File::create(&spool).map_err(|e| format!("create {}: {e}", spool.display()))?,
+    );
+    let mut columns: Vec<String> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let result = (|| -> Result<(), String> {
+        let mut cursor = None;
+        let mut emitted = 0usize;
+        loop {
+            let want = match limit {
+                Some(limit) if emitted >= limit => break,
+                Some(limit) => (limit - emitted).clamp(1, EXPORT_PAGE),
+                None => EXPORT_PAGE,
+            };
+            let docs = fetch(cursor.clone(), want)?;
+            let count = docs.len();
+            for doc in docs {
+                if limit.is_some_and(|limit| emitted >= limit) {
+                    break;
+                }
+                cursor = doc.get("_id").cloned();
+                if let Some(object) = doc.as_object() {
+                    for key in object.keys() {
+                        if seen.insert(key.clone()) {
+                            columns.push(key.clone());
+                        }
+                    }
+                }
+                serde_json::to_writer(&mut spool_file, &doc).map_err(|e| e.to_string())?;
+                spool_file.write_all(b"\n").map_err(|e| e.to_string())?;
+                emitted += 1;
+            }
+            if count < want {
+                break;
+            }
+        }
+        spool_file.flush().map_err(|e| e.to_string())?;
+        sink.write_all(csv_row(&columns).as_bytes())
+            .map_err(|e| e.to_string())?;
+        let reader = std::io::BufReader::new(
+            std::fs::File::open(&spool).map_err(|e| format!("open {}: {e}", spool.display()))?,
+        );
+        for line in reader.lines() {
+            let line = line.map_err(|e| e.to_string())?;
+            if line.is_empty() {
+                continue;
+            }
+            let doc: Value = serde_json::from_str(&line).map_err(|e| e.to_string())?;
+            let values: Vec<String> = columns
+                .iter()
+                .map(|column| csv_field(doc.get(column)))
+                .collect();
+            sink.write_all(csv_row(&values).as_bytes())
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    })();
+    let _ = std::fs::remove_file(&spool);
+    result
+}
+
+fn csv_row(values: &[String]) -> String {
+    let mut line = values
+        .iter()
+        .map(|value| format!("\"{}\"", value.replace('"', "\"\"")))
+        .collect::<Vec<_>>()
+        .join(",");
+    line.push('\n');
+    line
+}
+
+fn csv_field(value: Option<&Value>) -> String {
+    match value {
+        None | Some(Value::Null) => String::new(),
+        Some(Value::String(text)) => text.clone(),
+        Some(other) => other.to_string(),
+    }
 }
 
 fn backup(data: &Path, out_dir: &Path, with_sidecars: bool) -> Result<(), String> {
@@ -2612,7 +4218,539 @@ fn restore_tree(source: &Path, target: &Path, identity: Option<&str>) -> Result<
     Ok(())
 }
 
+fn verify_backup_cmd(backup: &Path, as_json: bool) -> Result<(), String> {
+    if archive_age::is_encrypted(backup) {
+        return Err(format!(
+            "encrypted_archive path={} error=verify-backup verifies unencrypted backups; restore with NONODB_BACKUP_IDENTITY_FILE",
+            backup.display()
+        ));
+    }
+    let manifest_path = backup.join("manifest.json");
+    let raw = match std::fs::read(&manifest_path) {
+        Ok(raw) => raw,
+        Err(error) => {
+            return Err(format!(
+                "missing {} in {}: {error}",
+                nonodb_core::verify::MANIFEST_FILE,
+                backup.display()
+            ));
+        }
+    };
+    let manifest: Value = serde_json::from_slice(&raw)
+        .map_err(|error| format!("invalid {}: {error}", manifest_path.display()))?;
+    match manifest.get("kind").and_then(Value::as_str) {
+        Some("nonodb-root-backup") => {
+            let summary = verify_root_backup(backup, &manifest)?;
+            if as_json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&summary).map_err(|e| e.to_string())?
+                );
+            } else {
+                println!(
+                    "verified: {} ({} entries, {} documents)",
+                    backup.display(),
+                    summary["entries_verified"],
+                    summary["documents"]
+                );
+            }
+        }
+        Some("nonodb-instance-backup") => {
+            let summary = verify_instance_backup(backup, &manifest)?;
+            if as_json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&summary).map_err(|e| e.to_string())?
+                );
+            } else {
+                println!(
+                    "verified: {} ({} databases, {} documents)",
+                    backup.display(),
+                    summary["databases_verified"],
+                    summary["documents"]
+                );
+            }
+        }
+        _ => {
+            let checked = nonodb_core::verify_backup(backup).map_err(|e| e.to_string())?;
+            if as_json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&checked).map_err(|e| e.to_string())?
+                );
+            } else {
+                eprintln!(
+                    "manifest: source={} created_at_ms={} size={} sha256={}",
+                    checked.manifest.source,
+                    checked.manifest.created_at_ms,
+                    checked.manifest.data_size,
+                    checked.manifest.sha256
+                );
+                print_report(&checked.report);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn verify_root_backup(backup: &Path, manifest: &Value) -> Result<Value, String> {
+    if manifest.get("version").and_then(Value::as_u64) != Some(1) {
+        return Err(format!(
+            "manifest_invalid path={} error=unsupported version",
+            backup.join("manifest.json").display()
+        ));
+    }
+    if manifest
+        .get("failed_entries")
+        .and_then(Value::as_u64)
+        .unwrap_or(0)
+        != 0
+    {
+        return Err(format!(
+            "manifest_invalid path={} error=backup contains failed entries",
+            backup.join("manifest.json").display()
+        ));
+    }
+    let entries = manifest
+        .get("entries")
+        .and_then(Value::as_array)
+        .ok_or("manifest_invalid error=entries is not an array")?;
+    let mut verified = Vec::with_capacity(entries.len());
+    let mut documents = 0u64;
+    let mut shards = 0u64;
+    for entry in entries {
+        let summary = verify_tree_entry(backup, entry)?;
+        documents = documents.saturating_add(summary["documents"].as_u64().unwrap_or(0));
+        shards = shards.saturating_add(summary["shards"].as_u64().unwrap_or(0));
+        verified.push(summary);
+    }
+    Ok(json!({
+        "version": 1,
+        "kind": "nonodb-root-backup",
+        "path": backup.display().to_string(),
+        "entries_total": manifest["entries_total"],
+        "entries_verified": verified.len(),
+        "documents": documents,
+        "shards": shards,
+        "entries": verified,
+    }))
+}
+
+fn verify_instance_backup(backup: &Path, manifest: &Value) -> Result<Value, String> {
+    if manifest.get("version").and_then(Value::as_u64) != Some(1) {
+        return Err("manifest_invalid error=unsupported instance version".into());
+    }
+    let databases = manifest
+        .get("databases")
+        .and_then(Value::as_array)
+        .ok_or("manifest_invalid error=databases is not an array")?;
+    if databases.is_empty() {
+        return Err("manifest_invalid error=instance backup contains no databases".into());
+    }
+    let mut verified = Vec::with_capacity(databases.len());
+    let mut documents = 0u64;
+    let mut shards = 0u64;
+    for item in databases {
+        let name = item
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or("manifest_invalid error=database entry has no name")?;
+        let database_root = safe_manifest_path(backup, name, "database")?;
+        // Validate every manifest hash before the deep LMDB walk so a
+        // corrupted shard is refused with a typed, shard-naming error.
+        let kind = item.get("kind").and_then(Value::as_str).unwrap_or("single");
+        check_tree_artifact(
+            &format!("entry={name}"),
+            &database_root.join("data.mdb"),
+            item.get("data_size").and_then(Value::as_u64),
+            item.get("sha256").and_then(Value::as_str),
+        )?;
+        if kind == "database" {
+            verify_entry_sharded(&database_root, name, item)?;
+        }
+        let checked = nonodb_core::verify_backup(&database_root).map_err(|e| e.to_string())?;
+        let entry_documents = checked.report.documents;
+        if let Some(expected) = item.get("documents").and_then(Value::as_u64) {
+            if expected != entry_documents {
+                return Err(format!(
+                    "document_count_mismatch entry={name} expected={expected} actual={entry_documents}"
+                ));
+            }
+        }
+        let entry_shards = checked
+            .report
+            .sharded
+            .values()
+            .map(|value| value.shards.len() as u64)
+            .sum::<u64>();
+        let mut summary = verify_tree_entry_summary(name, kind, entry_documents, entry_shards);
+        summary["sha256"] = json!(checked.manifest.sha256);
+        summary["created_at_ms"] = json!(checked.manifest.created_at_ms);
+        documents = documents.saturating_add(entry_documents);
+        shards = shards.saturating_add(entry_shards);
+        verified.push(summary);
+    }
+    Ok(json!({
+        "version": 1,
+        "kind": "nonodb-instance-backup",
+        "path": backup.display().to_string(),
+        "databases_total": databases.len(),
+        "databases_verified": verified.len(),
+        "documents": documents,
+        "shards": shards,
+        "databases": verified,
+    }))
+}
+
+fn verify_tree_entry(image: &Path, entry: &Value) -> Result<Value, String> {
+    let name = entry
+        .get("name")
+        .and_then(Value::as_str)
+        .ok_or("manifest_invalid error=entry has no name")?;
+    let kind = entry
+        .get("kind")
+        .and_then(Value::as_str)
+        .unwrap_or("single");
+    let root = safe_manifest_path(image, name, "entry")?;
+    match kind {
+        "single" | "database" => {
+            check_tree_artifact(
+                &format!("entry={name}"),
+                &root.join("data.mdb"),
+                entry.get("data_size").and_then(Value::as_u64),
+                entry.get("sha256").and_then(Value::as_str),
+            )?;
+            if kind == "database" {
+                verify_entry_sharded(&root, name, entry)?;
+            }
+            let report = nonodb_core::verify_data_dir(&root).map_err(|e| e.to_string())?;
+            let documents = report.documents;
+            if let Some(expected) = entry.get("documents").and_then(Value::as_u64) {
+                if expected != documents {
+                    return Err(format!(
+                        "document_count_mismatch entry={name} expected={expected} actual={documents}"
+                    ));
+                }
+            }
+            let shards = report
+                .sharded
+                .values()
+                .map(|value| value.shards.len() as u64)
+                .sum::<u64>();
+            Ok(verify_tree_entry_summary(name, kind, documents, shards))
+        }
+        "sharded" => verify_sharded_image_entry(&root, name, entry),
+        other => Err(format!(
+            "manifest_invalid entry={name} error=unsupported kind `{other}`"
+        )),
+    }
+}
+
+fn verify_tree_entry_summary(name: &str, kind: &str, documents: u64, shards: u64) -> Value {
+    json!({
+        "name": name,
+        "kind": kind,
+        "documents": documents,
+        "shards": shards,
+    })
+}
+
+/// Verifies a sharded collection entry whose catalog and shards are the entry
+/// root itself (a top-level `ROOT/<collection>/catalog.json`).
+fn verify_sharded_image_entry(root: &Path, name: &str, entry: &Value) -> Result<Value, String> {
+    let catalog = nonodb_core::shard::read_catalog(root).map_err(|e| {
+        format!(
+            "missing_artifact entry={name} path={} error={e}",
+            root.join("catalog.json").display()
+        )
+    })?;
+    check_tree_artifact(
+        &format!("entry={name} catalog={}", catalog.collection),
+        &root.join("catalog.json"),
+        None,
+        entry.pointer("/catalog/sha256").and_then(Value::as_str),
+    )?;
+    if let Some(expected_version) = entry.get("catalog_version").and_then(Value::as_u64) {
+        if expected_version != catalog.version {
+            return Err(format!(
+                "catalog_mismatch entry={name} expected_version={expected_version} actual_version={}",
+                catalog.version
+            ));
+        }
+    }
+    check_tree_artifact(
+        &format!("entry={name} catalog_lock={}", catalog.collection),
+        &root.join("CATALOG.lock"),
+        None,
+        entry
+            .pointer("/catalog_lock/sha256")
+            .and_then(Value::as_str),
+    )?;
+    let shards = entry
+        .get("shards")
+        .and_then(Value::as_array)
+        .ok_or_else(|| format!("manifest_invalid entry={name} error=shards is not an array"))?;
+    if let Some(expected) = entry
+        .pointer("/catalog/shard_count")
+        .and_then(Value::as_u64)
+    {
+        if expected != catalog.shards.len() as u64 {
+            return Err(format!(
+                "catalog_mismatch entry={name} expected_shards={expected} actual_shards={}",
+                catalog.shards.len()
+            ));
+        }
+    }
+    let mut documents = 0u64;
+    for shard in shards {
+        let relative = shard
+            .get("path")
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("manifest_invalid entry={name} error=shard has no path"))?;
+        let shard_root =
+            safe_manifest_path(root, relative, &format!("entry={name} shard={relative}"))?;
+        check_tree_artifact(
+            &format!("entry={name} shard={relative}"),
+            &shard_root.join("data.mdb"),
+            shard.get("data_size").and_then(Value::as_u64),
+            shard.get("sha256").and_then(Value::as_str),
+        )?;
+        let report = nonodb_core::verify_data_dir(&shard_root).map_err(|e| e.to_string())?;
+        let rows = report
+            .collections
+            .get(&catalog.collection)
+            .map(|value| value.documents)
+            .unwrap_or(0);
+        if let Some(expected) = shard.get("documents").and_then(Value::as_u64) {
+            if expected != rows {
+                return Err(format!(
+                    "document_count_mismatch entry={name} shard={relative} expected={expected} actual={rows}"
+                ));
+            }
+        }
+        documents = documents.saturating_add(rows);
+    }
+    if let Some(expected) = entry.get("documents").and_then(Value::as_u64) {
+        if expected != documents {
+            return Err(format!(
+                "document_count_mismatch entry={name} expected={expected} actual={documents}"
+            ));
+        }
+    }
+    Ok(json!({
+        "name": name,
+        "kind": "sharded",
+        "collection": catalog.collection,
+        "catalog_version": catalog.version,
+        "documents": documents,
+        "shards": catalog.shards.len() as u64,
+    }))
+}
+
+/// Validates the nested sharded collections of a database entry. Shard paths
+/// are relative to the database root, matching the whole-root manifest.
+fn verify_entry_sharded(
+    database_root: &Path,
+    entry_name: &str,
+    entry: &Value,
+) -> Result<(), String> {
+    let Some(collections) = entry.get("sharded").and_then(Value::as_array) else {
+        return Ok(());
+    };
+    for nested in collections {
+        let name = nested.get("name").and_then(Value::as_str).ok_or_else(|| {
+            format!("manifest_invalid entry={entry_name} error=sharded entry has no name")
+        })?;
+        let collection_root = safe_manifest_path(
+            database_root,
+            name,
+            &format!("entry={entry_name} collection={name}"),
+        )?;
+        check_tree_artifact(
+            &format!("entry={entry_name} collection={name} artifact=catalog"),
+            &collection_root.join("catalog.json"),
+            None,
+            nested.pointer("/catalog/sha256").and_then(Value::as_str),
+        )?;
+        check_tree_artifact(
+            &format!("entry={entry_name} collection={name} artifact=catalog_lock"),
+            &collection_root.join("CATALOG.lock"),
+            None,
+            nested
+                .pointer("/catalog_lock/sha256")
+                .and_then(Value::as_str),
+        )?;
+        let catalog = nonodb_core::shard::read_catalog(&collection_root).map_err(|e| {
+            format!("catalog_invalid entry={entry_name} collection={name} error={e}")
+        })?;
+        if let Some(expected) = nested.get("catalog_version").and_then(Value::as_u64) {
+            if expected != catalog.version {
+                return Err(format!(
+                    "catalog_mismatch entry={entry_name} collection={name} expected_version={expected} actual_version={}",
+                    catalog.version
+                ));
+            }
+        }
+        let shards = nested.get("shards").and_then(Value::as_array).ok_or_else(|| {
+            format!("manifest_invalid entry={entry_name} collection={name} error=shards is not an array")
+        })?;
+        if let Some(expected) = nested
+            .pointer("/catalog/shard_count")
+            .and_then(Value::as_u64)
+        {
+            if expected != catalog.shards.len() as u64 {
+                return Err(format!(
+                    "catalog_mismatch entry={entry_name} collection={name} expected_shards={expected} actual_shards={}",
+                    catalog.shards.len()
+                ));
+            }
+        }
+        for shard in shards {
+            let relative = shard.get("path").and_then(Value::as_str).ok_or_else(|| {
+                format!(
+                    "manifest_invalid entry={entry_name} collection={name} error=shard has no path"
+                )
+            })?;
+            let shard_root = safe_manifest_path(
+                database_root,
+                relative,
+                &format!("entry={entry_name} shard={relative}"),
+            )?;
+            check_tree_artifact(
+                &format!("entry={entry_name} shard={relative}"),
+                &shard_root.join("data.mdb"),
+                shard.get("data_size").and_then(Value::as_u64),
+                shard.get("sha256").and_then(Value::as_str),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn check_tree_artifact(
+    label: &str,
+    path: &Path,
+    expected_size: Option<u64>,
+    expected_sha256: Option<&str>,
+) -> Result<(), String> {
+    if !path.is_file() {
+        return Err(format!("missing_artifact {label} path={}", path.display()));
+    }
+    let actual_size = std::fs::metadata(path)
+        .map_err(|e| format!("missing_artifact {label} path={} error={e}", path.display()))?
+        .len();
+    if let Some(expected) = expected_size {
+        if expected != actual_size {
+            return Err(format!(
+                "size_mismatch {label} path={} expected={expected} actual={actual_size}",
+                path.display()
+            ));
+        }
+    }
+    if let Some(expected) = expected_sha256.filter(|value| !value.is_empty()) {
+        let actual = nonodb_core::verify::sha256_file(path).map_err(|e| e.to_string())?;
+        if actual != expected {
+            return Err(format!(
+                "hash_mismatch {label} path={} expected={expected} actual={actual}",
+                path.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Joins an untrusted manifest path to a trusted root, rejecting traversal.
+fn safe_manifest_path(base: &Path, relative: &str, label: &str) -> Result<PathBuf, String> {
+    use std::path::Component;
+    let path = Path::new(relative);
+    if relative.is_empty()
+        || path.is_absolute()
+        || path.components().any(|component| {
+            matches!(
+                component,
+                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+            )
+        })
+    {
+        return Err(format!(
+            "manifest_invalid {label} error=path outside backup: {relative:?}"
+        ));
+    }
+    Ok(base.join(path))
+}
+
 fn inspect(data: &Path, only: Option<&str>) -> Result<(), String> {
+    if data.join("catalog.json").is_file() && !data.join("data.mdb").is_file() {
+        let name = data
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(|| format!("invalid sharded path: {}", data.display()))?;
+        let parent = data.parent().unwrap_or_else(|| Path::new("."));
+        return inspect_sharded_collection(parent, name, only).map(|_| ());
+    }
+    if data.join("data.mdb").is_file() {
+        return inspect_database(data, only).map(|_| ());
+    }
+
+    // A mixed root can contain legacy/single database environments, databases
+    // with nested sharded collections and top-level sharded catalogs. Walk all
+    // of them so `inspect ROOT` does not silently report only `default`.
+    let mut children: Vec<_> = std::fs::read_dir(data)
+        .map_err(|e| e.to_string())?
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_type().is_ok_and(|ty| ty.is_dir()))
+        .collect();
+    children.sort_by_key(|entry| entry.file_name());
+    let mut total = 0u64;
+    let mut inspected = 0usize;
+    for child in children {
+        let path = child.path();
+        let name = child.file_name().to_string_lossy().into_owned();
+        if path.join("data.mdb").is_file() {
+            total = total.saturating_add(inspect_database(&path, only)?);
+            inspected += 1;
+        } else if path.join("catalog.json").is_file() {
+            total = total.saturating_add(inspect_sharded_collection(data, &name, only)?);
+            inspected += 1;
+        }
+    }
+    if inspected == 0 {
+        return Err(format!(
+            "missing data.mdb or catalog.json in {} (also looked for {}/<database>/data.mdb; use --db or pass the database directory)",
+            data.display(),
+            data.display()
+        ));
+    }
+    println!("total: {total} docs across {inspected} entries");
+    Ok(())
+}
+
+fn inspect_sharded_collection(
+    parent: &Path,
+    name: &str,
+    only: Option<&str>,
+) -> Result<u64, String> {
+    if only.is_some_and(|wanted| wanted != name) {
+        return Ok(0);
+    }
+    let sharded = nonodb_core::shard::ShardedCollection::open_read_only(parent, name)
+        .map_err(|e| e.to_string())?;
+    let stats = sharded.stats().map_err(|e| e.to_string())?;
+    println!("data: {}", parent.display());
+    println!("collections: 1");
+    println!(
+        "  {name}: {} docs (sharded columnar, {} shards: {} buckets, {} data bytes, {} open, {} sealed)",
+        stats.rows,
+        stats.shards,
+        stats.buckets,
+        stats.data_bytes,
+        stats.open_bytes,
+        stats.sealed_bytes,
+    );
+    Ok(stats.rows)
+}
+
+fn inspect_database(data: &Path, only: Option<&str>) -> Result<u64, String> {
     let env = unsafe {
         EnvOpenOptions::new()
             .flags(EnvFlags::READ_ONLY)
@@ -2624,7 +4762,7 @@ fn inspect(data: &Path, only: Option<&str>) -> Result<(), String> {
     let meta = env
         .open_database::<Bytes, Bytes>(&rtxn, Some("meta"))
         .map_err(|e| e.to_string())?
-        .ok_or("brak bazy meta")?;
+        .ok_or("missing meta database")?;
     let mut colls = Vec::new();
     for item in meta.iter(&rtxn).map_err(|e| e.to_string())? {
         let (k, _) = item.map_err(|e| e.to_string())?;
@@ -2634,10 +4772,71 @@ fn inspect(data: &Path, only: Option<&str>) -> Result<(), String> {
             }
         }
     }
+    // A catalog written by an offline tool (or a daemon that has not
+    // reconciled its registry yet) may not be in `meta`; inspect is a file
+    // tool, so discover every nested `catalog.json` on disk as well.
+    let mut extra = Vec::new();
+    for entry in std::fs::read_dir(data).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        if !entry.file_type().is_ok_and(|ty| ty.is_dir()) {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if entry.path().join("catalog.json").is_file()
+            && !colls.iter().any(|existing| existing == &name)
+        {
+            extra.push(name);
+        }
+    }
+    extra.sort();
+    colls.extend(extra);
+
     println!("data: {}", data.display());
     println!("collections: {}", colls.len());
+    let mut total = 0u64;
     for name in colls {
         if only.is_some_and(|o| o != name) {
+            continue;
+        }
+        let profile = meta
+            .get(&rtxn, format!("profile:{name}").as_bytes())
+            .map_err(|e| e.to_string())?
+            .and_then(|raw| std::str::from_utf8(raw).ok())
+            .unwrap_or("standard")
+            .to_string();
+        if data.join(&name).join("catalog.json").is_file() {
+            // A sharded collection has no collection database of its own; its
+            // rows live in `shard-*/data.mdb` under the catalog. Reading the
+            // database env would print `0 docs` forever.
+            let sharded = nonodb_core::shard::ShardedCollection::open_read_only(data, &name)
+                .map_err(|e| e.to_string())?;
+            let stats = sharded.stats().map_err(|e| e.to_string())?;
+            println!(
+                "  {name}: {} docs (sharded columnar, {} shards: {} buckets, {} data bytes, {} open, {} sealed)",
+                stats.rows,
+                stats.shards,
+                stats.buckets,
+                stats.data_bytes,
+                stats.open_bytes,
+                stats.sealed_bytes,
+            );
+            total = total.saturating_add(stats.rows);
+            continue;
+        }
+        if profile == "columnar" {
+            let stats =
+                nonodb_core::columnar::stats(&rtxn, &env, &name).map_err(|e| e.to_string())?;
+            println!(
+                "  {name}: {} docs ({profile}, {} buckets: {} open, {} sealed, {} id entries, {} deletes, {} data bytes)",
+                stats.rows,
+                stats.buckets,
+                stats.open_buckets,
+                stats.sealed_buckets,
+                stats.id_entries,
+                stats.deletes,
+                stats.data_bytes,
+            );
+            total = total.saturating_add(stats.rows);
             continue;
         }
         if let Some(db) = env
@@ -2645,11 +4844,12 @@ fn inspect(data: &Path, only: Option<&str>) -> Result<(), String> {
             .map_err(|e| e.to_string())?
         {
             let entries = db.stat(&rtxn).map_err(|e| e.to_string())?.entries;
-            println!("  {name}: {entries} docs");
+            println!("  {name}: {entries} docs ({profile})");
+            total = total.saturating_add(entries as u64);
         }
     }
     let _ = rtxn.commit();
-    Ok(())
+    Ok(total)
 }
 
 #[derive(Debug)]
@@ -2660,6 +4860,9 @@ struct RestoreOptions {
     verify: bool,
     to_ms: Option<u64>,
     wal: Option<PathBuf>,
+    only: Vec<String>,
+    collection: Option<String>,
+    repair: bool,
 }
 
 fn parse_restore_options(args: &[String]) -> Result<RestoreOptions, String> {
@@ -2669,12 +4872,16 @@ fn parse_restore_options(args: &[String]) -> Result<RestoreOptions, String> {
     let mut verify = false;
     let mut to_ms = None;
     let mut wal = None;
+    let mut only = Vec::new();
+    let mut collection = None;
+    let mut repair = false;
     let mut index = 0;
     while index < args.len() {
         let arg = &args[index];
         match arg.as_str() {
             "--force" => force = true,
             "--verify" => verify = true,
+            "--repair" => repair = true,
             "--to" => {
                 index += 1;
                 let raw = args
@@ -2694,6 +4901,25 @@ fn parse_restore_options(args: &[String]) -> Result<RestoreOptions, String> {
             _ if arg.starts_with("--wal=") => {
                 wal = Some(PathBuf::from(&arg["--wal=".len()..]));
             }
+            "--only" => {
+                index += 1;
+                let raw = args.get(index).ok_or("--only requires an entry name")?;
+                push_only(&mut only, raw)?;
+            }
+            _ if arg.starts_with("--only=") => {
+                push_only(&mut only, &arg["--only=".len()..])?;
+            }
+            "--collection" => {
+                index += 1;
+                collection = Some(
+                    args.get(index)
+                        .ok_or("--collection requires a collection name")?
+                        .clone(),
+                );
+            }
+            _ if arg.starts_with("--collection=") => {
+                collection = Some(arg["--collection=".len()..].to_string());
+            }
             _ if arg.starts_with('-') => {
                 return Err(format!("unknown restore option: {arg}"));
             }
@@ -2711,16 +4937,32 @@ fn parse_restore_options(args: &[String]) -> Result<RestoreOptions, String> {
     }
     Ok(RestoreOptions {
         backup: backup.ok_or(
-            "użycie: nonodb-cli restore <backup-dir> <data-dir> [--force] [--verify] [--to <czas>] [--wal <katalog>]",
+            "usage: nonodb-cli restore <backup-dir> <data-dir> [--force] [--verify] [--to <time>] [--wal <directory>] [--only <entry>] [--collection <name>]",
         )?,
         data: data.ok_or(
-            "użycie: nonodb-cli restore <backup-dir> <data-dir> [--force] [--verify] [--to <czas>] [--wal <katalog>]",
+            "usage: nonodb-cli restore <backup-dir> <data-dir> [--force] [--verify] [--to <time>] [--wal <directory>] [--only <entry>] [--collection <name>]",
         )?,
         force,
         verify,
         to_ms,
         wal,
+        only,
+        collection,
+        repair,
     })
+}
+
+fn push_only(only: &mut Vec<String>, raw: &str) -> Result<(), String> {
+    for name in raw.split(',') {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("--only requires a non-empty entry name".into());
+        }
+        if !only.iter().any(|existing| existing == name) {
+            only.push(name.to_string());
+        }
+    }
+    Ok(())
 }
 
 fn parse_restore_timestamp(raw: &str) -> Result<u64, String> {
@@ -2805,6 +5047,56 @@ fn select_snapshot(root: &Path, database: &str, to_ms: u64) -> Result<(u64, Path
 
 fn restore_cmd(args: &[String]) -> Result<(), String> {
     let options = parse_restore_options(args)?;
+    if archive_age::is_encrypted(&options.backup) {
+        if options.to_ms.is_some() || options.wal.is_some() {
+            return Err(
+                "--to/--wal are only supported by the single-database restore command".into(),
+            );
+        }
+        let db = explicit_db_filter();
+        let plain = archive_age::decrypt(&options.backup)?;
+        return restore_tree::run_archive(
+            plain.path(),
+            &options.data,
+            options.force,
+            &options.only,
+            db.as_deref(),
+            options.collection.as_deref(),
+        );
+    }
+    if archive::is_archive(&options.backup) || restore_tree::is_root_image(&options.backup) {
+        if options.to_ms.is_some() || options.wal.is_some() {
+            return Err(
+                "--to/--wal are only supported by the single-database restore command".into(),
+            );
+        }
+        let db = explicit_db_filter();
+        if archive::is_archive(&options.backup) {
+            return restore_tree::run_archive(
+                &options.backup,
+                &options.data,
+                options.force,
+                &options.only,
+                db.as_deref(),
+                options.collection.as_deref(),
+            );
+        }
+        return restore_tree::run(
+            &options.backup,
+            &options.data,
+            options.force,
+            &options.only,
+            db.as_deref(),
+            options.collection.as_deref(),
+        )
+        .and_then(|()| repair_after_restore(&options.data, options.repair));
+    }
+    if !options.only.is_empty() {
+        return Err("--only is only supported by whole-root restore".into());
+    }
+    if options.collection.is_some() {
+        return Err("--collection is only supported by whole-root restore".into());
+    }
     let target = database_target(&options.data)?;
     let backup = if let Some(to_ms) = options.to_ms {
         let (timestamp, path) = select_snapshot(&options.backup, &selected_database(), to_ms)?;
@@ -2839,7 +5131,8 @@ fn restore_cmd(args: &[String]) -> Result<(), String> {
         options.force,
         options.verify,
         wal.as_deref().zip(options.to_ms),
-    )
+    )?;
+    repair_after_restore(&target, options.repair)
 }
 
 fn restore_into(
@@ -2994,6 +5287,184 @@ mod tests {
         std::env::temp_dir().join(format!("nonodb-cli-{label}-{}-{stamp}", std::process::id()))
     }
 
+    fn create_legacy_standard_root(dir: &Path) -> PathBuf {
+        let database = dir.join("default");
+        std::fs::create_dir_all(&database).unwrap();
+        let store = nonodb_core::Store::open(&database).unwrap();
+        store
+            .create_collection("docs", nonodb_core::CollectionProfile::Standard)
+            .unwrap();
+        store.set_collection_history("docs", 5).unwrap();
+        let coll = store.collection("docs").unwrap();
+        coll.insert_one(json!({"_id": "a", "sku": "A", "v": 1}))
+            .unwrap();
+        coll.insert_one(json!({"_id": "b", "sku": "B", "v": 2}))
+            .unwrap();
+        coll.create_indexes(&[nonodb_core::IndexSpec {
+            fields: vec!["sku".into()],
+            name: "sku_unique".into(),
+            directions: Vec::new(),
+            unique: true,
+            sparse: false,
+            partial_filter_expression: None,
+            include: Vec::new(),
+            geo: false,
+        }])
+        .unwrap();
+        drop(store);
+        database
+    }
+
+    #[test]
+    fn migrate_collection_copies_standard_to_columnar_and_keeps_source() {
+        let root = temp_root("migrate-ok");
+        let database = create_legacy_standard_root(&root);
+        let options = parse_migrate_options(
+            [
+                root.to_string_lossy().to_string(),
+                "docs".to_string(),
+                "--verify".to_string(),
+            ]
+            .as_ref(),
+        )
+        .unwrap();
+        assert_eq!(options.target, None);
+        let report = run_migration(&options).unwrap();
+        assert_eq!(report["target"], json!("docs_columnar"));
+        assert_eq!(report["target_profile"], json!("columnar"));
+        assert_eq!(report["target_sharded"], json!(true));
+        assert_eq!(report["target_shard_count"], json!(1));
+        assert_eq!(report["documents"], json!(2));
+        assert_eq!(report["verified"], json!(true));
+        assert_eq!(report["source_dropped"], json!(false));
+        assert_eq!(
+            report["verification"]["counts_checksum_history_indexes_ttl"],
+            json!("equal")
+        );
+        assert_eq!(report["verification"]["indexes"], json!(1));
+        assert_eq!(report["verification"]["history_max_versions"], json!(5));
+
+        let store = nonodb_core::Store::open(&database).unwrap();
+        assert_eq!(
+            store.collection_profile("docs").unwrap(),
+            Some(nonodb_core::CollectionProfile::Standard)
+        );
+        assert_eq!(
+            store.collection_profile("docs_columnar").unwrap(),
+            Some(nonodb_core::CollectionProfile::Columnar)
+        );
+        let catalog = store
+            .sharded_catalog("docs_columnar")
+            .unwrap()
+            .expect("migration target must be a sharded catalog");
+        assert_eq!(catalog.shards.len(), 1);
+        let rtxn = store.read_txn().unwrap();
+        assert!(
+            store
+                .collection_at(&rtxn, "docs_columnar")
+                .unwrap()
+                .is_none(),
+            "migration target must not be a root-store plain collection"
+        );
+        rtxn.commit().unwrap();
+        let target =
+            nonodb_core::shard::ShardedCollection::open(&database, "docs_columnar").unwrap();
+        assert_eq!(target.shard_count(), 1);
+        assert_eq!(target.count(&json!({})).unwrap(), 2);
+        drop(target);
+        drop(store);
+
+        // A second run refuses the existing target and leaves no partial copy.
+        let error = run_migration(&options).unwrap_err();
+        assert_eq!(error.0, "migration_target_exists");
+        let store = nonodb_core::Store::open(&database).unwrap();
+        assert_eq!(store.collections().unwrap().len(), 2);
+        drop(store);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn migrate_collection_dry_run_and_drop_source() {
+        let root = temp_root("migrate-dry");
+        let database = create_legacy_standard_root(&root);
+        let dry = parse_migrate_options(
+            [
+                root.to_string_lossy().to_string(),
+                "docs".to_string(),
+                "--dry-run".to_string(),
+            ]
+            .as_ref(),
+        )
+        .unwrap();
+        let report = run_migration(&dry).unwrap();
+        assert_eq!(report["dry_run"], json!(true));
+        assert_eq!(report["documents"], json!(2));
+        let store = nonodb_core::Store::open(&database).unwrap();
+        assert_eq!(store.collections().unwrap(), vec!["docs".to_string()]);
+        drop(store);
+
+        let drop_source = parse_migrate_options(
+            [
+                root.to_string_lossy().to_string(),
+                "docs".to_string(),
+                "docs_columnar".to_string(),
+                "--drop-source".to_string(),
+            ]
+            .as_ref(),
+        )
+        .unwrap();
+        let report = run_migration(&drop_source).unwrap();
+        assert_eq!(report["source_dropped"], json!(true));
+        let store = nonodb_core::Store::open(&database).unwrap();
+        assert_eq!(
+            store.collections().unwrap(),
+            vec!["docs_columnar".to_string()]
+        );
+        drop(store);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn migrate_collection_rejects_missing_and_non_standard_sources() {
+        let root = temp_root("migrate-errors");
+        let database = root.join("default");
+        std::fs::create_dir_all(&database).unwrap();
+        let store = nonodb_core::Store::open(&database).unwrap();
+        store
+            .create_collection("events", nonodb_core::CollectionProfile::Columnar)
+            .unwrap();
+        drop(store);
+
+        let missing = parse_migrate_options(
+            [root.to_string_lossy().to_string(), "docs".to_string()].as_ref(),
+        )
+        .unwrap();
+        assert_eq!(
+            run_migration(&missing).unwrap_err().0,
+            "migration_source_missing"
+        );
+
+        let columnar = parse_migrate_options(
+            [root.to_string_lossy().to_string(), "events".to_string()].as_ref(),
+        )
+        .unwrap();
+        assert_eq!(
+            run_migration(&columnar).unwrap_err().0,
+            "migration_source_not_standard"
+        );
+
+        let same = parse_migrate_options(
+            [
+                root.to_string_lossy().to_string(),
+                "docs".to_string(),
+                "docs".to_string(),
+            ]
+            .as_ref(),
+        );
+        assert!(same.is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn create_collection_payload_supports_timeseries_profile() {
         let args = [
@@ -3026,11 +5497,57 @@ mod tests {
         let bad = ["metrics", "--profile", "weird"].map(str::to_string);
         assert!(create_collection_payload(&bad).is_err());
 
-        let standard = ["orders", "--ttl", "60"].map(str::to_string);
-        let payload = create_collection_payload(&standard).unwrap();
-        assert_eq!(payload["profile"], json!("standard"));
+        // No profile: the daemon's columnar default; the CLI never sends
+        // `standard` for a new collection.
+        let default = ["orders", "--ttl", "60"].map(str::to_string);
+        let payload = create_collection_payload(&default).unwrap();
+        assert!(payload.get("profile").is_none());
         assert_eq!(payload["ttl_seconds"], json!(60));
         assert!(payload.get("timeseries").is_none());
+
+        // Legacy `--profile standard` is accepted but never sent.
+        let standard = ["orders", "--profile", "standard"].map(str::to_string);
+        let payload = create_collection_payload(&standard).unwrap();
+        assert!(payload.get("profile").is_none());
+    }
+
+    #[test]
+    fn create_collection_payload_supports_columnar_profile() {
+        let args = [
+            "events",
+            "--profile",
+            "columnar",
+            "--bucket-max-docs",
+            "128",
+            "--bucket-max-bytes",
+            "262144",
+            "--compression",
+            "max",
+            "--ttl",
+            "3600",
+        ]
+        .map(str::to_string);
+        let payload = create_collection_payload(&args).unwrap();
+        assert_eq!(payload["op"], json!("create_collection"));
+        // `columnar` is the default storage; the CLI hides it on the wire.
+        assert!(payload.get("profile").is_none());
+        assert_eq!(payload["ttl_seconds"], json!(3600));
+        assert_eq!(payload["columnar"]["bucket_max_docs"], json!(128));
+        assert_eq!(payload["columnar"]["bucket_max_bytes"], json!(262144));
+        assert_eq!(payload["columnar"]["compression"], json!("max"));
+        assert!(payload.get("timeseries").is_none());
+
+        let current = json!({
+            "bucket_max_docs": 512,
+            "bucket_max_bytes": 524288,
+            "compression": "balanced",
+        });
+        let overrides = ["--bucket-max-docs", "64", "--compression", "fast"].map(str::to_string);
+        let merged = apply_columnar_overrides(&current, &overrides).unwrap();
+        assert_eq!(merged["bucket_max_docs"], json!(64));
+        assert_eq!(merged["bucket_max_bytes"], json!(524288));
+        assert_eq!(merged["compression"], json!("fast"));
+        assert!(apply_columnar_overrides(&current, &["--bogus".to_string()]).is_err());
     }
 
     #[test]
@@ -3153,5 +5670,28 @@ mod tests {
         assert!(options.verify);
         assert_eq!(options.to_ms, Some(2_000_000));
         assert!(options.wal.is_none());
+    }
+
+    #[test]
+    fn cli_sources_have_zero_polish_diacritics() {
+        let polish = [
+            '\u{105}', '\u{107}', '\u{119}', '\u{142}', '\u{144}', '\u{f3}', '\u{15b}', '\u{17a}',
+            '\u{17c}', '\u{104}', '\u{106}', '\u{118}', '\u{141}', '\u{143}', '\u{d3}', '\u{15a}',
+            '\u{179}', '\u{17b}',
+        ];
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut hits = Vec::new();
+        for entry in std::fs::read_dir(src).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|extension| extension == "rs") {
+                let text = std::fs::read_to_string(&path).unwrap();
+                for (line, content) in text.lines().enumerate() {
+                    if content.chars().any(|ch| polish.contains(&ch)) {
+                        hits.push(format!("{}:{}", path.display(), line + 1));
+                    }
+                }
+            }
+        }
+        assert!(hits.is_empty(), "Polish diacritics remain: {hits:?}");
     }
 }

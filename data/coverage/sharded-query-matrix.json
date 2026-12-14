@@ -1,0 +1,252 @@
+{
+ "artifact": "data/coverage/sharded-query-matrix.json",
+ "goal": "Goal 2 — joiny, cursory, explain i SQL na sharded",
+ "frozen_at_unix": 1796937534,
+ "status_vocabulary": [
+  "supported",
+  "declined",
+  "not_applicable"
+ ],
+ "lanes": {
+  "A": "targeted/routed",
+  "B": "materialized/hash join bounded",
+  "C": "global scan measured, no ratio",
+  "D": "explicit decline with owner and reason"
+ },
+ "semantics": {
+  "unionWith": {
+   "mode": "append",
+   "dedup": false,
+   "duplicate_ids": "preserved",
+   "order": "host documents then union documents in collection order"
+  },
+  "lookup": {
+   "forms": [
+    "localField/foreignField/as"
+   ],
+   "pipeline_let": "declined unless exact",
+   "order": {
+    "host": "input order",
+    "as": "foreign _id ascending with deterministic tie-breaker"
+   },
+   "null_missing": "must match local reference"
+  },
+  "graphLookup": {
+   "start_in_result": false,
+   "order": "BFS with _id tie-breaker",
+   "visited": "per starting document",
+   "cycles": "do not loop",
+   "maxDepth": "inclusive",
+   "depthField": "optional"
+  },
+  "cursor": {
+   "reconnect": "new client/socket",
+   "daemon_restart": "typed CURSOR_EXPIRED unless durable snapshot",
+   "ttl": "typed CURSOR_EXPIRED",
+   "blocking_plans": "materialize or typed CURSOR_NOT_RESUMABLE"
+  },
+  "sql": {
+   "v1": [
+    "SELECT columns/expressions",
+    "WHERE",
+    "ORDER BY",
+    "LIMIT",
+    "OFFSET"
+   ],
+   "excluded": [
+    "JOIN",
+    "UNION",
+    "CTE",
+    "subqueries",
+    "write SQL"
+   ]
+  },
+  "limits": "all named budgets return typed errors, never truncate"
+ },
+ "rows": [
+  {
+   "id": "query:$lookup equality",
+   "op": "$lookup equality",
+   "local_status": "supported",
+   "sharded_status": "supported",
+   "lane": "B",
+   "owner": "T20",
+   "decision": "supported",
+   "reason": "exact local parity incl null/missing/duplicates/arrays; hash join build side foreign; _id ascending",
+   "evidence": "nonodb-core/tests/sharded_query_parity.rs (corpus: nested/null/missing/dupes/arrays/empty/multi-union/cycles/deep)"
+  },
+  {
+   "id": "query:$lookup pipeline/let",
+   "op": "$lookup pipeline/let",
+   "local_status": "supported",
+   "sharded_status": "declined",
+   "lane": "D",
+   "owner": "T20",
+   "decision": "declined",
+   "reason": "typed Query error; exact sharded semantics for arbitrary pipeline/let not implemented in v1",
+   "evidence": null
+  },
+  {
+   "id": "query:$unionWith",
+   "op": "$unionWith",
+   "local_status": "supported",
+   "sharded_status": "supported",
+   "lane": "B",
+   "owner": "T20",
+   "decision": "supported",
+   "reason": "append/no dedup; exact local parity; missing collection = empty",
+   "evidence": "nonodb-core/tests/sharded_query_parity.rs (corpus: nested/null/missing/dupes/arrays/empty/multi-union/cycles/deep)"
+  },
+  {
+   "id": "query:$graphLookup",
+   "op": "$graphLookup",
+   "local_status": "supported",
+   "sharded_status": "supported",
+   "lane": "B",
+   "owner": "T20",
+   "decision": "supported",
+   "reason": "BFS per-start visited, cycle-safe, inclusive maxDepth/depthField; exact local parity",
+   "evidence": "nonodb-core/tests/sharded_query_parity.rs (corpus: nested/null/missing/dupes/arrays/empty/multi-union/cycles/deep)"
+  },
+  {
+   "id": "query:cursor_aggregate",
+   "op": "cursor_aggregate",
+   "local_status": "supported",
+   "sharded_status": "supported",
+   "lane": "B",
+   "owner": "T21",
+   "decision": "supported",
+   "reason": "_id keyset paging, document-local stages, resume token (plan/catalog/positions/batch/TTL)",
+   "evidence": "data/coverage/cursor-reconnect.json; nonodb-daemon/src/sharding.rs sharded_cursor_tests"
+  },
+  {
+   "id": "query:cursor_find",
+   "op": "cursor_find",
+   "local_status": "supported",
+   "sharded_status": "supported",
+   "lane": "B",
+   "owner": "T21",
+   "decision": "supported",
+   "reason": "_id keyset paging; read-only batch; reconnect via resume token",
+   "evidence": "data/coverage/cursor-reconnect.json; nonodb-daemon/src/sharding.rs sharded_cursor_tests"
+  },
+  {
+   "id": "query:get_more",
+   "op": "get_more",
+   "local_status": "supported",
+   "sharded_status": "supported",
+   "lane": "B",
+   "owner": "T21",
+   "decision": "supported",
+   "reason": "get_more continues without duplicate/gap; token validated against plan/catalog",
+   "evidence": "data/coverage/cursor-reconnect.json; nonodb-daemon/src/sharding.rs sharded_cursor_tests"
+  },
+  {
+   "id": "query:close_cursor",
+   "op": "close_cursor",
+   "local_status": "supported",
+   "sharded_status": "supported",
+   "lane": "B",
+   "owner": "T21",
+   "decision": "supported",
+   "reason": "close owner-scoped, idempotent; later get_more typed not found",
+   "evidence": "data/coverage/cursor-reconnect.json; nonodb-daemon/src/sharding.rs sharded_cursor_tests"
+  },
+  {
+   "id": "query:explain",
+   "op": "explain",
+   "local_status": "supported",
+   "sharded_status": "supported",
+   "lane": "A",
+   "owner": "T22",
+   "decision": "supported",
+   "reason": "same aggregate routing planner; targeted/scatter, shards, stages, pushdown, merge, estimates, limits",
+   "evidence": "nonodb-core/tests/sharded_query_parity.rs::explain_changes_with_filter_and_join_and_matches_execution_shape"
+  },
+  {
+   "id": "query:explain_lookup",
+   "op": "explain_lookup",
+   "local_status": "supported",
+   "sharded_status": "supported",
+   "lane": "A",
+   "owner": "T22",
+   "decision": "supported",
+   "reason": "point lookup plan: targeted _id route or scatter; shards/targets/stages/pushdown/merge/estimates/limits; same route condition as execution",
+   "evidence": "nonodb-daemon/src/sharding.rs::point_surface_executes_against_sharded_collection (targeted _id vs scatter); plan from ShardedCollection::lookup_plan"
+  },
+  {
+   "id": "query:explain_sql",
+   "op": "explain_sql",
+   "local_status": "supported",
+   "sharded_status": "supported",
+   "lane": "A",
+   "owner": "T22",
+   "decision": "supported",
+   "reason": "explain_sharded delegates to ShardedCollection::explain_aggregate with the executed filter/sort",
+   "evidence": "nonodb-core/tests/sharded_query_parity.rs::sql_types_order_limit_and_declined_forms; sharded_sql_explain_uses_the_execution_planner_for_targeted_ids"
+  },
+  {
+   "id": "query:sql SELECT",
+   "op": "sql SELECT",
+   "local_status": "supported",
+   "sharded_status": "supported",
+   "lane": "B",
+   "owner": "T22",
+   "decision": "supported",
+   "reason": "exact local parity",
+   "evidence": "nonodb-core/tests/sharded_query_parity.rs::sql_types_order_limit_and_declined_forms; sharded_sql_explain_uses_the_execution_planner_for_targeted_ids"
+  },
+  {
+   "id": "query:sql ORDER BY",
+   "op": "sql ORDER BY",
+   "local_status": "supported",
+   "sharded_status": "supported",
+   "lane": "B",
+   "owner": "T22",
+   "decision": "supported",
+   "reason": "global sort merge; exact local parity",
+   "evidence": "nonodb-core/tests/sharded_query_parity.rs::sql_types_order_limit_and_declined_forms; sharded_sql_explain_uses_the_execution_planner_for_targeted_ids"
+  },
+  {
+   "id": "query:sql LIMIT/OFFSET",
+   "op": "sql LIMIT/OFFSET",
+   "local_status": "supported",
+   "sharded_status": "supported",
+   "lane": "B",
+   "owner": "T22",
+   "decision": "supported",
+   "reason": "exact local parity",
+   "evidence": "nonodb-core/tests/sharded_query_parity.rs::sql_types_order_limit_and_declined_forms; sharded_sql_explain_uses_the_execution_planner_for_targeted_ids"
+  },
+  {
+   "id": "query:batch read-only",
+   "op": "batch read-only",
+   "local_status": "supported",
+   "sharded_status": "supported",
+   "lane": "B",
+   "owner": "T21",
+   "decision": "supported",
+   "reason": "read-only batch; no cross-shard atomicity guarantee",
+   "evidence": "data/coverage/cursor-reconnect.json; nonodb-daemon/src/sharding.rs sharded_cursor_tests (incl. corrupt-shard typed error, no partial rows)"
+  },
+  {
+   "id": "query:SQL JOIN/UNION/CTE",
+   "op": "SQL JOIN/UNION/CTE",
+   "local_status": "supported",
+   "sharded_status": "declined",
+   "lane": "D",
+   "owner": "T22",
+   "decision": "declined",
+   "reason": "explicitly out of v1 SQL subset (JOIN/UNION/CTE/subqueries/write SQL); typed SQL error",
+   "evidence": null
+  }
+ ],
+ "summary": {
+  "total": 16,
+  "supported": 14,
+  "declined": 2,
+  "not_applicable": 0,
+  "undecided": 0,
+  "in_scope_gaps": 0
+ }
+}

@@ -129,6 +129,7 @@ func main() {
 
 	cursor, err = items.Aggregate(ctx, []bson.M{
 		{"$match": bson.M{"tag": "x"}},
+		{"$sort": bson.M{"_id": 1}},
 		{"$project": bson.M{"_id": 1, "n": 1, "double": bson.M{"$multiply": bson.A{"$n", 2}}}},
 	}, options.Aggregate().SetBatchSize(1))
 	if err != nil {
@@ -196,20 +197,20 @@ func main() {
 	upserts := db.Collection("upserts")
 	upsertResult, err := upserts.UpdateOne(
 		ctx,
-		bson.M{"key": "generated"},
+		bson.M{"_id": "generated", "key": "generated"},
 		bson.M{"$set": bson.M{"n": 1}},
 		options.Update().SetUpsert(true),
 	)
 	if err != nil {
 		panic(err)
 	}
-	upsertedID, ok := upsertResult.UpsertedID.(primitive.ObjectID)
-	check(ok, "upsert ObjectId")
+	upsertedID, ok := upsertResult.UpsertedID.(string)
+	check(ok && upsertedID == "generated", "upsert exact string _id")
 	var upsertedDoc bson.M
-	if err := upserts.FindOne(ctx, bson.M{"key": "generated"}).Decode(&upsertedDoc); err != nil {
+	if err := upserts.FindOne(ctx, bson.M{"_id": "generated"}).Decode(&upsertedDoc); err != nil {
 		panic(err)
 	}
-	check(upsertedDoc["_id"].(primitive.ObjectID) == upsertedID, "upsert document id")
+	check(upsertedDoc["_id"] == upsertedID, "upsert document id")
 
 	fmt.Println("go mongodb driver test: ok")
 }

@@ -1,0 +1,17 @@
+$ /home/docker/t19d-wt/bin/shard_bench /home/docker/nono-ts-general/data/comparable-1m/default docs 10
+env: NONODB_MAP_SIZE=34359738368 SHARD_BENCH_FILTER='{"status":"active"}'
+cwd: /home/docker/t19d-wt
+exit: 0
+timed_out: False
+wall_seconds: 0.327
+
+--- stdout ---
+stats shards=10 rows=1000000 buckets=10 data_bytes=12701644 id_bytes=46000280 open_bytes=0 sealed_bytes=12701644
+count=1000000 ms=0.053
+find_limit_10 rows=10 ms=0.020 p50=0.020 min=0.017 max=1.606 runs=5
+point p50=0.005ms p95=0.008ms p99=0.013ms n=1000
+lookup p50=0.009411ms p95=0.014820ms p99=0.024421ms n=1000
+find_sort_skip rows=100 ms=144.103
+find_filter_sort rows=100 ms=133.473
+
+--- stderr ---

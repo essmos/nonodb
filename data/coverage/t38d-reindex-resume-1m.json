@@ -1,0 +1,478 @@
+{
+  "collection": "docs",
+  "documents": 1000000,
+  "fixture": "data/contract-gap/t38d-search-1m/default",
+  "goal": "T38d sharded search completion",
+  "index_inventory": {
+    "fuzzy": [
+      "name"
+    ],
+    "shards_reporting_text": 10,
+    "text": [
+      "name"
+    ],
+    "vector": []
+  },
+  "index_status_per_shard": [
+    {
+      "fuzzy": [
+        "name"
+      ],
+      "shard": 0,
+      "text": [
+        "name"
+      ],
+      "vector": []
+    },
+    {
+      "fuzzy": [
+        "name"
+      ],
+      "shard": 1,
+      "text": [
+        "name"
+      ],
+      "vector": []
+    },
+    {
+      "fuzzy": [
+        "name"
+      ],
+      "shard": 2,
+      "text": [
+        "name"
+      ],
+      "vector": []
+    },
+    {
+      "fuzzy": [
+        "name"
+      ],
+      "shard": 3,
+      "text": [
+        "name"
+      ],
+      "vector": []
+    },
+    {
+      "fuzzy": [
+        "name"
+      ],
+      "shard": 4,
+      "text": [
+        "name"
+      ],
+      "vector": []
+    },
+    {
+      "fuzzy": [
+        "name"
+      ],
+      "shard": 5,
+      "text": [
+        "name"
+      ],
+      "vector": []
+    },
+    {
+      "fuzzy": [
+        "name"
+      ],
+      "shard": 6,
+      "text": [
+        "name"
+      ],
+      "vector": []
+    },
+    {
+      "fuzzy": [
+        "name"
+      ],
+      "shard": 7,
+      "text": [
+        "name"
+      ],
+      "vector": []
+    },
+    {
+      "fuzzy": [
+        "name"
+      ],
+      "shard": 8,
+      "text": [
+        "name"
+      ],
+      "vector": []
+    },
+    {
+      "fuzzy": [
+        "name"
+      ],
+      "shard": 9,
+      "text": [
+        "name"
+      ],
+      "vector": []
+    }
+  ],
+  "measured_at_unix": 1797026665,
+  "per_shard_index_status": [
+    {
+      "documents": 100177,
+      "fuzzy_index_fields": [
+        "name"
+      ],
+      "shard": 0,
+      "text_index_fields": [
+        "name"
+      ],
+      "text_matches": 100177,
+      "vector_indexes": []
+    },
+    {
+      "documents": 100177,
+      "fuzzy_index_fields": [
+        "name"
+      ],
+      "shard": 1,
+      "text_index_fields": [
+        "name"
+      ],
+      "text_matches": 100177,
+      "vector_indexes": []
+    },
+    {
+      "documents": 100082,
+      "fuzzy_index_fields": [
+        "name"
+      ],
+      "shard": 2,
+      "text_index_fields": [
+        "name"
+      ],
+      "text_matches": 100082,
+      "vector_indexes": []
+    },
+    {
+      "documents": 100082,
+      "fuzzy_index_fields": [
+        "name"
+      ],
+      "shard": 3,
+      "text_index_fields": [
+        "name"
+      ],
+      "text_matches": 100082,
+      "vector_indexes": []
+    },
+    {
+      "documents": 99999,
+      "fuzzy_index_fields": [
+        "name"
+      ],
+      "shard": 4,
+      "text_index_fields": [
+        "name"
+      ],
+      "text_matches": 99999,
+      "vector_indexes": []
+    },
+    {
+      "documents": 99999,
+      "fuzzy_index_fields": [
+        "name"
+      ],
+      "shard": 5,
+      "text_index_fields": [
+        "name"
+      ],
+      "text_matches": 99999,
+      "vector_indexes": []
+    },
+    {
+      "documents": 99921,
+      "fuzzy_index_fields": [
+        "name"
+      ],
+      "shard": 6,
+      "text_index_fields": [
+        "name"
+      ],
+      "text_matches": 99921,
+      "vector_indexes": []
+    },
+    {
+      "documents": 99921,
+      "fuzzy_index_fields": [
+        "name"
+      ],
+      "shard": 7,
+      "text_index_fields": [
+        "name"
+      ],
+      "text_matches": 99921,
+      "vector_indexes": []
+    },
+    {
+      "documents": 99821,
+      "fuzzy_index_fields": [
+        "name"
+      ],
+      "shard": 8,
+      "text_index_fields": [
+        "name"
+      ],
+      "text_matches": 99821,
+      "vector_indexes": []
+    },
+    {
+      "documents": 99821,
+      "fuzzy_index_fields": [
+        "name"
+      ],
+      "shard": 9,
+      "text_index_fields": [
+        "name"
+      ],
+      "text_matches": 99821,
+      "vector_indexes": []
+    }
+  ],
+  "reindex": {
+    "full_rerun_ms": 0.0,
+    "full_rerun_report": null,
+    "interrupted": {
+      "duration_ms": 51950.272982999995,
+      "error": "invalid query: shard reindex stopped after shard 2 (test failpoint); rerun reindex to resume",
+      "progress": {
+        "completed": 3,
+        "per_shard": [
+          {
+            "duration_ms": 17247,
+            "reindexed": 3,
+            "shard": 0,
+            "status": "done"
+          },
+          {
+            "duration_ms": 17441,
+            "reindexed": 3,
+            "shard": 1,
+            "status": "done"
+          },
+          {
+            "duration_ms": 17259,
+            "reindexed": 3,
+            "shard": 2,
+            "status": "done"
+          },
+          {
+            "shard": 3,
+            "status": "pending"
+          },
+          {
+            "shard": 4,
+            "status": "pending"
+          },
+          {
+            "shard": 5,
+            "status": "pending"
+          },
+          {
+            "shard": 6,
+            "status": "pending"
+          },
+          {
+            "shard": 7,
+            "status": "pending"
+          },
+          {
+            "shard": 8,
+            "status": "pending"
+          },
+          {
+            "shard": 9,
+            "status": "pending"
+          }
+        ],
+        "reindexed": 9,
+        "shards": 10
+      }
+    },
+    "post_reindex_status": [
+      {
+        "fuzzy": [
+          "name"
+        ],
+        "shard": 0,
+        "text": [
+          "name"
+        ],
+        "vector": []
+      },
+      {
+        "fuzzy": [
+          "name"
+        ],
+        "shard": 1,
+        "text": [
+          "name"
+        ],
+        "vector": []
+      },
+      {
+        "fuzzy": [
+          "name"
+        ],
+        "shard": 2,
+        "text": [
+          "name"
+        ],
+        "vector": []
+      },
+      {
+        "fuzzy": [
+          "name"
+        ],
+        "shard": 3,
+        "text": [
+          "name"
+        ],
+        "vector": []
+      },
+      {
+        "fuzzy": [
+          "name"
+        ],
+        "shard": 4,
+        "text": [
+          "name"
+        ],
+        "vector": []
+      },
+      {
+        "fuzzy": [
+          "name"
+        ],
+        "shard": 5,
+        "text": [
+          "name"
+        ],
+        "vector": []
+      },
+      {
+        "fuzzy": [
+          "name"
+        ],
+        "shard": 6,
+        "text": [
+          "name"
+        ],
+        "vector": []
+      },
+      {
+        "fuzzy": [
+          "name"
+        ],
+        "shard": 7,
+        "text": [
+          "name"
+        ],
+        "vector": []
+      },
+      {
+        "fuzzy": [
+          "name"
+        ],
+        "shard": 8,
+        "text": [
+          "name"
+        ],
+        "vector": []
+      },
+      {
+        "fuzzy": [
+          "name"
+        ],
+        "shard": 9,
+        "text": [
+          "name"
+        ],
+        "vector": []
+      }
+    ],
+    "resumed": {
+      "duration_ms": 118807.404171,
+      "report": {
+        "completed_before_start": 3,
+        "per_shard": [
+          {
+            "duration_ms": 17247,
+            "reindexed": 3,
+            "shard": 0,
+            "status": "done"
+          },
+          {
+            "duration_ms": 17441,
+            "reindexed": 3,
+            "shard": 1,
+            "status": "done"
+          },
+          {
+            "duration_ms": 17259,
+            "reindexed": 3,
+            "shard": 2,
+            "status": "done"
+          },
+          {
+            "duration_ms": 18254,
+            "reindexed": 3,
+            "shard": 3,
+            "status": "done"
+          },
+          {
+            "duration_ms": 15763,
+            "reindexed": 3,
+            "shard": 4,
+            "status": "done"
+          },
+          {
+            "duration_ms": 17366,
+            "reindexed": 3,
+            "shard": 5,
+            "status": "done"
+          },
+          {
+            "duration_ms": 14860,
+            "reindexed": 3,
+            "shard": 6,
+            "status": "done"
+          },
+          {
+            "duration_ms": 17687,
+            "reindexed": 3,
+            "shard": 7,
+            "status": "done"
+          },
+          {
+            "duration_ms": 16988,
+            "reindexed": 3,
+            "shard": 8,
+            "status": "done"
+          },
+          {
+            "duration_ms": 17881,
+            "reindexed": 3,
+            "shard": 9,
+            "status": "done"
+          }
+        ],
+        "reindexed": 30,
+        "resumed": true,
+        "shards": 10
+      }
+    },
+    "root": "data/contract-gap/t38d-search-1m/default#reindex",
+    "stop_after_shards": 3
+  },
+  "shards": 10
+}

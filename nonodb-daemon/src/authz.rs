@@ -29,6 +29,18 @@ pub fn authorize_request(
             allow(principal, Action::Write, database, coll, req.op_name())
         }
 
+        Request::ShardingCapability { coll, .. } => {
+            allow(principal, Action::Read, database, coll, req.op_name())
+        }
+
+        Request::GroupSidecar { coll, start, .. } => allow(
+            principal,
+            if *start { Action::Write } else { Action::Read },
+            database,
+            coll,
+            req.op_name(),
+        ),
+
         Request::Aggregate { coll, pipeline, .. } => {
             allow(principal, Action::Read, database, coll, req.op_name())?;
             let spec =
@@ -39,6 +51,8 @@ pub fn authorize_request(
                         return Err(ApiError {
                             code: "invalid_query".into(),
                             message: "cross-database $out/$merge is not supported".into(),
+
+                            details: None,
                         });
                     }
                 }
@@ -85,9 +99,11 @@ pub fn authorize_request(
         | Request::GetCollectionTtl { coll }
         | Request::DescribeCollection { coll }
         | Request::GetCollectionTimeSeries { coll }
+        | Request::GetCollectionColumnar { coll }
         | Request::GetCollectionHistory { coll }
         | Request::GetCollectionEvents { coll }
         | Request::GetCollectionMetrics { coll }
+        | Request::ShardStats { coll }
         | Request::GetStream { coll }
         | Request::ListSubscriptions { coll } => {
             allow(principal, Action::Read, database, coll, req.op_name())
@@ -137,24 +153,42 @@ pub fn authorize_request(
         }
 
         Request::Sql { query, .. } => {
-            let (coll, read_only) =
+            let (_, read_only) =
                 nonodb_core::sql::statement_access(query).map_err(|e| ApiError {
                     code: "invalid_sql".into(),
                     message: e.to_string(),
+
+                    details: None,
                 })?;
             let action = if read_only {
                 Action::Read
             } else {
                 Action::Write
             };
-            allow(principal, action, database, &coll, req.op_name())
+            let collections =
+                nonodb_core::sql::referenced_collections(query).map_err(|e| ApiError {
+                    code: "invalid_sql".into(),
+                    message: e.to_string(),
+
+                    details: None,
+                })?;
+            for coll in collections {
+                allow(principal, action, database, &coll, req.op_name())?;
+            }
+            Ok(())
         }
         Request::ExplainSql { query, .. } => {
-            let coll = nonodb_core::sql::collection_name(query).map_err(|e| ApiError {
-                code: "invalid_sql".into(),
-                message: e.to_string(),
-            })?;
-            allow(principal, Action::Read, database, &coll, req.op_name())
+            let collections =
+                nonodb_core::sql::referenced_collections(query).map_err(|e| ApiError {
+                    code: "invalid_sql".into(),
+                    message: e.to_string(),
+
+                    details: None,
+                })?;
+            for coll in collections {
+                allow(principal, Action::Read, database, &coll, req.op_name())?;
+            }
+            Ok(())
         }
 
         Request::CreateIndex { coll, .. }
@@ -174,6 +208,7 @@ pub fn authorize_request(
         | Request::DropCollection { coll }
         | Request::SetCollectionTtl { coll, .. }
         | Request::SetCollectionTimeSeries { coll, .. }
+        | Request::SetCollectionColumnar { coll, .. }
         | Request::SetCollectionTtlAfter { coll, .. }
         | Request::RetainTimeSeries { coll, .. }
         | Request::BackfillCollectionTtl { coll, .. }
@@ -355,7 +390,56 @@ fn allow(
             coll,
             "authorization denied"
         );
-        Err(ApiError::forbidden())
+        Err(forbidden_scope(
+            principal.name(),
+            action,
+            database,
+            coll,
+            op,
+        ))
+    }
+}
+
+/// Typed denial that names the collection, the operation and the scope the
+/// principal is missing. It never names a shard count or a shard id: scopes are
+/// per collection, so a sharded collection and a single one produce byte-equal
+/// errors for the same denied request.
+fn forbidden_scope(
+    principal: &str,
+    action: Action,
+    database: &str,
+    coll: &str,
+    op: &'static str,
+) -> ApiError {
+    let action = action_name(action);
+    let resource = if database == "default" {
+        coll.to_string()
+    } else {
+        format!("{database}/{coll}")
+    };
+    let required = format!("{action}:{resource}");
+    ApiError::new(
+        "forbidden",
+        format!(
+            "principal `{principal}` is not allowed to perform `{op}` on `{resource}`: missing `{required}` scope"
+        ),
+    )
+    .with_details(serde_json::json!({
+        "operation": op,
+        "action": action,
+        "database": database,
+        "collection": coll,
+        "required_scope": required,
+    }))
+}
+
+fn action_name(action: Action) -> &'static str {
+    match action {
+        Action::Read => "read",
+        Action::Write => "write",
+        Action::Consume => "consume",
+        Action::AdminCollection => "admin",
+        Action::AdminDatabase => "admin",
     }
 }
 
@@ -462,6 +546,7 @@ mod tests {
         let app = principal(&["write:orders"]);
         let ok = Request::WriteBatch {
             durability: None,
+            request_id: None,
             ops: vec![WriteOp::Insert {
                 coll: "orders".into(),
                 doc: json!({"x": 1}),
@@ -470,6 +555,7 @@ mod tests {
         assert!(authorize_request(&app, &ok, "default").is_ok());
         let mixed = Request::WriteBatch {
             durability: None,
+            request_id: None,
             ops: vec![
                 WriteOp::Insert {
                     coll: "orders".into(),

@@ -16,7 +16,12 @@ import sys
 
 from nonodb import NonoDB
 
-from .jobs import DEFAULT_LEASE_SECONDS, JobQueue, JobRunner
+from .jobs import (
+    DEFAULT_LEASE_SECONDS,
+    JobQueue,
+    JobQueueLayoutError,
+    JobRunner,
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -64,9 +69,18 @@ def main(argv: list[str] | None = None) -> int:
     )
     try:
         queue = JobQueue(db.collection(args.collection))
+        try:
+            queue.check_layout()
+        except JobQueueLayoutError as exc:
+            logging.error("%s", exc)
+            return 2
         if args.create_indexes:
             created = queue.ensure_indexes()
-            logging.info("ensured job indexes: %s", created)
+            logging.info(
+                "ensured job indexes: created=%s unchanged=%s",
+                created,
+                queue.last_index_report["unchanged"],
+            )
         if args.recover_expired:
             recovered = queue.requeue_expired()
             logging.info("recovered %d expired job(s)", recovered)

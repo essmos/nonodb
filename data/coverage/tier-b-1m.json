@@ -1,0 +1,113 @@
+{
+  "artifact": "data/coverage/tier-b.json",
+  "tier": "B",
+  "build": {
+    "commit": "9f152d3a59ab19d7be9cda57b98e01085a997a5f",
+    "daemon_sha256": "22a9e7491d8a4206318dc9826f64a2479f8c8af108511e9782d000bca116fe18"
+  },
+  "named_scaling_sensitive": [
+    "insert_1000_total",
+    "update_1000_total",
+    "find_and_modify_200_total",
+    "delete_1000_total",
+    "create_index",
+    "set_collection_ttl"
+  ],
+  "archives": {
+    "1m": "data/fixtures/comparable-1m-root.clean",
+    "100m": "data/fixtures/shard-perf-write.clean.zst"
+  },
+  "sizes": {
+    "1m": {
+      "runs": [
+        {
+          "run": 1,
+          "restore_seconds": 2.405,
+          "documents_before": 1000000,
+          "free_before_gib": 117.93,
+          "ms": {
+            "insert_200_single": 2514.661,
+            "insert_800_batch": 262.586,
+            "insert_1000_total": 2777.247,
+            "update_1000_total": 2595.301,
+            "find_and_modify_200_total": 526.282,
+            "delete_1000_total": 3234.395,
+            "create_index": 1622.716,
+            "set_collection_ttl": 26.072
+          },
+          "not_measured": {},
+          "attempted": {
+            "create_index": true
+          }
+        }
+      ],
+      "medians": {
+        "insert_200_single": {
+          "median": 2514.661,
+          "min": 2514.661,
+          "max": 2514.661,
+          "runs": [
+            2514.661
+          ]
+        },
+        "insert_800_batch": {
+          "median": 262.586,
+          "min": 262.586,
+          "max": 262.586,
+          "runs": [
+            262.586
+          ]
+        },
+        "insert_1000_total": {
+          "median": 2777.247,
+          "min": 2777.247,
+          "max": 2777.247,
+          "runs": [
+            2777.247
+          ]
+        },
+        "update_1000_total": {
+          "median": 2595.301,
+          "min": 2595.301,
+          "max": 2595.301,
+          "runs": [
+            2595.301
+          ]
+        },
+        "find_and_modify_200_total": {
+          "median": 526.282,
+          "min": 526.282,
+          "max": 526.282,
+          "runs": [
+            526.282
+          ]
+        },
+        "delete_1000_total": {
+          "median": 3234.395,
+          "min": 3234.395,
+          "max": 3234.395,
+          "runs": [
+            3234.395
+          ]
+        },
+        "create_index": {
+          "median": 1622.716,
+          "min": 1622.716,
+          "max": 1622.716,
+          "runs": [
+            1622.716
+          ]
+        },
+        "set_collection_ttl": {
+          "median": 26.072,
+          "min": 26.072,
+          "max": 26.072,
+          "runs": [
+            26.072
+          ]
+        }
+      },
+      "documents": 1000000
+    }
+  }
+}

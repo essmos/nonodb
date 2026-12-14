@@ -1,0 +1,191 @@
+groups:
+  - name: nonodb
+    rules:
+      - alert: NonoDBDown
+        expr: up{job="nonodb"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: NonoDB scrape target is down
+          description: Prometheus cannot scrape NonoDB for more than one minute.
+
+      - alert: NonoDBHighErrorRate
+        expr: rate(nonodb_errors_total[5m]) > 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: NonoDB request errors are elevated
+          description: More than one request error per second for five minutes.
+
+      - alert: NonoDBWriterQueueBacklog
+        expr: nonodb_queue_len > 256
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: NonoDB writer queue is backing up
+          description: The single-writer queue has stayed above 256 pending writes for five minutes.
+
+      - alert: NonoDBWriterSaturated
+        expr: avg_over_time(nonodb_writer_busy[5m]) > 0.9
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: NonoDB writer is saturated
+          description: The writer spent more than 90% of the last five minutes executing batches.
+
+      - alert: NonoDBDiskUsageHigh
+        expr: nonodb_disk_used_ratio{mount="data"} > 0.85
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: NonoDB data disk is above 85%
+          description: Free space on the data volume is running low; resizing the LMDB map will not help if the filesystem is full.
+
+      - alert: NonoDBDiskUsageCritical
+        expr: nonodb_disk_used_ratio{mount="data"} > 0.95
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: NonoDB data disk is above 95%
+          description: The data volume is nearly full. Writes can fail with ENOSPC.
+
+      - alert: NonoDBSnapshotStale
+        expr: nonodb_snapshot_age_seconds > 3600
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: NonoDB snapshots are stale
+          description: The newest successful snapshot is more than one hour old. Check NONODB_SNAPSHOT_DIR and daemon logs.
+
+      - alert: NonoDBSnapshotFailing
+        expr: increase(nonodb_snapshot_failures_total[15m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: NonoDB snapshot failures detected
+          description: At least one snapshot attempt failed in the last 15 minutes.
+
+      - alert: NonoDBAuthFailures
+        expr: rate(nonodb_auth_failures_total[5m]) > 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Elevated NonoDB authentication failures
+          description: More than one failed authentication per second for five minutes.
+
+      - alert: NonoDBAuthLockout
+        expr: increase(nonodb_auth_blocks_total[5m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: NonoDB blocked a client IP
+          description: Failed-login lockout triggered within the last five minutes.
+
+      - alert: NonoDBCollectionErrors
+        expr: rate(nonodb_collection_errors_total[5m]) > 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: NonoDB collection errors are elevated
+          description: Collection {{ $labels.database }}/{{ $labels.collection }} is producing more than one error per second.
+
+      - alert: NonoDBShardOffline
+        expr: nonodb_shard_ready == 0
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: NonoDB shard {{ $labels.collection }}/{{ $labels.shard }} is offline
+          description: The shard has failed a real read-transaction probe for two 15s scrapes. /readyz names this shard and returns 503; inspect the shard data.mdb and the daemon log before routing more reads.
+
+      - alert: NonoDBShardDiskHigh
+        expr: nonodb_shard_disk_used_ratio > 0.85
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: NonoDB data volume carrying shard {{ $labels.collection }}/{{ $labels.shard }} is above 85%
+          description: The shard's data volume is above 85% used. Free space or move the instance root; an LMDB map resize does not add filesystem capacity. Fires after 10m so one delayed scrape does not page.
+
+      - alert: NonoDBShardMapUsedHigh
+        expr: nonodb_shard_map_used_ratio > 0.85
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: NonoDB shard {{ $labels.collection }}/{{ $labels.shard }} is above 85% of its LMDB map
+          description: Shard storage bytes are close to NONODB_MAP_SIZE. Resize the shard map or rebalance the shard key before writes fail. Fires after 10m (40 scrapes at 15s).
+
+      - alert: NonoDBShardSkewHigh
+        expr: nonodb_shard_row_skew_ratio > 1.5
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: NonoDB shard rows are skewed in {{ $labels.collection }}
+          description: max_rows / avg_rows is above 1.5 for 15m. This is the same max/avg value the GUI Shards panel shows; check the hot shard key before the busiest shard fills its map. Tolerates one missing scrape.
+
+      - alert: NonoDBShardEpochMismatch
+        expr: (nonodb_shard_routing_epoch != on(database, collection) group_left nonodb_collection_routing_epoch) or (nonodb_shard_stale == 1)
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: NonoDB shard {{ $labels.collection }}/{{ $labels.shard }} is on a stale routing epoch
+          description: A cached shard routing map differs from catalog.json for more than two 15s scrapes. Reads refresh or fail closed; inspect catalog.json and restart the daemon if the cache cannot converge.
+
+      - alert: NonoDBReplicationLagHigh
+        expr: max by (database, origin) (nonodb_replication_lag) > 100
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: NonoDB replica lag is high
+          description: Replica {{ $labels.database }}/{{ $labels.origin }} is more than 100 sequences behind.
+
+      - alert: NonoDBReplicationTransportErrors
+        expr: increase(nonodb_replication_transport_errors_total[10m]) > 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: NonoDB replication transport errors
+          description: The pull loop reported transport, HTTP, or decode errors in the last ten minutes.
+
+      - alert: NonoDBReplicationApplyErrors
+        expr: increase(nonodb_replication_apply_errors_total[5m]) > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: NonoDB replication apply failures
+          description: A replica failed to apply a replication transaction. Check logs and status for the failing sequence.
+
+      - alert: NonoDBReplicationAckStale
+        expr: nonodb_replication_ack_age_seconds > 300
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: NonoDB replica acknowledgement is stale
+          description: Replica {{ $labels.node }} has not acknowledged {{ $labels.database }}/{{ $labels.origin }} for more than five minutes.
+
+      - alert: NonoDBCertificateExpiring
+        expr: nonodb_tls_certificate_expiry_timestamp_seconds - time() < 14 * 24 * 3600
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: NonoDB TLS certificate expires soon
+          description: The {{ $labels.kind }} certificate expires within 14 days or has already expired. Rotate it and reload the daemon.

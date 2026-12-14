@@ -1,0 +1,102 @@
+agg-routed-group 1m 8.117405 
+agg-routed-group 100m 7.602194 
+agg-routed-group PASS 0.93653
+agg-routed-group-accum 1m 6.166506 
+agg-routed-group-accum 100m 4.644426 
+agg-routed-group-accum PASS 0.75317
+agg-routed-project 1m 6.282272 
+agg-routed-project 100m 4.464139 
+agg-routed-project PASS 0.710593
+agg-routed-addfields 1m 6.510887 
+agg-routed-addfields 100m 4.526633 
+agg-routed-addfields PASS 0.695241
+agg-routed-set 1m 6.14182 
+agg-routed-set 100m 4.550221 
+agg-routed-set PASS 0.740859
+agg-routed-group-stats 1m 6.583344 
+agg-routed-group-stats 100m 4.926315 
+agg-routed-group-stats PASS 0.7483
+agg-routed-unwind 1m 7.383903 
+agg-routed-unwind 100m 4.971221 
+agg-routed-unwind PASS 0.673251
+agg-routed-sort 1m 6.131909 
+agg-routed-sort 100m 4.506036 
+agg-routed-sort PASS 0.73485
+agg-routed-facet 1m 6.267417 
+agg-routed-facet 100m 4.585202 
+agg-routed-facet PASS 0.731594
+agg-routed-bucket 1m 6.272563 
+agg-routed-bucket 100m 4.498192 
+agg-routed-bucket PASS 0.717122
+agg-routed-bucket-auto 1m 6.338833 
+agg-routed-bucket-auto 100m 4.75088 
+agg-routed-bucket-auto PASS 0.749488
+agg-routed-sort-by-count 1m 6.626466 
+agg-routed-sort-by-count 100m 5.094066 
+agg-routed-sort-by-count PASS 0.768746
+agg-routed-count 1m 6.227294 
+agg-routed-count 100m 4.505084 
+agg-routed-count PASS 0.723442
+agg-routed-window 1m 6.417796 
+agg-routed-window 100m 4.719664 
+agg-routed-window PASS 0.735403
+agg-routed-replace-root 1m 6.406338 
+agg-routed-replace-root 100m 4.834756 
+agg-routed-replace-root PASS 0.754683
+agg-routed-replace-with 1m 6.2122 
+agg-routed-replace-with 100m 4.460936 
+agg-routed-replace-with PASS 0.718093
+agg-routed-sample 1m 14.67831 
+agg-routed-sample 100m 4.739425 
+agg-routed-sample PASS 0.322886
+agg-routed-lookup EXPECTED_ERROR
+agg-routed-union-with EXPECTED_ERROR
+agg-routed-graph-lookup EXPECTED_ERROR
+agg-routed-densify 1m 6.368446 
+agg-routed-densify 100m 4.887982 
+agg-routed-densify PASS 0.767531
+agg-routed-fill 1m 6.248098 
+agg-routed-fill 100m 4.808562 
+agg-routed-fill PASS 0.769604
+agg-routed-out DECLINED
+agg-routed-merge DECLINED
+agg-full-group 1m 17.199855 
+agg-full-group 100m 545.179869 
+agg-full-group PASS 31.696771
+agg-full-count 1m 4.164045 
+agg-full-count 100m 4.338285 
+agg-full-count PASS 1.041844
+agg-full-match-group DECLINED
+agg-full-project-limit DECLINED
+agg-routed-time-bucket-gapfill DECLINED
+agg-routed-market-session DECLINED
+raw-full-sort 1m 277.507896 
+raw-full-sort 100m 59410.344915 
+raw-full-sort FAIL
+acc-addtosetunordered DECLINED
+acc-histogram DECLINED
+acc-counteragg DECLINED
+acc-gaugeagg DECLINED
+acc-vwap DECLINED
+acc-corr DECLINED
+acc-covariance DECLINED
+acc-regression DECLINED
+stage-search DECLINED
+stage-searchmeta DECLINED
+stage-vectorsearch DECLINED
+merge-unsupported-accumulators DECLINED
+raw-full-group 1m 29.919691 
+raw-full-group 100m 752788.147484 
+raw-full-group FAIL
+{
+  "total": 44,
+  "A_pass": 19,
+  "A_fail": 0,
+  "B_pass": 2,
+  "B_fail": 0,
+  "C_measured": 0,
+  "C_completed": 2,
+  "C_fail": 2,
+  "D_expected_error": 3,
+  "D_declined": 18
+}

@@ -1,0 +1,12 @@
+2026-12-12T22:04:04+00:00
+imported 1000000 docs in 25.2s (39655 docs/s)
+imported 2000000 docs in 53.9s (37121 docs/s)
+imported 3000000 docs in 83.2s (36041 docs/s)
+imported 4000000 docs in 113.8s (35159 docs/s)
+imported 5000000 docs in 145.9s (34260 docs/s)
+imported 6000000 docs in 181.7s (33023 docs/s)
+imported 7000000 docs in 220.0s (31815 docs/s)
+imported 8000000 docs in 258.1s (30997 docs/s)
+imported 9000000 docs in 299.9s (30006 docs/s)
+imported 10000000 docs in 341.1s (29320 docs/s)
+done: 10000000 docs in 366.4s (27289 docs/s), rows=10000000 data_bytes=1282088960 id_bytes=490000000 index_bytes=1367633920

@@ -1,0 +1,83 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.83s
+warning: the following packages contain code that will be rejected by a future version of Rust: proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+     Running tests/sharded_query_parity.rs (target/debug/build/nonodb-core/816c1dbe7c213183/out/sharded_query_parity-816c1dbe7c213183)
+
+running 7 tests
+test lookup_budget_exceeding_is_a_typed_error_not_truncation ... ok
+test graph_corpus_cycles_depth_restriction_and_deep_chain ... ok
+test union_and_graph_budget_exceeding_are_typed_errors ... ok
+test explain_changes_with_filter_and_join_and_matches_execution_shape ... ok
+test lookup_corpus_matches_local_reference ... ok
+test sql_types_order_limit_and_declined_forms ... ok
+test union_corpus_appends_many_collections_and_preserves_duplicates ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.70s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.23s
+warning: the following packages contain code that will be rejected by a future version of Rust: proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+     Running tests/shard.rs (target/debug/build/nonodb-core/95ac6053bd6b67ae/out/shard-95ac6053bd6b67ae)
+
+running 48 tests
+test sharded_duplicate_and_multi_writes_are_applied ... ok
+test sharded_empty_shards_do_not_break_scans_or_reopen ... ok
+test sharded_catalog_reopens_from_a_nested_root_after_seal ... ok
+test sharded_aggregate_explain_is_targeted_or_scatter ... ok
+test sharded_add_or_remove_shard_requires_a_new_catalog ... ok
+test sharded_catalog_reopens_and_keeps_shards ... ok
+test sharded_find_and_modify_is_shard_atomic_and_upserts ... ok
+test sharded_aggregation_merges_groups_across_shards ... ok
+test sharded_find_stream_honours_skip_and_limit ... ok
+test sharded_all_group_accumulators_match_local_reference ... ok
+test sharded_explain_reports_join_side_pushdown_and_limits ... ok
+test sharded_insert_assigns_ids_like_the_single_collection_path ... ok
+test sharded_history_and_get_version_merge_one_timeline ... ok
+test sharded_insert_many_partial_failure_can_be_retried ... ok
+test sharded_interrupted_batch_can_resume_after_reopen ... ok
+test sharded_filtered_group_matches_local_without_allow_scan ... ok
+test sharded_limit_is_capped_after_the_merge ... ok
+test sharded_filtered_group_streams_past_the_find_materialization_budget ... ok
+test sharded_global_stages_match_local_reference ... ok
+test sharded_limited_find_stays_bounded_after_deletes ... ok
+test sharded_global_stages_stream_past_the_find_materialization_budget ... ok
+test sharded_graphlookup_bfs_cycle_depth_and_limit ... ok
+test sharded_group_computed_accumulator_paths_do_not_panic ... ok
+test sharded_lookup_equality_matches_local_across_shards ... ok
+test sharded_one_shard_matches_single_collection_path ... ok
+test sharded_open_reports_missing_corrupt_and_incomplete_catalogs ... ok
+test sharded_lookup_null_missing_duplicates_and_arrays_match_local ... ok
+test sharded_lookup_matches_single_on_ten_shards ... ok
+test sharded_merge_restores_modified_rows_when_later_row_fails ... ok
+test sharded_point_ops_and_scatter_find ... ok
+test sharded_native_group_merges_interleaved_shards_in_global_id_order ... ok
+test sharded_routed_aggregate_and_count_are_mergeable ... ok
+test sharded_secondary_index_fanout_and_sorted_find ... ok
+test sharded_shard_key_change_is_rejected_in_place ... ok
+test sharded_native_sidecar_all_thirteen_match_local_reference ... ok
+test sharded_skip_and_limit_are_applied_globally ... ok
+test sharded_lookup_enforces_global_64_mib_budget ... ok
+test sharded_native_sidecar_first_last_exact_above_one_page has been running for over 60 seconds
+test sharded_order_sensitive_accumulators_are_repeatable_across_shard_boundaries has been running for over 60 seconds
+test sharded_out_and_merge_are_idempotent_and_roll_back_on_failure has been running for over 60 seconds
+test sharded_out_restores_stale_rows_when_deletion_phase_fails has been running for over 60 seconds
+test sharded_project_before_group_matches_local_without_allow_scan has been running for over 60 seconds
+test sharded_sorted_limit_does_not_share_bucket_cache_across_shards has been running for over 60 seconds
+test sharded_sql_explain_uses_the_execution_planner_for_targeted_ids has been running for over 60 seconds
+test sharded_sql_select_order_limit_offset_matches_local has been running for over 60 seconds
+test sharded_sorted_limit_does_not_share_bucket_cache_across_shards ... ok
+test sharded_two_shards_route_and_apply_multi_writes ... ok
+test sharded_unionwith_appends_without_dedup has been running for over 60 seconds
+test sharded_native_sidecar_first_last_exact_above_one_page ... ok
+test unsharded_standard_collection_stays_default ... ok
+test sharded_order_sensitive_accumulators_are_repeatable_across_shard_boundaries ... ok
+test sharded_out_and_merge_are_idempotent_and_roll_back_on_failure ... ok
+after-rollback [Object {"_id": String("modified-1"), "v": Number(1)}, Object {"_id": String("stale-1"), "v": Number(10)}, Object {"_id": String("stale-2"), "v": Number(11)}]
+test sharded_out_restores_stale_rows_when_deletion_phase_fails ... ok
+test sharded_project_before_group_matches_local_without_allow_scan ... ok
+test sharded_sql_explain_uses_the_execution_planner_for_targeted_ids ... ok
+test sharded_sql_select_order_limit_offset_matches_local ... ok
+test sharded_unionwith_appends_without_dedup ... ok
+
+test result: ok. 48 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 227.56s
+

@@ -51,12 +51,21 @@ curl -fsS http://127.0.0.1:7878/readyz
 ```
 
 `/readyz` checks that the writer thread is still running and opens a real LMDB
-read transaction. On replicas the writer is not required. It returns HTTP `503`
-with per-check details when a required check fails. The Docker image uses
+read transaction. On replicas the writer is not required. It also checks every
+open shard of every sharded collection with a real read transaction and returns
+HTTP `503` when any shard cannot be read. The body's
+`sharded.failing_shards[]` names each failing shard as
+`database/collection#shard` (for example `default/docs#1`) with its path,
+`present`, `readable` and `error` fields. A missing `data.mdb` is therefore a
+failed readiness check, not a healthy "present" shard. The Docker image uses
 `nonodb-cli ready` as its `HEALTHCHECK`.
 
 `/readyz/write` is the write-pool health check: `200` only on a writable
-primary, otherwise `503` with `Location` set to the known primary URL. Use it
+primary whose every shard opens a write transaction, otherwise `503` with
+`Location` set to the known primary URL. A read-only or otherwise unwritable
+shard is named in `sharded.failing_shards[]` with `writable: false`; there is no
+false `200` while one shard cannot write. The write probe opens a write
+transaction and immediately aborts it, so polling does not change data. Use it
 with `option httpchk GET /readyz/write` / `http-check expect status 200` so only
 the current primary receives writes.
 
@@ -156,7 +165,22 @@ Tempo/Mimir, Honeycomb, Datadog, and self-hosted OpenTelemetry Collectors.
 - elevated authentication failures and IP lockouts;
 - per-collection error rate;
 - replica lag, replication transport errors, apply failures, and stale replica acks;
-- TLS certificates that expire within 14 days or have already expired.
+- TLS certificates that expire within 14 days or have already expired;
+- a shard that fails its read readiness probe;
+- per-shard data-volume and LMDB-map pressure;
+- shard row skew;
+- a stale shard routing epoch.
+
+A Docker Prometheus + Alertmanager firing drill (2026-12-13) proved that the
+rule file reaches Alertmanager, not just that it parses. `NonoDBShardOffline`,
+`NonoDBShardEpochMismatch`, `NonoDBShardSkewHigh`, `NonoDBShardMapUsedHigh`,
+`NonoDBShardDiskHigh`, `NonoDBDiskUsageHigh` and `NonoDBDown` were forced to
+fire, with the firing labels and annotations captured from Alertmanager. The
+drill reuses the repo rules and rewrites only `for:` to 5s; expressions, labels
+and annotations are unchanged. Evidence and the list of alerts that were not
+forced (and why) are in `data/t31/` (`t31-prometheus-drill.json`,
+`rules/`, `artifacts/`). Write readiness has no alert rule: force it through
+`/readyz/write` instead.
 
 Tune thresholds and `for:` durations for the deployment. The disk alerts use
 `mount="data"`; snapshot alerts only fire when periodic snapshots are enabled
@@ -327,6 +351,87 @@ How to read them:
   instead of skipping events. `nonodb_stream_pruned_events_total` counts the
   dropped events themselves.
 
+## Sharded collection metrics
+
+Sharded collections export per-logical-collection and per-physical-shard
+series. The `database` and `collection` labels identify the logical collection;
+`shard` is the physical shard id from the catalog. Two databases (or two logical
+collections) with the same name never share a series.
+
+| Metric | Meaning |
+|---|---|
+| `nonodb_shard_catalog_version{database,collection,shard}` | Published catalog version used for routing |
+| `nonodb_shard_rows{database,collection,shard}` | Rows stored in the shard |
+| `nonodb_shard_buckets{database,collection,shard}` | Columnar buckets in the shard |
+| `nonodb_shard_data_bytes{database,collection,shard}` | Data bytes |
+| `nonodb_shard_id_bytes{database,collection,shard}` | Primary-key bytes |
+| `nonodb_shard_open_bytes{database,collection,shard}` | Open segment bytes |
+| `nonodb_shard_sealed_bytes{database,collection,shard}` | Sealed segment bytes |
+| `nonodb_shard_indexes{database,collection,shard}` | Indexes recorded on the shard |
+| `nonodb_shard_requests_total{database,collection,shard}` | Routed requests executed on the shard |
+| `nonodb_shard_errors_total{database,collection,shard}` | Failed routed requests on the shard |
+| `nonodb_shard_slow_queries_total{database,collection,shard}` | Routed requests above `NONODB_SHARD_SLOW_MS` (default `100`) |
+| `nonodb_shard_duration_ns_total{database,collection,shard}` | Total routed request time |
+| `nonodb_shard_routing_epoch{database,collection,shard}` | Routing epoch of the cached shard map |
+| `nonodb_shard_map_size_bytes{database,collection,shard}` | Live LMDB map size of that shard environment |
+| `nonodb_shard_map_used_ratio{database,collection,shard}` | LMDB high-water bytes / that shard's own map size |
+| `nonodb_shard_map_headroom_warning{database,collection,shard}` | `1` when the shard is at or above `NONODB_MAP_HEADROOM_PERCENT` (default `80`) |
+| `nonodb_shard_disk_used_ratio{database,collection,shard}` | Data volume used ratio carrying the shard |
+| `nonodb_shard_stale{database,collection,shard}` | `1` when the cached map is older than `catalog.json` |
+| `nonodb_shard_ready{database,collection,shard}` | `1` when a real read transaction succeeds |
+| `nonodb_shard_writable{database,collection,shard}` | `1` when a write probe succeeds. Only exported when write probing is enabled (`/readyz/write`); the periodic `/metrics/prometheus` scrape probes reads only and therefore omits this series. |
+| `nonodb_shard_row_skew_ratio{database,collection}` | `max shard rows / average shard rows` |
+| `nonodb_shard_row_max{database,collection}` | Largest per-shard row count |
+| `nonodb_shard_row_avg{database,collection}` | Average per-shard row count |
+| `nonodb_collection_routing_epoch{database,collection}` | Authoritative routing epoch from `catalog.json` |
+
+The readiness and routing-epoch series cover every catalog shard, including a
+shard whose environment cannot be opened; the storage/request series cover
+opened shards. `nonodb_collection_routing_epoch` is read from the authoritative
+catalog while `nonodb_shard_routing_epoch` comes from the cached handle, so an
+epoch mismatch and `nonodb_shard_stale == 1` expose a cache that has not caught
+up. The read path refreshes a stale cache before serving data; it never answers
+from an older routing map.
+
+The skew gauge is the same `max / avg` value the GUI Shards panel renders from
+`shard_details[].rows`, so a dashboard and the console agree on the number.
+
+### Sharded cardinality bound
+
+The daemon caps a logical collection at `DEFAULT_SHARD_MAX_COUNT = 64`
+(`NONODB_SHARD_MAX_COUNT` / `sharded.shards` validation rejects more). Therefore each
+per-shard metric has at most `databases × sharded collections × 64` series, and
+the collection-level skew/epoch metrics have at most one series per sharded
+collection. With 64 open shards, one scrape emits at most 64 rows for each
+per-shard metric plus the fixed single-store/global series. There is no
+1000-shard target and no `32 open` bound: 64 is the configured maximum. Measure
+payload and latency on the deployment's own shard count before setting a scrape
+timeout; the cardinality is linear in open shards up to that cap.
+
+`GET /metrics` exposes the same data under `collection_metrics` for a sharded
+collection: `routing`, `shard_details`, `requests`, `reindex`, `index_builds`
+and `guards`. `explain` and `explain_lookup` add a stable `sharding_metadata`
+block with the same `routing`, `shards` and `requests` fields, so a slow or
+misrouted plan can be diagnosed without guessing which physical shard ran it.
+Shard request counters are process-local and reset on daemon restart.
+
+## Memory and resource guards
+
+The process memory budget is exported directly; it is not a second metrics
+server:
+
+| Metric | Meaning |
+|---|---|
+| `nonodb_memory_pressure` | `0` normal, `1` soft limit, `2` hard limit |
+| `nonodb_memory_used_bytes` | Anonymous RSS attributed to the budget |
+| `nonodb_memory_reserved_bytes` | Bytes reserved by in-flight operations |
+| `nonodb_memory_limit_bytes` | Configured budget (`NONODB_MEMORY_LIMIT_*`) |
+
+The same values appear under `memory` in `GET /metrics` and under `guards` in a
+sharded collection's metrics. A `resource_exhausted` response is still reported
+through `nonodb_errors_total`; inspect `nonodb_memory_pressure` to distinguish
+budget pressure from a document-size or quota rejection.
+
 ## Interval syncing
 
 When `NONODB_SYNC_INTERVAL_MS` is set, commits stop syncing individually and a
@@ -364,6 +469,26 @@ At minimum, alert on:
     (the authoritative dead-volume signal; the counter only tracks nack-driven
     dead letters)
 15. `nonodb_stream_inflight_events` flat at a non-zero value while lag stays flat
+16. `nonodb_shard_errors_total` or `nonodb_shard_slow_queries_total` rising on one shard
+17. `nonodb_memory_pressure > 0` sustained, or `nonodb_memory_reserved_bytes`
+    approaching `nonodb_memory_limit_bytes`
+18. `nonodb_shard_ready == 0` for two scrape intervals (shard offline)
+19. `nonodb_shard_disk_used_ratio > 0.85` for 10m (per-shard data volume)
+20. `nonodb_shard_map_headroom_warning == 1`, or
+    `nonodb_shard_map_used_ratio > 0.85` for 10m (per-shard LMDB map)
+21. `nonodb_shard_row_skew_ratio > 1.5` for 15m (shard skew)
+22. `nonodb_shard_routing_epoch` differing from
+    `nonodb_collection_routing_epoch`, or `nonodb_shard_stale == 1`, for two
+    scrape intervals (epoch mismatch)
+
+The ready threshold assumes a 15s scrape interval: `30s` means two consecutive
+failed scrapes. The disk/map/skew windows are deliberately longer (40, 40 and
+60 scrapes) so a single slow scrape does not page. If the deployment scrapes at
+a different interval, scale `for:` so it still covers at least two samples for
+the readiness/epoch alerts and one minute plus one scrape for the others.
+
+Runbook actions for these five alerts are in
+[the operational runbook](runbook.md#sharded-collections).
 
 `GET /metrics` remains available for existing JSON consumers and includes the
 same extra `disk`, `snapshots`, `wal`, and `collection_metrics` fields.

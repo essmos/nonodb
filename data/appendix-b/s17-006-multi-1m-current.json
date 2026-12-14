@@ -1,0 +1,18 @@
+{
+  "operation": "multi_update_delete",
+  "update": {
+    "matched": 253,
+    "modified": 253,
+    "upserted_id": null
+  },
+  "delete": {
+    "deleted": 253
+  },
+  "update_ms": 5.288,
+  "delete_ms": 9.533,
+  "root": "data/coverage-work/newops-1m",
+  "command": "python3 scripts/coverage/measure_s17_006.py",
+  "build_commit": "79dd413e1a38da2b7d469cf3b347d4febdd16358",
+  "daemon_sha256": "053ec7cae9cb4f6a53afa8e9ae6138f0ae9559d1dbe36a0e09d663b20afc4106",
+  "timestamp_utc": "2026-12-09T08:32:01Z"
+}

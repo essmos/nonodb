@@ -1,9 +1,10 @@
 //! In-memory, connection-scoped live subscriptions.
 //!
-//! Live subscriptions never write to `_events`. The writer evaluates their
-//! conditions and sends matching events directly to the owning SSE/NDJSON
-//! stream. A guard removes the subscription when the stream ends; a janitor
-//! removes half-open connections after a fixed idle grace period.
+//! Live subscriptions never write to `_events`. The write transaction only
+//! records the raw change; the condition is evaluated in a read transaction
+//! after commit and the result is sent to the owning SSE/NDJSON stream. A guard
+//! removes the subscription when the stream ends; a janitor removes half-open
+//! connections after a fixed idle grace period.
 
 use std::{
     cell::RefCell,
@@ -34,9 +35,19 @@ static REGISTRY: OnceLock<Arc<LiveRegistry>> = OnceLock::new();
 static STREAM_NOTIFY: OnceLock<Arc<tokio::sync::Notify>> = OnceLock::new();
 
 thread_local! {
-    /// Live events collected by the writer transaction, dispatched only after a
-    /// successful commit, or discarded when the transaction aborts.
-    static PENDING: RefCell<Vec<PendingLive>> = const { RefCell::new(Vec::new()) };
+    /// Raw changes recorded by the write transaction. They are evaluated only
+    /// after a successful commit, or discarded when the transaction aborts, so
+    /// no live filter/count runs inside the write transaction.
+    static PENDING: RefCell<Vec<PendingChange>> = const { RefCell::new(Vec::new()) };
+}
+
+struct PendingChange {
+    store_id: usize,
+    coll: String,
+    op: String,
+    doc_id: String,
+    before: Option<Value>,
+    after: Option<Value>,
 }
 
 struct LiveObserver;
@@ -79,20 +90,32 @@ pub fn registry() -> &'static Arc<LiveRegistry> {
     REGISTRY.get_or_init(LiveRegistry::new)
 }
 
-/// Collects live events for the current writer transaction.
+/// Records a raw change for post-commit live evaluation.
+///
+/// This is deliberately cheap: it does not open a count, filter or aggregate.
+/// Only the registry membership check runs inside the write transaction.
 pub fn collect_pending(
     target: &Collection<'_>,
-    wtxn: &RwTxn<'_>,
+    _wtxn: &RwTxn<'_>,
     coll: &str,
     op: &str,
     doc_id: &str,
     before: Option<&Value>,
     after: Option<&Value>,
 ) -> Result<(), ApiError> {
-    let pending = registry().collect(target, wtxn, coll, op, doc_id, before, after)?;
-    if !pending.is_empty() {
-        PENDING.with(|slot| slot.borrow_mut().extend(pending));
+    if !registry().has_coll(target.store_id(), coll) {
+        return Ok(());
     }
+    PENDING.with(|slot| {
+        slot.borrow_mut().push(PendingChange {
+            store_id: target.store_id(),
+            coll: coll.to_string(),
+            op: op.to_string(),
+            doc_id: doc_id.to_string(),
+            before: before.cloned(),
+            after: after.cloned(),
+        })
+    });
     Ok(())
 }
 
@@ -108,17 +131,60 @@ pub fn stream_notify() -> &'static Arc<tokio::sync::Notify> {
 }
 
 /// Runs the post-commit hooks for a committed write transaction.
-pub fn after_commit() {
-    dispatch_pending();
+pub fn after_commit(store: &Store) {
+    dispatch_pending(store);
     notify_streams();
 }
 
-/// Sends collected live events after a successful commit.
-pub fn dispatch_pending() {
+/// Evaluates recorded live changes in a read transaction after commit.
+///
+/// The write transaction is already over, so the filter/count work cannot
+/// lengthen it. A failed read is logged; live mode has no replay guarantee.
+pub fn dispatch_pending(store: &Store) {
     let pending = PENDING.with(|slot| std::mem::take(&mut *slot.borrow_mut()));
-    if !pending.is_empty() {
-        registry().dispatch(pending);
+    if pending.is_empty() {
+        return;
     }
+    let mut evaluated = Vec::new();
+    match store.read_txn() {
+        Ok(rtxn) => {
+            for change in pending {
+                if change.store_id != store.id() {
+                    continue;
+                }
+                let target = match store.collection_at(&rtxn, &change.coll) {
+                    Ok(Some(target)) => target,
+                    Ok(None) => continue,
+                    Err(error) => {
+                        tracing::warn!(error = %error, "live collection read failed");
+                        continue;
+                    }
+                };
+                match registry().collect(
+                    &target,
+                    &rtxn,
+                    &change.coll,
+                    &change.op,
+                    &change.doc_id,
+                    change.before.as_ref(),
+                    change.after.as_ref(),
+                ) {
+                    Ok(mut events) => evaluated.append(&mut events),
+                    Err(error) => {
+                        tracing::warn!(error = %error.message, "live evaluation failed");
+                    }
+                }
+            }
+            if let Err(error) = rtxn.commit() {
+                tracing::warn!(error = %error, "live read transaction commit failed");
+            }
+        }
+        Err(error) => {
+            tracing::warn!(error = %error, "live read transaction failed");
+            return;
+        }
+    }
+    registry().dispatch(evaluated);
 }
 
 /// Drops collected live events when the transaction aborts.

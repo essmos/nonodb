@@ -1,0 +1,5 @@
+count=1000000 ms=0.078
+find_limit_100 rows=100 ms=0.261 p50=0.261 min=0.246 max=4.096 runs=5
+point p50=0.004ms p95=0.006ms p99=2.268ms n=100
+lookup p50=0.006425ms p95=0.006937ms p99=0.011512ms n=1000
+find_filter_sort rows=100 ms=8.199

@@ -68,6 +68,45 @@ collections cannot be used as node or edge collections.
 ```
 
 `drop_graph` returns `{"dropped":true}` or `false` when no graph exists.
+
+## Sharded and columnar collections
+
+Every new collection created with `profile: "columnar"` (the daemon default)
+is a sharded catalog with exactly one shard, so a cross-collection graph
+between two such collections is supported. The logical definition
+(`node_collection` / `edge_collection` and the field mapping) is stored in the
+node collection's catalog, so `get_graph` returns the same definition after a
+daemon restart. Each shard also stores a shard-local binding that keeps its
+adjacency index current for inserts, updates, deletes and TTL expiry.
+
+`set_graph` works when both sides are sharded collections, including a
+multi-shard topology. Reads open one read transaction per shard and merge the
+views:
+
+- node and edge point lookups probe the routed shard first and then the other
+  shards, so an `_id` is found wherever it landed;
+- adjacency lookups union every edge shard (an edge lives on exactly one
+  shard), so a neighbourhood is complete;
+- `node_ids` for algorithms unions every node shard.
+
+The merge is complete for the openCypher TCK with a static multi-shard
+topology. Automatic growth adds a shard without shard-local metadata; the next
+graph read repairs the binding from shard 0 before answering. If every edge
+shard lost the binding (for example a crash during a topology change), the
+read fails with a typed `unsupported_operation` whose reason names the unbound
+shard and tells you to re-run `set_graph`; it never returns a partial graph.
+
+A graph that mixes a sharded collection with a legacy unsharded (standard)
+collection is refused before any write with a typed
+`unsupported_operation` (`sharded_graph_mixed_unsupported`). The standard
+single-store path is unchanged: both collections standard, `set_graph` on the
+node collection, one store.
+
+`reindex_graph` on a sharded node collection rebuilds the adjacency of the
+edge collection's shards; it does not rewrite the graph definition. Every
+writable open also converges shard-local graph metadata from shard 0, so a
+shard added by a grow is bound before the next write. If a crash left every
+shard without the binding, re-run `set_graph` to repair them.
 Synchronous `reindex_graph` returns `{"reindexed":coll,"edges":N}`. With
 `"online":true` it returns immediately:
 
@@ -80,6 +119,30 @@ Readers keep using the active generation; edge writes update both generations.
 On completion the metadata is bumped and the old slots are dropped in one
 transaction. On error the in-progress state and old graph remain intact and can
 be resumed or cancelled.
+
+A sharded graph has the same online rebuild contract. Each edge shard keeps its
+own bounded scan cursor in its own metadata, so:
+- the rebuild resumes exactly where it stopped after a `kill -9` instead of
+  rescanning every shard;
+- concurrent inserts, updates and deletes keep mirroring into the target
+  generation through the shard-local binding;
+- the generation swap runs once, after the last shard reports its scan done:
+  every edge shard moves to the target generation, then the node catalog
+  publishes the new generation, then the previous slots are dropped;
+- the node catalog carries the in-flight marker, so `graph_rebuild_status` and
+  the maintenance step find a pending rebuild without opening a shard;
+- readers use each shard's own active generation, so a swap that is observed
+  shard by shard (a replica applying the swap) never answers from a slot that
+  was already dropped.
+
+`graph_rebuild_status` on a sharded collection reports the summed `scanned`
+count of the pending shards, `done: false` while any shard is scanning, and
+`done: true` once the swap published. `cancel_graph_rebuild` drops the partial
+target slots on every shard and keeps the active generation.
+
+The openCypher TCK runs against the one-shard default and against a three-shard
+topology in CI; both legs must stay at or above 90% with zero known wrong
+results.
 
 ## Traverse
 
@@ -437,12 +500,6 @@ collection. That permission deliberately covers the graph metadata and derived
 adjacency stored on the edge collection; the edge collection is not separately
 granted.
 
-## Analytics benchmark
-
-The reproducible 100k/500k/1M-node benchmark, raw JSON, and methodology live in
-[`graph-analytics-benchmark.md`](graph-analytics-benchmark.md) and
-[`graph-analytics-benchmark.json`](graph-analytics-benchmark.json).
-
 ## Background analytics jobs
 
 Long algorithms should run as background jobs instead of holding an HTTP
@@ -518,5 +575,8 @@ not provide a directly comparable PageRank/component implementation.
   projections.
 - No cross-database traversal and no edges that reference another database.
 - One graph definition per node collection.
+- A cross-collection graph must have both sides in the same engine: either
+  both standard single-store collections or both sharded collections. Mixing
+  them is refused with `unsupported_operation`.
 - Graph operations are read-only except for configuration and adjacency
   rebuild. Edges and nodes are edited with the ordinary document API.

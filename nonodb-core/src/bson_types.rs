@@ -257,6 +257,113 @@ pub fn eq_values(a: &Value, b: &Value) -> Option<bool> {
     None
 }
 
+/// Canonical BSON sort rank.
+///
+/// The order of the scalar ranks matches the index key tags in
+/// [`crate::index::encode_value`], so an ordered index walk and a sorted scan
+/// return the same sequence. Object, array and regex ranks are placed where a
+/// scan would put them relative to indexed types (objects/arrays after
+/// strings, regexes after Timestamps) so mixed-type sorts stay deterministic.
+const RANK_MIN_KEY: u8 = 0;
+const RANK_NULL: u8 = 1;
+const RANK_NUMBER: u8 = 2;
+const RANK_STRING: u8 = 3;
+const RANK_OBJECT: u8 = 4;
+const RANK_ARRAY: u8 = 5;
+const RANK_BOOL: u8 = 6;
+const RANK_DATE: u8 = 7;
+const RANK_BINARY: u8 = 8;
+const RANK_OBJECT_ID: u8 = 9;
+const RANK_TIMESTAMP: u8 = 10;
+const RANK_REGEX: u8 = 11;
+const RANK_MAX_KEY: u8 = 12;
+
+fn sort_rank(value: &Value) -> u8 {
+    if is_min_key(value) {
+        return RANK_MIN_KEY;
+    }
+    if is_max_key(value) {
+        return RANK_MAX_KEY;
+    }
+    if value.is_null() {
+        return RANK_NULL;
+    }
+    if numeric::is_numeric(value) {
+        return RANK_NUMBER;
+    }
+    match value {
+        Value::String(_) => RANK_STRING,
+        Value::Bool(_) => RANK_BOOL,
+        Value::Array(_) => RANK_ARRAY,
+        _ => {
+            if is_regex(value) {
+                RANK_REGEX
+            } else if parse_binary(value).is_some() {
+                RANK_BINARY
+            } else if parse_object_id(value).is_some() {
+                RANK_OBJECT_ID
+            } else if parse_timestamp(value).is_some() {
+                RANK_TIMESTAMP
+            } else if date::parse_value(value).is_some() {
+                RANK_DATE
+            } else {
+                RANK_OBJECT
+            }
+        }
+    }
+}
+
+/// Total, deterministic order over every storable BSON value.
+///
+/// Every sort surface (single-store scan, index walk, sharded k-way merge and
+/// `$sort`) uses this comparator, so two values that differ in type never
+/// compare `Equal`. That is what makes a sharded sort reproducible: a
+/// non-total comparator lets the result depend on the order documents happen
+/// to arrive in, which differs between one store and a merge of ten shards.
+///
+/// Ordering: MinKey < null < numbers < strings < objects < arrays < bool <
+/// date < binary < ObjectId < Timestamp < regex < MaxKey. Numbers keep their
+/// own bracket (NaN < -Infinity < finite < Infinity) and non-finite values are
+/// ordered by [`numeric::cmp_values`].
+///
+/// Missing fields are not a value: callers map `None` to `null` (they sort
+/// together) before calling this function, as MongoDB does.
+pub fn compare_total(a: &Value, b: &Value) -> Ordering {
+    let (left, right) = (sort_rank(a), sort_rank(b));
+    if left != right {
+        return left.cmp(&right);
+    }
+    match left {
+        RANK_NULL | RANK_MIN_KEY | RANK_MAX_KEY => Ordering::Equal,
+        RANK_NUMBER => numeric::cmp_values(a, b).unwrap_or(Ordering::Equal),
+        RANK_STRING => a
+            .as_str()
+            .unwrap_or_default()
+            .cmp(b.as_str().unwrap_or_default()),
+        RANK_OBJECT => a.to_string().cmp(&b.to_string()),
+        RANK_ARRAY => {
+            let empty: Vec<Value> = Vec::new();
+            let (left, right) = (
+                a.as_array().unwrap_or(&empty),
+                b.as_array().unwrap_or(&empty),
+            );
+            for (left, right) in left.iter().zip(right.iter()) {
+                let ord = compare_total(left, right);
+                if ord != Ordering::Equal {
+                    return ord;
+                }
+            }
+            left.len().cmp(&right.len())
+        }
+        RANK_BOOL => a
+            .as_bool()
+            .unwrap_or(false)
+            .cmp(&b.as_bool().unwrap_or(false)),
+        RANK_DATE => date::cmp(a, b).unwrap_or(Ordering::Equal),
+        _ => cmp_values(a, b).unwrap_or(Ordering::Equal),
+    }
+}
+
 pub fn cmp_values(a: &Value, b: &Value) -> Option<Ordering> {
     match (is_min_key(a), is_min_key(b)) {
         (true, true) => return Some(Ordering::Equal),

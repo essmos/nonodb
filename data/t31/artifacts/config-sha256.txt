@@ -1,0 +1,20 @@
+# T31 drill configuration and hashes (2026-12-13T01:25:03Z)
+7221f588bf801651fece0d1555872c84c0c230b0275c4a0da714396a1e9b9e29  deploy/prometheus-alerts.yml
+52988544bda479743c77cc0d6ad975abd1d958d9d2d3cc6852eea6f1efbbbbc5  deploy/prometheus.yml
+7221f588bf801651fece0d1555872c84c0c230b0275c4a0da714396a1e9b9e29  data/t31/rules/prometheus-alerts.yml
+c0f3fb977a11815a4949771796259061df48f716576074083ef610631d176628  data/t31/rules/prometheus-alerts-drill.yml
+7365aa925c1e6fae200b34f39851d35a37a14005438a0fd923c2a578f16ebbc2  data/t31/prometheus/prometheus.yml
+a412271deb93eb6ca1cde7f7a54f907fbced59900f0498194623913368a6f083  data/t31/alertmanager/alertmanager.yml
+8cdf0b9bb89b872a0074d3f201ac346f372e8a0c63dea3557e0a6eceebd73b95  data/t31/webhook_receiver.py
+
+# container images
+prom/prometheus:v2.55.1 sha256:2659f4c2ebb718e7695cb9b25ffa7d6be64db013daba13e05c875451cf51b0d3
+prom/alertmanager:v0.27.0 sha256:e13b6ed5cb929eeaee733479dce55e10eb3bc2e9c4586c705a4e8da41e5eacf5
+
+# network
+t31-drill ba939477256601b8e09164f173f72e486daaf2cf241b04bc0a01f28623a28326 gateway=172.19.0.1
+
+# containers
+t31-prometheus prom/prometheus:v2.55.1 Up About a minute
+t31-alertmanager prom/alertmanager:v0.27.0 Up 3 minutes
+t31-webhook python:3.13-slim-trixie Up 4 minutes

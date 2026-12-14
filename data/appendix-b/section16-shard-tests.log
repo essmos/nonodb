@@ -1,0 +1,27 @@
+   Compiling nonodb-core v0.35.0 (/home/docker/nono-ts-general/nonodb-core)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 17.87s
+warning: the following packages contain code that will be rejected by a future version of Rust: proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+     Running tests/shard.rs (target/debug/build/nonodb-core/95ac6053bd6b67ae/out/shard-95ac6053bd6b67ae)
+
+running 16 tests
+test sharded_duplicate_and_cross_shard_writes_are_rejected ... ok
+test catalog_lock_blocks_a_second_writer_and_recovery_finishes_building ... ok
+test sharded_insert_assigns_ids_like_the_single_collection_path ... ok
+test sharded_empty_shards_do_not_break_scans_or_reopen ... ok
+test sharded_open_reports_missing_corrupt_and_incomplete_catalogs ... ok
+test sharded_catalog_reopens_from_a_nested_root_after_seal ... ok
+test sharded_find_stream_honours_skip_and_limit ... ok
+test sharded_catalog_reopens_and_keeps_shards ... ok
+test unsharded_standard_collection_stays_default ... ok
+test sharded_aggregation_merges_groups_across_shards ... ok
+test sharded_limit_is_capped_after_the_merge ... ok
+test sharded_point_ops_and_scatter_find ... ok
+test sharded_skip_and_limit_are_applied_globally ... ok
+test sharded_secondary_index_fanout_and_sorted_find ... ok
+test sharded_limited_find_stays_bounded_after_deletes ... ok
+test sharded_sorted_limit_does_not_share_bucket_cache_across_shards has been running for over 60 seconds
+test sharded_sorted_limit_does_not_share_bucket_cache_across_shards ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 78.82s
+

@@ -1,0 +1,327 @@
+{
+ "goal": "T35b \u2014 filtered $group accumulator evidence at 100M",
+ "fixture": "data/coverage-work/tier-a-100m (100,000,045 visible docs; columnar; 10 shards)",
+ "build": {
+  "filtered_sidecar_ms": 1368000,
+  "filtered_sidecar_method": "single build; wall clock from ten sidecar artifact timestamps",
+  "filtered_sidecar_hash": "b0862cd99c3f992e",
+  "filtered_sidecar_files": 10,
+  "filtered_sidecar_bytes_per_shard": 36884024,
+  "unfiltered_reference_ms": 1347803,
+  "unfiltered_reference_hash": "c70675f1efa0a742",
+  "read_ms": 7402.159,
+  "daemon_sha256": "e7f71d90b02a935c4771e0ab1639459f840c8c1e9fce5295f9ad9cea320b1ef4",
+  "query": {
+   "filter": {
+    "status": {
+     "$exists": true
+    }
+   },
+   "group": {
+    "_id": "$status",
+    "sum": {
+     "$sum": "$amount"
+    },
+    "avg": {
+     "$avg": "$amount"
+    },
+    "min": {
+     "$min": "$amount"
+    },
+    "max": {
+     "$max": "$amount"
+    },
+    "count": {
+     "$count": {}
+    },
+    "first": {
+     "$first": "$amount"
+    },
+    "last": {
+     "$last": "$amount"
+    },
+    "sd_pop": {
+     "$stdDevPop": "$amount"
+    },
+    "sd_samp": {
+     "$stdDevSamp": "$amount"
+    },
+    "vwap": {
+     "$vwap": {
+      "price": "$amount",
+      "volume": "$qty"
+     }
+    },
+    "corr": {
+     "$corr": {
+      "x": "$amount",
+      "y": "$qty"
+     }
+    },
+    "cov": {
+     "$covariance": {
+      "x": "$amount",
+      "y": "$qty"
+     }
+    },
+    "reg": {
+     "$regression": {
+      "x": "$amount",
+      "y": "$qty"
+     }
+    }
+   }
+  }
+ },
+ "summary": {
+  "total": 18,
+  "pass": 11,
+  "fail": 2,
+  "declined": 5,
+  "undecided": 0
+ },
+ "parity": {
+  "100m_filtered_vs_unfiltered_non_null_groups": true,
+  "1m_sidecar_vs_general": true,
+  "excluded_missing_status": 45,
+  "matched_documents": 100000000,
+  "visible_documents": 100000045,
+  "reference_note": "The unfiltered 13-accumulator reference sidecar contains 1,005 stale null-status rows (deleted/overlay residue), so its total is 100,001,050 with 1,050 nulls. Its four non-null groups are exactly the filtered groups; the filtered sidecar matches the current visible partition: 100,000,000 + 45 missing-status = 100,000,045.",
+  "first_last_note": "At 100M first and last happen to carry the same amount per status group in both independent sidecar builders. At 1M the same accumulators differ correctly (1 vs 999998), so ordering is not degenerate; the equality is a fixture property at 100M."
+ },
+ "rows": [
+  {
+   "accumulator": "$sum",
+   "verdict": "PASS",
+   "documents_examined": 100000045,
+   "documents_matched": 100000000,
+   "read_ms": 7402.159,
+   "values": {
+    "closed": 249727379740.4978,
+    "shipped": 250011060623.61032,
+    "paid": 250033883194.39383,
+    "new": 250233726012.00583
+   }
+  },
+  {
+   "accumulator": "$count",
+   "verdict": "PASS",
+   "documents_examined": 100000045,
+   "documents_matched": 100000000,
+   "read_ms": 7402.159,
+   "values": {
+    "closed": 24977630,
+    "shipped": 25004240,
+    "paid": 25008440,
+    "new": 25009690
+   }
+  },
+  {
+   "accumulator": "$avg",
+   "verdict": "PASS",
+   "documents_examined": 100000045,
+   "documents_matched": 100000000,
+   "read_ms": 7402.159,
+   "values": {
+    "closed": 9998.041437097827,
+    "shipped": 9998.74663751469,
+    "paid": 9997.98000972447,
+    "new": 10005.47091995166
+   }
+  },
+  {
+   "accumulator": "$min",
+   "verdict": "PASS",
+   "documents_examined": 100000045,
+   "documents_matched": 100000000,
+   "read_ms": 7402.159,
+   "values": {
+    "closed": 0.03,
+    "shipped": 0.02,
+    "paid": 0.01,
+    "new": 0.0
+   }
+  },
+  {
+   "accumulator": "$max",
+   "verdict": "PASS",
+   "documents_examined": 100000045,
+   "documents_matched": 100000000,
+   "read_ms": 7402.159,
+   "values": {
+    "closed": 19999.99,
+    "shipped": 19999.98,
+    "paid": 19999.97,
+    "new": 19999.96
+   }
+  },
+  {
+   "accumulator": "$first",
+   "verdict": "FAIL",
+   "documents_examined": 100000045,
+   "documents_matched": 100000000,
+   "read_ms": 7402.159,
+   "values": {
+    "closed": 9425.99,
+    "shipped": 8454.06,
+    "paid": 1221.29,
+    "new": 18520.4
+   },
+   "number": "not valid at 100M: partial state compared the group key, not document _id",
+   "owner": "T35 typed-sidecar owner",
+   "reason": "The sidecar partial used columns[0] (the group key) as the ordering id, so the 100M first/last values are bucket-order values, not min/max _id values. Valid 100M evidence requires a sidecar rebuild or a 100M scan, both forbidden by the goal."
+  },
+  {
+   "accumulator": "$last",
+   "verdict": "FAIL",
+   "documents_examined": 100000045,
+   "documents_matched": 100000000,
+   "read_ms": 7402.159,
+   "values": {
+    "closed": 9425.99,
+    "shipped": 8454.06,
+    "paid": 1221.29,
+    "new": 18520.4
+   },
+   "number": "not valid at 100M: partial state compared the group key, not document _id",
+   "owner": "T35 typed-sidecar owner",
+   "reason": "The sidecar partial used columns[0] (the group key) as the ordering id, so the 100M first/last values are bucket-order values, not min/max _id values. Valid 100M evidence requires a sidecar rebuild or a 100M scan, both forbidden by the goal."
+  },
+  {
+   "accumulator": "$stdDevPop",
+   "verdict": "PASS",
+   "documents_examined": 100000045,
+   "documents_matched": 100000000,
+   "read_ms": 7402.159,
+   "values": {
+    "closed": 5772.5300567570075,
+    "shipped": 5773.969888257443,
+    "paid": 5772.341276429329,
+    "new": 5774.825245328085
+   }
+  },
+  {
+   "accumulator": "$stdDevSamp",
+   "verdict": "PASS",
+   "documents_examined": 100000045,
+   "documents_matched": 100000000,
+   "read_ms": 7402.159,
+   "values": {
+    "closed": 5772.53017231101,
+    "shipped": 5773.970003717262,
+    "paid": 5772.341391837196,
+    "new": 5774.825360779844
+   }
+  },
+  {
+   "accumulator": "$vwap",
+   "verdict": "PASS",
+   "documents_examined": 100000045,
+   "documents_matched": 100000000,
+   "read_ms": 7402.159,
+   "values": {
+    "closed": 10001.112942074185,
+    "shipped": 9999.948085681406,
+    "paid": 9999.780654026283,
+    "new": 10002.774485147087
+   }
+  },
+  {
+   "accumulator": "$corr",
+   "verdict": "PASS",
+   "documents_examined": 100000045,
+   "documents_matched": 100000000,
+   "read_ms": 7402.159,
+   "values": {
+    "closed": 0.0010302690698282065,
+    "shipped": 0.0004033750283978187,
+    "paid": 0.0006038872283501401,
+    "new": -0.0009042920656287174
+   }
+  },
+  {
+   "accumulator": "$covariance",
+   "verdict": "PASS",
+   "documents_examined": 100000045,
+   "documents_matched": 100000000,
+   "read_ms": 7402.159,
+   "values": {
+    "closed": 15.357382851163894,
+    "shipped": 6.010566599059885,
+    "paid": 9.002167047573453,
+    "new": -13.482909864390457
+   }
+  },
+  {
+   "accumulator": "$regression",
+   "verdict": "PASS",
+   "documents_examined": 100000045,
+   "documents_matched": 100000000,
+   "read_ms": 7402.159,
+   "values": {
+    "closed": {
+     "intercept": 4.995345693724882,
+     "slope": 4.608767375293642e-07
+    },
+    "shipped": {
+     "intercept": 5.000965278409778,
+     "slope": 1.8028781151790923e-07
+    },
+    "paid": {
+     "intercept": 4.996713006638791,
+     "slope": 2.701736876265089e-07
+    },
+    "new": {
+     "intercept": 5.004317926499792,
+     "slope": -4.043020292066177e-07
+    }
+   }
+  },
+  {
+   "accumulator": "$percentile",
+   "verdict": "DECLINED",
+   "number": "800 MB per accumulator at 100M",
+   "owner": "exact-vs-declared-error percentile design owner",
+   "reason": "needs a value vector and external sort; exact state exceeds shared-host budget"
+  },
+  {
+   "accumulator": "$median",
+   "verdict": "DECLINED",
+   "number": "800 MB per accumulator at 100M",
+   "owner": "exact-vs-declared-error percentile design owner",
+   "reason": "needs a value vector and external sort; exact state exceeds shared-host budget"
+  },
+  {
+   "accumulator": "$histogram",
+   "verdict": "DECLINED",
+   "number": "800 MB per accumulator at 100M",
+   "owner": "exact-vs-declared-error percentile design owner",
+   "reason": "needs a value vector and external partition; exact state exceeds shared-host budget"
+  },
+  {
+   "accumulator": "$counterAgg",
+   "verdict": "DECLINED",
+   "number": "1.6 GB ordered (time,value) pairs at 100M",
+   "owner": "time-series sharding design owner",
+   "reason": "integral and reset detection cannot be merged across interleaved shards"
+  },
+  {
+   "accumulator": "$gaugeAgg",
+   "verdict": "DECLINED",
+   "number": "1.6 GB ordered (time,value) pairs at 100M",
+   "owner": "time-series sharding design owner",
+   "reason": "integral cannot be merged across interleaved shards"
+  }
+ ],
+ "evidence": {
+  "filtered_measurement": "data/coverage/t35-100m-13acc-filtered.json",
+  "unfiltered_reference": "data/coverage/t35-100m-13acc-unfiltered.json",
+  "one_m": "data/coverage/t35-1m-13acc.json",
+  "report": "data/coverage/t35-filtered-sidecar-acceptance.md"
+ },
+ "supersedes": {
+  "older_artifact": "data/coverage/t35-filtered-group-projection.json",
+  "reason": "Older 2-accumulator sidecar was built before five overlay status/amount updates and is not comparable to the current 13-accumulator partition."
+ },
+ "audit_response": "data/coverage/t35b-audit-response.md"
+}

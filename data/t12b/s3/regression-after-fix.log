@@ -1,0 +1,16 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.40s
+warning: the following packages contain code that will be rejected by a future version of Rust: proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+     Running tests/backup_verify.rs (target/debug/build/nonodb-core/7e448ef2066569cf/out/backup_verify-7e448ef2066569cf)
+
+running 7 tests
+test missing_segment_sidecar_is_detected ... ok
+test invalid_json_document_is_detected ... ok
+test manifest_checksum_and_size_are_enforced ... ok
+test stale_document_index_entry_is_detected ... ok
+test manifest_hash_mismatch_is_detected ... ok
+test backup_manifest_and_deep_verification_succeed ... ok
+test nested_sharded_database_capture_and_verify_skip_registered_shards ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.19s
+

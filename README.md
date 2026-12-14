@@ -20,7 +20,7 @@ no sidecar database servers.
 
 **Verified RAM:** ~5 MB idle with 1M documents and three indexes; ~26 MiB
 process RSS in the 206M-row benchmark (OS page cache excluded). Crash-safe
-LMDB storage and production features in one binary.
+LMDB and columnar segment storage with production features in one binary.
 
 ### What it replaces
 
@@ -45,7 +45,8 @@ exactly-once processing. See [Streams and consumer groups](docs/streams.md),
 [Replacing Kafka](docs/use-cases/replacing-kafka.md) for the mapping and when
 to keep Kafka.
 
-One Rust daemon for small VMs and edge boxes: owns the LMDB files, speaks
+One Rust daemon for small VMs and edge boxes: owns the LMDB environments and
+columnar segment files, speaks
 HTTP/JSON, exposes an optional MongoDB-compatible endpoint for official drivers,
 and hosts multiple databases.
 
@@ -70,10 +71,10 @@ document API.
 You get production features in one MIT-licensed binary, with no paid tiers or
 feature gates:
 
-- **[Document versioning](docs/api.md#document-history)** — per-collection revision history with global revision IDs and configurable retention.
-- **[Tenant encryption](docs/vault.md)** — field-level encryption with per-tenant keys, clear indexed fields, equality blind indexes, and automatic tenant isolation.
+- **[Document versioning](docs/api.md#document-history)** — per-collection revision history with global revision IDs and configurable retention; revision IDs are global on a single store and per shard when a collection is sharded.
+- **[Tenant encryption](docs/vault.md)** — vault collections with per-field encryption, a clear tenant field, blind equality indexes, and per-tenant keys through the native client/HTTP path.
 - **[Extremely low RAM usage](docs/operations.md#capacity-and-memory)** — about 5 MB idle with a 1M-document database and three indexes, plus [small and tiny profiles](docs/operations.md#small-deployment-profiles) for 512 MB–2 GB VMs.
-- **[Automatic indexes](docs/operations.md#automatic-indexes)** — opt-in creation of indexes for frequent query shapes, with cleanup of unused automatic indexes.
+- **[Automatic indexes](docs/operations.md#automatic-indexes)** — opt-in creation of indexes for frequent query shapes, with cleanup of unused automatic indexes. Single-store collections are wired today; sharded automatic indexing is still being completed (check `capabilities.auto_index`).
 - **[Embedded GUI in the box](docs/gui.md)** — a local browser console for documents, a SQL + JSON playground, indexes, backups, credentials, cluster state, and metrics, with no separate frontend service.
 - **Search built in** — [BM25 full-text search](docs/api.md#full-text-indexes), [fuzzy trigram/Levenshtein search](docs/api.md#fuzzy-indexes), and [exact vector search](docs/api.md#vector-indexes) in the same database.
 - **Graph traversal and analytics** — [native graph queries](docs/graph.md)
@@ -84,6 +85,7 @@ feature gates:
 - **SQL when you need it** — [SQL queries and writes](docs/sql.md) alongside the document API, plus a [SQL + JSON playground](docs/gui.md#playground-sql--json) in the GUI, without a separate SQL database.
 - **[TTL at both levels](docs/ttl.md)** — collection defaults, date-field MongoDB TTL, and per-document overrides, with immediate read-time hiding.
 - **[Time-series collections](docs/timeseries.md)** — `profile: "timeseries"` buckets samples per series and window, encodes every column with the cheapest of delta, delta-of-delta, Gorilla XOR, dictionary, bit-packing, or byte-shuffle+deflate, aggregates/downsamples with normal pipelines, deletes rows with tombstones, retains by cutoff without decoding old buckets, and reclaims space with `nonodb-cli compact`. The bundled benchmark stores 50k IoT samples in 4.21 bytes/row (43.6x smaller than JSON), inserts at ~25k rows/s, reads a one-hour slice ~10x faster than a document-per-row collection, and takes ~10.7 bytes/row on disk versus ~436 bytes/row for the same 100k-document workload (compacted).
+- **[Columnar shared collections](docs/columnar.md)** — every new ordinary collection (not vault or time-series) is columnar **sharded** by default with exactly **one shard**, and the daemon grows it automatically one shard at a time when it exceeds the configured threshold (default: 70% of an 8 GiB target, at most 16 shards, at most one grow per hour). The one-shard start keeps atomic `write_batch`, upsert and unique non-`_id` indexes; once a collection is spread over more than one shard, only `_id` is globally unique and cross-shard writes are per shard. On the 1M fixture the same data takes **2.06 GB in the legacy standard profile versus 466 MB columnar — about 4.4x less disk**. `standard` remains readable and writable as a legacy profile but is no longer selectable for new collections; [`nonodb-cli migrate-collection`](docs/migration.md#standard-to-columnar-migration) copies one offline.
 - **Versioned capabilities endpoint** — `GET /v1/capabilities` for clients and migration tools.
 - **[Simple encrypted backups](docs/backup.md#encryption)** — [native or restic backups](docs/backup.md#restic-engine), gzip/age encryption, local/S3/R2 destinations, verification, and restore drills.
 - **[Instant CI database branches](docs/branching.md)** — clone a stopped database or data-only snapshot into an independent, writable database with `nonodb-cli branch`; CoW reflink/clonefile keeps it cheap, sidecars are copied or rebuilt, and the source is never modified.
@@ -100,21 +102,32 @@ nonodb takes the SQLite philosophy — embedded, zero-administration, one local
 data directory — and applies it to JSON documents. It separates the database
 engine from its clients:
 
-1. **One daemon owns every LMDB environment.** No other process opens the data
-   files. This removes multi-process mmap, `fork()`, and stale-reader problems.
-   Databases are isolated from each other while sharing one daemon and port.
+1. **One daemon owns every LMDB environment and segment file.** No other
+   process opens the data files. This removes multi-process mmap, `fork()`, and
+   stale-reader problems. Databases are isolated from each other while sharing
+   one daemon and port.
 2. **Clients are thin.** Application workers talk HTTP/JSON over a Unix socket.
    A Python client wraps this in a small, familiar API.
-3. **Writes are serialized and grouped.** One writer thread batches requests and
-   performs one `fsync` per group, while reads are concurrent MVCC snapshots.
+3. **Writes are serialized per environment and grouped.** Each LMDB environment
+   has one writer, and each group commits with one `fsync`. Sharded collections
+   use per-shard writers coordinated by the daemon; this is why a failure after
+   one shard commits is reported as `partial_commit`, not one atomic write.
+   Reads are concurrent MVCC snapshots.
 4. **Query semantics are familiar.** Filters, projections, sorts, secondary
    indexes, update operators, and upserts follow MongoDB conventions where it
-   makes sense.
+   makes sense. Operations that cannot be served safely on a sharded collection
+   are refused with a typed error.
 5. **The storage engine is boring on purpose.** LMDB is copy-on-write,
-   memory-mapped, and crash-safe. A `kill -9` does not corrupt the database.
+   memory-mapped, and crash-safe; columnar buckets are immutable segment files.
+   A `kill -9` does not corrupt the database.
+6. **Storage type is not a user choice.** New ordinary collections are
+   **Columnar shared collections** by default. `standard` remains readable and writable as
+   a legacy profile, but it is no longer selectable for new collections.
 
 The result is a small service that feels like an embedded database to the
-application, but behaves like a shared database to a preforking web server.
+application, but behaves like a shared database to a preforking web server —
+including a single-host sharded collection when one database outgrows one LMDB
+environment.
 
 ## Multiple databases
 
@@ -128,7 +141,8 @@ single-database directories are migrated to `default/` on startup. See
 
 ### Documents and queries
 
-- JSON documents in named collections, stored as JSON on disk.
+- JSON documents in named collections, stored in LMDB records or immutable
+  columnar segments and returned as JSON.
 - Automatic `_id` generation with UUID v4 on the HTTP/core path; MongoDB drivers keep their ObjectId `_id`. Custom string and ObjectId `_id` are supported.
 - MongoDB-style filters: equality, `$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte`,
   `$in`, `$nin`, `$all`, `$size`, `$elemMatch`, `$exists`, `$regex`/`$options`,
@@ -142,16 +156,19 @@ single-database directories are migrated to `default/` on startup. See
 - Fast `find_one`/`find` paths that stop after enough matches, a raw JSON
   prefilter for simple string/boolean equalities, and `count({})`
   in O(1).
-- Ordered `lookup` for up to 10,000 keys by `_id` or a unique single-field or
-  compound index, with covering projections, `_id` exclusion, internal key
-  deduplication, a 64 MiB response cap, and `null` for missing keys.
+- Ordered `lookup` for up to 10,000 keys by `_id` or, on a single-store
+  collection, a unique single-field or compound index, with covering
+  projections, `_id` exclusion, internal key deduplication, a 64 MiB response
+  cap, and `null` for missing keys.
 - SQL `SELECT`, `INSERT`, `UPDATE`, and `DELETE` over one collection. `SELECT`
   supports `DISTINCT`, `WHERE`, `GROUP BY`, `HAVING`, aggregates including
   `COUNT`/`SUM`/`AVG`/`MIN`/`MAX(DISTINCT ...)`, `CASE`, scalar functions,
   `ORDER BY`, `LIMIT`/`OFFSET`, positional parameters, and `explain_sql`; simple
-  field-only queries use the normal indexed `find` path. Writes use the single
-  writer and are atomic per statement, including document expressions in
-  `UPDATE SET` and `RETURNING` on writes; there are no joins.
+  field-only queries use the normal indexed `find` path. Writes use the writer
+  for the target environment (per shard for a sharded collection) and are atomic
+  per statement within that environment, including document expressions in
+  `UPDATE SET` and `RETURNING` on writes; there are no joins and no cross-shard
+  statement atomicity.
 
 ### Writes and updates
 
@@ -173,8 +190,14 @@ single-database directories are migrated to `default/` on startup. See
   budgets return the `timeout` error code. Both find and aggregation cursors
   carry `comment`/`max_time_ms` across their pages.
 - Replacement updates preserve `_id`.
-- Atomic `write_batch`: all operations commit or the whole batch rolls back.
-- Read-only `batch`: many reads in one LMDB snapshot and one HTTP round trip.
+- Atomic `write_batch` within one environment: all operations commit or the
+  whole batch rolls back. A one-shard sharded catalog accepts a multi-operation
+  batch against that collection; once a catalog has more than one shard, only a
+  single `insert`/`insert_many` confined to one shard is accepted. Multi-op and
+  cross-shard shapes are refused before any write.
+- Read-only `batch`: many reads in one HTTP round trip. Single-store entries
+  share one LMDB snapshot; sharded entries keep their per-shard semantics and do
+  not share one snapshot across shards.
 - `find_cursor` / `aggregate_cursor`: bounded `_id` keyset pagination with
   `get_more` and `close_cursor` for large result sets.
 
@@ -183,11 +206,12 @@ single-database directories are migrated to `default/` on startup. See
 - Single-field and compound secondary indexes.
 - Multikey indexes: arrays produce one entry per element, including nested
   paths such as `items.price`; compound indexes reject parallel arrays.
-- Batch index creation scans the collection once and builds several indexes in
-  one transaction.
-- Unique indexes, enforced on insert, update, and index backfill. A unique
-  multikey index allows duplicate elements inside one document but not across
-  documents.
+- Batch index creation scans a single-store collection once and builds several
+  indexes in one transaction; a sharded collection fans the build out per shard.
+- Unique indexes, enforced on insert, update, and index backfill in one
+  environment. A unique multikey index allows duplicate elements inside one
+  document but not across documents. A sharded collection supports a global
+  unique index only on `_id`; other unique fields are refused.
 - Order-preserving key encoding for ranges.
 - Index-only sorted scans when a sort matches the full index order, including
   sort-only queries with no filter. Multikey sorts use the lowest array element
@@ -253,7 +277,8 @@ single-database directories are migrated to `default/` on startup. See
 ### Aggregation
 
 - `aggregate` endpoint for reporting, grouping, and summaries. A terminal
-  `$out` or `$merge` stage writes the result through the single writer.
+  `$out` or `$merge` stage writes through the writer for the target environment;
+  sharded writes are per shard and not atomic across shards.
 - Stages: `$match`, `$project`, `$addFields`/`$set`, `$unset`, `$unwind`,
   `$group`, `$bucket`, `$bucketAuto`, `$sortByCount`, `$replaceRoot`/
   `$replaceWith`, `$sample`, `$facet`, `$lookup`, `$unionWith`, `$graphLookup`,
@@ -297,10 +322,13 @@ the read-only `batch` operation. See
 - Per-collection append-only revision history for inserts, updates, and deletes.
 - History is enabled at collection level with one setting: the number of
   revisions to retain per document. `0` disables new history writes.
-- Global monotonic revision IDs; no per-document counter lookup on writes.
+- Revision IDs are globally monotonic within one environment; a sharded
+  collection keeps per-shard sequences and does not claim one global sequence.
+  There is no per-document counter lookup on writes.
 - Current documents and indexes are unaffected: search always returns current
   results.
-- Revisions are written in the same LMDB transaction as the current document.
+- Revisions are written in the same environment transaction as the current
+  document (per shard for a sharded collection).
 - Read revisions with the `history` and `get_version` API operations, or the
   `history`/`get_version` helpers in the official clients.
 
@@ -340,8 +368,8 @@ retention semantics.
   canonical `$numberLong`, and numeric milliseconds.
 - RFC 3339 offsets are normalized, so different offsets for the same instant
   compare equal.
-- Standard `$eq`, `$gte`, `$lt`, `$in`, sorting, and secondary indexes work on
-  dates.
+- Equality (`$eq`), range (`$gte`/`$lt`/`$in`), sorting, and secondary
+  indexes work on dates.
 - Aggregation expressions include `$dateAdd`, `$dateSubtract`, `$dateDiff`,
   `$dateTrunc`, `$dateToString`, `$dateFromString`, `$dateFromParts`, and
   `$dateToParts`.
@@ -391,11 +419,13 @@ index compatibility, and limits.
   reads.
 - With insertion-based TTL, updates preserve the current expiry unless `_ttl`
   is explicitly set. Date-field TTL recalculates from the current date value.
-- Background maintenance sweeps due documents through the single writer.
+- Background maintenance sweeps due documents through each environment's writer;
+  a sharded collection sweeps every shard.
 - TTL deletes remove index entries and append a history tombstone when history
   is enabled; collections can opt into purging stored revisions instead.
-- Insertion-based TTL works for standard and vault collections. Date-field TTL
-  works for standard collections.
+- Insertion-based TTL works for standard, columnar shared and vault
+  collections. Date-field TTL works for standard and columnar shared
+  collections; it is not supported for vault collections.
 
 ```bash
 curl -s --unix-socket /tmp/nonodb.sock \
@@ -415,21 +445,33 @@ and limits.
 
 ### Vault collections (optional field encryption)
 
-- Opt-in `profile: "vault"`; standard and time-series collections are unchanged.
-- Field-level XChaCha20-Poly1305 encryption with a per-request, per-tenant key.
-- Required clear `tenant_field` (for example `tenant_id` or `org_id`) and
+- Opt-in `profile: "vault"` collection with a required `encryption` policy;
+  standard and time-series collections are unchanged. Vault is a separate
+  feature profile; non-vault new collections are columnar sharded by default.
+- Required clear `tenant_field` (for example `tenant_id` or `org_id`) with
   automatic tenant injection into writes and filters.
-- Declared clear fields keep normal B-tree indexes; encrypted fields can expose
-  deterministic equality `bidx`.
+- Per-field XChaCha20-Poly1305 in `_enc.fields`, with an HKDF-SHA256 subkey per
+  field and purpose. Fields declared `encrypted: false` stay clear; every other
+  field is encrypted.
 - Per-request tenant key in headers: `X-NonoDB-Tenant`,
   `X-NonoDB-Key-Id`, `X-NonoDB-Key`.
-- AAD binds ciphertext to collection, tenant, `_id`, field, key id, and policy
-  version.
-- The MongoDB wire listener does not carry vault headers; use the native
-  client/HTTP API for vault collections. See
-  [tenant encryption](docs/mongodb-compatibility.md#tenant-ids-and-encryption).
+- AAD binds each ciphertext to collection, tenant, `_id`, field name, key id, and
+  policy version; the clear tenant field is verified against the header and a
+  disagreement is a typed `tenant_mismatch`.
+- Clear fields keep normal indexes, filters, and sorting. Encrypted fields
+  support equality only through the optional `bidx` blind index; range, sort,
+  `$exists`, regex, full-text, fuzzy, and vector queries on encrypted values are
+  rejected with a typed error.
+- `batch`, `write_batch`, `lookup`, and cross-collection aggregation stages are
+  refused. History stores ciphertext and decrypts revisions only for an
+  authenticated key.
+- Automatic indexes follow the policy: a clear field gets a normal index, an
+  encrypted field only its `bidx` equality index.
 - `bidx` leaks equality patterns; encrypted field names remain visible in
-  `_enc.fields`. See [Vault collections](docs/vault.md).
+  `_enc.fields`.
+- The MongoDB wire listener cannot carry vault headers, so vault requests over
+  the wire are refused (`vault_key_required`); use the native client/HTTP API.
+  See [tenant encryption](docs/mongodb-compatibility.md#tenant-ids-and-encryption).
 
 Create and use a vault collection:
 
@@ -438,7 +480,10 @@ KEY=$(python3 -c 'import base64, os; print(base64.b64encode(os.urandom(32)).deco
 
 curl -s --unix-socket /tmp/nonodb.sock \
   -H 'content-type: application/json' \
-  -d '{"op":"create_collection","coll":"vault","profile":"vault","encryption":{"tenant_field":"tenant_id","fields":{"tenant_id":{"encrypted":false,"type":"string","index":true},"email":{"encrypted":true,"type":"string","search":"equality"},"notes":{"encrypted":true,"type":"string"}}}}' \
+  -d '{"op":"create_collection","coll":"vault","profile":"vault",
+       "encryption":{"tenant_field":"tenant_id","fields":{
+         "tenant_id":{"encrypted":false,"type":"string","index":true},
+         "notes":{"encrypted":true,"type":"string"}}}}' \
   http://localhost/v1/exec
 
 curl -s --unix-socket /tmp/nonodb.sock \
@@ -451,10 +496,10 @@ curl -s --unix-socket /tmp/nonodb.sock \
 ```
 
 This is daemon-side encryption, not end-to-end encryption: the daemon sees
-plaintext and the raw key in memory. Use it for encryption at rest when you can
-accept equality-only lookup on encrypted fields. See
-[Vault collections](docs/vault.md) for the full contract, tenant isolation,
-rotation, limitations, and best-fit guidance.
+plaintext and the raw key in memory. Use it for encryption at rest when you
+can accept equality-only lookup on encrypted fields. See
+[Vault collections](docs/vault.md) for the policy reference, tenant isolation,
+query support, limitations, key rotation, and best-fit guidance.
 
 ### Operations
 
@@ -483,9 +528,10 @@ rotation, limitations, and best-fit guidance.
   plugins.
 - Per-collection automatic `insert`/`update`/`delete` change events, with
   optional field-change filtering and atomic outbox writes.
-- Persistent conditional subscriptions with document and count conditions,
-  client-renewed leases, and writer-side evaluation; delivered through the same
-  outbox.
+- Persistent conditional subscriptions with document, global count and
+  read-only aggregation conditions, client-renewed leases, and evaluation by an
+  external worker; the writer only stores the rule and appends the normal
+  change event.
 - Long-poll `watch` and continuous NDJSON/SSE `/v1/watch` streams for append-only
   outbox events, with server-side topics/filters, projections, count thresholds,
   resume tokens, truncation detection, heartbeats, and reconnect helpers.
@@ -818,7 +864,8 @@ documentation.
 
 | Document | What it covers |
 |---|---|
-| [Architecture](docs/architecture.md) | Daemon model, LMDB layout, write path, indexes, search, concurrency, crash safety |
+| [Architecture](docs/architecture.md) | Daemon model, LMDB and columnar layout, write path, indexes, search, concurrency, crash safety |
+| [Columnar shared collections](docs/columnar.md) | The default storage for new collections, internally sharded: bucket-column layout, one-shard start, compression settings, legacy `standard`, migration and limits |
 | [HTTP API](docs/api.md) | Every operation, request/response shapes, filters, updates, indexes, search, errors |
 | [MongoDB compatibility](docs/mongodb-compatibility.md) | Feature comparison, practical coverage, and migration caveats |
 | [MongoDB wire shadow mode](docs/mongodb-shadow.md) | Prototype dual-write to MongoDB with a JSONL diff report |
@@ -832,7 +879,7 @@ documentation.
 | [Background jobs](docs/workers.md) | Durable `_jobs`, workers, leases, retries, cron/systemd, language-independent contract |
 | [Search and Atlas compatibility](docs/search.md) | Unified lexical/fuzzy/vector/hybrid search, RRF, and the `$search`/`$searchMeta`/`$vectorSearch` subset |
 | [Outbox events](docs/events.md) | Atomic data + event writes, automatic collection events, source-side filters, polling consumers, checkpoints, event worker CLI, TTL, systemd |
-| [Conditional subscriptions](docs/subscriptions.md) | Persistent conditions over collection state, count thresholds, edge-triggered delivery |
+| [Conditional subscriptions](docs/subscriptions.md) | Logical rules evaluated by the external worker: document filters, count and aggregate conditions, cooldown, edge-triggered delivery, global count across shards |
 | [Streaming outbox events](docs/streams.md) | Long-poll `watch`, NDJSON/SSE streams, server-side filters, count thresholds, resume tokens, truncation, client examples |
 | [Vault collections](docs/vault.md) | Optional encrypted tenant data, headers, restrictions, key rotation |
 | [Document TTL](docs/ttl.md) | Collection defaults, date-field MongoDB TTL, per-document expiry, strict read visibility, update semantics, limits |

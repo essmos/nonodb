@@ -1,0 +1,13 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.24s
+warning: the following packages contain code that will be rejected by a future version of Rust: proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+     Running tests/sharded_cli_ops.rs (target/debug/build/nonodb-cli/854f09da06b1a42d/out/sharded_cli_ops-854f09da06b1a42d)
+
+running 4 tests
+test inspect_walks_a_mixed_root_without_a_daemon ... ok
+test map_totals_exec_errors_and_capabilities_match_the_api ... ok
+test verify_backup_accepts_a_whole_root_image_with_ten_shards ... ok
+test backup_all_captures_catalog_and_every_shard_then_verify_backup_checks_them ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.43s
+

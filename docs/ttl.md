@@ -275,6 +275,17 @@ The worker:
   update that refreshed the TTL is not deleted by a stale sweep;
 - removes orphaned TTL entries when a collection no longer exists.
 
+For a sharded collection the daemon sweeps each physical shard's own TTL
+sub-database. Each shard commits its expiries independently and the pass is
+bounded per shard by `NONODB_TTL_SWEEP_LIMIT`; one slow or large shard does not
+starve the others. Expiry re-checks the expected timestamp inside the shard's
+write transaction, so a concurrent update that refreshed the TTL is never
+deleted by a stale sweep. If a shard fails after another shard committed, the
+sweep reports a typed `partial_commit` naming the committed and failed shards;
+retrying the same pass is safe because every shard re-checks what is still due.
+A sharded collection with a missing or failed shard is refused as a whole
+instead of silently sweeping only the survivors.
+
 Reads apply the expiry check against the same LMDB snapshot they query. The
 search paths over-fetch candidates when needed so expired top hits do not
 consume the requested limit, and the read cache is capped at the next TTL

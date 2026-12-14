@@ -1,0 +1,152 @@
+1m run 1: restore+measure
+1m run 2: restore+measure
+1m run 3: restore+measure
+{
+  "1m": {
+    "runs": [
+      {
+        "run": 1,
+        "restore_seconds": 2.405,
+        "documents_before": 1000000,
+        "free_before_gib": 83.24,
+        "ms": {
+          "insert_200_single": 2801.618,
+          "insert_800_batch": 22.311,
+          "insert_1000_total": 2823.929,
+          "update_1000_total": 2450.295,
+          "find_and_modify_200_total": 604.589,
+          "delete_1000_total": 2766.91,
+          "create_index": 1559.235,
+          "set_collection_ttl": 27.619
+        },
+        "not_measured": {},
+        "attempted": {
+          "create_index": true
+        }
+      },
+      {
+        "run": 2,
+        "restore_seconds": 2.477,
+        "documents_before": 1000000,
+        "free_before_gib": 83.24,
+        "ms": {
+          "insert_200_single": 590.957,
+          "insert_800_batch": 16.165,
+          "insert_1000_total": 607.122,
+          "update_1000_total": 3376.96,
+          "find_and_modify_200_total": 507.295,
+          "delete_1000_total": 2972.76,
+          "create_index": 1552.049,
+          "set_collection_ttl": 19.748
+        },
+        "not_measured": {},
+        "attempted": {
+          "create_index": true
+        }
+      },
+      {
+        "run": 3,
+        "restore_seconds": 2.463,
+        "documents_before": 1000000,
+        "free_before_gib": 83.24,
+        "ms": {
+          "insert_200_single": 1814.844,
+          "insert_800_batch": 15.93,
+          "insert_1000_total": 1830.774,
+          "update_1000_total": 2144.445,
+          "find_and_modify_200_total": 409.517,
+          "delete_1000_total": 1878.158,
+          "create_index": 1560.872,
+          "set_collection_ttl": 12.772
+        },
+        "not_measured": {},
+        "attempted": {
+          "create_index": true
+        }
+      }
+    ],
+    "medians": {
+      "insert_200_single": {
+        "median": 1814.844,
+        "min": 590.957,
+        "max": 2801.618,
+        "runs": [
+          2801.618,
+          590.957,
+          1814.844
+        ]
+      },
+      "insert_800_batch": {
+        "median": 16.165,
+        "min": 15.93,
+        "max": 22.311,
+        "runs": [
+          22.311,
+          16.165,
+          15.93
+        ]
+      },
+      "insert_1000_total": {
+        "median": 1830.774,
+        "min": 607.122,
+        "max": 2823.929,
+        "runs": [
+          2823.929,
+          607.122,
+          1830.774
+        ]
+      },
+      "update_1000_total": {
+        "median": 2450.295,
+        "min": 2144.445,
+        "max": 3376.96,
+        "runs": [
+          2450.295,
+          3376.96,
+          2144.445
+        ]
+      },
+      "find_and_modify_200_total": {
+        "median": 507.295,
+        "min": 409.517,
+        "max": 604.589,
+        "runs": [
+          604.589,
+          507.295,
+          409.517
+        ]
+      },
+      "delete_1000_total": {
+        "median": 2766.91,
+        "min": 1878.158,
+        "max": 2972.76,
+        "runs": [
+          2766.91,
+          2972.76,
+          1878.158
+        ]
+      },
+      "create_index": {
+        "median": 1559.235,
+        "min": 1552.049,
+        "max": 1560.872,
+        "runs": [
+          1559.235,
+          1552.049,
+          1560.872
+        ]
+      },
+      "set_collection_ttl": {
+        "median": 19.748,
+        "min": 12.772,
+        "max": 27.619,
+        "runs": [
+          27.619,
+          19.748,
+          12.772
+        ]
+      }
+    },
+    "documents": 1000000
+  }
+}

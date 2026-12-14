@@ -1,0 +1,88 @@
+{
+  "artifact": "data/coverage/measure-wire.json",
+  "tier": "A",
+  "build": {
+    "commit": "7da432ad11018ffcf87e934f18b16273bd40472b",
+    "daemon_sha256": "053ec7cae9cb4f6a53afa8e9ae6138f0ae9559d1dbe36a0e09d663b20afc4106"
+  },
+  "sizes": {
+    "1m": {
+      "root": "data/comparable-1m",
+      "documents": 1000000,
+      "runs": 3,
+      "operations": {
+        "wire_hello_buildInfo_getParameter": {
+          "tier": "A",
+          "budget": 3.0,
+          "p50_ms": 0.153175,
+          "p95_ms": 0.240436,
+          "runs": [
+            {
+              "p50_ms": 0.17056166666666664,
+              "p95_ms": 1.0141986666666667,
+              "samples": 20
+            },
+            {
+              "p50_ms": 0.14678366666666667,
+              "p95_ms": 0.20447733333333332,
+              "samples": 20
+            },
+            {
+              "p50_ms": 0.15317533333333333,
+              "p95_ms": 0.24043633333333334,
+              "samples": 20
+            }
+          ],
+          "iterations": 20,
+          "payload": {
+            "op": "mongo",
+            "commands": [
+              "hello",
+              "buildInfo",
+              "getParameter"
+            ]
+          }
+        }
+      }
+    },
+    "100m": {
+      "root": "data/coverage-work/tier-a-100m",
+      "documents": 100000045,
+      "runs": 3,
+      "operations": {
+        "wire_hello_buildInfo_getParameter": {
+          "tier": "A",
+          "budget": 3.0,
+          "p50_ms": 0.157854,
+          "p95_ms": 0.2357,
+          "runs": [
+            {
+              "p50_ms": 0.16868633333333335,
+              "p95_ms": 0.5205453333333333,
+              "samples": 20
+            },
+            {
+              "p50_ms": 0.15785433333333335,
+              "p95_ms": 0.23570033333333332,
+              "samples": 20
+            },
+            {
+              "p50_ms": 0.140167,
+              "p95_ms": 0.22322166666666665,
+              "samples": 20
+            }
+          ],
+          "iterations": 20,
+          "payload": {
+            "op": "mongo",
+            "commands": [
+              "hello",
+              "buildInfo",
+              "getParameter"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

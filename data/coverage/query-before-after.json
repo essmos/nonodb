@@ -1,0 +1,278 @@
+{
+ "artifact": "data/coverage/query-before-after.json",
+ "before": {
+  "binary": "data/coverage/binaries/nonodb-daemon-c6a184c",
+  "sha256": "0b6383aefc1860b1cd6326c8a57336f4d32597a6db5329b7be15267c37c53573",
+  "results": {
+   "lookup_equality": {
+    "ok": false,
+    "ms": 4.273,
+    "error": "invalid_query: invalid query: $lookup requires a collection-aware host"
+   },
+   "union_append": {
+    "ok": false,
+    "ms": 1.236,
+    "error": "invalid_query: invalid query: $unionWith requires a collection-aware host"
+   },
+   "graph_lookup": {
+    "ok": false,
+    "ms": 0.903,
+    "error": "invalid_query: invalid query: $graphLookup requires a collection-aware host"
+   },
+   "explain_aggregate": {
+    "ok": true,
+    "ms": 0.936,
+    "result": {
+     "filter": null,
+     "limit": null,
+     "plan": "scatter-gather",
+     "shard_key": "hash",
+     "sharded": true,
+     "shards": 3,
+     "skip": 0,
+     "sort": []
+    }
+   },
+   "explain_sql": {
+    "ok": true,
+    "ms": 1.377,
+    "result": {
+     "filter": {
+      "n": {
+       "$lt": 5
+      }
+     },
+     "kind": "find",
+     "limit": 2,
+     "merge": "scatter-gather",
+     "sharded": true,
+     "shards": 3,
+     "skip": 0,
+     "sort": [
+      [
+       "n",
+       1
+      ]
+     ]
+    }
+   },
+   "sql_select": {
+    "ok": true,
+    "ms": 5.25,
+    "result": [
+     {
+      "_id": "d00",
+      "n": 0
+     },
+     {
+      "_id": "d01",
+      "n": 1
+     }
+    ]
+   },
+   "cursor_reconnect": {
+    "ok": false,
+    "ms": 2.494,
+    "resume_token": false,
+    "resumed": false
+   }
+  }
+ },
+ "after": {
+  "binary": "target/release/nonodb-daemon",
+  "sha256": "7e70882eb1361a0145aaa58d6089cdbdb9fef614dd5c5ddd01b1a43c55c10c9a",
+  "results": {
+   "lookup_equality": {
+    "ok": true,
+    "ms": 5.188,
+    "result": [
+     {
+      "_id": "d00",
+      "fk": 0,
+      "joined": [
+       {
+        "_id": "f00",
+        "fk": 0,
+        "label": "L0"
+       }
+      ],
+      "n": 0
+     }
+    ]
+   },
+   "union_append": {
+    "ok": true,
+    "ms": 3.266,
+    "result": [
+     {
+      "_id": "d00",
+      "fk": 0,
+      "n": 0
+     },
+     {
+      "_id": "a00",
+      "n": 0
+     },
+     {
+      "_id": "a01",
+      "n": 1
+     },
+     {
+      "_id": "a02",
+      "n": 2
+     },
+     {
+      "_id": "a03",
+      "n": 3
+     },
+     {
+      "_id": "a04",
+      "n": 4
+     }
+    ]
+   },
+   "graph_lookup": {
+    "ok": true,
+    "ms": 3.149,
+    "result": [
+     {
+      "_id": "d00",
+      "fk": 0,
+      "n": 0,
+      "path": [
+       {
+        "_id": "e00",
+        "from": 0,
+        "to": 1
+       },
+       {
+        "_id": "e01",
+        "from": 1,
+        "to": 2
+       },
+       {
+        "_id": "e02",
+        "from": 2,
+        "to": 3
+       }
+      ]
+     }
+    ]
+   },
+   "explain_aggregate": {
+    "ok": true,
+    "ms": 1.026,
+    "result": {
+     "estimates": {
+      "basis": "requested_ids",
+      "documents": 1
+     },
+     "join": {
+      "as": "joined",
+      "build_side": "foreign",
+      "foreign_field": "fk",
+      "from": "foreign",
+      "local_field": "fk",
+      "max_documents": 38486798,
+      "mode": "equality",
+      "type": "lookup"
+     },
+     "kind": "aggregate",
+     "limits": {
+      "max_docs": 38486798,
+      "max_find_docs": 100000
+     },
+     "merge": "coordinator-join",
+     "plan": "targeted",
+     "pushdown": [
+      {
+       "$match": {
+        "_id": "d00"
+       }
+      }
+     ],
+     "shard_key": "hash",
+     "sharded": true,
+     "shards": 3,
+     "stages": [
+      "$match",
+      "$lookup"
+     ],
+     "targeted_shards": [
+      2
+     ]
+    }
+   },
+   "explain_sql": {
+    "ok": true,
+    "ms": 1.182,
+    "result": {
+     "estimates": {
+      "basis": "collection_rows_upper_bound",
+      "documents": 20
+     },
+     "filter": {
+      "n": {
+       "$lt": 5
+      }
+     },
+     "join": null,
+     "kind": "find",
+     "limit": 2,
+     "limits": {
+      "max_docs": 38486526,
+      "max_find_docs": 100000
+     },
+     "merge": "global-sort-merge",
+     "plan": "scatter",
+     "pushdown": [
+      {
+       "$match": {
+        "n": {
+         "$lt": 5
+        }
+       }
+      }
+     ],
+     "shard_key": "hash",
+     "sharded": true,
+     "shards": 3,
+     "skip": 0,
+     "sort": [
+      [
+       "n",
+       1
+      ]
+     ],
+     "stages": [
+      "$match",
+      "$sort"
+     ],
+     "targeted_shards": []
+    }
+   },
+   "sql_select": {
+    "ok": true,
+    "ms": 2.648,
+    "result": [
+     {
+      "_id": "d00",
+      "n": 0
+     },
+     {
+      "_id": "d01",
+      "n": 1
+     }
+    ]
+   },
+   "cursor_reconnect": {
+    "ok": true,
+    "ms": 18.921,
+    "resume_token": true,
+    "resumed": true
+   }
+  }
+ },
+ "git_head": "302649d",
+ "note": "before is the approved Goal-1 daemon c6a184c; after is the Goal-2 daemon"
+}

@@ -1,0 +1,258 @@
+{
+  "after_source": "daemon /v1/exec, target/release/nonodb-daemon",
+  "fixtures": {
+    "1m": "nonodb-cli restore of data/fixtures/t1c-lookup-1m.clean.zst (sha256 de307cd01180dffde0879a70b3b4fe37822d2950c06d9d942ffba9b84751eaad, 3 shards, 1,000,000 docs)",
+    "100m": "data/t1c/daemon-root/default (nonodb-cli restore of data/fixtures/shard-perf-write.clean.zst, sha256 b5d14b4232b2874f9aa03a9951a9d461f47d44cae7131e4afe64ed0459c025e6, 10 shards, 100,000,045 docs)",
+    "warm": true
+  },
+  "before_source": "data/t1/measurement.json (actual T1 artifact; the task context quoted an earlier T1 rerun)",
+  "context_before": {
+    "get_collection_metrics": {
+      "1m_ms": 20.773,
+      "100m_ms": 32111.15,
+      "ratio": 1545.8
+    },
+    "get_collection_columnar": {
+      "1m_ms": 137.953,
+      "100m_ms": 31947.83,
+      "ratio": 231.6
+    },
+    "index_status": {
+      "1m_ms": 0.049,
+      "100m_ms": 5.489,
+      "ratio": 112.0
+    },
+    "backfill_collection_ttl": {
+      "1m_ms": 9.08,
+      "100m_ms": 206.608,
+      "ratio": 22.8
+    }
+  },
+  "rows": [
+    {
+      "op": "get_collection_metrics",
+      "before_1m_ms": 152.121,
+      "before_100m_ms": 56507.672,
+      "before_ratio": 371.4652940751112,
+      "before_verdict": "FAIL",
+      "context_before": {
+        "1m_ms": 20.773,
+        "100m_ms": 32111.15,
+        "ratio": 1545.8
+      },
+      "1m_ms": 2.002221066504717,
+      "100m_ms": 2.549154916778207,
+      "ratio": 1.2731635679112467,
+      "budget": 3.0,
+      "absolute_limit_ms": 200.0,
+      "1m_samples_ms": [
+        982.1471150498837,
+        1.960531808435917,
+        2.002221066504717
+      ],
+      "100m_samples_ms": [
+        522.5943049881607,
+        2.549154916778207,
+        2.367344917729497
+      ],
+      "1m_min_ms": 1.960531808435917,
+      "1m_max_ms": 982.1471150498837,
+      "100m_min_ms": 2.367344917729497,
+      "100m_max_ms": 522.5943049881607,
+      "runs": 3,
+      "verdict": "PASS"
+    },
+    {
+      "op": "get_collection_columnar",
+      "before_1m_ms": 458.249,
+      "before_100m_ms": 57814.126,
+      "before_ratio": 126.1631252877802,
+      "before_verdict": "FAIL",
+      "context_before": {
+        "1m_ms": 137.953,
+        "100m_ms": 31947.83,
+        "ratio": 231.6
+      },
+      "1m_ms": 1.995036145672202,
+      "100m_ms": 1.7450309824198484,
+      "ratio": 0.8746863991438523,
+      "budget": 3.0,
+      "absolute_limit_ms": 500.0,
+      "1m_samples_ms": [
+        40.342073887586594,
+        1.823978964239359,
+        1.995036145672202
+      ],
+      "100m_samples_ms": [
+        31.215148977935314,
+        1.4889889862388372,
+        1.7450309824198484
+      ],
+      "1m_min_ms": 1.823978964239359,
+      "1m_max_ms": 40.342073887586594,
+      "100m_min_ms": 1.4889889862388372,
+      "100m_max_ms": 31.215148977935314,
+      "runs": 3,
+      "verdict": "PASS"
+    },
+    {
+      "op": "index_status",
+      "before_1m_ms": 0.146,
+      "before_100m_ms": 6.617,
+      "before_ratio": 45.32191780821918,
+      "before_verdict": "FAIL",
+      "context_before": {
+        "1m_ms": 0.049,
+        "100m_ms": 5.489,
+        "ratio": 112.0
+      },
+      "1m_ms": 1.3399359304457903,
+      "100m_ms": 1.2974089477211237,
+      "ratio": 0.9682619282322565,
+      "budget": 3.0,
+      "absolute_limit_ms": 20.0,
+      "1m_samples_ms": [
+        1.3399359304457903,
+        1.3205439317971468,
+        1.3835469726473093
+      ],
+      "100m_samples_ms": [
+        1.5599250327795744,
+        1.2974089477211237,
+        0.9553751442581415
+      ],
+      "1m_min_ms": 1.3205439317971468,
+      "1m_max_ms": 1.3835469726473093,
+      "100m_min_ms": 0.9553751442581415,
+      "100m_max_ms": 1.5599250327795744,
+      "runs": 3,
+      "verdict": "PASS"
+    },
+    {
+      "op": "backfill_collection_ttl",
+      "before_1m_ms": 97.78,
+      "before_100m_ms": 762.337,
+      "before_ratio": 7.796451217017795,
+      "before_verdict": "FAIL",
+      "context_before": {
+        "1m_ms": 9.08,
+        "100m_ms": 206.608,
+        "ratio": 22.8
+      },
+      "1m_ms": 8.277386892586946,
+      "100m_ms": 8.677597856149077,
+      "ratio": 1.0483499163148398,
+      "budget": 3.0,
+      "absolute_limit_ms": 50.0,
+      "1m_samples_ms": [
+        8.277386892586946,
+        8.026707917451859,
+        9.946230100467801
+      ],
+      "100m_samples_ms": [
+        247.37525009550154,
+        8.677597856149077,
+        7.513835094869137
+      ],
+      "1m_min_ms": 8.026707917451859,
+      "1m_max_ms": 9.946230100467801,
+      "100m_min_ms": 7.513835094869137,
+      "100m_max_ms": 247.37525009550154,
+      "runs": 3,
+      "verdict": "PASS"
+    }
+  ],
+  "daemon_runs": {
+    "1m": {
+      "daemon": "/home/docker/nono-ts-general/target/release/nonodb-daemon",
+      "data_root": "data/t1c/daemon-root",
+      "database": "default",
+      "collection": "sharded",
+      "runs": 3,
+      "samples_ms": {
+        "get_collection_metrics": [
+          982.1471150498837,
+          1.960531808435917,
+          2.002221066504717
+        ],
+        "get_collection_columnar": [
+          40.342073887586594,
+          1.823978964239359,
+          1.995036145672202
+        ],
+        "index_status": [
+          1.3399359304457903,
+          1.3205439317971468,
+          1.3835469726473093
+        ],
+        "backfill_collection_ttl": [
+          8.277386892586946,
+          8.026707917451859,
+          9.946230100467801
+        ],
+        "backfill_scanned": [
+          300.0,
+          300.0,
+          300.0
+        ]
+      },
+      "medians_ms": {
+        "get_collection_metrics": 2.002221066504717,
+        "get_collection_columnar": 1.995036145672202,
+        "index_status": 1.3399359304457903,
+        "backfill_collection_ttl": 8.277386892586946,
+        "backfill_scanned": 300.0
+      },
+      "daemon_log": "/tmp/nonodb-t1c-daemon-1tx57co8/daemon.log"
+    },
+    "100m": {
+      "daemon": "/home/docker/nono-ts-general/target/release/nonodb-daemon",
+      "data_root": "data/t1c/daemon-root",
+      "database": "default",
+      "collection": "docs",
+      "runs": 3,
+      "samples_ms": {
+        "get_collection_metrics": [
+          522.5943049881607,
+          2.549154916778207,
+          2.367344917729497
+        ],
+        "get_collection_columnar": [
+          31.215148977935314,
+          1.4889889862388372,
+          1.7450309824198484
+        ],
+        "index_status": [
+          1.5599250327795744,
+          1.2974089477211237,
+          0.9553751442581415
+        ],
+        "backfill_collection_ttl": [
+          247.37525009550154,
+          8.677597856149077,
+          7.513835094869137
+        ],
+        "backfill_scanned": [
+          1000.0,
+          1000.0,
+          1000.0
+        ]
+      },
+      "medians_ms": {
+        "get_collection_metrics": 2.549154916778207,
+        "get_collection_columnar": 1.7450309824198484,
+        "index_status": 1.2974089477211237,
+        "backfill_collection_ttl": 8.677597856149077,
+        "backfill_scanned": 1000.0
+      },
+      "daemon_log": "/tmp/nonodb-t1c-daemon-av5ta5h5/daemon.log"
+    }
+  },
+  "notes": [
+    "Each operation is measured through the daemon handler, not by calling ShardedCollection directly.",
+    "First daemon call on each size is cold (982.147 ms metrics at 1M; 522.594 ms metrics and 247.375 ms backfill at 100M); medians use all three runs.",
+    "index_status is below the 1 ms range at both sizes; the ratio uses the 1 us floor.",
+    "backfill_collection_ttl is dry_run=true, limit=100 per shard; 100M scanned 1,000 rows, 1M scanned 300.",
+    "Proxy shard_bench logs remain in data/t1c/t1c-*.log as supplemental evidence."
+  ]
+}

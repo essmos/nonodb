@@ -1,0 +1,42 @@
++ cargo build --release -p nonodb-core --example normal_dataset_import --example columnar_compact_collection --example api_matrix_bench --example advanced_index_bench --example sql_parity_bench --example mutation_matrix --example create_index
+   Compiling nonodb-core v0.35.0 (/home/docker/nono-ts-general/nonodb-core)
+    Finished `release` profile [optimized] target(s) in 4.36s
+warning: the following packages contain code that will be rejected by a future version of Rust: proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
++ /home/docker/nono-ts-general/target/release/examples/normal_dataset_import /home/docker/nono-ts-general/target/parity-gate/fixture-std docs 20000 1000
+done: 20000 docs in 0.2s (124609 docs/s), rows=20000 data_bytes=4546560 id_bytes=0 index_bytes=0
++ /home/docker/nono-ts-general/target/release/examples/normal_dataset_import /home/docker/nono-ts-general/target/parity-gate/fixture-col docs 20000 1000
+done: 20000 docs in 0.2s (91662 docs/s), rows=20000 data_bytes=4468736 id_bytes=480000 index_bytes=0
++ /home/docker/nono-ts-general/target/release/examples/columnar_compact_collection /home/docker/nono-ts-general/target/parity-gate/fixture-col docs
+before: rows=20000 data=3709732 id=480000 buckets=20 open_buckets=0 open_bytes=3709732
+after: compacted=20000 in 401.906695ms rows=20000 data=439303 id=980000 buckets=40
++ /home/docker/nono-ts-general/target/release/examples/advanced_index_bench /home/docker/nono-ts-general/target/parity-gate/adv-geo-std-1 /home/docker/nono-ts-general/target/parity-gate/adv-geo-col-1 20000
++ /home/docker/nono-ts-general/target/release/examples/advanced_index_bench /home/docker/nono-ts-general/target/parity-gate/adv-text-std-1 /home/docker/nono-ts-general/target/parity-gate/adv-text-col-1 20000
++ /home/docker/nono-ts-general/target/release/examples/advanced_index_bench /home/docker/nono-ts-general/target/parity-gate/adv-fuzzy-std-1 /home/docker/nono-ts-general/target/parity-gate/adv-fuzzy-col-1 20000
++ /home/docker/nono-ts-general/target/release/examples/advanced_index_bench /home/docker/nono-ts-general/target/parity-gate/adv-vector-std-1 /home/docker/nono-ts-general/target/parity-gate/adv-vector-col-1 20000
++ /home/docker/nono-ts-general/target/release/examples/advanced_index_bench /home/docker/nono-ts-general/target/parity-gate/adv-geo-std-2 /home/docker/nono-ts-general/target/parity-gate/adv-geo-col-2 20000
++ /home/docker/nono-ts-general/target/release/examples/advanced_index_bench /home/docker/nono-ts-general/target/parity-gate/adv-text-std-2 /home/docker/nono-ts-general/target/parity-gate/adv-text-col-2 20000
++ /home/docker/nono-ts-general/target/release/examples/advanced_index_bench /home/docker/nono-ts-general/target/parity-gate/adv-fuzzy-std-2 /home/docker/nono-ts-general/target/parity-gate/adv-fuzzy-col-2 20000
++ /home/docker/nono-ts-general/target/release/examples/advanced_index_bench /home/docker/nono-ts-general/target/parity-gate/adv-vector-std-2 /home/docker/nono-ts-general/target/parity-gate/adv-vector-col-2 20000
++ /home/docker/nono-ts-general/target/release/examples/advanced_index_bench /home/docker/nono-ts-general/target/parity-gate/adv-geo-std-3 /home/docker/nono-ts-general/target/parity-gate/adv-geo-col-3 20000
++ /home/docker/nono-ts-general/target/release/examples/advanced_index_bench /home/docker/nono-ts-general/target/parity-gate/adv-text-std-3 /home/docker/nono-ts-general/target/parity-gate/adv-text-col-3 20000
++ /home/docker/nono-ts-general/target/release/examples/advanced_index_bench /home/docker/nono-ts-general/target/parity-gate/adv-fuzzy-std-3 /home/docker/nono-ts-general/target/parity-gate/adv-fuzzy-col-3 20000
++ /home/docker/nono-ts-general/target/release/examples/advanced_index_bench /home/docker/nono-ts-general/target/parity-gate/adv-vector-std-3 /home/docker/nono-ts-general/target/parity-gate/adv-vector-col-3 20000
++ /home/docker/nono-ts-general/target/release/examples/advanced_index_bench /home/docker/nono-ts-general/target/parity-gate/adv-geo-std-4 /home/docker/nono-ts-general/target/parity-gate/adv-geo-col-4 20000
++ /home/docker/nono-ts-general/target/release/examples/advanced_index_bench /home/docker/nono-ts-general/target/parity-gate/adv-text-std-4 /home/docker/nono-ts-general/target/parity-gate/adv-text-col-4 20000
++ /home/docker/nono-ts-general/target/release/examples/advanced_index_bench /home/docker/nono-ts-general/target/parity-gate/adv-fuzzy-std-4 /home/docker/nono-ts-general/target/parity-gate/adv-fuzzy-col-4 20000
++ /home/docker/nono-ts-general/target/release/examples/advanced_index_bench /home/docker/nono-ts-general/target/parity-gate/adv-vector-std-4 /home/docker/nono-ts-general/target/parity-gate/adv-vector-col-4 20000
++ /home/docker/nono-ts-general/target/release/examples/advanced_index_bench /home/docker/nono-ts-general/target/parity-gate/adv-geo-std-5 /home/docker/nono-ts-general/target/parity-gate/adv-geo-col-5 20000
++ /home/docker/nono-ts-general/target/release/examples/advanced_index_bench /home/docker/nono-ts-general/target/parity-gate/adv-text-std-5 /home/docker/nono-ts-general/target/parity-gate/adv-text-col-5 20000
++ /home/docker/nono-ts-general/target/release/examples/advanced_index_bench /home/docker/nono-ts-general/target/parity-gate/adv-fuzzy-std-5 /home/docker/nono-ts-general/target/parity-gate/adv-fuzzy-col-5 20000
++ /home/docker/nono-ts-general/target/release/examples/advanced_index_bench /home/docker/nono-ts-general/target/parity-gate/adv-vector-std-5 /home/docker/nono-ts-general/target/parity-gate/adv-vector-col-5 20000
++ /home/docker/nono-ts-general/target/release/examples/advanced_index_bench /home/docker/nono-ts-general/target/parity-gate/adv-geo-std-6 /home/docker/nono-ts-general/target/parity-gate/adv-geo-col-6 20000
++ /home/docker/nono-ts-general/target/release/examples/advanced_index_bench /home/docker/nono-ts-general/target/parity-gate/adv-text-std-6 /home/docker/nono-ts-general/target/parity-gate/adv-text-col-6 20000
++ /home/docker/nono-ts-general/target/release/examples/advanced_index_bench /home/docker/nono-ts-general/target/parity-gate/adv-fuzzy-std-6 /home/docker/nono-ts-general/target/parity-gate/adv-fuzzy-col-6 20000
++ /home/docker/nono-ts-general/target/release/examples/advanced_index_bench /home/docker/nono-ts-general/target/parity-gate/adv-vector-std-6 /home/docker/nono-ts-general/target/parity-gate/adv-vector-col-6 20000
++ /home/docker/nono-ts-general/target/release/examples/advanced_index_bench /home/docker/nono-ts-general/target/parity-gate/adv-geo-std-7 /home/docker/nono-ts-general/target/parity-gate/adv-geo-col-7 20000
++ /home/docker/nono-ts-general/target/release/examples/advanced_index_bench /home/docker/nono-ts-general/target/parity-gate/adv-text-std-7 /home/docker/nono-ts-general/target/parity-gate/adv-text-col-7 20000
++ /home/docker/nono-ts-general/target/release/examples/advanced_index_bench /home/docker/nono-ts-general/target/parity-gate/adv-fuzzy-std-7 /home/docker/nono-ts-general/target/parity-gate/adv-fuzzy-col-7 20000
++ /home/docker/nono-ts-general/target/release/examples/advanced_index_bench /home/docker/nono-ts-general/target/parity-gate/adv-vector-std-7 /home/docker/nono-ts-general/target/parity-gate/adv-vector-col-7 20000
++ /home/docker/nono-ts-general/target/release/examples/api_matrix_bench /home/docker/nono-ts-general/target/parity-gate/api-std-1 /home/docker/nono-ts-general/target/parity-gate/api-col-1 docs /home/docker/nono-ts-general/target/parity-gate/api-1
+/home/docker/nono-ts-general/target/parity-gate/api-1.columnar.tsv: aggregate/$group was not measured: warm error: group spec not materialized: background build started for this collection; retry when `group_sidecar_status` reports ready, or set NONODB_AGGREGATE_ALLOW_SCAN=1 for an explicit general fallback

@@ -1,0 +1,295 @@
+{
+  "cases": [
+    {
+      "id": "all-accumulators",
+      "kind": "accumulator",
+      "reference_rows": 4,
+      "reference_sha256": "43f3210f5f8a49393dbdd0975db6792e2e80175edcac83af7aab6c5e481613f1",
+      "same": true,
+      "sharded_rows": 4,
+      "sharded_sha256": "43f3210f5f8a49393dbdd0975db6792e2e80175edcac83af7aab6c5e481613f1"
+    },
+    {
+      "id": "order-sensitive-repeatable",
+      "kind": "accumulator",
+      "reference_rows": 4,
+      "reference_sha256": "aae3ba05094192ec63f7d4e4e3afa970f35673bc2ee7a1aa4d310cad2d8793c9",
+      "same": true,
+      "sharded_rows": 4,
+      "sharded_sha256": "aae3ba05094192ec63f7d4e4e3afa970f35673bc2ee7a1aa4d310cad2d8793c9"
+    },
+    {
+      "id": "filtered-group",
+      "kind": "filtered_group",
+      "reference_rows": 4,
+      "reference_sha256": "ffdc554ee408e1850f2fad96ed985c11a8246d9eebb06c3bae1c6fc0ff27b5c2",
+      "same": true,
+      "sharded_rows": 4,
+      "sharded_sha256": "ffdc554ee408e1850f2fad96ed985c11a8246d9eebb06c3bae1c6fc0ff27b5c2"
+    },
+    {
+      "id": "project",
+      "kind": "stage",
+      "reference_rows": 60,
+      "reference_sha256": "06007de7976f9a4b9c9829e023c8635b8b5575707f4ba3429133762df4c46f4f",
+      "same": true,
+      "sharded_rows": 60,
+      "sharded_sha256": "06007de7976f9a4b9c9829e023c8635b8b5575707f4ba3429133762df4c46f4f"
+    },
+    {
+      "id": "project-before-group",
+      "kind": "stage",
+      "reference_rows": 4,
+      "reference_sha256": "5798f48f2040c2cf79708d480e69e6f5854220739bcb2b963e9e14553a6bc4f5",
+      "same": true,
+      "sharded_rows": 4,
+      "sharded_sha256": "5798f48f2040c2cf79708d480e69e6f5854220739bcb2b963e9e14553a6bc4f5"
+    },
+    {
+      "id": "set",
+      "kind": "stage",
+      "reference_rows": 60,
+      "reference_sha256": "582ce4b3b7eecbf858015b7e4521c104f1b6b4d8147111776f3b10ec8e54aba0",
+      "same": true,
+      "sharded_rows": 60,
+      "sharded_sha256": "582ce4b3b7eecbf858015b7e4521c104f1b6b4d8147111776f3b10ec8e54aba0"
+    },
+    {
+      "id": "facet",
+      "kind": "stage",
+      "reference_rows": 1,
+      "reference_sha256": "a7e202879e47e4f4fdeb9efd5a69a879ecd96df5daa78291c04e31f53bffb937",
+      "same": true,
+      "sharded_rows": 1,
+      "sharded_sha256": "a7e202879e47e4f4fdeb9efd5a69a879ecd96df5daa78291c04e31f53bffb937"
+    },
+    {
+      "id": "bucket",
+      "kind": "stage",
+      "reference_rows": 3,
+      "reference_sha256": "a7f93ca30082dc33be0f7081487043a6e63c30d74cdcbe643bb97dd1a64de24b",
+      "same": true,
+      "sharded_rows": 3,
+      "sharded_sha256": "a7f93ca30082dc33be0f7081487043a6e63c30d74cdcbe643bb97dd1a64de24b"
+    },
+    {
+      "id": "bucketAuto",
+      "kind": "stage",
+      "reference_rows": 3,
+      "reference_sha256": "094a4ead8070ba5ea2c02d113253aa20cee8c88792de6d9202af6af4b8a0a3c8",
+      "same": true,
+      "sharded_rows": 3,
+      "sharded_sha256": "094a4ead8070ba5ea2c02d113253aa20cee8c88792de6d9202af6af4b8a0a3c8"
+    },
+    {
+      "id": "sortByCount",
+      "kind": "stage",
+      "reference_rows": 4,
+      "reference_sha256": "670311f882513f1c6a520f81ae657a76717dc1d9ad5957abf15f20d66eb8851d",
+      "same": true,
+      "sharded_rows": 4,
+      "sharded_sha256": "670311f882513f1c6a520f81ae657a76717dc1d9ad5957abf15f20d66eb8851d"
+    },
+    {
+      "id": "window",
+      "kind": "stage",
+      "reference_rows": 60,
+      "reference_sha256": "4fab988a487699394404807d7335dc9226231bccc585306ec636c63cfd9664cf",
+      "same": true,
+      "sharded_rows": 60,
+      "sharded_sha256": "4fab988a487699394404807d7335dc9226231bccc585306ec636c63cfd9664cf"
+    },
+    {
+      "id": "densifyFill",
+      "kind": "stage",
+      "reference_rows": 65,
+      "reference_sha256": "46f36673477906ad1eb9a9961c81172ba30b195f32c266788a5f4d8c082c194f",
+      "same": true,
+      "sharded_rows": 65,
+      "sharded_sha256": "46f36673477906ad1eb9a9961c81172ba30b195f32c266788a5f4d8c082c194f"
+    },
+    {
+      "id": "timeBucketGapfill",
+      "kind": "stage",
+      "reference_rows": 60,
+      "reference_sha256": "6ca1446fab3c809dcb838702a9ef62bede791e79e4a2f08272535e98bef7f7c0",
+      "same": true,
+      "sharded_rows": 60,
+      "sharded_sha256": "6ca1446fab3c809dcb838702a9ef62bede791e79e4a2f08272535e98bef7f7c0"
+    },
+    {
+      "id": "sample",
+      "kind": "stage",
+      "reference_rows": 7,
+      "reference_sha256": "dabee73e0d0fc7e7e52425d57ee0a90ec2fda895b58b41ee47970d4cd79f43ef",
+      "same": true,
+      "sharded_rows": 7,
+      "sharded_sha256": "dabee73e0d0fc7e7e52425d57ee0a90ec2fda895b58b41ee47970d4cd79f43ef"
+    },
+    {
+      "id": "unwind",
+      "kind": "stage",
+      "reference_rows": 120,
+      "reference_sha256": "7c7b8c0598645cde93e70192078e6d2f03a76b930b44146ee3802b7884ee45ed",
+      "same": true,
+      "sharded_rows": 120,
+      "sharded_sha256": "7c7b8c0598645cde93e70192078e6d2f03a76b930b44146ee3802b7884ee45ed"
+    },
+    {
+      "id": "replaceRoot",
+      "kind": "stage",
+      "reference_rows": 60,
+      "reference_sha256": "e9eeafb5293510fca9c9213dfa502ef029ed9f3d68419466b7f8938c0e7967a1",
+      "same": true,
+      "sharded_rows": 60,
+      "sharded_sha256": "e9eeafb5293510fca9c9213dfa502ef029ed9f3d68419466b7f8938c0e7967a1"
+    },
+    {
+      "id": "replaceWith",
+      "kind": "stage",
+      "reference_rows": 60,
+      "reference_sha256": "7d20e91d8a7c9ab1fc5050fbc1488a2ccccb9f1bf772ac5bdb2a7699fa337977",
+      "same": true,
+      "sharded_rows": 60,
+      "sharded_sha256": "7d20e91d8a7c9ab1fc5050fbc1488a2ccccb9f1bf772ac5bdb2a7699fa337977"
+    },
+    {
+      "id": "addFieldsUnset",
+      "kind": "stage",
+      "reference_rows": 60,
+      "reference_sha256": "6e6816db8780c7353679951b64d43ecbc2811a534cede608c0dd85cea7df2304",
+      "same": true,
+      "sharded_rows": 60,
+      "sharded_sha256": "6e6816db8780c7353679951b64d43ecbc2811a534cede608c0dd85cea7df2304"
+    },
+    {
+      "id": "sortSkipLimit",
+      "kind": "stage",
+      "reference_rows": 9,
+      "reference_sha256": "d70034211502ad2d02f62a09bfe5e1bb592fe05c50ed52ceb297b1455c29be0a",
+      "same": true,
+      "sharded_rows": 9,
+      "sharded_sha256": "d70034211502ad2d02f62a09bfe5e1bb592fe05c50ed52ceb297b1455c29be0a"
+    },
+    {
+      "id": "count",
+      "kind": "stage",
+      "reference_rows": 1,
+      "reference_sha256": "252378db1e28feb08719e1fcb44f6bf2a42b10302cf69a24d1db120c0f1ef13d",
+      "same": true,
+      "sharded_rows": 1,
+      "sharded_sha256": "252378db1e28feb08719e1fcb44f6bf2a42b10302cf69a24d1db120c0f1ef13d"
+    }
+  ],
+  "corpus": {
+    "boundaries_exercised": true,
+    "documents": 60,
+    "documents_per_group": 15,
+    "documents_per_group_per_shard": 5,
+    "groups": 4,
+    "local_reference": "CollectionProfile::Standard, same global _id order",
+    "normalization": "none; fixture-local _id only",
+    "shard_distribution": {
+      "0": {
+        "g0": 5,
+        "g1": 5,
+        "g2": 5,
+        "g3": 5
+      },
+      "1": {
+        "g0": 5,
+        "g1": 5,
+        "g2": 5,
+        "g3": 5
+      },
+      "2": {
+        "g0": 5,
+        "g1": 5,
+        "g2": 5,
+        "g3": 5
+      }
+    },
+    "shard_key": "suffix",
+    "shards": 3
+  },
+  "generated_by": "nonodb-core/examples/sharded_parity_harness.rs",
+  "lane_d": [
+    {
+      "error": "sharded: $push not supported (exact multi-shard result cardinality is O(number of input values); this accumulator is lane D, not a bounded-memory lane C measurement)",
+      "operator": "$push"
+    },
+    {
+      "error": "sharded: $addToSet not supported (exact multi-shard result cardinality is O(number of input values); this accumulator is lane D, not a bounded-memory lane C measurement)",
+      "operator": "$addToSet"
+    },
+    {
+      "error": "sharded: $addToSetUnordered not supported (exact multi-shard result cardinality is O(number of input values); this accumulator is lane D, not a bounded-memory lane C measurement)",
+      "operator": "$addToSetUnordered"
+    }
+  ],
+  "ordering": {
+    "order_sensitive_global": "_id ascending",
+    "repeatable": true
+  },
+  "summary": {
+    "accumulator_names": [
+      "$sum",
+      "$count",
+      "$avg",
+      "$min",
+      "$max",
+      "$first",
+      "$last",
+      "$percentile",
+      "$median",
+      "$stdDevPop",
+      "$stdDevSamp",
+      "$histogram",
+      "$counterAgg",
+      "$gaugeAgg",
+      "$vwap",
+      "$corr",
+      "$covariance",
+      "$regression"
+    ],
+    "accumulators": 18,
+    "by_kind": {
+      "accumulator": 2,
+      "filtered_group": 1,
+      "stage": 17
+    },
+    "cases": 20,
+    "exact": true,
+    "lane_d_accumulators": [
+      "$push",
+      "$addToSet",
+      "$addToSetUnordered"
+    ],
+    "lane_d_exact_errors": true,
+    "mismatches": 0,
+    "stages_covered": [
+      "$match",
+      "$project",
+      "$addFields",
+      "$set",
+      "$unset",
+      "$group",
+      "$sort",
+      "$skip",
+      "$limit",
+      "$count",
+      "$facet",
+      "$bucket",
+      "$bucketAuto",
+      "$sortByCount",
+      "$setWindowFields",
+      "$densify",
+      "$fill",
+      "$timeBucketGapfill",
+      "$sample",
+      "$unwind",
+      "$replaceRoot",
+      "$replaceWith"
+    ]
+  }
+}

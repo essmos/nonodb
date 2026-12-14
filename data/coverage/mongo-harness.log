@@ -1,0 +1,15 @@
+fixture: reused /home/docker/nono-ts-general/data/lookup-single-1m rows=500 single=500 sharded=500 inserts=0
+Traceback (most recent call last):
+  File "/home/docker/nono-ts-general/scripts/appendix_b_harness.py", line 1198, in <module>
+    raise SystemExit(main())
+                     ~~~~^^
+  File "/home/docker/nono-ts-general/scripts/appendix_b_harness.py", line 1170, in main
+    gui_cases(h)
+    ~~~~~~~~~^^^
+  File "/home/docker/nono-ts-general/scripts/appendix_b_harness.py", line 705, in gui_cases
+    h.parity("s14-020", {"op": "list_indexes"}, sort=index_shape)
+    ~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/docker/nono-ts-general/scripts/appendix_b_harness.py", line 262, in parity
+    assert single == sharded, f"{item}: single={single!r} sharded={sharded!r}"
+           ^^^^^^^^^^^^^^^^^
+AssertionError: s14-020: single=[{'field': 'g+v', 'fields': ['g', 'v'], 'unique': False, 'sparse': False, 'geo': False}] sharded=[{'field': 'g+v', 'fields': ['g', 'v'], 'unique': False, 'sparse': False, 'geo': False}, {'field': 'wire_1', 'fields': ['wire_1'], 'unique': False, 'sparse': False, 'geo': False}]

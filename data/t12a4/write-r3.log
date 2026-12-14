@@ -1,0 +1,19 @@
+archive_path=/home/docker/nono-ts-general/data/fixtures/shard-perf-write.clean.zst
+archive_sha256=b5d14b4232b2874f9aa03a9951a9d461f47d44cae7131e4afe64ed0459c025e6
+archive_size_bytes=22746197153
+restore_seconds=651.740526
+restore_target=/home/docker/nono-ts-general/data/t12a4/run-r3
+$ /home/docker/nono-ts-general/target/release/examples/shard_bench /home/docker/nono-ts-general/data/t12a4/run-r3 docs
+exit=0
+wall_seconds=108.924568
+
+--- stdout ---
+stats shards=10 rows=100000045 buckets=870 data_bytes=29571458604 id_bytes=5600021085 open_bytes=84260 sealed_bytes=29571374344
+write_insert_single p50=1.117ms p95=7.895ms n=200
+write_insert_many docs=800 batches=1 total_ms=18.555 per_batch_ms=18.555
+write_delete_multi error=sharded: delete not supported (without exact `_id` touches multiple shards (multi=true))
+write_update_single p50=0.862ms p95=2.713ms n=200
+write_update_multi error=sharded: update not supported (without exact `_id` touches multiple shards (multi=true))
+write_delete_single p50=1.035ms p95=7.633ms n=1000
+
+--- stderr ---

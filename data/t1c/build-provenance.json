@@ -1,0 +1,48 @@
+{
+  "commit": "74a44c4051b6dbeff03af692d266bd0c14a8eb37",
+  "release_build_reproduced_from_commit": true,
+  "binaries": {
+    "nonodb-daemon": {
+      "sha256": "f41bbf9836890d4d4f93b01d87ae6af032a04dce03c5c002862f6f3b872a5af2",
+      "mtime": "2026-12-07 22:41:42.173827697 +0000"
+    },
+    "shard_bench": {
+      "sha256": "fa703252f557110fe9979e3239c5eec1815e427cf370be3b0a948b3511cbbdc2",
+      "mtime": "2026-12-07 22:42:41.520294482 +0000"
+    }
+  },
+  "order": [
+    "build release daemon and shard_bench from the committed tree",
+    "restore 1M frozen archive before each read/write run and for daemon 1M",
+    "restore 100M frozen archive; daemon 100M and three contract reads",
+    "write contract run 1 on that first clean restore (100000045 rows)",
+    "restore 100M again, write contract run 2 (100000045 rows)",
+    "restore 100M again, write contract run 3 (100000045 rows)",
+    "rebuild from the committed tree; binary sha256 unchanged"
+  ],
+  "fixtures": {
+    "1m": {
+      "path": "data/fixtures/t1c-lookup-1m.clean.zst",
+      "sha256": "de307cd01180dffde0879a70b3b4fe37822d2950c06d9d942ffba9b84751eaad",
+      "documents": 1000000,
+      "shards": 3
+    },
+    "100m": {
+      "path": "data/fixtures/shard-perf-write.clean.zst",
+      "sha256": "b5d14b4232b2874f9aa03a9951a9d461f47d44cae7131e4afe64ed0459c025e6",
+      "documents": 100000045,
+      "shards": 10
+    }
+  },
+  "mtime_checks": [
+    "daemon binary 22:41:42 precedes daemon-1m.json 22:43:19, daemon-100m.json 22:54:11, and the last 100M write log 23:15:46",
+    "contract-read-1m-r1 22:42:50 follows the build"
+  ],
+  "clean_restores": {
+    "100m_write_r1": "data/t1c/daemon-restore-100m.log",
+    "100m_write_r2": "data/t1c/restore-write-100m-r2.log",
+    "100m_write_r3": "data/t1c/restore-write-100m-r3.log",
+    "all_three_start_at_rows": 100000045
+  },
+  "notes": "Every 1M read/write run and every 100M write run starts from a frozen-archive restore; no cp -a is used for a measurement run. The three 100M write logs each start at rows=100000045."
+}

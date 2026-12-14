@@ -1,0 +1,401 @@
+{
+  "task": "T19f",
+  "artifact": "comparable-1M fixture verification",
+  "fixture": "data/comparable-1m",
+  "shape_reference": "data/shard-perf-write (10 shards, segment)",
+  "verdict": "PASS",
+  "checks_total": 45,
+  "checks_failed": [],
+  "documents": {
+    "expected": 1000000,
+    "restored": 1000000,
+    "live": 1000000
+  },
+  "shards": {
+    "expected": 10,
+    "restored": 10,
+    "live": 10
+  },
+  "shard_counts": {
+    "manifest": [
+      100177,
+      100177,
+      100082,
+      100082,
+      99999,
+      99999,
+      99921,
+      99921,
+      99821,
+      99821
+    ],
+    "restored": [
+      100177,
+      100177,
+      100082,
+      100082,
+      99999,
+      99999,
+      99921,
+      99921,
+      99821,
+      99821
+    ],
+    "live": [
+      100177,
+      100177,
+      100082,
+      100082,
+      99999,
+      99999,
+      99921,
+      99921,
+      99821,
+      99821
+    ],
+    "band": 0.01
+  },
+  "archive": {
+    "path": "data/fixtures/comparable-1m-root.clean",
+    "sha256": "f942a308cc5b23c27067a3d33a061d931c4b128c0333f610ce7a13a4b0e0d232",
+    "size_bytes": 26810994
+  },
+  "manifest": {
+    "path": "data/comparable-1m/manifest.json",
+    "sha256": "492790ae4fc4e86da9e15deca94053588e928c688dacf7586dee80f7bb340498",
+    "documents": 1000000,
+    "shards": 10,
+    "built_at_unix": 1796717326,
+    "build_commit": "ef6239fc2ebcee1e55832fcb51571520f29e572e",
+    "source_fixture": "data/lookup-single-1m",
+    "source_collection": "lookup_bench"
+  },
+  "shape": {
+    "live_vs_reference": {
+      "comparable": {
+        "name": "docs",
+        "collection": "docs",
+        "key": "suffix",
+        "map_size": 34359738368,
+        "profile": "columnar",
+        "storage": "segment",
+        "bucket_max_docs": 512,
+        "bucket_max_bytes": 524288,
+        "compression": "balanced",
+        "shards": 10,
+        "shard_ids": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9
+        ],
+        "write_profile": ""
+      },
+      "reference": {
+        "name": "docs",
+        "collection": "docs",
+        "key": "suffix",
+        "map_size": 34359738368,
+        "profile": "columnar",
+        "storage": "segment",
+        "bucket_max_docs": 512,
+        "bucket_max_bytes": 524288,
+        "compression": "balanced",
+        "shards": 10,
+        "shard_ids": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9
+        ],
+        "write_profile": ""
+      },
+      "differences": [],
+      "reference_missing_fields": []
+    },
+    "frozen_vs_reference": {
+      "comparable": {
+        "name": "docs",
+        "collection": "docs",
+        "key": "suffix",
+        "map_size": 34359738368,
+        "profile": "columnar",
+        "storage": "segment",
+        "bucket_max_docs": 512,
+        "bucket_max_bytes": 524288,
+        "compression": "balanced",
+        "shards": 10,
+        "shard_ids": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9
+        ],
+        "write_profile": ""
+      },
+      "reference": {
+        "name": "docs",
+        "collection": "docs",
+        "key": "suffix",
+        "map_size": 34359738368,
+        "profile": "columnar",
+        "storage": "segment",
+        "bucket_max_docs": 512,
+        "bucket_max_bytes": 524288,
+        "compression": "balanced",
+        "shards": 10,
+        "shard_ids": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9
+        ],
+        "write_profile": ""
+      },
+      "differences": [],
+      "reference_missing_fields": []
+    }
+  },
+  "catalog_drift": {
+    "volatile_fields": [
+      "health",
+      "history_max_versions",
+      "indexes",
+      "profile",
+      "repair_required",
+      "replication_epoch",
+      "routing_epoch",
+      "schema",
+      "state",
+      "timeseries",
+      "ttl_field",
+      "ttl_purge_history",
+      "ttl_seconds",
+      "version",
+      "write_profile"
+    ],
+    "live": {
+      "health": {
+        "state": "ok",
+        "shards_total": 0,
+        "shards_open": 0,
+        "shards_missing": 0,
+        "shards_failed": 0,
+        "active_catalog_version": 0,
+        "repair_required": false
+      },
+      "history_max_versions": null,
+      "indexes": [
+        [
+          [
+            "perf_idx",
+            false
+          ]
+        ],
+        [
+          [
+            "perf_idx",
+            false
+          ]
+        ],
+        [
+          [
+            "perf_idx",
+            false
+          ]
+        ],
+        [
+          [
+            "perf_idx",
+            false
+          ]
+        ],
+        [
+          [
+            "perf_idx",
+            false
+          ]
+        ],
+        [
+          [
+            "perf_idx",
+            false
+          ]
+        ],
+        [
+          [
+            "perf_idx",
+            false
+          ]
+        ],
+        [
+          [
+            "perf_idx",
+            false
+          ]
+        ],
+        [
+          [
+            "perf_idx",
+            false
+          ]
+        ],
+        [
+          [
+            "perf_idx",
+            false
+          ]
+        ]
+      ],
+      "profile": "columnar",
+      "repair_required": false,
+      "replication_epoch": 2,
+      "routing_epoch": 1,
+      "schema": 1,
+      "state": "active",
+      "timeseries": null,
+      "ttl_field": null,
+      "ttl_purge_history": false,
+      "ttl_seconds": null,
+      "version": 5,
+      "write_profile": ""
+    },
+    "frozen": {
+      "health": {
+        "active_catalog_version": 0,
+        "repair_required": false,
+        "shards_failed": 0,
+        "shards_missing": 0,
+        "shards_open": 0,
+        "shards_total": 0,
+        "state": "ok"
+      },
+      "history_max_versions": null,
+      "indexes": null,
+      "profile": "columnar",
+      "repair_required": false,
+      "replication_epoch": null,
+      "routing_epoch": 1,
+      "schema": 1,
+      "state": "active",
+      "timeseries": null,
+      "ttl_field": null,
+      "ttl_purge_history": false,
+      "ttl_seconds": null,
+      "version": 1,
+      "write_profile": null
+    },
+    "note": "These fields advance on every writable open/index build; equality is not part of fixture shape. Read-only measurements can still open the fixture, which is why the archive is the canonical copy."
+  },
+  "catalog_sha256": {
+    "manifest_catalog_sha256": "98135509c567bf239a3d0394859b325d5441186b26fe0fcf9dc4ee59b02b98ef",
+    "live_catalog_sha256": "76650fd7e89d8fef6a97cf5165ae521e7f134d59b5a6931515c8c23085709298",
+    "frozen_catalog_sha256": "7d4f5aef33b248a31e15326c2d82b42a3ca7ef54281a0bed5378bf2302b16eed",
+    "stale_as_expected": true,
+    "note": "Manifest catalog_sha256 is the build-time hash. Later read-only opens still advance catalog version, so it is not expected to match the live file."
+  },
+  "contamination": {
+    "collections": [
+      "__nonodb_control",
+      "_events",
+      "_webhook_deliveries",
+      "_webhooks",
+      "contract-gap-merge",
+      "contract-gap-out",
+      "contract-gap-query-edges",
+      "contract-gap-query-foreign",
+      "contract-gap-query-union",
+      "docs",
+      "gap",
+      "new-ops-graph",
+      "new-ops-search",
+      "new-ops-temp-1796770423342",
+      "new-ops-temp-1796770432501",
+      "new-ops-temp-1796772041860",
+      "new-ops-temp-1796775480539",
+      "new-ops-temp-1796777521810",
+      "newops",
+      "wire-1796770424267616908",
+      "wire-1796770424270434798",
+      "wire-1796770424272434704",
+      "wire-1796770433363152648",
+      "wire-1796770433366063269",
+      "wire-1796770433367961172",
+      "wire-1796772042743104036",
+      "wire-1796772042746306651",
+      "wire-1796772042748495453",
+      "wire-1796775481744841258",
+      "wire-1796775481748164529",
+      "wire-1796775481750315195",
+      "wire-1796777522700532553",
+      "wire-1796777522703453567",
+      "wire-1796777522705559670"
+    ],
+    "extra_collections": [
+      "contract-gap-merge",
+      "contract-gap-out",
+      "contract-gap-query-edges",
+      "contract-gap-query-foreign",
+      "contract-gap-query-union",
+      "gap",
+      "new-ops-graph",
+      "new-ops-search",
+      "new-ops-temp-1796770423342",
+      "new-ops-temp-1796770432501",
+      "new-ops-temp-1796772041860",
+      "new-ops-temp-1796775480539",
+      "new-ops-temp-1796777521810",
+      "newops",
+      "wire-1796770424267616908",
+      "wire-1796770424270434798",
+      "wire-1796770424272434704",
+      "wire-1796770433363152648",
+      "wire-1796770433366063269",
+      "wire-1796770433367961172",
+      "wire-1796772042743104036",
+      "wire-1796772042746306651",
+      "wire-1796772042748495453",
+      "wire-1796775481744841258",
+      "wire-1796775481748164529",
+      "wire-1796775481750315195",
+      "wire-1796777522700532553",
+      "wire-1796777522703453567",
+      "wire-1796777522705559670"
+    ],
+    "note": "Measurement sessions opened the fixture writable and left scratch collections. They do not change the `docs` counts; the frozen archive stays clean."
+  },
+  "scaling_ratio_eligible": true,
+  "not_run": [
+    "get_collection_metrics / index_status / get_collection_columnar 1.50x comparison at 100M: the 100M payload is not restored on this host and this task forbids a 100M run.",
+    "A dedicated T19f before/after metadata-read timing file: not measured this session."
+  ],
+  "reproduce": "PATH=/root/.cargo/bin:/usr/bin:/root/.local/bin:/root/.pi/agent/bin:/root/.iterm2:/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin python3 scripts/coverage/verify_comparable_1m.py --json",
+  "generated_at_unix": 1797096292,
+  "git_commit": "627127c1f393b29f2eb6032103127aca2cb77a75",
+  "git_dirty": true,
+  "git_note": "git_commit is HEAD when the artifact was generated; git_dirty=true means the verification ran against an uncommitted working tree."
+}

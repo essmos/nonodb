@@ -1,0 +1,1 @@
+{"count_ms":0.061525,"find_filter_sort_ms":0.446378,"find_limit_ms":0.198741,"lookup_n":5000,"lookup_p50_ms":0.006247,"lookup_p95_ms":0.009867,"point_p50_ms":0.005327,"point_p95_ms":0.006056,"rows":1000000}

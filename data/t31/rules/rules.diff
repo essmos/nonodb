@@ -1,0 +1,191 @@
+--- prometheus-alerts.yml	2026-12-13 01:20:43.615114247 +0000
++++ prometheus-alerts-drill.yml	2026-12-13 01:20:51.624174014 +0000
+@@ -3,7 +3,7 @@
+     rules:
+       - alert: NonoDBDown
+         expr: up{job="nonodb"} == 0
+-        for: 1m
++        for: 5s
+         labels:
+           severity: critical
+         annotations:
+@@ -12,7 +12,7 @@
+ 
+       - alert: NonoDBHighErrorRate
+         expr: rate(nonodb_errors_total[5m]) > 1
+-        for: 5m
++        for: 5s
+         labels:
+           severity: warning
+         annotations:
+@@ -21,7 +21,7 @@
+ 
+       - alert: NonoDBWriterQueueBacklog
+         expr: nonodb_queue_len > 256
+-        for: 5m
++        for: 5s
+         labels:
+           severity: warning
+         annotations:
+@@ -30,7 +30,7 @@
+ 
+       - alert: NonoDBWriterSaturated
+         expr: avg_over_time(nonodb_writer_busy[5m]) > 0.9
+-        for: 5m
++        for: 5s
+         labels:
+           severity: warning
+         annotations:
+@@ -39,7 +39,7 @@
+ 
+       - alert: NonoDBDiskUsageHigh
+         expr: nonodb_disk_used_ratio{mount="data"} > 0.85
+-        for: 10m
++        for: 5s
+         labels:
+           severity: warning
+         annotations:
+@@ -48,7 +48,7 @@
+ 
+       - alert: NonoDBDiskUsageCritical
+         expr: nonodb_disk_used_ratio{mount="data"} > 0.95
+-        for: 5m
++        for: 5s
+         labels:
+           severity: critical
+         annotations:
+@@ -57,7 +57,7 @@
+ 
+       - alert: NonoDBSnapshotStale
+         expr: nonodb_snapshot_age_seconds > 3600
+-        for: 5m
++        for: 5s
+         labels:
+           severity: warning
+         annotations:
+@@ -66,7 +66,7 @@
+ 
+       - alert: NonoDBSnapshotFailing
+         expr: increase(nonodb_snapshot_failures_total[15m]) > 0
+-        for: 1m
++        for: 5s
+         labels:
+           severity: warning
+         annotations:
+@@ -75,7 +75,7 @@
+ 
+       - alert: NonoDBAuthFailures
+         expr: rate(nonodb_auth_failures_total[5m]) > 1
+-        for: 5m
++        for: 5s
+         labels:
+           severity: warning
+         annotations:
+@@ -84,7 +84,7 @@
+ 
+       - alert: NonoDBAuthLockout
+         expr: increase(nonodb_auth_blocks_total[5m]) > 0
+-        for: 1m
++        for: 5s
+         labels:
+           severity: warning
+         annotations:
+@@ -93,7 +93,7 @@
+ 
+       - alert: NonoDBCollectionErrors
+         expr: rate(nonodb_collection_errors_total[5m]) > 1
+-        for: 5m
++        for: 5s
+         labels:
+           severity: warning
+         annotations:
+@@ -102,7 +102,7 @@
+ 
+       - alert: NonoDBShardOffline
+         expr: nonodb_shard_ready == 0
+-        for: 30s
++        for: 5s
+         labels:
+           severity: critical
+         annotations:
+@@ -111,7 +111,7 @@
+ 
+       - alert: NonoDBShardDiskHigh
+         expr: nonodb_shard_disk_used_ratio > 0.85
+-        for: 10m
++        for: 5s
+         labels:
+           severity: warning
+         annotations:
+@@ -120,7 +120,7 @@
+ 
+       - alert: NonoDBShardMapUsedHigh
+         expr: nonodb_shard_map_used_ratio > 0.85
+-        for: 10m
++        for: 5s
+         labels:
+           severity: warning
+         annotations:
+@@ -129,7 +129,7 @@
+ 
+       - alert: NonoDBShardSkewHigh
+         expr: nonodb_shard_row_skew_ratio > 1.5
+-        for: 15m
++        for: 5s
+         labels:
+           severity: warning
+         annotations:
+@@ -138,7 +138,7 @@
+ 
+       - alert: NonoDBShardEpochMismatch
+         expr: (nonodb_shard_routing_epoch != on(database, collection) group_left nonodb_collection_routing_epoch) or (nonodb_shard_stale == 1)
+-        for: 1m
++        for: 5s
+         labels:
+           severity: critical
+         annotations:
+@@ -147,7 +147,7 @@
+ 
+       - alert: NonoDBReplicationLagHigh
+         expr: max by (database, origin) (nonodb_replication_lag) > 100
+-        for: 5m
++        for: 5s
+         labels:
+           severity: warning
+         annotations:
+@@ -156,7 +156,7 @@
+ 
+       - alert: NonoDBReplicationTransportErrors
+         expr: increase(nonodb_replication_transport_errors_total[10m]) > 0
+-        for: 2m
++        for: 5s
+         labels:
+           severity: warning
+         annotations:
+@@ -165,7 +165,7 @@
+ 
+       - alert: NonoDBReplicationApplyErrors
+         expr: increase(nonodb_replication_apply_errors_total[5m]) > 0
+-        for: 1m
++        for: 5s
+         labels:
+           severity: critical
+         annotations:
+@@ -174,7 +174,7 @@
+ 
+       - alert: NonoDBReplicationAckStale
+         expr: nonodb_replication_ack_age_seconds > 300
+-        for: 2m
++        for: 5s
+         labels:
+           severity: warning
+         annotations:
+@@ -183,7 +183,7 @@
+ 
+       - alert: NonoDBCertificateExpiring
+         expr: nonodb_tls_certificate_expiry_timestamp_seconds - time() < 14 * 24 * 3600
+-        for: 1h
++        for: 5s
+         labels:
+           severity: warning
+         annotations:

@@ -1,0 +1,292 @@
+{
+  "artifact": "data/coverage/gap-measurements.json",
+  "build": {
+    "commit": "8bf134c8662e9f1996861520b6be88c0124524b5",
+    "daemon_sha256": "fb96235c4594b3904602ec220324620b40a21b99450ae4fc0fb76458bab6d7e9"
+  },
+  "sizes": {
+    "100m": {
+      "root": "data/coverage-work/tier-a-100m",
+      "fixture": "data/shard-perf-write",
+      "documents": 100000045,
+      "operations": {
+        "s01-003": {
+          "kind": "read",
+          "p50_ms": 19.534306,
+          "p95_ms": 20.540115,
+          "runs": [
+            {
+              "p50_ms": 19.534306,
+              "p95_ms": 20.540115
+            }
+          ],
+          "iterations": 20
+        },
+        "s01-004": {
+          "kind": "read",
+          "p50_ms": 16.357113,
+          "p95_ms": 21.71674,
+          "runs": [
+            {
+              "p50_ms": 16.357113,
+              "p95_ms": 21.71674
+            }
+          ],
+          "iterations": 50
+        },
+        "s01-008": {
+          "kind": "read",
+          "p50_ms": 0.648371,
+          "p95_ms": 0.872023,
+          "runs": [
+            {
+              "p50_ms": 0.648371,
+              "p95_ms": 0.872023
+            }
+          ],
+          "iterations": 100
+        },
+        "s02-001": {
+          "kind": "read",
+          "p50_ms": 2.138488,
+          "p95_ms": 2.52575,
+          "runs": [
+            {
+              "p50_ms": 2.138488,
+              "p95_ms": 2.52575
+            }
+          ],
+          "iterations": 20
+        },
+        "s02-002": {
+          "kind": "read",
+          "p50_ms": 0.979093,
+          "p95_ms": 1.192087,
+          "runs": [
+            {
+              "p50_ms": 0.979093,
+              "p95_ms": 1.192087
+            }
+          ],
+          "iterations": 20
+        },
+        "s04-008": {
+          "kind": "read",
+          "p50_ms": 0.759301,
+          "p95_ms": 0.976358,
+          "runs": [
+            {
+              "p50_ms": 0.759301,
+              "p95_ms": 0.976358
+            }
+          ],
+          "iterations": 50
+        },
+        "s06-001": {
+          "kind": "read",
+          "p50_ms": 0.703627,
+          "p95_ms": 0.880173,
+          "runs": [
+            {
+              "p50_ms": 0.703627,
+              "p95_ms": 0.880173
+            }
+          ],
+          "iterations": 50
+        },
+        "s06-004": {
+          "kind": "read",
+          "p50_ms": 0.688086,
+          "p95_ms": 0.81191,
+          "runs": [
+            {
+              "p50_ms": 0.688086,
+              "p95_ms": 0.81191
+            }
+          ],
+          "iterations": 50
+        },
+        "s07-002": {
+          "kind": "read",
+          "p50_ms": 1.070633,
+          "p95_ms": 1.503109,
+          "runs": [
+            {
+              "p50_ms": 1.070633,
+              "p95_ms": 1.503109
+            }
+          ],
+          "iterations": 50
+        },
+        "s07-012": {
+          "kind": "read",
+          "p50_ms": 0.743797,
+          "p95_ms": 0.896011,
+          "runs": [
+            {
+              "p50_ms": 0.743797,
+              "p95_ms": 0.896011
+            }
+          ],
+          "iterations": 50
+        },
+        "s10-001": {
+          "kind": "read",
+          "p50_ms": 1.019571,
+          "p95_ms": 1.233605,
+          "runs": [
+            {
+              "p50_ms": 1.019571,
+              "p95_ms": 1.233605
+            }
+          ],
+          "iterations": 50
+        },
+        "s10-007": {
+          "kind": "read",
+          "p50_ms": 0.553357,
+          "p95_ms": 0.707154,
+          "runs": [
+            {
+              "p50_ms": 0.553357,
+              "p95_ms": 0.707154
+            }
+          ],
+          "iterations": 50
+        },
+        "s11-001": {
+          "kind": "http",
+          "p50_ms": 0.46574,
+          "p95_ms": 0.501093,
+          "runs": [
+            {
+              "p50_ms": 0.46574,
+              "p95_ms": 0.501093
+            }
+          ],
+          "iterations": 50
+        },
+        "s11-002": {
+          "kind": "http",
+          "p50_ms": 1.067196,
+          "p95_ms": 1.443375,
+          "runs": [
+            {
+              "p50_ms": 1.067196,
+              "p95_ms": 1.443375
+            }
+          ],
+          "iterations": 50
+        },
+        "s11-003": {
+          "kind": "http",
+          "p50_ms": 0.737484,
+          "p95_ms": 0.876685,
+          "runs": [
+            {
+              "p50_ms": 0.737484,
+              "p95_ms": 0.876685
+            }
+          ],
+          "iterations": 50
+        },
+        "s11-004": {
+          "kind": "http",
+          "p50_ms": 0.64486,
+          "p95_ms": 0.788156,
+          "runs": [
+            {
+              "p50_ms": 0.64486,
+              "p95_ms": 0.788156
+            }
+          ],
+          "iterations": 50
+        },
+        "s11-005": {
+          "kind": "http",
+          "p50_ms": 5.041198,
+          "p95_ms": 5.635991,
+          "runs": [
+            {
+              "p50_ms": 5.041198,
+              "p95_ms": 5.635991
+            }
+          ],
+          "iterations": 50
+        },
+        "s11-006": {
+          "kind": "http",
+          "p50_ms": 0.497028,
+          "p95_ms": 0.583008,
+          "runs": [
+            {
+              "p50_ms": 0.497028,
+              "p95_ms": 0.583008
+            }
+          ],
+          "iterations": 50
+        },
+        "s14-001": {
+          "kind": "http",
+          "p50_ms": 0.487107,
+          "p95_ms": 0.55318,
+          "runs": [
+            {
+              "p50_ms": 0.487107,
+              "p95_ms": 0.55318
+            }
+          ],
+          "iterations": 50
+        },
+        "s14-015": {
+          "kind": "http",
+          "p50_ms": 4.862601,
+          "p95_ms": 5.210273,
+          "runs": [
+            {
+              "p50_ms": 4.862601,
+              "p95_ms": 5.210273
+            }
+          ],
+          "iterations": 50
+        },
+        "s14-016": {
+          "kind": "http",
+          "p50_ms": 0.502007,
+          "p95_ms": 0.72214,
+          "runs": [
+            {
+              "p50_ms": 0.502007,
+              "p95_ms": 0.72214
+            }
+          ],
+          "iterations": 50
+        },
+        "s02-004": {
+          "kind": "read",
+          "p50_ms": null,
+          "p95_ms": null,
+          "error": "timeout: request timed out"
+        },
+        "s02-006": {
+          "kind": "read",
+          "p50_ms": null,
+          "p95_ms": null,
+          "error": "timeout: request timed out"
+        },
+        "s02-007": {
+          "kind": "read",
+          "p50_ms": null,
+          "p95_ms": null,
+          "error": "timeout: request timed out"
+        },
+        "s03-001": {
+          "kind": "read",
+          "p50_ms": null,
+          "p95_ms": null,
+          "error": "group_sidecar_not_materialized: group spec not materialized: filtered `$match` + `$group` cannot use the unfiltered materialized sidecar; remove the filter, or set NONODB_AGGREGATE_ALLOW_SCAN=1 for an explicit general scan"
+        }
+      }
+    }
+  }
+}

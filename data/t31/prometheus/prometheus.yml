@@ -1,0 +1,23 @@
+global:
+  scrape_interval: 2s
+  evaluation_interval: 2s
+
+rule_files:
+  - /rules/prometheus-alerts-drill.yml
+
+scrape_configs:
+  - job_name: nonodb
+    metrics_path: /metrics/prometheus
+    scheme: http
+    authorization:
+      type: Bearer
+      credentials_file: /etc/nonodb/prometheus-token
+    static_configs:
+      - targets: ["172.19.0.1:17878"]
+        labels:
+          instance: nonodb
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["t31-alertmanager:9093"]

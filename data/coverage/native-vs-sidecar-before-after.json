@@ -1,0 +1,20 @@
+{
+  "artifact": "data/coverage/native-vs-sidecar-before-after.json",
+  "native": {
+    "read_ms": 44860.021288,
+    "documents_examined": 1000000
+  },
+  "sidecar_1m": {
+    "build_ms": 4442.778858,
+    "read_ms": 3349.935229,
+    "second_read_ms": 1137.8059,
+    "documents_examined": 1958
+  },
+  "sidecar_100m": {
+    "build_ms": 2371000.0,
+    "read_ms": 2465.772118,
+    "documents_examined": 218160
+  },
+  "ratio_basis": "read_ms only; build_ms separate",
+  "ratio_1m": 13.391
+}

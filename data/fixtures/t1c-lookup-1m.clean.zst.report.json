@@ -1,0 +1,20 @@
+{
+  "archive_size_bytes": 20475216,
+  "archive_wall_seconds": 90.895175408,
+  "backup_wall_seconds": 4.204089312,
+  "compression": "zstd",
+  "compression_level": 19,
+  "compression_ratio": "17.799105",
+  "created_at_ms": 1796679170254,
+  "documents": 1000000,
+  "entries": 1,
+  "entries_succeeded": 1,
+  "failed_entries": 0,
+  "files": 6,
+  "kind": "nonodb-root-backup-report",
+  "shards": 3,
+  "source": "data/lookup-sharded-1m/sharded",
+  "total_wall_seconds": 95.09926472,
+  "uncompressed_bytes": 364440510,
+  "version": 1
+}

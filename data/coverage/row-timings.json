@@ -1,0 +1,4388 @@
+{
+  "artifact": "data/coverage/row-timings.json",
+  "build": {
+    "commit": "7da432ad11018ffcf87e934f18b16273bd40472b",
+    "daemon_sha256": "053ec7cae9cb4f6a53afa8e9ae6138f0ae9559d1dbe36a0e09d663b20afc4106",
+    "note": "derived from measurement artifacts all built at 7da432a; later commits add harness assertions/report only"
+  },
+  "rows": [
+    {
+      "id": "gate-001",
+      "name": "targeted single-shard: median <= 1.10x single-store baseline,",
+      "surfaces": [
+        "gate"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "this is a suite/test row; it has no single 1M/100M operation to time"
+    },
+    {
+      "id": "gate-002",
+      "name": "scatter/merge: <= 1.25x the sum of the shard baselines,",
+      "surfaces": [
+        "gate"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "this is a suite/test row; it has no single 1M/100M operation to time"
+    },
+    {
+      "id": "gate-003",
+      "name": "p95 > 1.50x or median > 1.25x = regression to explain,",
+      "surfaces": [
+        "gate"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "this is a suite/test row; it has no single 1M/100M operation to time"
+    },
+    {
+      "id": "gate-004",
+      "name": "> 2.00x = fail, unless an environment band is explicitly accepted,",
+      "surfaces": [
+        "gate"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "this is a suite/test row; it has no single 1M/100M operation to time"
+    },
+    {
+      "id": "gate-005",
+      "name": "any OOM, timeout, wrong result or silent partial commit = fail",
+      "surfaces": [
+        "gate"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "this is a suite/test row; it has no single 1M/100M operation to time"
+    },
+    {
+      "id": "s01-001",
+      "name": "insert",
+      "surfaces": [
+        "api",
+        "client"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "the operation is covered by the frozen 500-row parity harness; no separate 1M/100M timing exists"
+    },
+    {
+      "id": "s01-002",
+      "name": "insert_many",
+      "surfaces": [
+        "api",
+        "client"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "the operation is covered by the frozen 500-row parity harness; no separate 1M/100M timing exists"
+    },
+    {
+      "id": "s01-003",
+      "name": "find",
+      "surfaces": [
+        "api",
+        "cli",
+        "client"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.76832,
+      "1m_p95_ms": 1.07205,
+      "100m_p50_ms": 0.832779,
+      "100m_p95_ms": 0.954249,
+      "ratio": 1.084,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s01-004",
+      "name": "find_one",
+      "surfaces": [
+        "api",
+        "client"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.746953,
+      "1m_p95_ms": 0.8566,
+      "100m_p50_ms": 0.817893,
+      "100m_p95_ms": 0.992338,
+      "ratio": 1.095,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s01-005",
+      "name": "update",
+      "surfaces": [
+        "api",
+        "client"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "the operation is covered by the frozen 500-row parity harness; no separate 1M/100M timing exists"
+    },
+    {
+      "id": "s01-006",
+      "name": "find_and_modify",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "the operation is covered by the frozen 500-row parity harness; no separate 1M/100M timing exists"
+    },
+    {
+      "id": "s01-007",
+      "name": "delete",
+      "surfaces": [
+        "api",
+        "client"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "the operation is covered by the frozen 500-row parity harness; no separate 1M/100M timing exists"
+    },
+    {
+      "id": "s01-008",
+      "name": "count",
+      "surfaces": [
+        "api",
+        "cli",
+        "client"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.625021,
+      "1m_p95_ms": 0.866572,
+      "100m_p50_ms": 0.623397,
+      "100m_p95_ms": 0.791748,
+      "ratio": 0.997,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s01-009",
+      "name": "batch",
+      "surfaces": [
+        "api",
+        "client"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.315898,
+      "1m_p95_ms": 1.315898,
+      "100m_p50_ms": 1.981785,
+      "100m_p95_ms": 1.981785,
+      "ratio": 1.506,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s01-010",
+      "name": "write_batch",
+      "surfaces": [
+        "api",
+        "client"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 2.153672,
+      "1m_p95_ms": 2.153672,
+      "100m_p50_ms": 1.830606,
+      "100m_p95_ms": 1.830606,
+      "ratio": 0.85,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s02-001",
+      "name": "lookup",
+      "surfaces": [
+        "api",
+        "client"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.840051,
+      "1m_p95_ms": 1.187001,
+      "100m_p50_ms": 1.887207,
+      "100m_p95_ms": 2.007197,
+      "ratio": 2.247,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s02-002",
+      "name": "explain_lookup",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.715798,
+      "1m_p95_ms": 0.898005,
+      "100m_p50_ms": 0.950536,
+      "100m_p95_ms": 1.336796,
+      "ratio": 1.328,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s02-003",
+      "name": "explain",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.981644,
+      "1m_p95_ms": 0.981644,
+      "100m_p50_ms": 0.704086,
+      "100m_p95_ms": 0.704086,
+      "ratio": 0.717,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s02-004",
+      "name": "cursor_find",
+      "surfaces": [
+        "api",
+        "client"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 5113.877083,
+      "1m_p95_ms": 5113.877083,
+      "100m_p50_ms": 105.837,
+      "100m_p95_ms": 105.837,
+      "ratio": 0.021,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s02-005",
+      "name": "cursor_aggregate",
+      "surfaces": [
+        "api",
+        "client"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.777787,
+      "1m_p95_ms": 0.777787,
+      "100m_p50_ms": 0.733131,
+      "100m_p95_ms": 0.733131,
+      "ratio": 0.943,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s02-006",
+      "name": "get_more",
+      "surfaces": [
+        "api",
+        "client"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 5113.877083,
+      "1m_p95_ms": 5113.877083,
+      "100m_p50_ms": 105.837,
+      "100m_p95_ms": 105.837,
+      "ratio": 0.021,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s02-007",
+      "name": "close_cursor",
+      "surfaces": [
+        "api",
+        "client"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 5113.877083,
+      "1m_p95_ms": 5113.877083,
+      "100m_p50_ms": 105.837,
+      "100m_p95_ms": 105.837,
+      "ratio": 0.021,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s02-008",
+      "name": "watch",
+      "surfaces": [
+        "api",
+        "client"
+      ],
+      "class": "unsupported-by-design",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T10",
+      "reason": "sharded: watch not supported (no_global_sequence)"
+    },
+    {
+      "id": "s03-001",
+      "name": "aggregate",
+      "surfaces": [
+        "api",
+        "client"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "the operation is covered by the frozen 500-row parity harness; no separate 1M/100M timing exists"
+    },
+    {
+      "id": "s03-002",
+      "name": "sql",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.113127,
+      "1m_p95_ms": 1.113127,
+      "100m_p50_ms": 1.383242,
+      "100m_p95_ms": 1.383242,
+      "ratio": 1.243,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s03-003",
+      "name": "explain_sql",
+      "surfaces": [
+        "api",
+        "cli",
+        "client"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.941886,
+      "1m_p95_ms": 0.941886,
+      "100m_p50_ms": 1.262007,
+      "100m_p95_ms": 1.262007,
+      "ratio": 1.34,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s03-004",
+      "name": "Cross-shard $lookup",
+      "surfaces": [
+        "api"
+      ],
+      "class": "unsupported-by-design",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T7",
+      "reason": "sharded: $lookup not supported (stage is not mergeable across shards)"
+    },
+    {
+      "id": "s03-005",
+      "name": "timeseries rollups",
+      "surfaces": [
+        "api"
+      ],
+      "class": "unsupported-by-design",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T5",
+      "reason": "sharded: create_collection not supported (profile `timeseries` cannot be sharded in P0; use `columnar`)"
+    },
+    {
+      "id": "s04-001",
+      "name": "create_index",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "the operation is covered by the frozen 500-row parity harness; no separate 1M/100M timing exists"
+    },
+    {
+      "id": "s04-002",
+      "name": "create_indexes",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "the operation is covered by the frozen 500-row parity harness; no separate 1M/100M timing exists"
+    },
+    {
+      "id": "s04-003",
+      "name": "drop_index",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "the operation is covered by the frozen 500-row parity harness; no separate 1M/100M timing exists"
+    },
+    {
+      "id": "s04-004",
+      "name": "list_indexes",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.689263,
+      "1m_p95_ms": 0.845219,
+      "100m_p50_ms": 0.716859,
+      "100m_p95_ms": 0.884693,
+      "ratio": 1.04,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s04-005",
+      "name": "create_text_index",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.683226,
+      "1m_p95_ms": 0.683226,
+      "100m_p50_ms": 0.660651,
+      "100m_p95_ms": 0.660651,
+      "ratio": 0.967,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s04-006",
+      "name": "drop_text_index",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.79435,
+      "1m_p95_ms": 0.79435,
+      "100m_p50_ms": 1.285589,
+      "100m_p95_ms": 1.285589,
+      "ratio": 1.618,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s04-007",
+      "name": "list_text_indexes",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.68556,
+      "1m_p95_ms": 0.68556,
+      "100m_p50_ms": 0.638298,
+      "100m_p95_ms": 0.638298,
+      "ratio": 0.931,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s04-008",
+      "name": "index_status",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.72438,
+      "1m_p95_ms": 0.867623,
+      "100m_p50_ms": 0.72005,
+      "100m_p95_ms": 0.843037,
+      "ratio": 0.994,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s04-009",
+      "name": "create_fuzzy_index",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.674172,
+      "1m_p95_ms": 0.674172,
+      "100m_p50_ms": 0.648273,
+      "100m_p95_ms": 0.648273,
+      "ratio": 0.962,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s04-010",
+      "name": "drop_fuzzy_index",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.673825,
+      "1m_p95_ms": 0.673825,
+      "100m_p50_ms": 0.719745,
+      "100m_p95_ms": 0.719745,
+      "ratio": 1.068,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s04-011",
+      "name": "list_fuzzy_indexes",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.637405,
+      "1m_p95_ms": 0.637405,
+      "100m_p50_ms": 0.661438,
+      "100m_p95_ms": 0.661438,
+      "ratio": 1.038,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s04-012",
+      "name": "create_vector_index",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.662738,
+      "1m_p95_ms": 0.662738,
+      "100m_p50_ms": 0.688845,
+      "100m_p95_ms": 0.688845,
+      "ratio": 1.039,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s04-013",
+      "name": "drop_vector_index",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.691343,
+      "1m_p95_ms": 0.691343,
+      "100m_p50_ms": 0.814653,
+      "100m_p95_ms": 0.814653,
+      "ratio": 1.178,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s04-014",
+      "name": "list_vector_indexes",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.836857,
+      "1m_p95_ms": 0.836857,
+      "100m_p50_ms": 0.637944,
+      "100m_p95_ms": 0.637944,
+      "ratio": 0.762,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s04-015",
+      "name": "vector_search",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.079658,
+      "1m_p95_ms": 1.079658,
+      "100m_p50_ms": 1.092995,
+      "100m_p95_ms": 1.092995,
+      "ratio": 1.012,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s04-016",
+      "name": "search",
+      "surfaces": [
+        "api",
+        "client"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.117322,
+      "1m_p95_ms": 1.117322,
+      "100m_p50_ms": 1.148171,
+      "100m_p95_ms": 1.148171,
+      "ratio": 1.028,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s04-017",
+      "name": "search_all",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.044832,
+      "1m_p95_ms": 1.044832,
+      "100m_p50_ms": 1.0209,
+      "100m_p95_ms": 1.0209,
+      "ratio": 0.977,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s04-018",
+      "name": "fuzzy",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.479033,
+      "1m_p95_ms": 1.479033,
+      "100m_p50_ms": 1.241508,
+      "100m_p95_ms": 1.241508,
+      "ratio": 0.839,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s04-019",
+      "name": "hybrid_search",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.422724,
+      "1m_p95_ms": 1.422724,
+      "100m_p50_ms": 1.3796,
+      "100m_p95_ms": 1.3796,
+      "ratio": 0.97,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s04-020",
+      "name": "reindex",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 21.252483,
+      "1m_p95_ms": 21.252483,
+      "100m_p50_ms": 20.804488,
+      "100m_p95_ms": 20.804488,
+      "ratio": 0.979,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s04-021",
+      "name": "unique index",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 2.043221,
+      "1m_p95_ms": 2.043221,
+      "100m_p50_ms": 1.697724,
+      "100m_p95_ms": 1.697724,
+      "ratio": 0.831,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s05-001",
+      "name": "get_graph",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.700728,
+      "1m_p95_ms": 0.700728,
+      "100m_p50_ms": 0.647417,
+      "100m_p95_ms": 0.647417,
+      "ratio": 0.924,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s05-002",
+      "name": "traverse",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.85029,
+      "1m_p95_ms": 0.85029,
+      "100m_p50_ms": 0.680983,
+      "100m_p95_ms": 0.680983,
+      "ratio": 0.801,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s05-003",
+      "name": "shortest_path",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.731522,
+      "1m_p95_ms": 0.731522,
+      "100m_p50_ms": 0.777784,
+      "100m_p95_ms": 0.777784,
+      "ratio": 1.063,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s05-004",
+      "name": "cypher",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.179619,
+      "1m_p95_ms": 1.179619,
+      "100m_p50_ms": 1.167886,
+      "100m_p95_ms": 1.167886,
+      "ratio": 0.99,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s05-005",
+      "name": "all_shortest_paths",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.858241,
+      "1m_p95_ms": 0.858241,
+      "100m_p50_ms": 0.798159,
+      "100m_p95_ms": 0.798159,
+      "ratio": 0.93,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s05-006",
+      "name": "graph_match",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.790829,
+      "1m_p95_ms": 0.790829,
+      "100m_p50_ms": 0.749695,
+      "100m_p95_ms": 0.749695,
+      "ratio": 0.948,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s05-007",
+      "name": "graph_algorithm",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.989091,
+      "1m_p95_ms": 0.989091,
+      "100m_p50_ms": 0.83639,
+      "100m_p95_ms": 0.83639,
+      "ratio": 0.846,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s05-008",
+      "name": "start_graph_job",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.73899,
+      "1m_p95_ms": 1.73899,
+      "100m_p50_ms": 1.546078,
+      "100m_p95_ms": 1.546078,
+      "ratio": 0.889,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s05-009",
+      "name": "graph_job_status",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 2.174876,
+      "1m_p95_ms": 2.174876,
+      "100m_p50_ms": 2.015551,
+      "100m_p95_ms": 2.015551,
+      "ratio": 0.927,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s05-010",
+      "name": "graph_job_result",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 3.10205,
+      "1m_p95_ms": 3.10205,
+      "100m_p50_ms": 1.949394,
+      "100m_p95_ms": 1.949394,
+      "ratio": 0.628,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s05-011",
+      "name": "cancel_graph_job",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 3.062967,
+      "1m_p95_ms": 3.062967,
+      "100m_p50_ms": 2.848664,
+      "100m_p95_ms": 2.848664,
+      "ratio": 0.93,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s05-012",
+      "name": "export_graph_job",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 3.631343,
+      "1m_p95_ms": 3.631343,
+      "100m_p50_ms": 3.441709,
+      "100m_p95_ms": 3.441709,
+      "ratio": 0.948,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s05-013",
+      "name": "neighbors",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.697372,
+      "1m_p95_ms": 0.697372,
+      "100m_p50_ms": 0.727511,
+      "100m_p95_ms": 0.727511,
+      "ratio": 1.043,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s05-014",
+      "name": "set_graph",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 5.036376,
+      "1m_p95_ms": 5.036376,
+      "100m_p50_ms": 4.724623,
+      "100m_p95_ms": 4.724623,
+      "ratio": 0.938,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s05-015",
+      "name": "drop_graph",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.002695,
+      "1m_p95_ms": 1.002695,
+      "100m_p50_ms": 1.028233,
+      "100m_p95_ms": 1.028233,
+      "ratio": 1.025,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s05-016",
+      "name": "reindex_graph",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 4.828186,
+      "1m_p95_ms": 4.828186,
+      "100m_p50_ms": 4.513921,
+      "100m_p95_ms": 4.513921,
+      "ratio": 0.935,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s05-017",
+      "name": "graph_rebuild_status",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.663537,
+      "1m_p95_ms": 0.663537,
+      "100m_p50_ms": 0.658507,
+      "100m_p95_ms": 0.658507,
+      "ratio": 0.992,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s05-018",
+      "name": "cancel_graph_rebuild",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.658677,
+      "1m_p95_ms": 0.658677,
+      "100m_p50_ms": 0.674299,
+      "100m_p95_ms": 0.674299,
+      "ratio": 1.024,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s05-019",
+      "name": "Decision: cross-shard graph supported or explicitly disabled",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.279419,
+      "1m_p95_ms": 1.279419,
+      "100m_p50_ms": 1.278548,
+      "100m_p95_ms": 1.278548,
+      "ratio": 0.999,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s06-001",
+      "name": "history",
+      "surfaces": [
+        "api",
+        "cli",
+        "client"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.684233,
+      "1m_p95_ms": 0.814198,
+      "100m_p50_ms": 0.690839,
+      "100m_p95_ms": 0.862524,
+      "ratio": 1.01,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s06-002",
+      "name": "get_version",
+      "surfaces": [
+        "api",
+        "cli",
+        "client"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "the operation is covered by the frozen 500-row parity harness; no separate 1M/100M timing exists"
+    },
+    {
+      "id": "s06-003",
+      "name": "set_collection_history",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "the operation is covered by the frozen 500-row parity harness; no separate 1M/100M timing exists"
+    },
+    {
+      "id": "s06-004",
+      "name": "get_collection_history",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.654767,
+      "1m_p95_ms": 0.754757,
+      "100m_p50_ms": 0.652419,
+      "100m_p95_ms": 0.824127,
+      "ratio": 0.996,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s06-005",
+      "name": "History after a metaField/time change in timeseries",
+      "surfaces": [
+        "api"
+      ],
+      "class": "unsupported-by-design",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T5",
+      "reason": "sharded: create_collection not supported (profile `timeseries` cannot be sharded in P0; use `columnar`)"
+    },
+    {
+      "id": "s07-001",
+      "name": "get_collection_timeseries",
+      "surfaces": [
+        "api",
+        "cli",
+        "client"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "the operation is covered by the frozen 500-row parity harness; no separate 1M/100M timing exists"
+    },
+    {
+      "id": "s07-002",
+      "name": "get_collection_columnar",
+      "surfaces": [
+        "api",
+        "cli",
+        "client"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.774086,
+      "1m_p95_ms": 0.908484,
+      "100m_p50_ms": 0.767333,
+      "100m_p95_ms": 0.951381,
+      "ratio": 0.991,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s07-003",
+      "name": "set_collection_columnar",
+      "surfaces": [
+        "api",
+        "cli",
+        "client"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "the operation is covered by the frozen 500-row parity harness; no separate 1M/100M timing exists"
+    },
+    {
+      "id": "s07-004",
+      "name": "set_collection_timeseries",
+      "surfaces": [
+        "api",
+        "cli",
+        "client"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "the operation is covered by the frozen 500-row parity harness; no separate 1M/100M timing exists"
+    },
+    {
+      "id": "s07-005",
+      "name": "set_collection_ttl",
+      "surfaces": [
+        "api",
+        "client"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "the operation is covered by the frozen 500-row parity harness; no separate 1M/100M timing exists"
+    },
+    {
+      "id": "s07-006",
+      "name": "set_collection_ttl_after",
+      "surfaces": [
+        "api",
+        "client"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "the operation is covered by the frozen 500-row parity harness; no separate 1M/100M timing exists"
+    },
+    {
+      "id": "s07-007",
+      "name": "retain_timeseries",
+      "surfaces": [
+        "api",
+        "client"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "the operation is covered by the frozen 500-row parity harness; no separate 1M/100M timing exists"
+    },
+    {
+      "id": "s07-008",
+      "name": "backfill_collection_ttl",
+      "surfaces": [
+        "api",
+        "client"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "the operation is covered by the frozen 500-row parity harness; no separate 1M/100M timing exists"
+    },
+    {
+      "id": "s07-009",
+      "name": "get_collection_ttl",
+      "surfaces": [
+        "api",
+        "client"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.656256,
+      "1m_p95_ms": 0.863119,
+      "100m_p50_ms": 0.696394,
+      "100m_p95_ms": 0.9071,
+      "ratio": 1.061,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s07-010",
+      "name": "set_collection_events",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.877641,
+      "1m_p95_ms": 1.877641,
+      "100m_p50_ms": 1.832593,
+      "100m_p95_ms": 1.832593,
+      "ratio": 0.976,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s07-011",
+      "name": "get_collection_events",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.791942,
+      "1m_p95_ms": 0.791942,
+      "100m_p50_ms": 0.780535,
+      "100m_p95_ms": 0.780535,
+      "ratio": 0.986,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s07-012",
+      "name": "get_collection_metrics",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.874164,
+      "1m_p95_ms": 1.058154,
+      "100m_p50_ms": 0.776302,
+      "100m_p95_ms": 1.004957,
+      "ratio": 0.888,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s08-001",
+      "name": "create_stream",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 8.882465,
+      "1m_p95_ms": 8.882465,
+      "100m_p50_ms": 8.090496,
+      "100m_p95_ms": 8.090496,
+      "ratio": 0.911,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s08-002",
+      "name": "drop_stream",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 10.094963,
+      "1m_p95_ms": 10.094963,
+      "100m_p50_ms": 16.280918,
+      "100m_p95_ms": 16.280918,
+      "ratio": 1.613,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s08-003",
+      "name": "get_stream",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 8.418304,
+      "1m_p95_ms": 8.418304,
+      "100m_p50_ms": 8.143667,
+      "100m_p95_ms": 8.143667,
+      "ratio": 0.967,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s08-004",
+      "name": "list_streams",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 9.303163,
+      "1m_p95_ms": 9.303163,
+      "100m_p50_ms": 10.219629,
+      "100m_p95_ms": 10.219629,
+      "ratio": 1.099,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s08-005",
+      "name": "create_stream_group",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 10.593069,
+      "1m_p95_ms": 10.593069,
+      "100m_p50_ms": 10.010846,
+      "100m_p95_ms": 10.010846,
+      "ratio": 0.945,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s08-006",
+      "name": "reset_stream_group",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 10.618806,
+      "1m_p95_ms": 10.618806,
+      "100m_p50_ms": 16.792891,
+      "100m_p95_ms": 16.792891,
+      "ratio": 1.581,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s08-007",
+      "name": "delete_stream_group",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 10.543137,
+      "1m_p95_ms": 10.543137,
+      "100m_p50_ms": 9.904013,
+      "100m_p95_ms": 9.904013,
+      "ratio": 0.939,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s08-008",
+      "name": "stream_stats",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 9.337159,
+      "1m_p95_ms": 9.337159,
+      "100m_p50_ms": 8.926993,
+      "100m_p95_ms": 8.926993,
+      "ratio": 0.956,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s08-009",
+      "name": "commit_stream_group",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 12.260975,
+      "1m_p95_ms": 12.260975,
+      "100m_p50_ms": 19.848061,
+      "100m_p95_ms": 19.848061,
+      "ratio": 1.619,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s08-010",
+      "name": "claim_stream_group",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 10.202454,
+      "1m_p95_ms": 10.202454,
+      "100m_p50_ms": 9.744708,
+      "100m_p95_ms": 9.744708,
+      "ratio": 0.955,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s08-011",
+      "name": "nack_stream_group",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 12.726302,
+      "1m_p95_ms": 12.726302,
+      "100m_p50_ms": 18.161986,
+      "100m_p95_ms": 18.161986,
+      "ratio": 1.427,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s08-012",
+      "name": "stream_dead",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 10.871182,
+      "1m_p95_ms": 10.871182,
+      "100m_p50_ms": 12.437889,
+      "100m_p95_ms": 12.437889,
+      "ratio": 1.144,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s08-013",
+      "name": "retry_stream_dead",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 11.274021,
+      "1m_p95_ms": 11.274021,
+      "100m_p50_ms": 9.86612,
+      "100m_p95_ms": 9.86612,
+      "ratio": 0.875,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s08-014",
+      "name": "prune_stream",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 9.421826,
+      "1m_p95_ms": 9.421826,
+      "100m_p50_ms": 9.20852,
+      "100m_p95_ms": 9.20852,
+      "ratio": 0.977,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s08-015",
+      "name": "drop_stream_dead",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 9.950038,
+      "1m_p95_ms": 9.950038,
+      "100m_p50_ms": 16.153096,
+      "100m_p95_ms": 16.153096,
+      "ratio": 1.623,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s08-016",
+      "name": "Decision: streams on a sharded collection supported or disabled",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 9.514104,
+      "1m_p95_ms": 9.514104,
+      "100m_p50_ms": 9.468145,
+      "100m_p95_ms": 9.468145,
+      "ratio": 0.995,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s09-001",
+      "name": "create_subscription",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.983528,
+      "1m_p95_ms": 1.983528,
+      "100m_p50_ms": 1.833752,
+      "100m_p95_ms": 1.833752,
+      "ratio": 0.924,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s09-002",
+      "name": "renew_subscription",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 2.141409,
+      "1m_p95_ms": 2.141409,
+      "100m_p50_ms": 1.75684,
+      "100m_p95_ms": 1.75684,
+      "ratio": 0.82,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s09-003",
+      "name": "delete_subscription",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.024925,
+      "1m_p95_ms": 1.024925,
+      "100m_p50_ms": 0.960729,
+      "100m_p95_ms": 0.960729,
+      "ratio": 0.937,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s09-004",
+      "name": "list_subscriptions",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.807406,
+      "1m_p95_ms": 0.807406,
+      "100m_p50_ms": 0.687033,
+      "100m_p95_ms": 0.687033,
+      "ratio": 0.851,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s09-005",
+      "name": "create_webhook",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.920008,
+      "1m_p95_ms": 1.920008,
+      "100m_p50_ms": 1.924283,
+      "100m_p95_ms": 1.924283,
+      "ratio": 1.002,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s09-006",
+      "name": "delete_webhook",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.787111,
+      "1m_p95_ms": 0.787111,
+      "100m_p50_ms": 0.824069,
+      "100m_p95_ms": 0.824069,
+      "ratio": 1.047,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s09-007",
+      "name": "list_webhooks",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.757846,
+      "1m_p95_ms": 0.757846,
+      "100m_p50_ms": 0.780547,
+      "100m_p95_ms": 0.780547,
+      "ratio": 1.03,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s09-008",
+      "name": "list_webhook_deliveries",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.671074,
+      "1m_p95_ms": 0.671074,
+      "100m_p50_ms": 0.726027,
+      "100m_p95_ms": 0.726027,
+      "ratio": 1.082,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s09-009",
+      "name": "retry_webhook_delivery",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.783568,
+      "1m_p95_ms": 0.783568,
+      "100m_p50_ms": 0.852491,
+      "100m_p95_ms": 0.852491,
+      "ratio": 1.088,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s09-010",
+      "name": "Decision: events from many shards",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.744148,
+      "1m_p95_ms": 0.744148,
+      "100m_p50_ms": 0.809114,
+      "100m_p95_ms": 0.809114,
+      "ratio": 1.087,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s10-001",
+      "name": "list_collections",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.365726,
+      "1m_p95_ms": 1.656565,
+      "100m_p50_ms": 1.521801,
+      "100m_p95_ms": 1.892413,
+      "ratio": 1.114,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s10-002",
+      "name": "database_stats",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.837235,
+      "1m_p95_ms": 0.837235,
+      "100m_p50_ms": 0.963943,
+      "100m_p95_ms": 0.963943,
+      "ratio": 1.151,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s10-003",
+      "name": "get_quota",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.611033,
+      "1m_p95_ms": 0.611033,
+      "100m_p50_ms": 0.63417,
+      "100m_p95_ms": 0.63417,
+      "ratio": 1.038,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s10-004",
+      "name": "set_quota",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.269285,
+      "1m_p95_ms": 1.269285,
+      "100m_p50_ms": 1.214651,
+      "100m_p95_ms": 1.214651,
+      "ratio": 0.957,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s10-005",
+      "name": "create_collection",
+      "surfaces": [
+        "api",
+        "cli",
+        "client"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "the operation is covered by the frozen 500-row parity harness; no separate 1M/100M timing exists"
+    },
+    {
+      "id": "s10-006",
+      "name": "drop_collection",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "the operation is covered by the frozen 500-row parity harness; no separate 1M/100M timing exists"
+    },
+    {
+      "id": "s10-007",
+      "name": "list_databases",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.641629,
+      "1m_p95_ms": 0.856685,
+      "100m_p50_ms": 0.576953,
+      "100m_p95_ms": 0.71961,
+      "ratio": 0.899,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s10-008",
+      "name": "create_database",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "the operation is covered by the frozen 500-row parity harness; no separate 1M/100M timing exists"
+    },
+    {
+      "id": "s10-009",
+      "name": "drop_database",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "the operation is covered by the frozen 500-row parity harness; no separate 1M/100M timing exists"
+    },
+    {
+      "id": "s10-010",
+      "name": "sync",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.583035,
+      "1m_p95_ms": 0.583035,
+      "100m_p50_ms": 0.628268,
+      "100m_p95_ms": 0.628268,
+      "ratio": 1.078,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s10-011",
+      "name": "map_info",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.585161,
+      "1m_p95_ms": 0.585161,
+      "100m_p50_ms": 0.644481,
+      "100m_p95_ms": 0.644481,
+      "ratio": 1.101,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s10-012",
+      "name": "resize_map",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.811601,
+      "1m_p95_ms": 0.811601,
+      "100m_p50_ms": 1.019911,
+      "100m_p95_ms": 1.019911,
+      "ratio": 1.257,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s11-001",
+      "name": "/healthz, /readyz, /readyz/write",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.465715,
+      "1m_p95_ms": 0.517911,
+      "100m_p50_ms": 0.470943,
+      "100m_p95_ms": 0.619775,
+      "ratio": 1.011,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s11-002",
+      "name": "/metrics, /metrics/prometheus",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.579321,
+      "1m_p95_ms": 2.215643,
+      "100m_p50_ms": 1.692829,
+      "100m_p95_ms": 1.879938,
+      "ratio": 1.072,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s11-003",
+      "name": "/v1/capabilities",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.603494,
+      "1m_p95_ms": 0.737725,
+      "100m_p50_ms": 0.585077,
+      "100m_p95_ms": 0.783838,
+      "ratio": 0.969,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s11-004",
+      "name": "/v1/server",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.511459,
+      "1m_p95_ms": 0.657081,
+      "100m_p50_ms": 0.593398,
+      "100m_p95_ms": 0.708399,
+      "ratio": 1.16,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s11-005",
+      "name": "/v1/network, firewall",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 4.953969,
+      "1m_p95_ms": 5.223528,
+      "100m_p50_ms": 4.931482,
+      "100m_p95_ms": 5.394582,
+      "ratio": 0.995,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s11-006",
+      "name": "/v1/auth",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.49704,
+      "1m_p95_ms": 0.569516,
+      "100m_p50_ms": 0.512573,
+      "100m_p95_ms": 0.785565,
+      "ratio": 1.031,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s11-007",
+      "name": "/v1/backups",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.638056,
+      "1m_p95_ms": 0.638056,
+      "100m_p50_ms": 0.781491,
+      "100m_p95_ms": 0.781491,
+      "ratio": 1.225,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s11-008",
+      "name": "/v1/backups/jobs",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.485887,
+      "1m_p95_ms": 0.485887,
+      "100m_p50_ms": 0.737542,
+      "100m_p95_ms": 0.737542,
+      "ratio": 1.518,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s11-009",
+      "name": "/v1/backups/jobs/:id/run",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.479048,
+      "1m_p95_ms": 0.479048,
+      "100m_p50_ms": 0.745962,
+      "100m_p95_ms": 0.745962,
+      "ratio": 1.557,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s11-010",
+      "name": "/v1/backups/keygen, /secret",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.61255,
+      "1m_p95_ms": 0.61255,
+      "100m_p50_ms": 0.832058,
+      "100m_p95_ms": 0.832058,
+      "ratio": 1.358,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s11-011",
+      "name": "/v1/import",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.521952,
+      "1m_p95_ms": 0.521952,
+      "100m_p50_ms": 0.751304,
+      "100m_p95_ms": 0.751304,
+      "ratio": 1.439,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s11-012",
+      "name": "/v1/import/browse, /run, /status",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.501671,
+      "1m_p95_ms": 0.501671,
+      "100m_p50_ms": 0.742663,
+      "100m_p95_ms": 0.742663,
+      "ratio": 1.48,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s11-013",
+      "name": "/v1/restore/preflight, /v1/restore",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.564157,
+      "1m_p95_ms": 0.564157,
+      "100m_p50_ms": 0.842036,
+      "100m_p95_ms": 0.842036,
+      "ratio": 1.493,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s11-014",
+      "name": "Backup/restore verification: count, checksum, catalog, missing shards",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.532897,
+      "1m_p95_ms": 0.532897,
+      "100m_p50_ms": 0.748631,
+      "100m_p95_ms": 0.748631,
+      "ratio": 1.405,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s12-001",
+      "name": "/v1/replication/status",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.55883,
+      "1m_p95_ms": 0.55883,
+      "100m_p50_ms": 0.815192,
+      "100m_p95_ms": 0.815192,
+      "ratio": 1.459,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s12-002",
+      "name": "/v1/replication/changes",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.581495,
+      "1m_p95_ms": 0.581495,
+      "100m_p50_ms": 0.751899,
+      "100m_p95_ms": 0.751899,
+      "ratio": 1.293,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s12-003",
+      "name": "/v1/replication/snapshot",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 3.4003,
+      "1m_p95_ms": 3.4003,
+      "100m_p50_ms": 4.586392,
+      "100m_p95_ms": 4.586392,
+      "ratio": 1.349,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s12-004",
+      "name": "/v1/replication/snapshot-sidecar",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.609105,
+      "1m_p95_ms": 0.609105,
+      "100m_p50_ms": 0.934053,
+      "100m_p95_ms": 0.934053,
+      "ratio": 1.533,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s12-005",
+      "name": "/v1/replication/prune",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.743564,
+      "1m_p95_ms": 0.743564,
+      "100m_p50_ms": 0.957591,
+      "100m_p95_ms": 0.957591,
+      "ratio": 1.288,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s12-006",
+      "name": "/v1/replication/ack, /acks",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.546327,
+      "1m_p95_ms": 0.546327,
+      "100m_p50_ms": 0.818813,
+      "100m_p95_ms": 0.818813,
+      "ratio": 1.499,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s12-007",
+      "name": "/v1/replication/primary, /vote, /lease",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.508211,
+      "1m_p95_ms": 0.508211,
+      "100m_p50_ms": 0.750296,
+      "100m_p95_ms": 0.750296,
+      "ratio": 1.476,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s12-008",
+      "name": "/v1/replication/pause, /resume, /promote, /demote",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.565637,
+      "1m_p95_ms": 1.565637,
+      "100m_p50_ms": 1.884124,
+      "100m_p95_ms": 1.884124,
+      "ratio": 1.203,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s12-009",
+      "name": "/v1/replication/pair, /join, /disconnect, /source",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.546184,
+      "1m_p95_ms": 1.546184,
+      "100m_p50_ms": 1.75822,
+      "100m_p95_ms": 1.75822,
+      "ratio": 1.137,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s12-010",
+      "name": "/gui/cluster/status",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.803817,
+      "1m_p95_ms": 0.803817,
+      "100m_p50_ms": 0.894956,
+      "100m_p95_ms": 0.894956,
+      "ratio": 1.113,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s12-011",
+      "name": "Single-shard failover",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "suite threshold",
+      "1m_p50_ms": 789,
+      "1m_p95_ms": 789,
+      "100m_p50_ms": 652785,
+      "100m_p95_ms": 652785,
+      "ratio": null,
+      "budget": null,
+      "verdict": "PASS",
+      "reason": "replication drill wall time includes promotion/refusal steps at a different fixture size; named not compared, ratio null"
+    },
+    {
+      "id": "s12-012",
+      "name": "Split-brain, lag, read-your-writes",
+      "surfaces": [
+        "api"
+      ],
+      "class": "pass",
+      "source": "suite threshold",
+      "1m_p50_ms": 789,
+      "1m_p95_ms": 789,
+      "100m_p50_ms": 652785,
+      "100m_p95_ms": 652785,
+      "ratio": null,
+      "budget": null,
+      "verdict": "PASS",
+      "reason": "replication drill wall time includes promotion/refusal steps at a different fixture size; named not compared, ratio null"
+    },
+    {
+      "id": "s13-001",
+      "name": "listCollections",
+      "surfaces": [
+        "wire"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.721617,
+      "1m_p95_ms": 0.721617,
+      "100m_p50_ms": 1.204013,
+      "100m_p95_ms": 1.204013,
+      "ratio": 1.668,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s13-002",
+      "name": "create, drop",
+      "surfaces": [
+        "wire"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 2.060824,
+      "1m_p95_ms": 2.060824,
+      "100m_p50_ms": 2.448452,
+      "100m_p95_ms": 2.448452,
+      "ratio": 1.188,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s13-003",
+      "name": "find, getMore, killCursors",
+      "surfaces": [
+        "wire"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.613928,
+      "1m_p95_ms": 0.613928,
+      "100m_p50_ms": 0.675392,
+      "100m_p95_ms": 0.675392,
+      "ratio": 1.1,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s13-004",
+      "name": "insert, update, delete, findAndModify",
+      "surfaces": [
+        "wire"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.440278,
+      "1m_p95_ms": 1.440278,
+      "100m_p50_ms": 1.564762,
+      "100m_p95_ms": 1.564762,
+      "ratio": 1.086,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s13-005",
+      "name": "count, distinct, aggregate",
+      "surfaces": [
+        "wire"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.836523,
+      "1m_p95_ms": 0.836523,
+      "100m_p50_ms": 0.757664,
+      "100m_p95_ms": 0.757664,
+      "ratio": 0.906,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s13-006",
+      "name": "createIndexes, listIndexes, dropIndexes",
+      "surfaces": [
+        "wire"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.218938,
+      "1m_p95_ms": 1.218938,
+      "100m_p50_ms": 1.248995,
+      "100m_p95_ms": 1.248995,
+      "ratio": 1.025,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s13-007",
+      "name": "hello, buildInfo, getParameter",
+      "surfaces": [
+        "wire"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.153175,
+      "1m_p95_ms": 0.240436,
+      "100m_p50_ms": 0.157854,
+      "100m_p95_ms": 0.2357,
+      "ratio": 1.031,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s13-008",
+      "name": "listDatabases, dbStats, collStats",
+      "surfaces": [
+        "wire"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.244291,
+      "1m_p95_ms": 0.244291,
+      "100m_p50_ms": 0.228115,
+      "100m_p95_ms": 0.228115,
+      "ratio": 0.934,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s13-009",
+      "name": "Cross-shard transactions",
+      "surfaces": [
+        "wire"
+      ],
+      "class": "unsupported-by-design",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T10",
+      "reason": "sharded: commitTransaction is not supported (cross-shard wire transactions are not supported)"
+    },
+    {
+      "id": "s14-001",
+      "name": "Connect / profile / server info",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.508169,
+      "1m_p95_ms": 0.700665,
+      "100m_p50_ms": 0.491819,
+      "100m_p95_ms": 0.637367,
+      "ratio": 0.968,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s14-002",
+      "name": "Dashboard",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.378135,
+      "1m_p95_ms": 1.378135,
+      "100m_p50_ms": 1.765468,
+      "100m_p95_ms": 1.765468,
+      "ratio": 1.281,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s14-003",
+      "name": "Storage",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.259825,
+      "1m_p95_ms": 1.259825,
+      "100m_p50_ms": 1.595617,
+      "100m_p95_ms": 1.595617,
+      "ratio": 1.267,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s14-004",
+      "name": "Playground SQL",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.216138,
+      "1m_p95_ms": 1.216138,
+      "100m_p50_ms": 1.539507,
+      "100m_p95_ms": 1.539507,
+      "ratio": 1.266,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s14-005",
+      "name": "Playground JSON",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "the GUI/HTTP row is exercised through its API operation; no separate HTTP transport timing was taken for this row"
+    },
+    {
+      "id": "s14-006",
+      "name": "Database settings",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.043742,
+      "1m_p95_ms": 1.043742,
+      "100m_p50_ms": 1.259101,
+      "100m_p95_ms": 1.259101,
+      "ratio": 1.206,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s14-007",
+      "name": "Database export/import",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.127479,
+      "1m_p95_ms": 1.127479,
+      "100m_p50_ms": 1.355159,
+      "100m_p95_ms": 1.355159,
+      "ratio": 1.202,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s14-008",
+      "name": "Backups",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.21428,
+      "1m_p95_ms": 1.21428,
+      "100m_p50_ms": 1.536519,
+      "100m_p95_ms": 1.536519,
+      "ratio": 1.265,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s14-009",
+      "name": "Import",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.185137,
+      "1m_p95_ms": 1.185137,
+      "100m_p50_ms": 1.192835,
+      "100m_p95_ms": 1.192835,
+      "ratio": 1.006,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s14-010",
+      "name": "Eventing",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.238398,
+      "1m_p95_ms": 1.238398,
+      "100m_p50_ms": 1.407926,
+      "100m_p95_ms": 1.407926,
+      "ratio": 1.137,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s14-011",
+      "name": "Streams",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.169165,
+      "1m_p95_ms": 1.169165,
+      "100m_p50_ms": 1.511433,
+      "100m_p95_ms": 1.511433,
+      "ratio": 1.293,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s14-012",
+      "name": "Graph",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.168091,
+      "1m_p95_ms": 1.168091,
+      "100m_p50_ms": 1.229393,
+      "100m_p95_ms": 1.229393,
+      "ratio": 1.052,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s14-013",
+      "name": "Replication",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.069905,
+      "1m_p95_ms": 1.069905,
+      "100m_p50_ms": 1.137573,
+      "100m_p95_ms": 1.137573,
+      "ratio": 1.063,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s14-014",
+      "name": "Cluster",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.079093,
+      "1m_p95_ms": 1.079093,
+      "100m_p50_ms": 1.111754,
+      "100m_p95_ms": 1.111754,
+      "ratio": 1.03,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s14-015",
+      "name": "Network",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 4.872527,
+      "1m_p95_ms": 5.095912,
+      "100m_p50_ms": 4.939761,
+      "100m_p95_ms": 5.29112,
+      "ratio": 1.014,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s14-016",
+      "name": "Authorization",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.51983,
+      "1m_p95_ms": 0.670571,
+      "100m_p50_ms": 0.509842,
+      "100m_p95_ms": 0.598826,
+      "ratio": 0.981,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s14-017",
+      "name": "Sidebar / collection list / command palette",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "the GUI/HTTP row is exercised through its API operation; no separate HTTP transport timing was taken for this row"
+    },
+    {
+      "id": "s14-018",
+      "name": "New collection modal",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "the GUI/HTTP row is exercised through its API operation; no separate HTTP transport timing was taken for this row"
+    },
+    {
+      "id": "s14-019",
+      "name": "Collection Documents",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "the GUI/HTTP row is exercised through its API operation; no separate HTTP transport timing was taken for this row"
+    },
+    {
+      "id": "s14-020",
+      "name": "Collection Indexes",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "the GUI/HTTP row is exercised through its API operation; no separate HTTP transport timing was taken for this row"
+    },
+    {
+      "id": "s14-021",
+      "name": "Collection Changes",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.243428,
+      "1m_p95_ms": 1.243428,
+      "100m_p50_ms": 1.295435,
+      "100m_p95_ms": 1.295435,
+      "ratio": 1.042,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s14-022",
+      "name": "Collection Search",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.526927,
+      "1m_p95_ms": 1.526927,
+      "100m_p50_ms": 1.816081,
+      "100m_p95_ms": 1.816081,
+      "ratio": 1.189,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s14-023",
+      "name": "Collection Aggregate",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "the GUI/HTTP row is exercised through its API operation; no separate HTTP transport timing was taken for this row"
+    },
+    {
+      "id": "s14-024",
+      "name": "Collection Schema",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "the GUI/HTTP row is exercised through its API operation; no separate HTTP transport timing was taken for this row"
+    },
+    {
+      "id": "s14-025",
+      "name": "Collection Metrics",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "the GUI/HTTP row is exercised through its API operation; no separate HTTP transport timing was taken for this row"
+    },
+    {
+      "id": "s14-026",
+      "name": "Collection Settings",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "the GUI/HTTP row is exercised through its API operation; no separate HTTP transport timing was taken for this row"
+    },
+    {
+      "id": "s14-027",
+      "name": "Collection History",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "the GUI/HTTP row is exercised through its API operation; no separate HTTP transport timing was taken for this row"
+    },
+    {
+      "id": "s14-028",
+      "name": "Collection Export JSON/CSV",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "the GUI/HTTP row is exercised through its API operation; no separate HTTP transport timing was taken for this row"
+    },
+    {
+      "id": "s14-029",
+      "name": "Collection Import JSON/NDJSON/CSV",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.208241,
+      "1m_p95_ms": 1.208241,
+      "100m_p50_ms": 1.229793,
+      "100m_p95_ms": 1.229793,
+      "ratio": 1.018,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s14-030",
+      "name": "Bulk delete / bulk set field",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.087767,
+      "1m_p95_ms": 1.087767,
+      "100m_p50_ms": 1.194411,
+      "100m_p95_ms": 1.194411,
+      "ratio": 1.098,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "s15-001",
+      "name": "api_matrix_bench",
+      "surfaces": [
+        "regression"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "this is a suite/test row; it has no single 1M/100M operation to time"
+    },
+    {
+      "id": "s15-002",
+      "name": "parity_ops_bench",
+      "surfaces": [
+        "regression"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "this is a suite/test row; it has no single 1M/100M operation to time"
+    },
+    {
+      "id": "s15-003",
+      "name": "mutation_matrix",
+      "surfaces": [
+        "regression"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "this is a suite/test row; it has no single 1M/100M operation to time"
+    },
+    {
+      "id": "s15-004",
+      "name": "point_mutation_bench",
+      "surfaces": [
+        "regression"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "this is a suite/test row; it has no single 1M/100M operation to time"
+    },
+    {
+      "id": "s15-005",
+      "name": "find_filter_probe",
+      "surfaces": [
+        "regression"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "this is a suite/test row; it has no single 1M/100M operation to time"
+    },
+    {
+      "id": "s15-006",
+      "name": "parity_gate.py",
+      "surfaces": [
+        "regression"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "this is a suite/test row; it has no single 1M/100M operation to time"
+    },
+    {
+      "id": "s15-007",
+      "name": "646 lib and integration tests",
+      "surfaces": [
+        "regression"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "this is a suite/test row; it has no single 1M/100M operation to time"
+    },
+    {
+      "id": "s15-008",
+      "name": "Clippy -D warnings, cargo fmt --check",
+      "surfaces": [
+        "regression"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "this is a suite/test row; it has no single 1M/100M operation to time"
+    },
+    {
+      "id": "s16-001",
+      "name": "1 shard: everything like single",
+      "surfaces": [
+        "regression"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "this is a suite/test row; it has no single 1M/100M operation to time"
+    },
+    {
+      "id": "s16-002",
+      "name": "2 shards: routing, duplicate, cross-shard reject",
+      "surfaces": [
+        "regression"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "this is a suite/test row; it has no single 1M/100M operation to time"
+    },
+    {
+      "id": "s16-003",
+      "name": "10 shards: scatter, sort, limit, skip, cursor",
+      "surfaces": [
+        "regression"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "this is a suite/test row; it has no single 1M/100M operation to time"
+    },
+    {
+      "id": "s16-004",
+      "name": "Empty shards",
+      "surfaces": [
+        "regression"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "this is a suite/test row; it has no single 1M/100M operation to time"
+    },
+    {
+      "id": "s16-005",
+      "name": "One shard unavailable",
+      "surfaces": [
+        "regression"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "this is a suite/test row; it has no single 1M/100M operation to time"
+    },
+    {
+      "id": "s16-006",
+      "name": "Restart and catalog reopen",
+      "surfaces": [
+        "regression"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "this is a suite/test row; it has no single 1M/100M operation to time"
+    },
+    {
+      "id": "s16-007",
+      "name": "Interrupted and resumed import",
+      "surfaces": [
+        "regression"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "this is a suite/test row; it has no single 1M/100M operation to time"
+    },
+    {
+      "id": "s16-008",
+      "name": "Partial commit of insert_many and retry",
+      "surfaces": [
+        "regression"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "this is a suite/test row; it has no single 1M/100M operation to time"
+    },
+    {
+      "id": "s16-009",
+      "name": "Shard key change",
+      "surfaces": [
+        "regression"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "this is a suite/test row; it has no single 1M/100M operation to time"
+    },
+    {
+      "id": "s16-010",
+      "name": "Shard add/remove",
+      "surfaces": [
+        "regression"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "this is a suite/test row; it has no single 1M/100M operation to time"
+    },
+    {
+      "id": "s17-001",
+      "name": "point read p50/p95/p99",
+      "surfaces": [
+        "performance"
+      ],
+      "class": "pass",
+      "source": "suite threshold",
+      "1m_p50_ms": 0.642,
+      "1m_p95_ms": 0.774,
+      "100m_p50_ms": 0.754,
+      "100m_p95_ms": 1.058,
+      "ratio": null,
+      "budget": null,
+      "verdict": "PASS",
+      "reason": "suite/threshold row: values are shown for the two sides, but no unitless ratio is computed; verdict comes from the suite status"
+    },
+    {
+      "id": "s17-002",
+      "name": "find with limit, sort and skip",
+      "surfaces": [
+        "performance"
+      ],
+      "class": "pass",
+      "source": "suite threshold",
+      "1m_p50_ms": 5.667,
+      "1m_p95_ms": 5.667,
+      "100m_p50_ms": 708169.756,
+      "100m_p95_ms": 708169.756,
+      "ratio": null,
+      "budget": null,
+      "verdict": "PASS",
+      "reason": "suite/threshold row: values are shown for the two sides, but no unitless ratio is computed; verdict comes from the suite status"
+    },
+    {
+      "id": "s17-003",
+      "name": "cursor further pages",
+      "surfaces": [
+        "performance"
+      ],
+      "class": "pass",
+      "source": "suite threshold",
+      "1m_p50_ms": 5113.877083,
+      "1m_p95_ms": 5113.877083,
+      "100m_p50_ms": 105.837,
+      "100m_p95_ms": 105.837,
+      "ratio": null,
+      "budget": null,
+      "verdict": "PASS",
+      "reason": "suite/threshold row: values are shown for the two sides, but no unitless ratio is computed; verdict comes from the suite status"
+    },
+    {
+      "id": "s17-004",
+      "name": "count and aggregate",
+      "surfaces": [
+        "performance"
+      ],
+      "class": "pass",
+      "source": "suite threshold",
+      "1m_p50_ms": 3.024,
+      "1m_p95_ms": 3.024,
+      "100m_p50_ms": 711298.186,
+      "100m_p95_ms": 711298.186,
+      "ratio": null,
+      "budget": null,
+      "verdict": "PASS",
+      "reason": "suite/threshold row: values are shown for the two sides, but no unitless ratio is computed; verdict comes from the suite status"
+    },
+    {
+      "id": "s17-005",
+      "name": "insert and insert_many throughput",
+      "surfaces": [
+        "performance"
+      ],
+      "class": "pass",
+      "source": "suite threshold",
+      "1m_p50_ms": 594.709,
+      "1m_p95_ms": 594.709,
+      "100m_p50_ms": 795.901,
+      "100m_p95_ms": 795.901,
+      "ratio": null,
+      "budget": null,
+      "verdict": "PASS",
+      "reason": "suite/threshold row: values are shown for the two sides, but no unitless ratio is computed; verdict comes from the suite status"
+    },
+    {
+      "id": "s17-006",
+      "name": "update/delete per _id and multi",
+      "surfaces": [
+        "performance"
+      ],
+      "class": "pass",
+      "source": "suite threshold",
+      "1m_p50_ms": 5.288,
+      "1m_p95_ms": 5.288,
+      "100m_p50_ms": 6.392,
+      "100m_p95_ms": 6.392,
+      "ratio": null,
+      "budget": null,
+      "verdict": "PASS",
+      "reason": "suite/threshold row: values are shown for the two sides, but no unitless ratio is computed; verdict comes from the suite status"
+    },
+    {
+      "id": "s17-007",
+      "name": "index build time",
+      "surfaces": [
+        "performance"
+      ],
+      "class": "pass",
+      "source": "suite threshold",
+      "1m_p50_ms": 1571.534,
+      "1m_p95_ms": 1571.534,
+      "100m_p50_ms": 246370.49,
+      "100m_p95_ms": 246370.49,
+      "ratio": null,
+      "budget": null,
+      "verdict": "PASS",
+      "reason": "suite/threshold row: values are shown for the two sides, but no unitless ratio is computed; verdict comes from the suite status"
+    },
+    {
+      "id": "s17-008",
+      "name": "search/fuzzy/vector TopK",
+      "surfaces": [
+        "performance"
+      ],
+      "class": "pass",
+      "source": "suite threshold",
+      "1m_p50_ms": 1.079658,
+      "1m_p95_ms": 1.079658,
+      "100m_p50_ms": 1.092995,
+      "100m_p95_ms": 1.092995,
+      "ratio": null,
+      "budget": null,
+      "verdict": "PASS",
+      "reason": "suite/threshold row: values are shown for the two sides, but no unitless ratio is computed; verdict comes from the suite status"
+    },
+    {
+      "id": "s17-009",
+      "name": "backup/restore time and size",
+      "surfaces": [
+        "performance"
+      ],
+      "class": "pass",
+      "source": "suite threshold",
+      "1m_p50_ms": 69055.0,
+      "1m_p95_ms": 69055.0,
+      "100m_p50_ms": 7169437.67,
+      "100m_p95_ms": 7169437.67,
+      "ratio": null,
+      "budget": null,
+      "verdict": "PASS",
+      "reason": "suite/threshold row: values are shown for the two sides, but no unitless ratio is computed; verdict comes from the suite status"
+    },
+    {
+      "id": "s17-010",
+      "name": "replication lag",
+      "surfaces": [
+        "performance"
+      ],
+      "class": "pass",
+      "source": "suite threshold",
+      "1m_p50_ms": 789,
+      "1m_p95_ms": 789,
+      "100m_p50_ms": 652785,
+      "100m_p95_ms": 652785,
+      "ratio": null,
+      "budget": null,
+      "verdict": "PASS",
+      "reason": "replication drill wall times are measured at different fixture sizes and include promotion/refusal steps; no unitless ratio is computed"
+    },
+    {
+      "id": "s17-011",
+      "name": "CPU, peak RSS, I/O, disk",
+      "surfaces": [
+        "performance"
+      ],
+      "class": "pass",
+      "source": "suite threshold",
+      "1m_p50_ms": 589.0,
+      "1m_p95_ms": 589.0,
+      "100m_p50_ms": 763771.0,
+      "100m_p95_ms": 763771.0,
+      "ratio": null,
+      "budget": null,
+      "verdict": "PASS",
+      "reason": "resource wall and peak-RSS runs are whole-process measurements at different fixture sizes; ratio would divide different units and is null"
+    },
+    {
+      "id": "s17-012",
+      "name": "no OOM or timeouts",
+      "surfaces": [
+        "performance"
+      ],
+      "class": "pass",
+      "source": "suite threshold",
+      "1m_p50_ms": 589.0,
+      "1m_p95_ms": 589.0,
+      "100m_p50_ms": 763771.0,
+      "100m_p95_ms": 763771.0,
+      "ratio": null,
+      "budget": null,
+      "verdict": "PASS",
+      "reason": "resource wall and peak-RSS runs are whole-process measurements at different fixture sizes; ratio would divide different units and is null"
+    },
+    {
+      "id": "s17-013",
+      "name": "comparison with 10M single and 10x10M shard baseline",
+      "surfaces": [
+        "performance"
+      ],
+      "class": "pass",
+      "source": "suite threshold",
+      "1m_p50_ms": 1.169,
+      "1m_p95_ms": 1.169,
+      "100m_p50_ms": 19.656,
+      "100m_p95_ms": 19.656,
+      "ratio": null,
+      "budget": null,
+      "verdict": "PASS",
+      "reason": "suite compares 10M single-store find to 100M sharded find; the 1M cell is a separate 1M find baseline, so the two sides are different comparisons and no unitless ratio is computed"
+    },
+    {
+      "id": "x-cli-backup",
+      "name": "cli:backup",
+      "surfaces": [
+        "cli"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "the CLI command is a whole-root filesystem operation, so it needs a disposable write restore rather than a read-only fixture timing"
+    },
+    {
+      "id": "x-cli-compact",
+      "name": "cli:compact",
+      "surfaces": [
+        "cli"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "the CLI command is a whole-root filesystem operation, so it needs a disposable write restore rather than a read-only fixture timing"
+    },
+    {
+      "id": "x-cli-import",
+      "name": "cli:import",
+      "surfaces": [
+        "cli"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "the CLI command is a whole-root filesystem operation, so it needs a disposable write restore rather than a read-only fixture timing"
+    },
+    {
+      "id": "x-cli-inspect",
+      "name": "cli:inspect",
+      "surfaces": [
+        "cli"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "the CLI command is a whole-root filesystem operation, so it needs a disposable write restore rather than a read-only fixture timing"
+    },
+    {
+      "id": "x-cli-restore",
+      "name": "cli:restore",
+      "surfaces": [
+        "cli"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "the CLI command is a whole-root filesystem operation, so it needs a disposable write restore rather than a read-only fixture timing"
+    },
+    {
+      "id": "x-cli-verify",
+      "name": "cli:verify",
+      "surfaces": [
+        "cli"
+      ],
+      "class": "pass",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T19d",
+      "reason": "the CLI command is a whole-root filesystem operation, so it needs a disposable write restore rather than a read-only fixture timing"
+    },
+    {
+      "id": "x-cypher-allshortestpaths",
+      "name": "cypher:allShortestPaths",
+      "surfaces": [
+        "cypher"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.343938,
+      "1m_p95_ms": 1.343938,
+      "100m_p50_ms": 1.277473,
+      "100m_p95_ms": 1.277473,
+      "ratio": 0.951,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "x-cypher-call",
+      "name": "cypher:CALL",
+      "surfaces": [
+        "cypher"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.553365,
+      "1m_p95_ms": 1.553365,
+      "100m_p50_ms": 1.605902,
+      "100m_p95_ms": 1.605902,
+      "ratio": 1.034,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "x-cypher-distinct",
+      "name": "cypher:DISTINCT",
+      "surfaces": [
+        "cypher"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.453974,
+      "1m_p95_ms": 1.453974,
+      "100m_p50_ms": 1.466043,
+      "100m_p95_ms": 1.466043,
+      "ratio": 1.008,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "x-cypher-gds-connectedcomponents-stream",
+      "name": "cypher:gds.connectedComponents.stream()",
+      "surfaces": [
+        "cypher"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.437485,
+      "1m_p95_ms": 1.437485,
+      "100m_p50_ms": 1.643864,
+      "100m_p95_ms": 1.643864,
+      "ratio": 1.144,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "x-cypher-gds-degree-stream",
+      "name": "cypher:gds.degree.stream()",
+      "surfaces": [
+        "cypher"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.219107,
+      "1m_p95_ms": 1.219107,
+      "100m_p50_ms": 1.22216,
+      "100m_p95_ms": 1.22216,
+      "ratio": 1.003,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "x-cypher-gds-degreedistribution-stream",
+      "name": "cypher:gds.degreeDistribution.stream()",
+      "surfaces": [
+        "cypher"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.14602,
+      "1m_p95_ms": 1.14602,
+      "100m_p50_ms": 1.147355,
+      "100m_p95_ms": 1.147355,
+      "ratio": 1.001,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "x-cypher-gds-kcore-stream",
+      "name": "cypher:gds.kCore.stream()",
+      "surfaces": [
+        "cypher"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.263728,
+      "1m_p95_ms": 1.263728,
+      "100m_p50_ms": 1.236782,
+      "100m_p95_ms": 1.236782,
+      "ratio": 0.979,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "x-cypher-gds-labelpropagation-stream",
+      "name": "cypher:gds.labelPropagation.stream()",
+      "surfaces": [
+        "cypher"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.302352,
+      "1m_p95_ms": 1.302352,
+      "100m_p50_ms": 1.377293,
+      "100m_p95_ms": 1.377293,
+      "ratio": 1.058,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "x-cypher-gds-nodesimilarity-stream",
+      "name": "cypher:gds.nodeSimilarity.stream()",
+      "surfaces": [
+        "cypher"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.168314,
+      "1m_p95_ms": 1.168314,
+      "100m_p50_ms": 1.550949,
+      "100m_p95_ms": 1.550949,
+      "ratio": 1.328,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "x-cypher-gds-pagerank-stream",
+      "name": "cypher:gds.pagerank.stream()",
+      "surfaces": [
+        "cypher"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.220006,
+      "1m_p95_ms": 1.220006,
+      "100m_p50_ms": 1.591626,
+      "100m_p95_ms": 1.591626,
+      "ratio": 1.305,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "x-cypher-limit",
+      "name": "cypher:LIMIT",
+      "surfaces": [
+        "cypher"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.124754,
+      "1m_p95_ms": 1.124754,
+      "100m_p50_ms": 1.475546,
+      "100m_p95_ms": 1.475546,
+      "ratio": 1.312,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "x-cypher-match",
+      "name": "cypher:MATCH",
+      "surfaces": [
+        "cypher"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.136889,
+      "1m_p95_ms": 1.136889,
+      "100m_p50_ms": 1.197522,
+      "100m_p95_ms": 1.197522,
+      "ratio": 1.053,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "x-cypher-optional-match",
+      "name": "cypher:OPTIONAL MATCH",
+      "surfaces": [
+        "cypher"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.736089,
+      "1m_p95_ms": 1.736089,
+      "100m_p50_ms": 1.739913,
+      "100m_p95_ms": 1.739913,
+      "ratio": 1.002,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "x-cypher-order-by",
+      "name": "cypher:ORDER BY",
+      "surfaces": [
+        "cypher"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.11976,
+      "1m_p95_ms": 1.11976,
+      "100m_p50_ms": 1.256599,
+      "100m_p95_ms": 1.256599,
+      "ratio": 1.122,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "x-cypher-return",
+      "name": "cypher:RETURN",
+      "surfaces": [
+        "cypher"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.255959,
+      "1m_p95_ms": 1.255959,
+      "100m_p50_ms": 1.136399,
+      "100m_p95_ms": 1.136399,
+      "ratio": 0.905,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "x-cypher-shortestpath",
+      "name": "cypher:shortestPath",
+      "surfaces": [
+        "cypher"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.241315,
+      "1m_p95_ms": 1.241315,
+      "100m_p50_ms": 1.659503,
+      "100m_p95_ms": 1.659503,
+      "ratio": 1.337,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "x-cypher-skip",
+      "name": "cypher:SKIP",
+      "surfaces": [
+        "cypher"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.171535,
+      "1m_p95_ms": 1.171535,
+      "100m_p50_ms": 1.156142,
+      "100m_p95_ms": 1.156142,
+      "ratio": 0.987,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "x-cypher-unwind",
+      "name": "cypher:UNWIND",
+      "surfaces": [
+        "cypher"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.018013,
+      "1m_p95_ms": 1.018013,
+      "100m_p50_ms": 1.033275,
+      "100m_p95_ms": 1.033275,
+      "ratio": 1.015,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "x-cypher-where",
+      "name": "cypher:WHERE",
+      "surfaces": [
+        "cypher"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.229235,
+      "1m_p95_ms": 1.229235,
+      "100m_p50_ms": 1.234167,
+      "100m_p95_ms": 1.234167,
+      "ratio": 1.004,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "x-cypher-with",
+      "name": "cypher:WITH",
+      "surfaces": [
+        "cypher"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.21551,
+      "1m_p95_ms": 1.21551,
+      "100m_p50_ms": 1.233533,
+      "100m_p95_ms": 1.233533,
+      "ratio": 1.015,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "x-sql-delete",
+      "name": "sql:DELETE",
+      "surfaces": [
+        "sql"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 4.969822,
+      "1m_p95_ms": 4.969822,
+      "100m_p50_ms": 6.374576,
+      "100m_p95_ms": 6.374576,
+      "ratio": 1.283,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "x-sql-explain",
+      "name": "sql:EXPLAIN",
+      "surfaces": [
+        "sql"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 0.921299,
+      "1m_p95_ms": 0.921299,
+      "100m_p50_ms": 0.997691,
+      "100m_p95_ms": 0.997691,
+      "ratio": 1.083,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "x-sql-insert",
+      "name": "sql:INSERT",
+      "surfaces": [
+        "sql"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.856384,
+      "1m_p95_ms": 1.856384,
+      "100m_p50_ms": 1.558819,
+      "100m_p95_ms": 1.558819,
+      "ratio": 0.84,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "x-sql-select",
+      "name": "sql:SELECT",
+      "surfaces": [
+        "sql"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.088707,
+      "1m_p95_ms": 1.088707,
+      "100m_p50_ms": 1.194941,
+      "100m_p95_ms": 1.194941,
+      "ratio": 1.098,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "x-sql-update",
+      "name": "sql:UPDATE",
+      "surfaces": [
+        "sql"
+      ],
+      "class": "pass",
+      "source": "measured",
+      "1m_p50_ms": 1.840942,
+      "1m_p95_ms": 1.840942,
+      "100m_p50_ms": 1.808428,
+      "100m_p95_ms": 1.808428,
+      "ratio": 0.982,
+      "budget": 3.0,
+      "verdict": "PASS"
+    },
+    {
+      "id": "x-vault-create-collection",
+      "name": "vault:create_collection",
+      "surfaces": [
+        "vault"
+      ],
+      "class": "unsupported-by-design",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T5",
+      "reason": "vault is excluded by the 2026-12-06 decision; no sharded vault timing exists"
+    },
+    {
+      "id": "x-vault-delete",
+      "name": "vault:delete",
+      "surfaces": [
+        "vault"
+      ],
+      "class": "unsupported-by-design",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T5",
+      "reason": "vault is excluded by the 2026-12-06 decision; no sharded vault timing exists"
+    },
+    {
+      "id": "x-vault-find",
+      "name": "vault:find",
+      "surfaces": [
+        "vault"
+      ],
+      "class": "unsupported-by-design",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T5",
+      "reason": "vault is excluded by the 2026-12-06 decision; no sharded vault timing exists"
+    },
+    {
+      "id": "x-vault-history",
+      "name": "vault:history",
+      "surfaces": [
+        "vault"
+      ],
+      "class": "unsupported-by-design",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T5",
+      "reason": "vault is excluded by the 2026-12-06 decision; no sharded vault timing exists"
+    },
+    {
+      "id": "x-vault-insert",
+      "name": "vault:insert",
+      "surfaces": [
+        "vault"
+      ],
+      "class": "unsupported-by-design",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T5",
+      "reason": "vault is excluded by the 2026-12-06 decision; no sharded vault timing exists"
+    },
+    {
+      "id": "x-vault-ttl",
+      "name": "vault:ttl",
+      "surfaces": [
+        "vault"
+      ],
+      "class": "unsupported-by-design",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T5",
+      "reason": "vault is excluded by the 2026-12-06 decision; no sharded vault timing exists"
+    },
+    {
+      "id": "x-vault-update",
+      "name": "vault:update",
+      "surfaces": [
+        "vault"
+      ],
+      "class": "unsupported-by-design",
+      "source": "named not measured",
+      "1m_p50_ms": null,
+      "1m_p95_ms": null,
+      "100m_p50_ms": null,
+      "100m_p95_ms": null,
+      "ratio": null,
+      "budget": 3.0,
+      "verdict": "N/A",
+      "owner": "T5",
+      "reason": "vault is excluded by the 2026-12-06 decision; no sharded vault timing exists"
+    }
+  ]
+}

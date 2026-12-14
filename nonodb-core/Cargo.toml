@@ -6,9 +6,13 @@ license.workspace = true
 
 [dependencies]
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+fs2 = "0.4"
 heed = "0.20"
 memchr = "2"
 memmap2 = "0.9"
+zstd = { version = "0.14", features = ["zstdmt"] }
+lz4_flex = "0.11"
+crc32fast = "1"
 base64 = "0.23"
 chacha20poly1305 = "0.10"
 rand = "0.8"
@@ -16,6 +20,7 @@ zeroize = "1"
 serde.workspace = true
 serde_json.workspace = true
 sonic-rs = "0.5"
+bincode = "1"
 unicode-normalization = "0.1"
 thiserror = "1"
 uuid = { version = "1", features = ["v4"] }
@@ -30,7 +35,9 @@ hkdf = "0.12"
 hmac = "0.12"
 age = "0.11"
 cypher-rs-zk = "1.1.0"
+tempfile = "3"
 
 [dev-dependencies]
 tempfile = "3"
+sha2 = "0.10"
 proptest = "1"

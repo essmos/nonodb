@@ -1,0 +1,358 @@
+{
+ "goal": "T38d sharded search completion",
+ "commit": "74f01b1",
+ "evidence": [
+  "data/coverage/t38d-reindex-resume-1m.json",
+  "data/coverage/t38d-sharded-search-evidence.json",
+  "nonodb-core/tests/shard_reindex_resume.rs::sharded_reindex_resumes_after_restart_with_per_shard_progress",
+  "nonodb-core/tests/shard_search.rs::sharded_empty_or_missing_index_is_typed",
+  "nonodb-core/tests/shard_search.rs::sharded_hybrid_search_merges_and_deduplicates",
+  "nonodb-core/tests/shard_search.rs::sharded_search_aggregation_stage_is_explicit",
+  "nonodb-core/tests/shard_search.rs::sharded_search_deep_pagination_replays_without_truncation",
+  "nonodb-core/tests/shard_search.rs::sharded_search_filters_empty_and_missing_indexes_are_typed",
+  "nonodb-core/tests/shard_search.rs::sharded_search_index_crud_and_reindex",
+  "nonodb-core/tests/shard_search.rs::sharded_search_matches_local_ids_and_is_deterministic",
+  "nonodb-core/tests/shard_search.rs::sharded_search_meta_and_vector_stage_are_global",
+  "nonodb-core/tests/shard_search.rs::sharded_search_meta_counts_every_match_exactly",
+  "nonodb-core/tests/shard_search.rs::sharded_search_partial_shard_failure_names_the_shard"
+ ],
+ "rows": [
+  {
+   "operation": "create_text_index",
+   "owner": "T38",
+   "evidence": "sharded_search_index_crud_and_reindex",
+   "number": "3 shards",
+   "local_status": "supported",
+   "sharded_status": "pass",
+   "decision": "supported"
+  },
+  {
+   "operation": "drop_text_index",
+   "owner": "T38",
+   "evidence": "sharded_search_index_crud_and_reindex",
+   "number": "3 shards",
+   "local_status": "supported",
+   "sharded_status": "pass",
+   "decision": "supported"
+  },
+  {
+   "operation": "list_text_indexes",
+   "owner": "T38",
+   "evidence": "sharded_search_index_crud_and_reindex",
+   "number": "1 field",
+   "local_status": "supported",
+   "sharded_status": "pass",
+   "decision": "supported"
+  },
+  {
+   "operation": "create_fuzzy_index",
+   "owner": "T38",
+   "evidence": "sharded_search_index_crud_and_reindex",
+   "number": "3 shards",
+   "local_status": "supported",
+   "sharded_status": "pass",
+   "decision": "supported"
+  },
+  {
+   "operation": "drop_fuzzy_index",
+   "owner": "T38",
+   "evidence": "sharded_search_index_crud_and_reindex",
+   "number": "3 shards",
+   "local_status": "supported",
+   "sharded_status": "pass",
+   "decision": "supported"
+  },
+  {
+   "operation": "list_fuzzy_indexes",
+   "owner": "T38",
+   "evidence": "sharded_search_index_crud_and_reindex",
+   "number": "1 field",
+   "local_status": "supported",
+   "sharded_status": "pass",
+   "decision": "supported"
+  },
+  {
+   "operation": "create_vector_index",
+   "owner": "T38",
+   "evidence": "sharded_search_index_crud_and_reindex",
+   "number": "3 shards",
+   "local_status": "supported",
+   "sharded_status": "pass",
+   "decision": "supported"
+  },
+  {
+   "operation": "drop_vector_index",
+   "owner": "T38",
+   "evidence": "sharded_search_index_crud_and_reindex",
+   "number": "3 shards",
+   "local_status": "supported",
+   "sharded_status": "pass",
+   "decision": "supported"
+  },
+  {
+   "operation": "list_vector_indexes",
+   "owner": "T38",
+   "evidence": "sharded_search_index_crud_and_reindex",
+   "number": "1 field",
+   "local_status": "supported",
+   "sharded_status": "pass",
+   "decision": "supported"
+  },
+  {
+   "operation": "reindex",
+   "owner": "T38",
+   "evidence": "sharded_search_index_crud_and_reindex",
+   "number": "3 shards",
+   "local_status": "supported",
+   "sharded_status": "pass",
+   "decision": "supported"
+  },
+  {
+   "operation": "search",
+   "owner": "T38",
+   "evidence": "sharded_search_matches_local_ids_and_is_deterministic",
+   "number": "local reference exact ids",
+   "local_status": "supported",
+   "sharded_status": "pass",
+   "decision": "supported"
+  },
+  {
+   "operation": "fuzzy",
+   "owner": "T38",
+   "evidence": "sharded_search_matches_local_ids_and_is_deterministic",
+   "number": "local reference exact ids",
+   "local_status": "supported",
+   "sharded_status": "pass",
+   "decision": "supported"
+  },
+  {
+   "operation": "vector_search",
+   "owner": "T38",
+   "evidence": "sharded_search_matches_local_ids_and_is_deterministic",
+   "number": "TopK 4, deterministic tie-break",
+   "local_status": "supported",
+   "sharded_status": "pass",
+   "decision": "supported"
+  },
+  {
+   "operation": "search_all",
+   "owner": "T38",
+   "evidence": "sharded_search_matches_local_ids_and_is_deterministic",
+   "number": "dedup and candidate_count",
+   "local_status": "supported",
+   "sharded_status": "pass",
+   "decision": "supported"
+  },
+  {
+   "operation": "$search",
+   "owner": "T38",
+   "evidence": "sharded_search_aggregation_stage_is_explicit",
+   "number": "3 matched rows",
+   "local_status": "supported",
+   "sharded_status": "pass",
+   "decision": "supported"
+  },
+  {
+   "operation": "$searchMeta",
+   "owner": "T38",
+   "evidence": "sharded_search_meta_and_vector_stage_are_global",
+   "number": "total=3",
+   "local_status": "supported",
+   "sharded_status": "pass",
+   "decision": "supported"
+  },
+  {
+   "operation": "$vectorSearch",
+   "owner": "T38",
+   "evidence": "sharded_search_meta_and_vector_stage_are_global",
+   "number": "limit=4, ids c,d,a,b",
+   "local_status": "supported",
+   "sharded_status": "pass",
+   "decision": "supported"
+  },
+  {
+   "operation": "missing_index",
+   "owner": "T38",
+   "evidence": "sharded_empty_or_missing_index_is_typed",
+   "number": "typed index error",
+   "local_status": "supported",
+   "sharded_status": "expected_error",
+   "decision": "typed_expected_error"
+  },
+  {
+   "operation": "search_index_status",
+   "owner": "T38d",
+   "number": "10 of 10 shards, text+fuzzy per shard, vector 0",
+   "evidence": "search_index_status + t38d-sharded-search-evidence.json",
+   "local_status": "supported",
+   "sharded_status": "pass",
+   "decision": "supported"
+  },
+  {
+   "operation": "search_pagination_replay",
+   "owner": "T38",
+   "number": "2 pages, 3 rows, no loss or duplicate",
+   "evidence": "sharded_search_page_replay_is_stable_and_lossless",
+   "local_status": "supported",
+   "sharded_status": "pass",
+   "decision": "supported"
+  },
+  {
+   "operation": "search_filter",
+   "local_status": "supported",
+   "sharded_status": "pass",
+   "owner": "T38",
+   "decision": "supported",
+   "evidence": "sharded_search_filters_empty_and_missing_indexes_are_typed",
+   "number": "filter _id=a -> 1 row"
+  },
+  {
+   "operation": "empty_text_index",
+   "local_status": "supported",
+   "sharded_status": "pass",
+   "owner": "T38",
+   "decision": "supported",
+   "evidence": "sharded_search_filters_empty_and_missing_indexes_are_typed",
+   "number": "0 rows, typed empty"
+  },
+  {
+   "operation": "missing_fuzzy_index",
+   "local_status": "supported",
+   "sharded_status": "expected_error",
+   "owner": "T38",
+   "decision": "typed_expected_error",
+   "evidence": "sharded_search_filters_empty_and_missing_indexes_are_typed",
+   "number": "typed index error"
+  },
+  {
+   "operation": "missing_vector_index",
+   "local_status": "supported",
+   "sharded_status": "expected_error",
+   "owner": "T38",
+   "decision": "typed_expected_error",
+   "evidence": "sharded_search_filters_empty_and_missing_indexes_are_typed",
+   "number": "typed index error"
+  },
+  {
+   "operation": "search_1m_measurement",
+   "local_status": "supported",
+   "sharded_status": "pass",
+   "owner": "T38d",
+   "decision": "supported",
+   "evidence": "t38-search-measurements.json + t38d-sharded-search-evidence.json",
+   "number": "1M docs: meta 11,529.6 ms exact 1,000,000; deep page 9,945.1 ms; reindex ~62 s release / ~17 s per shard debug"
+  },
+  {
+   "operation": "search_100m_smoke",
+   "local_status": "supported",
+   "sharded_status": "not_run",
+   "owner": "T38d",
+   "decision": "typed_decision",
+   "reason": "data/shard-perf-write has no explicit text index and is read-only for this task; a 100M BM25 run without an index would not be comparable and 100M is out of scope for T38d.",
+   "number": "0 of 100M",
+   "evidence": "t38-search-measurements.json"
+  },
+  {
+   "operation": "search_meta_exact_count",
+   "owner": "T38d",
+   "evidence": "sharded_search_meta_counts_every_match_exactly + t38d-sharded-search-evidence.json",
+   "number": "2,400 functional; 1,000,000 exact on 1M (capped=false)",
+   "local_status": "supported",
+   "sharded_status": "pass",
+   "decision": "supported"
+  },
+  {
+   "operation": "search_meta_facets",
+   "owner": "T38d",
+   "evidence": "sharded_search_meta_counts_every_match_exactly + t38d-sharded-search-evidence.json",
+   "number": "status 2 buckets sum 1,000,000; tenant 1,000 buckets sum 1,000,000",
+   "local_status": "supported",
+   "sharded_status": "pass",
+   "decision": "supported"
+  },
+  {
+   "operation": "search_pagination_deep",
+   "owner": "T38d",
+   "evidence": "sharded_search_deep_pagination_replays_without_truncation + t38d-sharded-search-evidence.json",
+   "number": "2,500 functional rows paged at 400; 1M skip=50000 limit=10 replay identical, no overlap",
+   "local_status": "supported",
+   "sharded_status": "pass",
+   "decision": "supported"
+  },
+  {
+   "operation": "search_pagination_budget",
+   "owner": "T38d",
+   "evidence": "t38d-sharded-search-evidence.json::deep_page_budget",
+   "number": "skip 999,990 limit 10 > 100,000 row page budget",
+   "local_status": "supported",
+   "sharded_status": "typed_limit",
+   "decision": "typed_decision",
+   "reason": "A page deeper than MAX_SEARCH_PAGE needs one full shard prefix per shard; the coordinator materializes that prefix until T40 streams the merge. The call fails with a typed ShardedUnsupported page-budget error instead of returning a short page."
+  },
+  {
+   "operation": "reindex_resume",
+   "owner": "T38d",
+   "evidence": "shard_reindex_resume + t38d-reindex-resume-1m.json",
+   "number": "3 of 3 shards functional; 1M: stopped after 3 of 10, resumed 7, 30 indexes",
+   "local_status": "supported",
+   "sharded_status": "pass",
+   "decision": "supported"
+  },
+  {
+   "operation": "reindex_per_shard_evidence",
+   "owner": "T38d",
+   "evidence": "shard_reindex_resume + t38d-reindex-resume-1m.json",
+   "number": "10 per-shard rows 14,860-18,276 ms; interrupted 51,950 ms, resume 118,807 ms",
+   "local_status": "supported",
+   "sharded_status": "pass",
+   "decision": "supported"
+  },
+  {
+   "operation": "partial_shard_failure",
+   "owner": "T38d",
+   "evidence": "sharded_search_partial_shard_failure_names_the_shard",
+   "number": "3-shard fixture, shard 1 index dropped",
+   "local_status": "supported",
+   "sharded_status": "pass",
+   "decision": "supported"
+  },
+  {
+   "operation": "hybrid_search",
+   "owner": "T38d",
+   "evidence": "sharded_hybrid_search_merges_and_deduplicates",
+   "number": "3-shard self-graph, 12 merged nodes, limit 10, edges merged",
+   "local_status": "supported",
+   "sharded_status": "pass",
+   "decision": "supported"
+  },
+  {
+   "operation": "hybrid_search_1m_measurement",
+   "owner": "T38d",
+   "evidence": "t38d-sharded-search-evidence.json::hybrid_decision",
+   "number": "0 hybrid queries on 1M",
+   "local_status": "supported",
+   "sharded_status": "not_run",
+   "decision": "typed_decision",
+   "reason": "The frozen 1M fixture has no graph definition; a sharded hybrid 1M timing would need a graph rebuild over 1M documents. Functional coverage is the 3-shard test."
+  },
+  {
+   "operation": "vector_measurement",
+   "owner": "T38d",
+   "evidence": "t38d-sharded-search-evidence.json::vector_decision",
+   "number": "0 vector fields, 0 vector indexes, 0 measured vector queries",
+   "local_status": "supported",
+   "sharded_status": "not_run",
+   "decision": "typed_decision",
+   "reason": "The frozen 1M fixture has 7 document fields and no vector field or vector index; measuring sharded vector search would require a new fixture field plus index build."
+  }
+ ],
+ "summary": {
+  "rows": 36,
+  "pass": 29,
+  "expected_error": 3,
+  "typed_limit": 1,
+  "not_run": 3,
+  "fail": 0,
+  "note": "every not_run/typed_limit row carries owner, number and reason; no row is PASS without a test or artifact"
+ }
+}

@@ -1,0 +1,9 @@
+mode=counts
+$ /home/docker/nono-ts-general/target/release/examples/shard_bench /home/docker/nono-ts-general/data/t12a4/run-r3 docs
+exit=0
+wall_seconds=73.364405
+
+--- stdout ---
+shard_counts shards=10 total=100000045 counts=10000001,10000006,10000004,10000004,10000006,10000006,10000005,10000005,10000004,10000004
+
+--- stderr ---

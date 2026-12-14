@@ -1,0 +1,20 @@
+{
+  "archive_size_bytes": 20180307801,
+  "archive_wall_seconds": 6547.574413596,
+  "backup_wall_seconds": 620.594835635,
+  "compression": "zstd",
+  "compression_level": 19,
+  "compression_ratio": "3.179009",
+  "created_at_ms": 1796605052233,
+  "documents": 100000045,
+  "entries": 1,
+  "entries_succeeded": 1,
+  "failed_entries": 0,
+  "files": 883,
+  "kind": "nonodb-root-backup-report",
+  "shards": 10,
+  "source": "data/t12a3-source",
+  "total_wall_seconds": 7168.169249231,
+  "uncompressed_bytes": 64153383141,
+  "version": 1
+}

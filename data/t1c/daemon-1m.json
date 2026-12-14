@@ -1,0 +1,42 @@
+{
+  "daemon": "/home/docker/nono-ts-general/target/release/nonodb-daemon",
+  "data_root": "data/t1c/daemon-root",
+  "database": "default",
+  "collection": "sharded",
+  "runs": 3,
+  "samples_ms": {
+    "get_collection_metrics": [
+      982.1471150498837,
+      1.960531808435917,
+      2.002221066504717
+    ],
+    "get_collection_columnar": [
+      40.342073887586594,
+      1.823978964239359,
+      1.995036145672202
+    ],
+    "index_status": [
+      1.3399359304457903,
+      1.3205439317971468,
+      1.3835469726473093
+    ],
+    "backfill_collection_ttl": [
+      8.277386892586946,
+      8.026707917451859,
+      9.946230100467801
+    ],
+    "backfill_scanned": [
+      300.0,
+      300.0,
+      300.0
+    ]
+  },
+  "medians_ms": {
+    "get_collection_metrics": 2.002221066504717,
+    "get_collection_columnar": 1.995036145672202,
+    "index_status": 1.3399359304457903,
+    "backfill_collection_ttl": 8.277386892586946,
+    "backfill_scanned": 300.0
+  },
+  "daemon_log": "/tmp/nonodb-t1c-daemon-1tx57co8/daemon.log"
+}

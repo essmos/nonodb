@@ -1,0 +1,16 @@
+data/coverage/binaries/nonodb-daemon-c6a184c 0b6383aefc1860b1cd6326c8a57336f4d32597a6db5329b7be15267c37c53573
+  lookup_equality error invalid_query: invalid query: $lookup requires a collection-aware host
+  union_append error invalid_query: invalid query: $unionWith requires a collection-aware host
+  graph_lookup error invalid_query: invalid query: $graphLookup requires a collection-aware host
+  explain_aggregate ok 
+  explain_sql ok 
+  sql_select ok 
+  cursor_reconnect error 
+target/release/nonodb-daemon 7e70882eb1361a0145aaa58d6089cdbdb9fef614dd5c5ddd01b1a43c55c10c9a
+  lookup_equality ok 
+  union_append ok 
+  graph_lookup ok 
+  explain_aggregate ok 
+  explain_sql ok 
+  sql_select ok 
+  cursor_reconnect ok 

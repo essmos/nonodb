@@ -1,0 +1,23 @@
+{
+  "artifact": "data/coverage/sharded-new-rows-consistency.json",
+  "log": "data/coverage/sharded-new-rows-measure.log",
+  "json": "data/coverage/sharded-new-rows-measurements.json",
+  "log_sha256": "220a0a8c10fc254b138ef31b114c0d931c1563323208392ad8db2d6c15ec72a9",
+  "json_sha256": "d7c2ee0650b9bad9300df6663bac4bc6b853e4c51215b1b99eb12f45e036d7d8",
+  "counts": {
+    "total": 46,
+    "A_pass": 4,
+    "A_fail": 0,
+    "C_measured": 37,
+    "C_resource_exhausted": 0,
+    "C_fail": 0,
+    "D_declined": 3,
+    "D_fail": 0,
+    "B_pass": 2,
+    "B_fail": 0,
+    "smoke_100m": 7
+  },
+  "cases_in_json": 46,
+  "cases_in_log": 98,
+  "ok": true
+}

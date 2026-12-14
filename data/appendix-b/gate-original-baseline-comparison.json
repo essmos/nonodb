@@ -1,0 +1,67 @@
+{
+  "schema": "nono.appendix_b_gate_original_baseline.v1",
+  "baseline": "data/appendix-b/single-1m-baseline.json",
+  "shard_gate": "data/appendix-b/shard-gate-1m.json",
+  "shard_gate_status_note": "shard-gate-1m.json status is measured against shard-baseline-1m.json; it does not satisfy the original single-store gate",
+  "shard_gate_status": "pass",
+  "measurements": {
+    "point_p50_ms": {
+      "baseline_ms": 0.005738,
+      "sharded_ms": 0.032,
+      "ratio": 5.5769
+    },
+    "point_p95_ms": {
+      "baseline_ms": 2.706443,
+      "sharded_ms": 15.973,
+      "ratio": 5.9018
+    },
+    "find_limit_ms": {
+      "baseline_ms": 0.132506,
+      "sharded_ms": 0.195,
+      "ratio": 1.4716
+    },
+    "find_filter_sort_ms": {
+      "baseline_ms": 258.527243,
+      "sharded_ms": 444.898,
+      "ratio": 1.7209
+    },
+    "count_ms": {
+      "baseline_ms": 0.054011,
+      "sharded_ms": 0.131,
+      "ratio": 2.4254
+    }
+  },
+  "gates": {
+    "gate-001": {
+      "metrics": [
+        "point_p50_ms"
+      ],
+      "threshold": "median <= 1.10x",
+      "status": "FAIL"
+    },
+    "gate-002": {
+      "metrics": [
+        "find_limit_ms",
+        "find_filter_sort_ms"
+      ],
+      "threshold": "scatter <= 1.25x",
+      "status": "FAIL"
+    },
+    "gate-003": {
+      "metrics": [
+        "point_p50_ms",
+        "point_p95_ms"
+      ],
+      "threshold": "p95 > 1.50x or median > 1.25x = regression",
+      "status": "FAIL"
+    },
+    "gate-004": {
+      "metrics": [
+        "count_ms"
+      ],
+      "threshold": "> 2.00x = fail",
+      "status": "FAIL"
+    }
+  },
+  "status": "FAIL"
+}

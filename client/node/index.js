@@ -34,8 +34,25 @@ const READ_OPS = new Set([
   'sql',
   'explain_sql',
   'map_info',
+  'sharding_capability',
   'batch',
 ]);
+
+// Values that name the daemon's columnar storage instead of a feature. They
+// are accepted for compatibility but never sent as a `profile`: new
+// collections are columnar, so the storage type is not a user choice.
+const STORAGE_PROFILES = new Set(['', 'standard', 'columnar']);
+
+/** Map a requested profile to the feature profile sent on the wire. */
+function featureProfile(profile, timeseries = null) {
+  if (profile === undefined || profile === null) {
+    return timeseries !== null ? 'timeseries' : null;
+  }
+  const value = String(profile).trim().toLowerCase();
+  if (STORAGE_PROFILES.has(value)) return null;
+  if (value === 'time-series') return 'timeseries';
+  return value;
+}
 
 /** Error returned by the daemon or by the transport. */
 class NonoDBError extends Error {
@@ -47,6 +64,73 @@ class NonoDBError extends Error {
     this.statusCode = statusCode;
     // Set for read_only: the primary/write endpoint advertised by a replica.
     this.writeUrl = writeUrl;
+  }
+
+  /** True for the daemon's typed sharded refusal (`unsupported_operation`). */
+  get isUnsupported() {
+    return this.code === 'unsupported_operation' || this.code === 'cross_shard';
+  }
+}
+
+/** Bounded server-side cursor from `findCursor`/`aggregateCursor`.
+ *
+ * `for await (const doc of cursor)` fetches further batches automatically. The
+ * daemon mints the page order and the resume token, so a sharded collection
+ * pages exactly like a single store; call `close()` when stopping early. */
+class Cursor {
+  constructor(db, result, batchSize) {
+    this.db = db;
+    this.cursorId = result.cursor_id;
+    this.resumeToken = result.resume_token ?? null;
+    this.batchSize = batchSize;
+    this.docs = result.docs ?? [];
+    this.hasMore = Boolean(result.has_more);
+    this.closed = false;
+  }
+
+  static async open(db, payload, batchSize) {
+    const result = await db.exec(payload);
+    return new Cursor(db, result, batchSize);
+  }
+
+  /** Return the next page, or `[]` once the cursor is exhausted. */
+  async nextBatch() {
+    if (this.docs.length > 0) {
+      const docs = this.docs;
+      this.docs = [];
+      return docs;
+    }
+    if (!this.hasMore || this.closed) return [];
+    const payload = { op: 'get_more', cursor_id: this.cursorId };
+    if (this.batchSize != null) payload.batch_size = this.batchSize;
+    const result = await this.db.exec(payload);
+    this.resumeToken = result.resume_token ?? this.resumeToken;
+    this.docs = result.docs ?? [];
+    this.hasMore = Boolean(result.has_more) && this.docs.length > 0;
+    const docs = this.docs;
+    this.docs = [];
+    return docs;
+  }
+
+  /** Release the server-side cursor. */
+  async close() {
+    if (this.closed) return false;
+    this.closed = true;
+    this.docs = [];
+    this.hasMore = false;
+    const result = await this.db.exec({ op: 'close_cursor', cursor_id: this.cursorId });
+    return Boolean(result?.closed);
+  }
+
+  async *[Symbol.asyncIterator]() {
+    while (true) {
+      for (const doc of this.docs) yield doc;
+      this.docs = [];
+      if (!this.hasMore || this.closed) return;
+      const docs = await this.nextBatch();
+      if (docs.length === 0) return;
+      yield* docs;
+    }
   }
 }
 
@@ -338,15 +422,31 @@ class NonoDB {
     return clone;
   }
 
-  /** Create a collection explicitly. Use profile `vault` for encrypted storage.
-   * For `timeseries`, pass the settings object with the required `timeField`.
+  /** Create a collection explicitly.
+   *
+   * New collections are columnar; no storage profile is sent unless a feature
+   * needs one. `profile` exists for `vault` and `timeseries` only: the legacy
+   * `standard`/`columnar` values are accepted but never sent.
    */
-  async createCollection(name, profile = 'standard', ttlSeconds = null, purgeHistory = null, timeseries = null) {
-    const req = { op: 'create_collection', coll: name, profile };
+  async createCollection(name, profile = null, ttlSeconds = null, purgeHistory = null, timeseries = null, columnar = null) {
+    const req = { op: 'create_collection', coll: name };
+    const resolved = featureProfile(profile, timeseries);
+    if (resolved !== null) req.profile = resolved;
     if (ttlSeconds !== null) req.ttl_seconds = ttlSeconds;
     if (purgeHistory !== null) req.ttl_purge_history = purgeHistory;
     if (timeseries !== null) req.timeseries = timeseries;
+    if (columnar !== null) req.columnar = columnar;
     return this.exec(req);
+  }
+
+  /** Read columnar settings and bucket statistics. */
+  async getCollectionColumnar(name) {
+    return this.exec({ op: 'get_collection_columnar', coll: name });
+  }
+
+  /** Replace columnar bucket/compression settings. */
+  async setCollectionColumnar(name, settings) {
+    return this.exec({ op: 'set_collection_columnar', coll: name, settings });
   }
 
   /** Set or clear a collection's default document TTL. */
@@ -418,6 +518,67 @@ class NonoDB {
   async collections() {
     const result = await this.exec({ op: 'list_collections' });
     return result?.collections ?? [];
+  }
+
+  /** Full `list_collections` result: names plus one `collection_info` per collection. */
+  async listCollections() {
+    return this.exec({ op: 'list_collections' });
+  }
+
+  /** Metadata for one collection (`sharded`, `shard_count`, `profile`, ...). */
+  async collectionInfo(name) {
+    const result = await this.listCollections();
+    return (result?.collection_info ?? []).find((entry) => entry.name === name) ?? null;
+  }
+
+  /** Sharding metadata only; `{sharded: false}` for a single-store collection. */
+  async shardedInfo(name) {
+    const info = await this.collectionInfo(name);
+    if (info === null) throw new NonoDBError('not_found', `collection ${name} does not exist`);
+    const out = {};
+    for (const key of [
+      'sharded',
+      'shard_count',
+      'shard_key',
+      'catalog_version',
+      'routing_epoch',
+      'health',
+    ]) {
+      if (key in info) out[key] = info[key];
+    }
+    return out;
+  }
+
+  /** Ask whether one operation is supported on a sharded collection.
+   * Rejects with `unsupported_operation` exactly like the real call. */
+  async shardingCapability(coll, operation) {
+    return this.exec({ op: 'sharding_capability', coll, operation });
+  }
+
+  /** Create a logical sharded collection.
+   *
+   * Sharding is an explicit scale-out mode, not a storage choice: no profile is
+   * sent unless `timeseries` settings need one. The daemon routes each `_id` to
+   * one shard, so clients keep writing to the same single endpoint. */
+  async createShardedCollection(name, options = {}) {
+    const {
+      shards = 10,
+      shardKey = 'hash',
+      mapSize,
+      profile = null,
+      columnar,
+      timeseries,
+      ttlSeconds,
+    } = options;
+    const sharded = { shards, shard_key: shardKey };
+    if (mapSize !== undefined) sharded.map_size = mapSize;
+    const payload = { op: 'create_collection', coll: name, sharded };
+    const resolved = featureProfile(profile, timeseries);
+    if (resolved !== null) payload.profile = resolved;
+    if (columnar !== undefined) payload.columnar = columnar;
+    if (timeseries !== undefined) payload.timeseries = timeseries;
+    if (ttlSeconds !== undefined) payload.ttl_seconds = ttlSeconds;
+    return this.exec(payload);
   }
 
   /** Execute read-only operations in one LMDB transaction. */
@@ -949,6 +1110,35 @@ class Collection {
     const result = await this.db.exec(payload);
     return result.results ?? [];
   }
+
+  /** Open a keyset cursor. Sort must be empty or a single `_id` field. */
+  async findCursor(
+    filter = {},
+    { projection, sort, skip = 0, limit, batchSize, comment, maxTimeMS, hint } = {},
+  ) {
+    const payload = { op: 'cursor_find', coll: this.name, filter, skip };
+    if (projection !== undefined) payload.projection = projection;
+    if (sort !== undefined) payload.sort = sort;
+    if (limit !== undefined) payload.limit = limit;
+    if (comment !== undefined) payload.comment = comment;
+    if (maxTimeMS !== undefined) payload.max_time_ms = maxTimeMS;
+    if (hint !== undefined) payload.hint = hint;
+    if (batchSize !== undefined) payload.batch_size = batchSize;
+    return Cursor.open(this.db, payload, batchSize);
+  }
+
+  /** Open a cursor over an optional leading `$match` and document-local stages. */
+  async aggregateCursor(
+    pipeline,
+    { limit, batchSize, comment, maxTimeMS } = {},
+  ) {
+    const payload = { op: 'cursor_aggregate', coll: this.name, pipeline };
+    if (limit !== undefined) payload.limit = limit;
+    if (batchSize !== undefined) payload.batch_size = batchSize;
+    if (comment !== undefined) payload.comment = comment;
+    if (maxTimeMS !== undefined) payload.max_time_ms = maxTimeMS;
+    return Cursor.open(this.db, payload, batchSize);
+  }
 }
 
-module.exports = { NonoDB, NonoDBError, Collection };
+module.exports = { NonoDB, NonoDBError, Collection, Cursor };

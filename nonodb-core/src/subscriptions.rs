@@ -1,4 +1,9 @@
-//! Conditional collection subscriptions evaluated by the writer.
+//! Conditional collection subscriptions.
+//!
+//! The writer never evaluates a rule. It stores the rule here and appends the
+//! normal collection change event to `_events`; a separate worker consumes that
+//! outbox and evaluates `filter`, `count` and `aggregate` outside the write
+//! transaction.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -55,9 +60,19 @@ pub struct Subscription {
     pub filter: Value,
     #[serde(default)]
     pub count: Option<CountCondition>,
+    /// Optional read-only aggregation pipeline evaluated over the collection.
+    ///
+    /// The worker treats a non-empty result as a matching condition and carries
+    /// the result rows in the emitted event. Write stages (`$out`, `$merge`) are
+    /// rejected when the rule is created.
+    #[serde(default)]
+    pub aggregate: Option<Vec<Value>>,
     /// Emit only when the condition changes from false to true.
     #[serde(default)]
     pub once: bool,
+    /// Minimum number of seconds between two emitted events for this rule.
+    #[serde(default)]
+    pub cooldown_seconds: u64,
     /// Optional delivered event type. Defaults to `subscription.<name>`.
     #[serde(default)]
     pub event_type: Option<String>,
@@ -66,9 +81,13 @@ pub struct Subscription {
     /// Client lease in seconds. Defaults to 600 (10 minutes).
     #[serde(default)]
     pub lease_seconds: u64,
-    /// Absolute expiry in Unix milliseconds. Persisted and checked by the writer.
+    /// Absolute expiry in Unix milliseconds. Persisted and checked by the worker.
     #[serde(default)]
     pub expires_at: u64,
+    /// Rule creation time in Unix milliseconds. The worker ignores change events
+    /// older than this so a newly created rule cannot replay history.
+    #[serde(default)]
+    pub created_at: u64,
 }
 
 impl Subscription {
@@ -93,6 +112,14 @@ impl Subscription {
         {
             return Err(Error::Query(
                 "subscription event_type must not be empty".into(),
+            ));
+        }
+        if let Some(pipeline) = &self.aggregate {
+            crate::aggregate::validate_read_pipeline(pipeline)?;
+        }
+        if self.cooldown_seconds > 2_592_000 {
+            return Err(Error::Query(
+                "subscription cooldown_seconds must be at most 2592000".into(),
             ));
         }
         Ok(())
@@ -148,6 +175,28 @@ pub(crate) fn now_ms() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn aggregate_rules_are_read_only_and_supported() {
+        let mut subscription = Subscription {
+            name: "totals".into(),
+            aggregate: Some(vec![json!({"$group": {"_id": null, "n": {"$sum": 1}}})]),
+            ..Default::default()
+        };
+        subscription.validate().unwrap();
+
+        subscription.aggregate = Some(vec![json!({"$out": "backup"})]);
+        assert!(subscription.validate().is_err());
+
+        subscription.aggregate = Some(vec![json!({"$merge": {"into": "backup"}})]);
+        assert!(subscription.validate().is_err());
+
+        subscription.aggregate = Some(vec![json!({"$unknownStage": {}})]);
+        assert!(subscription.validate().is_err());
+
+        subscription.aggregate = Some(vec![json!({"$geoNear": {}})]);
+        assert!(subscription.validate().is_err());
+    }
 
     #[test]
     fn count_conditions_support_all_comparisons() {

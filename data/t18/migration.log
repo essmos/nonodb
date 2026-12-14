@@ -1,0 +1,12 @@
+PASS unique non-_id index is refused on a sharded target: unsupported_operation: sharded: unique index is only supported on `_id`; other fields would be local per shard
+PASS nonodb-migrate.py --target-sharded 10 --skip-unsupported-indexes: s [3 3 3 4 6 6 4 5 3 3]
+Collection 'users'
+  copied 60 documents, 11680 bytes, sha256-sum-v1=85374ca1ba8547570f9d8cfa9c5c57e47940841c9a712ddc70fe0076d4149d85, shard rows [5 6 7 6 8 7 6 5 5 5]
+Collection 'events'
+  copied 25 documents, 2990 bytes, sha256-sum-v1=6c070fba4e644b5204fc63e307929689f8e88a76faeb8f04fa7bf2cf83a0feb1, shard rows [4 2 3 3 2 2 2 3 2 2]
+Migrated 125 documents in 3 collections.
+PASS migration report ok: ok=True collections=3
+PASS verify orders: count=40/40 shards=10 per_shard_rows=[3, 3, 3, 4, 6, 6, 4, 5, 3, 3] ids_match=True indexes=[['user', 'created'], ['total']]
+PASS verify users: count=60/60 shards=10 per_shard_rows=[5, 6, 7, 6, 8, 7, 6, 5, 5, 5] ids_match=True indexes=[['email'], ['age']]
+PASS verify events: count=25/25 shards=10 per_shard_rows=[4, 2, 3, 3, 2, 2, 2, 3, 2, 2] ids_match=True indexes=[['at']]
+{"pass": 6, "fail": 0, "total": 6}

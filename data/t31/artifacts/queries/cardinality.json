@@ -1,0 +1,9 @@
+{
+  "nonodb_shard_disk_used_ratio": "42",
+  "nonodb_shard_map_used_ratio": "42",
+  "nonodb_shard_ready": "42",
+  "nonodb_shard_requests_total": "42",
+  "nonodb_shard_routing_epoch": "42",
+  "nonodb_shard_rows": "42",
+  "nonodb_shard_stale": "42"
+}

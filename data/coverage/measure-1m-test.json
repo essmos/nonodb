@@ -1,0 +1,727 @@
+{
+  "artifact": "data/coverage/measurements.json",
+  "tier": "A",
+  "shape": {
+    "shards": 10,
+    "shard_key": "suffix",
+    "map_size": 34359738368,
+    "storage": "segment",
+    "bucket_max_docs": 512,
+    "bucket_max_bytes": 524288
+  },
+  "sizes": {
+    "1m": {
+      "root": "data/coverage-work/restored-1m-read",
+      "collection": "docs",
+      "documents": 1000001,
+      "first_id": "u0000002",
+      "sample_ids": [
+        "u0000002",
+        "u0000024",
+        "u0000031",
+        "u0000042",
+        "u0000048",
+        "u0000055",
+        "u0000060",
+        "u0000073",
+        "u0000084",
+        "u0000093",
+        "u0000116",
+        "u0000127",
+        "u0000130",
+        "u0000141",
+        "u0000169",
+        "u0000170",
+        "u0000183",
+        "u0000194",
+        "u0000204",
+        "u0000217"
+      ],
+      "runs": 1,
+      "operations": {
+        "point_read": {
+          "tier": "A",
+          "budget": 1.5,
+          "p50_ms": 0.753775,
+          "p95_ms": 1.024371,
+          "runs": [
+            {
+              "p50_ms": 0.753775,
+              "p95_ms": 1.024371,
+              "min_ms": 0.636568,
+              "max_ms": 4.949972,
+              "samples": 200
+            }
+          ],
+          "iterations": 200,
+          "payload": {
+            "op": "lookup",
+            "coll": "docs",
+            "values": [
+              "u0000002"
+            ]
+          }
+        },
+        "find_limit": {
+          "tier": "A",
+          "budget": 3.0,
+          "p50_ms": 236.182797,
+          "p95_ms": 249.277029,
+          "runs": [
+            {
+              "p50_ms": 236.182797,
+              "p95_ms": 249.277029,
+              "min_ms": 233.916026,
+              "max_ms": 272.994082,
+              "samples": 50
+            }
+          ],
+          "iterations": 50,
+          "payload": {
+            "op": "find",
+            "coll": "docs",
+            "filter": {},
+            "limit": 100
+          }
+        },
+        "find_filter_sort": {
+          "tier": "A",
+          "budget": 3.0,
+          "p50_ms": 628.457517,
+          "p95_ms": 707.665004,
+          "runs": [
+            {
+              "p50_ms": 628.457517,
+              "p95_ms": 707.665004,
+              "min_ms": 611.249257,
+              "max_ms": 708.266584,
+              "samples": 30
+            }
+          ],
+          "iterations": 30,
+          "payload": {
+            "op": "find",
+            "coll": "docs",
+            "filter": {
+              "status": "active"
+            },
+            "sort": [
+              [
+                "n",
+                -1
+              ]
+            ],
+            "limit": 100
+          }
+        },
+        "count": {
+          "tier": "A",
+          "budget": 3.0,
+          "p50_ms": 0.71461,
+          "p95_ms": 0.95878,
+          "runs": [
+            {
+              "p50_ms": 0.71461,
+              "p95_ms": 0.95878,
+              "min_ms": 0.618651,
+              "max_ms": 1.83618,
+              "samples": 200
+            }
+          ],
+          "iterations": 200,
+          "payload": {
+            "op": "count",
+            "coll": "docs",
+            "filter": {}
+          }
+        },
+        "aggregate_group": {
+          "tier": "A",
+          "budget": 3.0,
+          "p50_ms": 2.299616,
+          "p95_ms": 3.013128,
+          "runs": [
+            {
+              "p50_ms": 2.299616,
+              "p95_ms": 3.013128,
+              "min_ms": 2.090002,
+              "max_ms": 3.412611,
+              "samples": 30
+            }
+          ],
+          "iterations": 30,
+          "payload": {
+            "op": "aggregate",
+            "coll": "docs",
+            "pipeline": [
+              {
+                "$match": {
+                  "_id": "u0000002"
+                }
+              },
+              {
+                "$group": {
+                  "_id": "$status",
+                  "n": {
+                    "$sum": 1
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "lookup": {
+          "tier": "A",
+          "budget": 3.0,
+          "p50_ms": 1.594898,
+          "p95_ms": 2.021864,
+          "runs": [
+            {
+              "p50_ms": 1.594898,
+              "p95_ms": 2.021864,
+              "min_ms": 1.465107,
+              "max_ms": 2.124238,
+              "samples": 30
+            }
+          ],
+          "iterations": 30,
+          "payload": {
+            "op": "lookup",
+            "coll": "docs",
+            "values": [
+              "u0000002",
+              "u0000024",
+              "u0000031",
+              "u0000042",
+              "u0000048",
+              "u0000055",
+              "u0000060",
+              "u0000073",
+              "u0000084",
+              "u0000093",
+              "u0000116",
+              "u0000127",
+              "u0000130",
+              "u0000141",
+              "u0000169",
+              "u0000170",
+              "u0000183",
+              "u0000194",
+              "u0000204",
+              "u0000217",
+              "u0000002",
+              "u0000024",
+              "u0000031",
+              "u0000042",
+              "u0000048",
+              "u0000055",
+              "u0000060",
+              "u0000073",
+              "u0000084",
+              "u0000093",
+              "u0000116",
+              "u0000127",
+              "u0000130",
+              "u0000141",
+              "u0000169",
+              "u0000170",
+              "u0000183",
+              "u0000194",
+              "u0000204",
+              "u0000217",
+              "u0000002",
+              "u0000024",
+              "u0000031",
+              "u0000042",
+              "u0000048",
+              "u0000055",
+              "u0000060",
+              "u0000073",
+              "u0000084",
+              "u0000093",
+              "u0000116",
+              "u0000127",
+              "u0000130",
+              "u0000141",
+              "u0000169",
+              "u0000170",
+              "u0000183",
+              "u0000194",
+              "u0000204",
+              "u0000217",
+              "u0000002",
+              "u0000024",
+              "u0000031",
+              "u0000042",
+              "u0000048",
+              "u0000055",
+              "u0000060",
+              "u0000073",
+              "u0000084",
+              "u0000093",
+              "u0000116",
+              "u0000127",
+              "u0000130",
+              "u0000141",
+              "u0000169",
+              "u0000170",
+              "u0000183",
+              "u0000194",
+              "u0000204",
+              "u0000217",
+              "u0000002",
+              "u0000024",
+              "u0000031",
+              "u0000042",
+              "u0000048",
+              "u0000055",
+              "u0000060",
+              "u0000073",
+              "u0000084",
+              "u0000093",
+              "u0000116",
+              "u0000127",
+              "u0000130",
+              "u0000141",
+              "u0000169",
+              "u0000170",
+              "u0000183",
+              "u0000194",
+              "u0000204",
+              "u0000217"
+            ]
+          }
+        },
+        "explain_lookup": {
+          "tier": "A",
+          "budget": 3.0,
+          "p50_ms": 0.81132,
+          "p95_ms": 1.056819,
+          "runs": [
+            {
+              "p50_ms": 0.81132,
+              "p95_ms": 1.056819,
+              "min_ms": 0.740184,
+              "max_ms": 1.416556,
+              "samples": 50
+            }
+          ],
+          "iterations": 50,
+          "payload": {
+            "op": "explain_lookup",
+            "coll": "docs",
+            "values": [
+              "u0000002",
+              "u0000024",
+              "u0000031",
+              "u0000042",
+              "u0000048",
+              "u0000055",
+              "u0000060",
+              "u0000073",
+              "u0000084",
+              "u0000093"
+            ]
+          }
+        },
+        "index_status": {
+          "tier": "A",
+          "budget": 3.0,
+          "p50_ms": 0.784239,
+          "p95_ms": 0.905253,
+          "runs": [
+            {
+              "p50_ms": 0.784239,
+              "p95_ms": 0.905253,
+              "min_ms": 0.681298,
+              "max_ms": 2.150178,
+              "samples": 100
+            }
+          ],
+          "iterations": 100,
+          "payload": {
+            "op": "index_status",
+            "coll": "docs"
+          }
+        },
+        "metrics": {
+          "tier": "A",
+          "budget": 3.0,
+          "p50_ms": 0.857234,
+          "p95_ms": 0.998851,
+          "runs": [
+            {
+              "p50_ms": 0.857234,
+              "p95_ms": 0.998851,
+              "min_ms": 0.735545,
+              "max_ms": 3.190851,
+              "samples": 100
+            }
+          ],
+          "iterations": 100,
+          "payload": {
+            "op": "get_collection_metrics",
+            "coll": "docs"
+          }
+        },
+        "columnar": {
+          "tier": "A",
+          "budget": 3.0,
+          "p50_ms": 0.887749,
+          "p95_ms": 1.146764,
+          "runs": [
+            {
+              "p50_ms": 0.887749,
+              "p95_ms": 1.146764,
+              "min_ms": 0.72783,
+              "max_ms": 1.50116,
+              "samples": 100
+            }
+          ],
+          "iterations": 100,
+          "payload": {
+            "op": "get_collection_columnar",
+            "coll": "docs"
+          }
+        },
+        "describe": {
+          "tier": "A",
+          "budget": 3.0,
+          "p50_ms": 0.738258,
+          "p95_ms": 0.971965,
+          "runs": [
+            {
+              "p50_ms": 0.738258,
+              "p95_ms": 0.971965,
+              "min_ms": 0.666145,
+              "max_ms": 1.394497,
+              "samples": 100
+            }
+          ],
+          "iterations": 100,
+          "payload": {
+            "op": "list_collections"
+          }
+        },
+        "ttl": {
+          "tier": "A",
+          "budget": 3.0,
+          "p50_ms": 0.736394,
+          "p95_ms": 0.879141,
+          "runs": [
+            {
+              "p50_ms": 0.736394,
+              "p95_ms": 0.879141,
+              "min_ms": 0.652483,
+              "max_ms": 1.388004,
+              "samples": 100
+            }
+          ],
+          "iterations": 100,
+          "payload": {
+            "op": "get_collection_ttl",
+            "coll": "docs"
+          }
+        },
+        "history": {
+          "tier": "A",
+          "budget": 3.0,
+          "p50_ms": 0.786065,
+          "p95_ms": 1.089393,
+          "runs": [
+            {
+              "p50_ms": 0.786065,
+              "p95_ms": 1.089393,
+              "min_ms": 0.646863,
+              "max_ms": 1.268122,
+              "samples": 100
+            }
+          ],
+          "iterations": 100,
+          "payload": {
+            "op": "get_collection_history",
+            "coll": "docs"
+          }
+        },
+        "list_indexes": {
+          "tier": "A",
+          "budget": 3.0,
+          "p50_ms": 0.775303,
+          "p95_ms": 1.039581,
+          "runs": [
+            {
+              "p50_ms": 0.775303,
+              "p95_ms": 1.039581,
+              "min_ms": 0.66849,
+              "max_ms": 1.249334,
+              "samples": 100
+            }
+          ],
+          "iterations": 100,
+          "payload": {
+            "op": "list_indexes",
+            "coll": "docs"
+          }
+        },
+        "find_one": {
+          "tier": "A",
+          "budget": 3.0,
+          "p50_ms": 236.202457,
+          "p95_ms": 308.073522,
+          "runs": [
+            {
+              "p50_ms": 236.202457,
+              "p95_ms": 308.073522,
+              "min_ms": 205.722901,
+              "max_ms": 368.875275,
+              "samples": 100
+            }
+          ],
+          "iterations": 100,
+          "payload": {
+            "op": "find_one",
+            "coll": "docs",
+            "filter": {
+              "_id": "u0000002"
+            }
+          }
+        },
+        "cursor_find_get_more": {
+          "tier": "A",
+          "budget": 3.0,
+          "p50_ms": 2655.945893,
+          "p95_ms": 2808.756015,
+          "runs": [
+            {
+              "p50_ms": 2655.945893,
+              "p95_ms": 2808.756015,
+              "min_ms": 2549.930507,
+              "max_ms": 2845.372584,
+              "samples": 30
+            }
+          ],
+          "iterations": 30,
+          "payload": {
+            "op": "find_cursor",
+            "batch_size": 100,
+            "limit": 500
+          }
+        },
+        "list_databases": {
+          "tier": "A",
+          "budget": 3.0,
+          "p50_ms": 0.617882,
+          "p95_ms": 0.966188,
+          "runs": [
+            {
+              "p50_ms": 0.617882,
+              "p95_ms": 0.966188,
+              "min_ms": 0.552366,
+              "max_ms": 2.11543,
+              "samples": 100
+            }
+          ],
+          "iterations": 100,
+          "payload": {
+            "op": "list_databases"
+          }
+        },
+        "get_collection_timeseries": {
+          "tier": "A",
+          "budget": 3.0,
+          "p50_ms": 0.781656,
+          "p95_ms": 0.956586,
+          "runs": [
+            {
+              "p50_ms": 0.781656,
+              "p95_ms": 0.956586,
+              "min_ms": 0.673535,
+              "max_ms": 1.5726,
+              "samples": 100
+            }
+          ],
+          "iterations": 100,
+          "payload": {
+            "op": "get_collection_timeseries",
+            "coll": "docs"
+          }
+        },
+        "get_collection_history": {
+          "tier": "A",
+          "budget": 3.0,
+          "p50_ms": 0.816911,
+          "p95_ms": 1.132979,
+          "runs": [
+            {
+              "p50_ms": 0.816911,
+              "p95_ms": 1.132979,
+              "min_ms": 0.660039,
+              "max_ms": 1.788642,
+              "samples": 100
+            }
+          ],
+          "iterations": 100,
+          "payload": {
+            "op": "get_collection_history",
+            "coll": "docs"
+          }
+        },
+        "get_collection_events": {
+          "tier": "A",
+          "budget": 3.0,
+          "p50_ms": null,
+          "p95_ms": null,
+          "error": "unsupported_operation: sharded: get_collection_events not supported (no_global_sequence)",
+          "payload": {
+            "op": "get_collection_events",
+            "coll": "docs"
+          },
+          "runs": [],
+          "iterations": 100
+        },
+        "http_healthz": {
+          "tier": "A",
+          "budget": 3.0,
+          "p50_ms": 0.611411,
+          "p95_ms": 0.862422,
+          "runs": [
+            {
+              "p50_ms": 0.611411,
+              "p95_ms": 0.862422,
+              "min_ms": 0.466745,
+              "max_ms": 1.212184,
+              "samples": 100
+            }
+          ],
+          "iterations": 100,
+          "payload": {
+            "op": "GET",
+            "path": "/healthz"
+          }
+        },
+        "http_metrics": {
+          "tier": "A",
+          "budget": 3.0,
+          "p50_ms": 0.773582,
+          "p95_ms": 1.008978,
+          "runs": [
+            {
+              "p50_ms": 0.773582,
+              "p95_ms": 1.008978,
+              "min_ms": 0.725942,
+              "max_ms": 1.337768,
+              "samples": 100
+            }
+          ],
+          "iterations": 100,
+          "payload": {
+            "op": "GET",
+            "path": "/metrics"
+          }
+        },
+        "http_capabilities": {
+          "tier": "A",
+          "budget": 3.0,
+          "p50_ms": 0.581588,
+          "p95_ms": 0.751133,
+          "runs": [
+            {
+              "p50_ms": 0.581588,
+              "p95_ms": 0.751133,
+              "min_ms": 0.53471,
+              "max_ms": 1.175744,
+              "samples": 100
+            }
+          ],
+          "iterations": 100,
+          "payload": {
+            "op": "GET",
+            "path": "/v1/capabilities"
+          }
+        },
+        "http_server": {
+          "tier": "A",
+          "budget": 3.0,
+          "p50_ms": 0.587948,
+          "p95_ms": 0.881063,
+          "runs": [
+            {
+              "p50_ms": 0.587948,
+              "p95_ms": 0.881063,
+              "min_ms": 0.468649,
+              "max_ms": 1.262639,
+              "samples": 100
+            }
+          ],
+          "iterations": 100,
+          "payload": {
+            "op": "GET",
+            "path": "/v1/server"
+          }
+        },
+        "http_network": {
+          "tier": "A",
+          "budget": 3.0,
+          "p50_ms": 5.005865,
+          "p95_ms": 5.914825,
+          "runs": [
+            {
+              "p50_ms": 5.005865,
+              "p95_ms": 5.914825,
+              "min_ms": 4.684577,
+              "max_ms": 7.210676,
+              "samples": 100
+            }
+          ],
+          "iterations": 100,
+          "payload": {
+            "op": "GET",
+            "path": "/v1/network"
+          }
+        },
+        "http_auth": {
+          "tier": "A",
+          "budget": 3.0,
+          "p50_ms": 0.567209,
+          "p95_ms": 0.9662,
+          "runs": [
+            {
+              "p50_ms": 0.567209,
+              "p95_ms": 0.9662,
+              "min_ms": 0.479208,
+              "max_ms": 1.62766,
+              "samples": 100
+            }
+          ],
+          "iterations": 100,
+          "payload": {
+            "op": "GET",
+            "path": "/v1/auth"
+          }
+        },
+        "get_version": {
+          "tier": "A",
+          "budget": 3.0,
+          "p50_ms": 0.779242,
+          "p95_ms": 1.136982,
+          "runs": [
+            {
+              "p50_ms": 0.779242,
+              "p95_ms": 1.136982,
+              "min_ms": 0.654041,
+              "max_ms": 1.508988,
+              "samples": 100
+            }
+          ],
+          "iterations": 100,
+          "payload": {
+            "op": "get_version",
+            "coll": "docs",
+            "version": 5,
+            "id": "u0000002"
+          }
+        }
+      }
+    }
+  }
+}

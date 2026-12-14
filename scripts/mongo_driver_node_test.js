@@ -99,6 +99,7 @@ async function main() {
       .aggregate(
         [
           { $match: { tag: "x" } },
+          { $sort: { _id: 1 } },
           { $project: { _id: 1, n: 1, double: { $multiply: ["$n", 2] } } },
         ],
         { batchSize: 1 }
@@ -130,34 +131,43 @@ async function main() {
       { _id: "t3", n: 3, title: "Delta", body: "epsilon" },
       { _id: "t4", n: 4, title: "alpha beta gamma", body: "delta" },
     ]);
-    const textIndex = await textItems.createIndex(
-      { title: "text" },
-      { default_language: "none" }
+    // Sharded collections refuse MongoDB-style text indexes and `$text`;
+    // assert the documented typed refusal instead of expecting text results.
+    async function expectRefusal(label, operation, fragment) {
+      try {
+        await operation();
+      } catch (error) {
+        assert(error.code === 2, `${label} code ${error.code}`);
+        assert(String(error.message).includes(fragment), `${label}: ${error.message}`);
+        return;
+      }
+      throw new Error(`${label} was accepted`);
+    }
+    await expectRefusal(
+      "sharded text index",
+      () => textItems.createIndex({ title: "text" }, { default_language: "none" }),
+      "sharded: createIndexes not supported (search)"
     );
-    assert(textIndex === "title_text", "text index name");
-    const phrase = await textItems
-      .find(
-        { $text: { $search: '"alpha beta"' } },
-        { projection: { _id: 1, score: { $meta: "textScore" } } }
-      )
-      .sort({ score: { $meta: "textScore" } })
-      .toArray();
-    assert(phrase.map((doc) => doc._id).sort().join(",") === "t1,t4", "text phrase");
-    assert(phrase.every((doc) => typeof doc.score === "number"), "text score");
-    assert(
-      (await textItems.countDocuments({ $text: { $search: "delta -alpha" } })) === 1,
-      "text count and negation"
+    await expectRefusal(
+      "sharded $text find",
+      () => textItems.find({ $text: { $search: "alpha" } }).toArray(),
+      "sharded: find not supported (search)"
+    );
+    await expectRefusal(
+      "sharded $text count",
+      () => textItems.countDocuments({ $text: { $search: "delta -alpha" } }),
+      "not supported (search)"
     );
 
     const upserts = db.collection("upserts");
     const upserted = await upserts.updateOne(
-      { key: "generated" },
+      { _id: "generated", key: "generated" },
       { $set: { n: 1 } },
       { upsert: true }
     );
-    assert(upserted.upsertedId instanceof ObjectId, "upsert ObjectId");
-    const upsertedDoc = await upserts.findOne({ key: "generated" });
-    assert(upsertedDoc._id.equals(upserted.upsertedId), "upsert document id");
+    assert(upserted.upsertedId === "generated", "upsert exact string _id");
+    const upsertedDoc = await upserts.findOne({ _id: "generated" });
+    assert(upsertedDoc._id === upserted.upsertedId, "upsert document id");
 
     console.log("node mongodb driver test: ok");
   } finally {

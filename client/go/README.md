@@ -59,13 +59,35 @@ Enable history per collection with `set_collection_history(coll, max_versions)`,
 
 ```go
 ttl := uint64(86400)
-err := client.CreateCollectionWithTTL(ctx, "sessions", "standard", &ttl)
+err := client.CreateCollectionWithTTL(ctx, "sessions", "", &ttl)
 err = client.SetCollectionTTL(ctx, "sessions", nil)
 current, err := client.CollectionTTL(ctx, "sessions")
 ```
 
 Documents use the reserved `_ttl` field for a per-document override. See
 [Document TTL](../../docs/ttl.md).
+
+## Collection storage
+
+New collections are columnar; the storage type is not a choice. Pass `""` for
+the default, or optionally tune buckets:
+
+```go
+err := client.CreateCollectionWithColumnar(ctx, "events", map[string]any{
+    "bucket_max_docs": 512,
+    "compression": "balanced",
+}, nil)
+settings, err := client.GetCollectionColumnar(ctx, "events")
+err = client.SetCollectionColumnar(ctx, "events", map[string]any{
+    "compression": "max",
+})
+```
+
+`profile` is only for features: `"vault"` and `"timeseries"`. The legacy
+`"standard"`/`"columnar"` values are accepted but send no storage profile.
+Existing standard collections still work and are migrated offline with
+`nonodb-cli migrate-collection`.
+See [Columnar collections](../../docs/columnar.md).
 
 ## Aggregation
 
@@ -155,6 +177,28 @@ _, err = articles.DropVectorIndex(ctx, "embedding")
 sidecar accelerates unfiltered queries. Missing or wrong-length vectors are
 skipped. See [Vector search](../../docs/clients.md#vector-search)
 for common semantics and the other clients.
+
+## Sharded collections
+
+```go
+err := db.CreateShardedCollection(ctx, "events", nonodb.ShardedCreateOptions{Shards: 10})
+info, err := db.CollectionInfo(ctx, "events")
+if !info.Sharded { log.Fatal("not sharded") }
+
+cursor, err := db.Collection("events").FindCursor(ctx, nonodb.FindQuery{}, nonodb.CursorOptions{BatchSize: 500})
+for {
+    page, err := cursor.NextBatch(ctx)
+    if err != nil { log.Fatal(err) }
+    if len(page) == 0 { break }
+    consume(page)
+}
+_, err = cursor.Close(ctx)
+```
+
+The daemon routes `_id` to one shard and merges reads, so the client keeps one
+endpoint. `errors.As(err, &apiErr) && apiErr.IsUnsupported()` is the typed
+sharded refusal. `ListCollections`, `CollectionInfo` and `ShardingCapability`
+expose the same metadata the other clients use.
 
 ## Vault collections
 

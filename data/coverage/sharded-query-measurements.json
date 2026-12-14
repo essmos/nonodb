@@ -1,0 +1,201 @@
+{
+ "artifact": "data/coverage/sharded-query-measurements.json",
+ "goal": "Goal 2 \u2014 joiny, cursory, explain i SQL na sharded",
+ "fixture": "data/comparable-1m",
+ "documents": 1000000,
+ "daemon_sha256": "7e70882eb1361a0145aaa58d6089cdbdb9fef614dd5c5ddd01b1a43c55c10c9a",
+ "git_head": "302649d",
+ "build_ms": {
+  "contract-gap-query-foreign": 3.308,
+  "contract-gap-query-union": 3.66,
+  "contract-gap-query-edges": 3.482
+ },
+ "warm_queries": 3,
+ "rows": [
+  {
+   "op": "$lookup equality targeted",
+   "lane": "A",
+   "verdict": "MEASURED",
+   "build_ms": 3.308,
+   "read_ms": 2.295,
+   "documents_examined": {
+    "host": 5,
+    "foreign": 5,
+    "kind": "exact"
+   },
+   "plan": "targeted",
+   "note": "result_rows=5; samples_ms=[2.295, 2.11, 2.432]"
+  },
+  {
+   "op": "$lookup equality scatter/hash",
+   "lane": "B",
+   "verdict": "MEASURED",
+   "build_ms": 3.308,
+   "read_ms": 3118.172,
+   "documents_examined": {
+    "host": 1000000,
+    "foreign": 100,
+    "kind": "predicate_upper_bound"
+   },
+   "plan": "scatter",
+   "note": "result_rows=100; full shard scan (no index on n); samples_ms=[3118.172, 3023.018, 3270.359]"
+  },
+  {
+   "op": "$unionWith append",
+   "lane": "B",
+   "verdict": "MEASURED",
+   "build_ms": 3.66,
+   "read_ms": 3113.531,
+   "documents_examined": {
+    "host": 1000000,
+    "foreign": 100,
+    "kind": "predicate_upper_bound"
+   },
+   "plan": "scatter",
+   "note": "result_rows=200; samples_ms=[3113.531, 3387.564, 3083.811]"
+  },
+  {
+   "op": "$graphLookup BFS targeted",
+   "lane": "A",
+   "verdict": "MEASURED",
+   "build_ms": 3.482,
+   "read_ms": 14.965,
+   "documents_examined": {
+    "host": 5,
+    "foreign": 100,
+    "kind": "exact"
+   },
+   "plan": "targeted",
+   "note": "result_rows=5; samples_ms=[51.272, 14.926, 14.965]"
+  },
+  {
+   "op": "cursor_find/get_more/close",
+   "lane": "B",
+   "verdict": "MEASURED",
+   "build_ms": 0.0,
+   "read_ms": 1026.745,
+   "documents_examined": {
+    "host": 1000000,
+    "foreign": 0,
+    "kind": "predicate_upper_bound"
+   },
+   "plan": "keyset-_id",
+   "note": "rows=100; full scan predicate; samples_ms=[1026.745, 1023.058, 1065.537]"
+  },
+  {
+   "op": "cursor_aggregate",
+   "lane": "B",
+   "verdict": "MEASURED",
+   "build_ms": 0.0,
+   "read_ms": 1034.411,
+   "documents_examined": {
+    "host": 1000000,
+    "foreign": 0,
+    "kind": "predicate_upper_bound"
+   },
+   "plan": "keyset-_id+document-stages",
+   "note": "rows=100; full scan predicate; samples_ms=[1025.173, 1036.207, 1034.411]"
+  },
+  {
+   "op": "sql SELECT/WHERE/ORDER BY/LIMIT",
+   "lane": "B",
+   "verdict": "MEASURED",
+   "build_ms": 0.0,
+   "read_ms": 2.103,
+   "documents_examined": {
+    "host": 1000000,
+    "foreign": 0,
+    "kind": "predicate_upper_bound"
+   },
+   "plan": "scatter",
+   "note": "rows=20; predicate scan bound; samples_ms=[2.103, 2.069, 2.123]"
+  },
+  {
+   "op": "explain_lookup point",
+   "lane": "A",
+   "verdict": "MEASURED",
+   "build_ms": 0.0,
+   "read_ms": 1.006,
+   "documents_examined": {
+    "host": 5,
+    "foreign": 0,
+    "kind": "exact"
+   },
+   "plan": "point-lookup",
+   "note": "plan=targeted; shards=10; targeted_shards=4; selected_index=_id_; found=5; missing=0"
+  },
+  {
+   "op": "raw scan no match",
+   "lane": "C",
+   "verdict": "MEASURED",
+   "build_ms": 0.0,
+   "read_ms": 218.132,
+   "documents_examined": {
+    "host": 1000000,
+    "foreign": 0,
+    "kind": "exact"
+   },
+   "plan": "scatter",
+   "note": "result=[]; no ratio; samples_ms=[218.132, 231.258, 211.217]"
+  },
+  {
+   "op": "$lookup pipeline/let",
+   "lane": "D",
+   "verdict": "DECLINED",
+   "build_ms": 0.0,
+   "read_ms": 0.0,
+   "documents_examined": {
+    "host": 0,
+    "foreign": 0,
+    "kind": "exact"
+   },
+   "plan": "declined",
+   "note": "typed_error=invalid_query"
+  },
+  {
+   "op": "SQL JOIN",
+   "lane": "D",
+   "verdict": "DECLINED",
+   "build_ms": 0.0,
+   "read_ms": 0.0,
+   "documents_examined": {
+    "host": 0,
+    "foreign": 0,
+    "kind": "exact"
+   },
+   "plan": "declined",
+   "note": "typed_error=invalid_sql"
+  },
+  {
+   "op": "cursor blocking stage",
+   "lane": "D",
+   "verdict": "DECLINED",
+   "build_ms": 0.0,
+   "read_ms": 0.0,
+   "documents_examined": {
+    "host": 0,
+    "foreign": 0,
+    "kind": "exact"
+   },
+   "plan": "declined",
+   "note": "typed_error=cursor_not_resumable"
+  }
+ ],
+ "declines": [
+  {
+   "op": "$lookup pipeline/let",
+   "declined": true,
+   "error": "invalid_query"
+  },
+  {
+   "op": "SQL JOIN",
+   "declined": true,
+   "error": "invalid_sql"
+  },
+  {
+   "op": "cursor blocking stage",
+   "declined": true,
+   "error": "cursor_not_resumable"
+  }
+ ]
+}

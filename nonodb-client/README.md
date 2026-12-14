@@ -155,6 +155,28 @@ sidecar accelerates unfiltered queries. Missing or wrong-length vectors are
 skipped. See [Vector search](../docs/clients.md#vector-search)
 for common semantics and the other clients.
 
+## Sharded collections
+
+```rust
+let mut options = nonodb_client::ShardedCreate::new(10);
+options.shard_key = Some("hash".into());
+db.create_sharded_collection("events", options)?;
+let info = db.collection_info("events")?.unwrap();
+assert_eq!(info["sharded"], serde_json::json!(true));
+let mut cursor = db.collection("events").find_cursor(&FindQuery::all(), Some(500))?;
+loop {
+    let page = cursor.next_batch()?;
+    if page.is_empty() { break; }
+}
+cursor.close()?;
+```
+
+The daemon routes `_id` to one shard and merges reads, so the client keeps one
+endpoint. An unsupported operation is `Error::Api` with
+`err.is_unsupported()` (`code == "unsupported_operation"`), exactly as the HTTP
+API. `list_collections`, `collection_info`, `sharded_info` and
+`sharding_capability` expose the same metadata the other clients use.
+
 ## Vault collections
 
 Create the collection with a vault encryption policy first, then bind the

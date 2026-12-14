@@ -1,0 +1,291 @@
+{
+  "schema": "nono.t19c_read_path_artifact.v1",
+  "task": "T19c/T19d read-path probe and one safe coordinator fix",
+  "fixture": {
+    "root": "data/comparable-1m/default",
+    "collection": "docs",
+    "shards": 10,
+    "rows": 1000000,
+    "buckets": 10,
+    "data_bytes": 12701644,
+    "id_bytes": 46000280,
+    "sealed_bytes": 12701644,
+    "built_once_by": "scripts/coverage/build_comparable.py (T19f)",
+    "rebuilt_this_session": false,
+    "read_only": true
+  },
+  "probe": {
+    "before": {
+      "count_shard_direct": {
+        "p50": 9.2e-05,
+        "p95": 0.00033,
+        "p99": 0.00033,
+        "mean": 0.000103
+      },
+      "count_sharded": {
+        "p50": 0.000113,
+        "p95": 0.00094,
+        "p99": 0.00094,
+        "mean": 0.000153
+      },
+      "filter_sort_shard_direct": {
+        "p50": 23.464985,
+        "p95": 25.819549,
+        "p99": 25.819549,
+        "mean": 23.446201
+      },
+      "filter_sort_sharded": {
+        "p50": 125.265759,
+        "p95": 135.354903,
+        "p99": 135.354903,
+        "mean": 126.121054
+      },
+      "find_limit_shard_direct": {
+        "p50": 0.082547,
+        "p95": 0.086837,
+        "p99": 0.093694,
+        "mean": 0.076312
+      },
+      "find_limit_sharded": {
+        "p50": 0.138148,
+        "p95": 0.163207,
+        "p99": 0.171612,
+        "mean": 0.134175
+      },
+      "memory_check": {
+        "p50": 0.025423,
+        "p95": 0.032955,
+        "p99": 0.038771,
+        "mean": 0.026753
+      },
+      "memory_check_estimate": {
+        "p50": 0.025376,
+        "p95": 0.033363,
+        "p99": 0.040671,
+        "mean": 0.026797
+      },
+      "point_shard_direct": {
+        "p50": 0.006681,
+        "p95": 0.006969,
+        "p99": 0.008997,
+        "mean": 0.005975
+      },
+      "point_sharded": {
+        "p50": 0.004881,
+        "p95": 0.007996,
+        "p99": 0.01005,
+        "mean": 0.007642
+      },
+      "route": {
+        "p50": 0.000131,
+        "p95": 0.00015,
+        "p99": 0.000171,
+        "mean": 0.000134
+      },
+      "txn_open": {
+        "p50": 0.001888,
+        "p95": 0.001904,
+        "p99": 0.002115,
+        "mean": 0.001895
+      }
+    },
+    "after": {
+      "count_shard_direct": {
+        "p50": 4e-05,
+        "p95": 0.000315,
+        "p99": 0.000315,
+        "mean": 5.7e-05
+      },
+      "count_sharded": {
+        "p50": 7.5e-05,
+        "p95": 0.000563,
+        "p99": 0.000563,
+        "mean": 0.000103
+      },
+      "filter_sort_shard_direct": {
+        "p50": 24.454557,
+        "p95": 31.212053,
+        "p99": 31.212053,
+        "mean": 25.414556
+      },
+      "filter_sort_sharded": {
+        "p50": 127.704991,
+        "p95": 143.943982,
+        "p99": 143.943982,
+        "mean": 128.508705
+      },
+      "find_limit_shard_direct": {
+        "p50": 0.013216,
+        "p95": 0.02199,
+        "p99": 0.031201,
+        "mean": 0.014599
+      },
+      "find_limit_sharded": {
+        "p50": 0.013715,
+        "p95": 0.025294,
+        "p99": 0.028884,
+        "mean": 0.015878
+      },
+      "memory_check": {
+        "p50": 6.4e-05,
+        "p95": 6.5e-05,
+        "p99": 6.5e-05,
+        "mean": 0.000116
+      },
+      "memory_check_estimate": {
+        "p50": 7e-05,
+        "p95": 7.1e-05,
+        "p99": 7.3e-05,
+        "mean": 7e-05
+      },
+      "point_shard_direct": {
+        "p50": 0.004608,
+        "p95": 0.006902,
+        "p99": 0.008872,
+        "mean": 0.005292
+      },
+      "point_sharded": {
+        "p50": 0.005029,
+        "p95": 0.008035,
+        "p99": 0.011309,
+        "mean": 0.00748
+      },
+      "route": {
+        "p50": 7.3e-05,
+        "p95": 0.000101,
+        "p99": 0.000155,
+        "mean": 7.8e-05
+      },
+      "txn_open": {
+        "p50": 0.001718,
+        "p95": 0.001739,
+        "p99": 0.001773,
+        "mean": 0.001726
+      }
+    },
+    "runs": 3,
+    "command": "shard_read_probe data/comparable-1m/default docs 1000 PROBE_RUNS=1 (three separate processes per phase)"
+  },
+  "bench": {
+    "before_n10": {
+      "count_ms": {
+        "p50": 0.209,
+        "runs": 3
+      },
+      "find_limit_ms": {
+        "p50": 0.123,
+        "runs": 3
+      },
+      "point": {
+        "p50": 0.005,
+        "p95": 1.751,
+        "p99": 1.751,
+        "n": 10
+      },
+      "lookup": {
+        "p50": 0.005787,
+        "p95": 0.006077,
+        "p99": 0.011338,
+        "n": 1000
+      },
+      "find_filter_sort_ms": {
+        "p50": 140.408,
+        "runs": 3
+      }
+    },
+    "before_n1000": {
+      "count_ms": {
+        "p50": 0.228,
+        "runs": 3
+      },
+      "find_limit_ms": {
+        "p50": 0.923,
+        "runs": 3
+      },
+      "point": {
+        "p50": 0.005,
+        "p95": 0.005,
+        "p99": 0.01,
+        "n": 1000
+      },
+      "lookup": {
+        "p50": 0.005742,
+        "p95": 0.009202,
+        "p99": 0.011335,
+        "n": 1000
+      },
+      "find_filter_sort_ms": {
+        "p50": 139.766,
+        "runs": 3
+      }
+    },
+    "after_n10": {
+      "count_ms": {
+        "p50": 0.213,
+        "runs": 3
+      },
+      "find_limit_ms": {
+        "p50": 0.017,
+        "runs": 3
+      },
+      "point": {
+        "p50": 0.005,
+        "p95": 1.707,
+        "p99": 1.707,
+        "n": 10
+      },
+      "lookup": {
+        "p50": 0.00576,
+        "p95": 0.006096,
+        "p99": 0.011872,
+        "n": 1000
+      },
+      "find_filter_sort_ms": {
+        "p50": 145.234,
+        "runs": 3
+      }
+    },
+    "after_n1000": {
+      "count_ms": {
+        "p50": 0.212,
+        "runs": 3
+      },
+      "find_limit_ms": {
+        "p50": 0.76,
+        "runs": 3
+      },
+      "point": {
+        "p50": 0.005,
+        "p95": 0.006,
+        "p99": 0.01,
+        "n": 1000
+      },
+      "lookup": {
+        "p50": 0.005776,
+        "p95": 0.006002,
+        "p99": 0.006344,
+        "n": 1000
+      },
+      "find_filter_sort_ms": {
+        "p50": 135.863,
+        "runs": 3
+      }
+    }
+  },
+  "logs": {
+    "probe_before": [
+      "probe-before-r1.log",
+      "probe-before-r2.log",
+      "probe-before-r3.log"
+    ],
+    "probe_after": [
+      "probe-after-r1.log",
+      "probe-after-r2.log",
+      "probe-after-r3.log"
+    ]
+  },
+  "not_run": [
+    "100M: any row on data/shard-perf-write (forbidden in this task)",
+    "gate-001..004 re-measurement on the gate fixture data/perf-1m: the fixture no longer exists"
+  ]
+}

@@ -1,0 +1,91 @@
+{
+  "version": 1,
+  "note": "Warm status timings. Full-root sync and prune at 100M were not run because the 120GB free-space gate is not met.",
+  "status_lag": {
+    "1m_comparable": {
+      "runs_ms": [
+        257,
+        273,
+        239
+      ],
+      "median_ms": 257,
+      "shards": 10,
+      "source": "data/comparable-1m"
+    },
+    "1m_lookup_sharded": {
+      "runs_ms": [
+        235
+      ],
+      "median_ms": 235,
+      "shards": 3,
+      "source": "data/lookup-sharded-1m"
+    },
+    "100m_shard_perf_write": {
+      "runs_ms": [
+        233,
+        262,
+        260
+      ],
+      "median_ms": 260,
+      "shards": 10,
+      "source": "data/shard-perf-write",
+      "first_cold_run_ms": 9840
+    },
+    "ratio_100m_over_1m": 1.012,
+    "acceptance": "<= 3.00"
+  },
+  "full_root_sync": {
+    "1m_comparable": {
+      "elapsed_ms": 1036,
+      "shards": 10,
+      "copied_shards": 10
+    },
+    "1m_lookup_sharded": {
+      "elapsed_ms": 1635,
+      "shards": 3,
+      "copied_shards": 3
+    },
+    "100m": {
+      "status": "blocked",
+      "named_tier_reason": "full data/shard-perf-write copy is 60GB; host free space is 119GB (<120GB gate), VPS reports 66GB free (<120GB gate), and no VPS host/tunnel endpoint is configured"
+    }
+  },
+  "apply": {
+    "100k": {
+      "transactions_applied": 500,
+      "elapsed_ms": 136,
+      "source": "data/coverage/replication/acceptance.json"
+    },
+    "100m": {
+      "status": "blocked",
+      "named_tier_reason": "requires a 100M replica root; creating one needs the 60GB full-root copy blocked by the 120GB free-space gate"
+    }
+  },
+  "prune": {
+    "100k": {
+      "watermark": 50,
+      "pruned_records": 500,
+      "artifact": "prune.json"
+    },
+    "100m": {
+      "status": "blocked",
+      "named_tier_reason": "prune mutates shard logs; running it on the only 100M fixture is destructive and its copy is blocked by the 120GB gate"
+    }
+  },
+  "promotion": {
+    "100k": {
+      "epoch": 1,
+      "max_lag": 0,
+      "lost_writes": 0,
+      "artifact": "acceptance.json"
+    },
+    "100m": {
+      "status": "blocked",
+      "named_tier_reason": "promotion requires a caught-up 100M replica, which requires the blocked 60GB full-root copy"
+    }
+  },
+  "insert_100k": {
+    "elapsed_ms": 564489,
+    "rows": 100000
+  }
+}

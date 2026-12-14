@@ -32,11 +32,130 @@ pub(crate) fn search_stage_in(
     Ok(docs)
 }
 
-pub(crate) fn search_meta_stage_in(
+/// Facet definition accepted by `$searchMeta`.
+#[derive(Clone, Debug)]
+pub(crate) struct MetaFacet {
+    pub name: String,
+    pub path: String,
+    pub kind: MetaFacetKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MetaFacetKind {
+    String,
+    Number,
+}
+
+/// Exact match inventory for one collection's `$searchMeta` request.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct SearchMetaScan {
+    /// Number of matching documents. Exact for the whole index, not a
+    /// `limit(1000)` lower bound.
+    pub total: usize,
+    /// `facet name -> (canonical bucket key -> (bucket value, count))`.
+    pub facets: BTreeMap<String, BTreeMap<String, (Value, u64)>>,
+}
+
+impl SearchMetaScan {
+    pub(crate) fn merge(&mut self, other: SearchMetaScan) {
+        self.total = self.total.saturating_add(other.total);
+        for (name, buckets) in other.facets {
+            let target = self.facets.entry(name).or_default();
+            for (key, (value, count)) in buckets {
+                target
+                    .entry(key)
+                    .and_modify(|(_, current)| *current += count)
+                    .or_insert((value, count));
+            }
+        }
+    }
+
+    pub(crate) fn facets_json(&self) -> Value {
+        let mut out = Map::new();
+        for (name, buckets) in &self.facets {
+            let mut rows: Vec<(&Value, u64)> = buckets.values().map(|(v, c)| (v, *c)).collect();
+            rows.sort_by(|a, b| {
+                b.1.cmp(&a.1)
+                    .then_with(|| canonical_key(a.0).cmp(&canonical_key(b.0)))
+            });
+            out.insert(
+                name.clone(),
+                json!({
+                    "buckets": rows
+                        .into_iter()
+                        .map(|(value, count)| json!({"_id": value, "count": count}))
+                        .collect::<Vec<_>>()
+                }),
+            );
+        }
+        Value::Object(out)
+    }
+
+    pub(crate) fn to_value(&self) -> Value {
+        json!({
+            "count": {"total": self.total},
+            "meta": {"count": {"total": self.total}, "capped": false},
+            "facets": self.facets_json(),
+        })
+    }
+}
+
+/// Parses the optional `facets` object of `$searchMeta`.
+///
+/// Supported: `{"<name>": {"type": "string"|"number", "path": "<field>"}}`.
+/// Anything else is rejected instead of silently returning no buckets.
+pub(crate) fn parse_meta_facets(spec: &Map<String, Value>) -> Result<Vec<MetaFacet>> {
+    let Some(facets) = spec.get("facets") else {
+        return Ok(Vec::new());
+    };
+    let facets = facets
+        .as_object()
+        .ok_or_else(|| Error::Query("$searchMeta facets must be an object".into()))?;
+    let mut out = Vec::with_capacity(facets.len());
+    for (name, definition) in facets {
+        let definition = definition
+            .as_object()
+            .ok_or_else(|| Error::Query(format!("$searchMeta facet `{name}` must be an object")))?;
+        let path = definition
+            .get("path")
+            .and_then(Value::as_str)
+            .ok_or_else(|| Error::Query(format!("$searchMeta facet `{name}` requires `path`")))?;
+        let kind = match definition.get("type").and_then(Value::as_str) {
+            Some("string") => MetaFacetKind::String,
+            Some("number") => MetaFacetKind::Number,
+            Some(other) => {
+                return Err(Error::Query(format!(
+                    "$searchMeta facet `{name}` type `{other}` is not supported (string, number)"
+                )))
+            }
+            None => {
+                return Err(Error::Query(format!(
+                    "$searchMeta facet `{name}` requires `type`"
+                )))
+            }
+        };
+        out.push(MetaFacet {
+            name: name.clone(),
+            path: path.to_string(),
+            kind,
+        });
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(out)
+}
+
+/// Exact `$searchMeta` scan for one collection.
+///
+/// The match ids come from the index itself (or a streaming filter scan when
+/// the operator is not a text operator), so the count is exact beyond the
+/// 1000-row page cap and facets cover every matching document. The scan is
+/// bounded by [`crate::MAX_SEARCH_MATCH_SCAN`]; above that the collection API
+/// returns a typed error instead of a partial count.
+pub(crate) fn search_meta_scan_in(
     collection: &Collection<'_>,
     rtxn: &crate::heed::RoTxn<'_>,
     spec: &Value,
-) -> Result<Value> {
+) -> Result<SearchMetaScan> {
     let spec = spec
         .as_object()
         .ok_or_else(|| Error::Query("$searchMeta requires an object".into()))?;
@@ -44,15 +163,182 @@ pub(crate) fn search_meta_stage_in(
         .get("search")
         .or_else(|| spec.get("$search"))
         .ok_or_else(|| Error::Query("$searchMeta requires a `search` object".into()))?;
-    let docs = eval_search(collection, rtxn, search, &Value::Null, MAX_LIMIT)?;
-    let total = docs.len();
-    Ok(json!({
-        "count": {"total": total},
-        "meta": {
-            "count": {"total": total},
-            "capped": total >= MAX_LIMIT
+    let facets = parse_meta_facets(spec)?;
+    let ids = meta_match_ids_in(collection, rtxn, search, &Value::Null)?;
+    let mut buckets: BTreeMap<String, BTreeMap<String, (Value, u64)>> = BTreeMap::new();
+    if !facets.is_empty() {
+        for id in &ids {
+            let Some(doc) = collection.document_in(rtxn, id)? else {
+                continue;
+            };
+            for facet in &facets {
+                let Some(bucket) = facet_bucket_value(&doc, &facet.path, facet.kind) else {
+                    continue;
+                };
+                let key = canonical_key(&bucket);
+                buckets
+                    .entry(facet.name.clone())
+                    .or_default()
+                    .entry(key)
+                    .and_modify(|(_, count)| *count += 1)
+                    .or_insert((bucket, 1));
+            }
         }
-    }))
+    }
+    Ok(SearchMetaScan {
+        total: ids.len(),
+        facets: buckets,
+    })
+}
+
+/// Document path used by a facet, restricted to the supported scalar types.
+fn facet_bucket_value(doc: &Value, path: &str, kind: MetaFacetKind) -> Option<Value> {
+    let value = crate::index::field_value(doc, path)?;
+    match kind {
+        MetaFacetKind::String => value.as_str().map(|text| json!(text)),
+        MetaFacetKind::Number => crate::numeric::as_f64(value).map(|number| json!(number)),
+    }
+}
+
+fn canonical_key(value: &Value) -> String {
+    value.to_string()
+}
+
+/// Every matching `_id`, exactly, for one `$search` operator tree.
+fn meta_match_ids_in(
+    collection: &Collection<'_>,
+    rtxn: &crate::heed::RoTxn<'_>,
+    spec: &Value,
+    filter: &Value,
+) -> Result<Vec<String>> {
+    let object = spec
+        .as_object()
+        .ok_or_else(|| Error::Query("$search requires an object".into()))?;
+    let mut operators: Vec<(&String, &Value)> = object
+        .iter()
+        .filter(|(name, _)| name.as_str() != "index")
+        .collect();
+    if operators.is_empty() {
+        return Err(Error::Query("$search has no operator".into()));
+    }
+    if operators.len() > 1 {
+        return Err(Error::Query(
+            "$search supports one top-level operator; use compound".into(),
+        ));
+    }
+    let (name, arg) = operators.pop().expect("one operator");
+    match name.as_str() {
+        "text" | "phrase" => {
+            let plan = text_query_plan(arg, name == "phrase")?;
+            let mut ids: BTreeSet<String> = BTreeSet::new();
+            match plan {
+                TextQueryPlan::Lexical { query, fields } => {
+                    for field in fields {
+                        ids.extend(collection.search_match_ids_in(rtxn, &field, &query, filter)?);
+                    }
+                }
+                TextQueryPlan::Fuzzy {
+                    query,
+                    fields,
+                    max_distance,
+                } => {
+                    for field in fields {
+                        let hits = collection.fuzzy_query_ids_in(
+                            rtxn,
+                            &field,
+                            &query,
+                            max_distance,
+                            filter,
+                        )?;
+                        ids.extend(hits);
+                    }
+                }
+            }
+            Ok(ids.into_iter().collect())
+        }
+        "equals" | "range" => {
+            let combined = field_filter_plan(arg, filter, name == "range")?;
+            collection.filter_match_ids_in(rtxn, &combined)
+        }
+        "compound" => meta_compound_ids_in(collection, rtxn, arg, filter),
+        other => Err(Error::Query(format!(
+            "unsupported $search operator `{other}`"
+        ))),
+    }
+}
+
+fn meta_compound_ids_in(
+    collection: &Collection<'_>,
+    rtxn: &crate::heed::RoTxn<'_>,
+    arg: &Value,
+    filter: &Value,
+) -> Result<Vec<String>> {
+    let object = arg
+        .as_object()
+        .ok_or_else(|| Error::Query("$search compound requires an object".into()))?;
+    for key in object.keys() {
+        if !matches!(key.as_str(), "must" | "should" | "mustNot" | "filter") {
+            return Err(Error::Query(format!(
+                "unsupported $search compound clause `{key}`"
+            )));
+        }
+    }
+    let must = clauses(object.get("must"))?;
+    let should = clauses(object.get("should"))?;
+    let must_not = clauses(object.get("mustNot"))?;
+    let filters = clauses(object.get("filter"))?;
+    if must.is_empty() && should.is_empty() && filters.is_empty() {
+        return Err(Error::Query(
+            "$search compound requires must, should, or filter".into(),
+        ));
+    }
+    let mut selected: Option<BTreeSet<String>> = None;
+    if !must.is_empty() {
+        let mut intersection: Option<BTreeSet<String>> = None;
+        for clause in &must {
+            let ids: BTreeSet<String> = meta_match_ids_in(collection, rtxn, clause, filter)?
+                .into_iter()
+                .collect();
+            intersection = Some(match intersection {
+                Some(current) => current.intersection(&ids).cloned().collect(),
+                None => ids,
+            });
+        }
+        selected = intersection;
+    }
+    if !should.is_empty() {
+        let mut union = selected.take().unwrap_or_default();
+        for clause in &should {
+            union.extend(meta_match_ids_in(collection, rtxn, clause, filter)?);
+        }
+        selected = Some(union);
+    }
+    if !filters.is_empty() {
+        for clause in &filters {
+            let ids: BTreeSet<String> = meta_match_ids_in(collection, rtxn, clause, filter)?
+                .into_iter()
+                .collect();
+            selected = Some(match selected {
+                Some(current) => current.intersection(&ids).cloned().collect(),
+                None => ids,
+            });
+        }
+    }
+    let mut selected = selected.unwrap_or_default();
+    for clause in &must_not {
+        for id in meta_match_ids_in(collection, rtxn, clause, filter)? {
+            selected.remove(&id);
+        }
+    }
+    Ok(selected.into_iter().collect())
+}
+
+pub(crate) fn search_meta_stage_in(
+    collection: &Collection<'_>,
+    rtxn: &crate::heed::RoTxn<'_>,
+    spec: &Value,
+) -> Result<Value> {
+    Ok(search_meta_scan_in(collection, rtxn, spec)?.to_value())
 }
 
 pub(crate) fn vector_search_stage_in(
@@ -139,14 +425,21 @@ fn eval_search(
     }
 }
 
-fn text_search(
-    collection: &Collection<'_>,
-    rtxn: &crate::heed::RoTxn<'_>,
-    arg: &Value,
-    filter: &Value,
-    limit: usize,
-    phrase: bool,
-) -> Result<Vec<Value>> {
+/// Parsed `$search text`/`$search phrase` operator, shared by the document
+/// path and the exact count/facet scan.
+enum TextQueryPlan {
+    Lexical {
+        query: String,
+        fields: Vec<String>,
+    },
+    Fuzzy {
+        query: String,
+        fields: Vec<String>,
+        max_distance: usize,
+    },
+}
+
+fn text_query_plan(arg: &Value, phrase: bool) -> Result<TextQueryPlan> {
     let object = arg
         .as_object()
         .ok_or_else(|| Error::Query("$search text requires an object".into()))?;
@@ -161,7 +454,12 @@ fn text_search(
             "$search phrase does not support fuzzy options".into(),
         ));
     }
-    let (mode, max_distance) = if let Some(fuzzy) = fuzzy {
+    let query = if phrase {
+        format!("\"{}\"", query.replace('"', "\\\""))
+    } else {
+        query.to_string()
+    };
+    if let Some(fuzzy) = fuzzy {
         let fuzzy = fuzzy
             .as_object()
             .ok_or_else(|| Error::Query("$search text.fuzzy requires an object".into()))?;
@@ -175,14 +473,30 @@ fn text_search(
             ));
         }
         let edits = fuzzy.get("maxEdits").and_then(as_usize).unwrap_or(2);
-        (SearchMode::Fuzzy, Some(edits.min(10)))
-    } else {
-        (SearchMode::Lexical, None)
-    };
-    let query = if phrase {
-        format!("\"{}\"", query.replace('"', "\\\""))
-    } else {
-        query.to_string()
+        return Ok(TextQueryPlan::Fuzzy {
+            query,
+            fields,
+            max_distance: edits.min(10),
+        });
+    }
+    Ok(TextQueryPlan::Lexical { query, fields })
+}
+
+fn text_search(
+    collection: &Collection<'_>,
+    rtxn: &crate::heed::RoTxn<'_>,
+    arg: &Value,
+    filter: &Value,
+    limit: usize,
+    phrase: bool,
+) -> Result<Vec<Value>> {
+    let (mode, query, fields, max_distance) = match text_query_plan(arg, phrase)? {
+        TextQueryPlan::Lexical { query, fields } => (SearchMode::Lexical, query, fields, None),
+        TextQueryPlan::Fuzzy {
+            query,
+            fields,
+            max_distance,
+        } => (SearchMode::Fuzzy, query, fields, Some(max_distance)),
     };
     let out = collection.search_all_in(
         rtxn,
@@ -203,14 +517,8 @@ fn text_search(
     Ok(out.results)
 }
 
-fn field_filter(
-    collection: &Collection<'_>,
-    rtxn: &crate::heed::RoTxn<'_>,
-    arg: &Value,
-    filter: &Value,
-    limit: usize,
-    range: bool,
-) -> Result<Vec<Value>> {
+/// Parsed `$search equals`/`$search range` predicate as a plain filter.
+fn field_filter_plan(arg: &Value, filter: &Value, range: bool) -> Result<Value> {
     let object = arg
         .as_object()
         .ok_or_else(|| Error::Query("$search filter requires an object".into()))?;
@@ -243,7 +551,18 @@ fn field_filter(
     };
     let mut field_filter = Map::new();
     field_filter.insert(path.to_string(), condition);
-    let combined = combine_filters(filter, &Value::Object(field_filter))?;
+    combine_filters(filter, &Value::Object(field_filter))
+}
+
+fn field_filter(
+    collection: &Collection<'_>,
+    rtxn: &crate::heed::RoTxn<'_>,
+    arg: &Value,
+    filter: &Value,
+    limit: usize,
+    range: bool,
+) -> Result<Vec<Value>> {
+    let combined = field_filter_plan(arg, filter, range)?;
     let mut docs = collection.find_in(
         rtxn,
         &FindQuery {

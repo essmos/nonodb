@@ -1,0 +1,4 @@
+fixture: reused /home/docker/nono-ts-general/data/lookup-single-1m rows=500 single=500 sharded=500 inserts=0
+fixture: reused inserts=0
+functional: 183/214 pass; pending/fail=31
+evidence: data/coverage/sql-harness.json

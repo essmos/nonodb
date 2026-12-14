@@ -805,6 +805,13 @@ pub struct GraphRebuildState {
     pub after: Option<String>,
     #[serde(default)]
     pub scanned: u64,
+    /// Set when the bounded scan of this environment finished. A sharded
+    /// rebuild keeps the per-shard scans separate from the generation swap:
+    /// once every shard has scanned, the swap runs over the whole logical
+    /// collection. The single-store rebuild swaps in the same step and never
+    /// sets this flag.
+    #[serde(default)]
+    pub scan_done: bool,
 }
 
 pub fn node_def_key(collection: &str) -> String {
@@ -2205,6 +2212,28 @@ pub fn hybrid(
     seed_ids: &[String],
     metric: VectorMetric,
 ) -> Result<Value> {
+    hybrid_with_limit(view, options, seed_ids, metric, true)
+}
+
+/// Runs the hybrid search but returns every scored node without applying the
+/// per-view output `limit`. Sharded fan-out uses this so a per-shard cap never
+/// drops candidates before the global merge and deduplication step.
+pub(crate) fn hybrid_unbounded(
+    view: &dyn GraphView,
+    options: &HybridOptions,
+    seed_ids: &[String],
+    metric: VectorMetric,
+) -> Result<Value> {
+    hybrid_with_limit(view, options, seed_ids, metric, false)
+}
+
+fn hybrid_with_limit(
+    view: &dyn GraphView,
+    options: &HybridOptions,
+    seed_ids: &[String],
+    metric: VectorMetric,
+    apply_limit: bool,
+) -> Result<Value> {
     options.validate()?;
     let as_of = as_of_ms(options.as_of.as_ref())?;
     let total_weight = options.vector_weight + options.graph_weight;
@@ -2283,7 +2312,7 @@ pub fn hybrid(
             .then_with(|| a.0.cmp(&b.0))
     });
     let total = scored.len();
-    if total > options.limit {
+    if apply_limit && total > options.limit {
         truncated = true;
         scored.truncate(options.limit);
     }

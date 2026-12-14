@@ -1,0 +1,15 @@
+{
+  "source": "data/lookup-sharded-1m/sharded",
+  "archive": "data/fixtures/t1c-lookup-1m.clean.zst",
+  "archive_size_bytes": 20475216,
+  "sha256": "de307cd01180dffde0879a70b3b4fe37822d2950c06d9d942ffba9b84751eaad",
+  "documents": 1000000,
+  "shards": 3,
+  "compression": "zstd",
+  "compression_level": 19,
+  "uncompressed_bytes": 364440510,
+  "compression_ratio": "17.799105",
+  "archive_wall_seconds": 90.895175408,
+  "created_at_ms": 1796679170254,
+  "purpose": "T1c measurement-contract 1M fixture; every write run restores this archive instead of copying the source."
+}

@@ -1,0 +1,60 @@
+{
+ "goal": "T38 search measurement",
+ "fixture": "data/contract-gap/t38-search-1m copy of comparable-1m",
+ "documents": 1000000,
+ "plan": {
+  "operations": 3,
+  "index_builds": 2,
+  "cold": 1,
+  "warm": 3
+ },
+ "builds": {
+  "text": {
+   "build_ms": 0,
+   "reused": true
+  },
+  "fuzzy": {
+   "build_ms": 0,
+   "reused": true
+  }
+ },
+ "rows": {
+  "search": {
+   "cold_ms": 126.281,
+   "warm_ms": [
+    96.064,
+    75.313,
+    79.594
+   ],
+   "warm_median_ms": 79.594,
+   "documents_examined": 1000000,
+   "result_rows": 10
+  },
+  "fuzzy": {
+   "cold_ms": 222.481,
+   "warm_ms": [
+    189.666,
+    220.379,
+    211.096
+   ],
+   "warm_median_ms": 211.096,
+   "documents_examined": 1000000,
+   "result_rows": 10
+  },
+  "search_all": {
+   "cold_ms": 81.243,
+   "warm_ms": [
+    80.367,
+    75.554,
+    75.362
+   ],
+   "warm_median_ms": 75.554,
+   "documents_examined": 1000000,
+   "result_rows": 10
+  }
+ },
+ "100m": {
+  "status": "NOT RUN",
+  "reason": "data/shard-perf-write has no explicit text index; BM25 without an index is not measured"
+ }
+}

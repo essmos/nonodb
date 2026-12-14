@@ -1,0 +1,7 @@
+stats shards=10 rows=996000 buckets=1660 data_bytes=184892865 id_bytes=24100000 open_bytes=184892865 sealed_bytes=184892865
+count=1000000 ms=0.097
+find_limit_100 rows=100 ms=0.245 p50=0.245 min=0.234 max=4.529 runs=5
+point p50=0.005ms p95=0.005ms p99=2.849ms n=100
+lookup p50=0.006475ms p95=0.010280ms p99=0.016385ms n=5000
+find_sort_skip rows=0 ms=15.512
+find_filter_sort rows=100 ms=14.029

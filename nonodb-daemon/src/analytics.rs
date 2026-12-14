@@ -129,6 +129,8 @@ impl AnalyticsManager {
             return Err(ApiError {
                 code: "unavailable".into(),
                 message: "database is shutting down".into(),
+
+                details: None,
             });
         }
         options.validate().map_err(ApiError::from)?;
@@ -153,6 +155,8 @@ impl AnalyticsManager {
                     message: format!(
                         "analytics pool is full ({MAX_CONCURRENT_JOBS} concurrent jobs)"
                     ),
+
+                    details: None,
                 });
             }
             inner.next_id = inner.next_id.saturating_add(1);
@@ -200,14 +204,28 @@ impl AnalyticsManager {
             .spawn(move || {
                 let started = now_ms();
                 manager.mark_running(&thread_id, started);
-                let outcome = store
-                    .collection(&thread_coll)
-                    .map_err(ApiError::from)
-                    .and_then(|collection| {
-                        collection
-                            .graph_algorithm_with_observer(options, Some(&observer))
-                            .map_err(ApiError::from)
-                    });
+                let outcome = match store.sharded_catalog(&thread_coll) {
+                    Ok(Some(_)) => {
+                        crate::sharding::cached_sharded_read(store.env().path(), &thread_coll)
+                            .and_then(|collection| {
+                                // The sharded view needs the same observer as the
+                                // single-store one, otherwise a sharded job would
+                                // stay at `phase: queued` for its whole run.
+                                collection
+                                    .graph_algorithm_with_observer(options, Some(&observer))
+                                    .map_err(ApiError::from)
+                            })
+                    }
+                    Ok(None) => store
+                        .collection(&thread_coll)
+                        .map_err(ApiError::from)
+                        .and_then(|collection| {
+                            collection
+                                .graph_algorithm_with_observer(options, Some(&observer))
+                                .map_err(ApiError::from)
+                        }),
+                    Err(err) => Err(ApiError::from(err)),
+                };
                 manager.finish(&thread_id, outcome);
             });
         match spawned {
@@ -288,7 +306,13 @@ impl AnalyticsManager {
         }))
     }
 
-    pub fn export(&self, owner: &str, id: &str, target: &str) -> Result<Value, ApiError> {
+    pub fn export(
+        &self,
+        owner: &str,
+        id: &str,
+        target: &str,
+        store: &Arc<Store>,
+    ) -> Result<Value, ApiError> {
         let (kind, result) = {
             let mut inner = self
                 .inner
@@ -302,16 +326,47 @@ impl AnalyticsManager {
                 return Err(ApiError {
                     code: "job_not_ready".into(),
                     message: "analytics job has not completed".into(),
+
+                    details: None,
                 });
             }
             let result = job.result.take().ok_or_else(|| ApiError {
                 code: "not_found".into(),
                 message: "analytics result was already exported".into(),
+
+                details: None,
             })?;
             job.result_bytes = 0;
             job.state = JobState::Exporting;
             (job.kind.clone(), result)
         };
+        // A logical (sharded) target has no root-store collection, so the
+        // writer queue cannot reach it; the export runs through the sharded
+        // write path and keeps the same "empty target only" contract.
+        let sharded = store.sharded_catalog(target)?.is_some();
+        if sharded {
+            let value = crate::sharding::export_graph_result(store, target, &kind, &result);
+            match value {
+                Ok(value) => {
+                    if let Ok(mut inner) = self.inner.lock() {
+                        if let Some(job) = inner.jobs.get_mut(id) {
+                            job.result = None;
+                            job.result_bytes = 0;
+                            job.state = JobState::Completed;
+                        }
+                    }
+                    return Ok(json!({
+                        "job_id": id,
+                        "collection": target,
+                        "exported": value["exported"].clone(),
+                    }));
+                }
+                Err(err) => {
+                    self.restore_result(id, result);
+                    return Err(err);
+                }
+            }
+        }
         let retained = result.clone();
         let (resp, rx) = tokio::sync::oneshot::channel();
         let sent = self.write_tx.send(WriteJob {
@@ -370,16 +425,22 @@ impl AnalyticsManager {
                 .ok_or_else(|| ApiError {
                     code: "not_found".into(),
                     message: "analytics result was already exported".into(),
+
+                    details: None,
                 }),
             JobState::Failed | JobState::Cancelled => {
                 Err(job.error.clone().unwrap_or_else(|| ApiError {
                     code: "cancelled".into(),
                     message: "analytics job was cancelled".into(),
+
+                    details: None,
                 }))
             }
             _ => Err(ApiError {
                 code: "job_not_ready".into(),
                 message: "analytics job has not completed".into(),
+
+                details: None,
             }),
         }
     }
@@ -435,7 +496,8 @@ impl AnalyticsManager {
                                 message: format!(
                                     "analytics result is {bytes} bytes (limit {MAX_JOB_RESULT_BYTES}); lower the limit or export from Cypher"
                                 ),
-                            });
+                                details: None,
+                                });
                         } else {
                             job.state = JobState::Completed;
                             job.result = Some(Arc::new(value));
@@ -447,6 +509,8 @@ impl AnalyticsManager {
                         job.error = Some(ApiError {
                             code: "cancelled".into(),
                             message: "analytics job was cancelled".into(),
+
+                            details: None,
                         });
                     }
                     Err(err) if cancelled || err.message.contains("cancelled") => {
@@ -454,6 +518,8 @@ impl AnalyticsManager {
                         job.error = Some(ApiError {
                             code: "cancelled".into(),
                             message: "analytics job was cancelled".into(),
+
+                            details: None,
                         });
                     }
                     Err(err) => {
@@ -569,5 +635,6 @@ fn not_found() -> ApiError {
     ApiError {
         code: "not_found".into(),
         message: "analytics job does not exist".into(),
+        details: None,
     }
 }

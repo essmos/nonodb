@@ -321,6 +321,32 @@ fn latest_event_id(store: &Store) -> Result<String, String> {
         .to_string())
 }
 
+/// All documents of a logical collection. A sharded collection has no
+/// root-store collection, so every shard is read and the rows are concatenated.
+fn sharded_documents(store: &Store, coll: &str) -> Result<Vec<Value>, String> {
+    let collection = crate::sharding::cached_sharded_read(store.env().path(), coll)
+        .map_err(|error| error.message)?;
+    let mut out = Vec::new();
+    for shard in 0..collection.shard_count() {
+        let local = collection.collection(shard).map_err(|e| e.to_string())?;
+        out.extend(
+            local
+                .find(&FindQuery {
+                    filter: json!({}),
+                    projection: None,
+                    sort: Vec::new(),
+                    skip: 0,
+                    limit: None,
+                    comment: None,
+                    max_time_ms: None,
+                    hint: None,
+                })
+                .map_err(|e| e.to_string())?,
+        );
+    }
+    Ok(out)
+}
+
 fn load_rules(store: &Store) -> Result<Vec<WebhookRule>, String> {
     if !store
         .collections()
@@ -355,35 +381,58 @@ fn bootstrap(store: &Store, rule: &WebhookRule) -> Result<RuleState, String> {
             ..RuleState::default()
         });
     };
-    let rtxn = store.read_txn().map_err(|e| e.to_string())?;
     let mut state = RuleState {
         fingerprint,
         ..RuleState::default()
     };
-    if let Some(collection) = store
-        .collection_at(&rtxn, &rule.coll)
+    // `sharded_catalog` and the shard reader open their own transactions, so
+    // decide the shape before opening the root read transaction. Reusing one
+    // LMDB reader slot for two overlapping read transactions on the same
+    // thread fails with MDB_BAD_RSLOT.
+    let sharded = store
+        .sharded_catalog(&rule.coll)
         .map_err(|e| e.to_string())?
-    {
-        let docs = collection
-            .find_in(
-                &rtxn,
-                &FindQuery {
-                    filter: json!({}),
-                    projection: None,
-                    sort: Vec::new(),
-                    skip: 0,
-                    limit: None,
-                    comment: None,
-                    max_time_ms: None,
-                    hint: None,
-                },
-            )
-            .map_err(|e| e.to_string())?;
-        for doc in docs {
+        .is_some();
+    if sharded {
+        // Threshold state is bootstrapped over the *logical* collection, so a
+        // sharded rule sums every shard instead of seeing an absent root
+        // collection. This is a one-time snapshot at rule creation/change.
+        for doc in sharded_documents(store, &rule.coll)? {
             if threshold.matches_doc(&doc) {
                 if let Some(value) = threshold.numeric(&doc) {
                     state.count += 1;
                     state.sum += value;
+                }
+            }
+        }
+    }
+    let rtxn = store.read_txn().map_err(|e| e.to_string())?;
+    if !sharded {
+        if let Some(collection) = store
+            .collection_at(&rtxn, &rule.coll)
+            .map_err(|e| e.to_string())?
+        {
+            let docs = collection
+                .find_in(
+                    &rtxn,
+                    &FindQuery {
+                        filter: json!({}),
+                        projection: None,
+                        sort: Vec::new(),
+                        skip: 0,
+                        limit: None,
+                        comment: None,
+                        max_time_ms: None,
+                        hint: None,
+                    },
+                )
+                .map_err(|e| e.to_string())?;
+            for doc in docs {
+                if threshold.matches_doc(&doc) {
+                    if let Some(value) = threshold.numeric(&doc) {
+                        state.count += 1;
+                        state.sum += value;
+                    }
                 }
             }
         }
@@ -453,7 +502,7 @@ fn submit(write_tx: &mpsc::Sender<WriteJob>, req: WriteReq) -> Result<Value, Str
     }
     match rx.blocking_recv() {
         Ok(Ok(value)) => Ok(value),
-        Ok(Err(ApiError { code, message })) => Err(format!("{code}: {message}")),
+        Ok(Err(ApiError { code, message, .. })) => Err(format!("{code}: {message}")),
         Err(_) => Err("writer dropped webhook request".into()),
     }
 }
@@ -880,6 +929,23 @@ fn run(
                 tracing::warn!(?error, "webhook rule read failed");
                 Vec::new()
             });
+            // Sharded writes stage their events in the shard environments.
+            // Publish them before reading the logical outbox so a rule sees
+            // every committed change exactly once by event `_id`. Only do
+            // this when a rule actually targets a sharded collection: an
+            // unconditional drain would open (and cache) every sharded
+            // collection on a daemon that never configured an event rule.
+            let needs_sharded_drain = rules.iter().any(|rule| {
+                store
+                    .sharded_catalog(&rule.coll)
+                    .map(|catalog| catalog.is_some())
+                    .unwrap_or(false)
+            });
+            if needs_sharded_drain {
+                if let Err(error) = crate::sharding::drain_all_sharded_events(&store) {
+                    tracing::warn!(error = %error.message, "sharded event drain failed");
+                }
+            }
             if process_deliveries(&store, &write_tx).is_err() {
                 tracing::warn!("webhook delivery pass failed");
             }

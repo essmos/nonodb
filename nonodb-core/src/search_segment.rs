@@ -1153,35 +1153,35 @@ impl FuzzySegmentReader {
     }
 
     pub fn value(&self, doc: u32) -> io::Result<String> {
+        self.value_ref(doc).map(str::to_string)
+    }
+
+    fn value_ref(&self, doc: u32) -> io::Result<&str> {
         if doc >= self.value_count {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "doc id out of range",
             ));
         }
-        let mut a = [0u8; 4];
-        let mut b = [0u8; 4];
+        let mut offsets = [0u8; 8];
         read_map(
             &self.values,
             self.offsets_start + u64::from(doc) * 4,
-            &mut a,
+            &mut offsets,
         )?;
-        read_map(
-            &self.values,
-            self.offsets_start + u64::from(doc + 1) * 4,
-            &mut b,
-        )?;
-        let start = u32::from_le_bytes(a) as u64;
-        let end = u32::from_le_bytes(b) as u64;
+        let start = u32::from_le_bytes(offsets[..4].try_into().unwrap()) as u64;
+        let end = u32::from_le_bytes(offsets[4..].try_into().unwrap()) as u64;
         if end < start {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "invalid value offsets",
             ));
         }
-        let mut buf = vec![0u8; (end - start) as usize];
-        read_map(&self.values, self.strings_start + start, &mut buf)?;
-        String::from_utf8(buf).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+        std::str::from_utf8(
+            &self.values
+                [(self.strings_start + start) as usize..(self.strings_start + end) as usize],
+        )
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
     }
 
     pub fn search(
@@ -1271,8 +1271,10 @@ impl FuzzySegmentReader {
                 }
             }
             if count >= shared_min {
-                let value = self.value(doc)?;
-                if let Some(distance) = search::fuzzy_distance(&value, &query, max_distance) {
+                let value = self.value_ref(doc)?;
+                if let Some(distance) =
+                    search::fuzzy_distance_normalized(value, &query, max_distance)
+                {
                     let id = self.segment.doc_id(doc)?;
                     let verified = match verify {
                         Some(predicate) => predicate(&id)?.is_some(),
@@ -1889,6 +1891,10 @@ impl SegmentReader {
             })
             .collect::<io::Result<Vec<_>>>()?;
         hits.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| a.id.cmp(&b.id)));
+        // `push_hit` keeps every hit tied with the boundary score so the top-K
+        // selection is independent of `limit`; trimming here, in `_id` order,
+        // is what makes a page boundary stable across limits.
+        hits.truncate(limit);
         Ok(hits)
     }
 
@@ -2113,11 +2119,23 @@ impl SegmentReader {
 fn push_hit(heap: &mut BinaryHeap<Reverse<ScoredDoc>>, hit: ScoredDoc, limit: usize) {
     if heap.len() < limit {
         heap.push(Reverse(hit));
-    } else if let Some(Reverse(min)) = heap.peek() {
-        if hit.score > min.score || (hit.score == min.score && hit.doc < min.doc) {
-            heap.pop();
-            heap.push(Reverse(hit));
-        }
+        return;
+    }
+    let Some(Reverse(min)) = heap.peek() else {
+        heap.push(Reverse(hit));
+        return;
+    };
+    if hit.score > min.score {
+        heap.pop();
+        heap.push(Reverse(hit));
+    } else if hit.score == min.score {
+        // Tie at the selection boundary. The heap is ordered by the internal
+        // doc number, but the public result order ties on `_id`; evicting a
+        // tied hit here would make the selected candidate set depend on
+        // `limit` and drop rows that belong earlier in `_id` order. Keeping
+        // every boundary tie lets the final `(score, id)` sort be exact, which
+        // is what makes deep pages replayable without gaps or duplicates.
+        heap.push(Reverse(hit));
     }
 }
 

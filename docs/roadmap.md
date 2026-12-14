@@ -68,8 +68,10 @@ Implemented:
 - server-side stream filtering by topic and payload, plus count thresholds with
   grouping and time windows;
 - persistent conditional subscriptions with document filters, index-backed
-  count conditions, level-triggered delivery by default, and optional
-  edge-triggered (`once`) mode;
+  count conditions, `aggregate` conditions, `cooldown_seconds`, level-triggered
+  delivery by default, and optional edge-triggered (`once`) mode; rules are
+  stored as logical metadata and evaluated by the external subscription worker,
+  and counts are global across a sharded collection's shards;
 - connection-scoped live subscriptions (`watch` with `mode:"live"`) that push
   matching changes directly to SSE/NDJSON without writing to `_events`;
 - an embedded local web console (`nonodb-cli gui`) with document CRUD, collection
@@ -117,6 +119,85 @@ Implemented:
 - Python, Rust, Node.js, and Go clients, Docker image, systemd unit;
 - unit, property, integration, concurrency, crash, search, and large-data tests.
 
+## Status: superseded performance gate and residual limits
+
+This section is the status record that the sharded coverage rows cite. Per-row
+evidence stays in
+[data/coverage/t51-coverage-matrix.md](../data/coverage/t51-coverage-matrix.md)
+and [data/coverage/t53-coverage-report.md](../data/coverage/t53-coverage-report.md);
+this page holds the owner decision and the residual-limit summary, not the
+measurement artifacts.
+
+### Standard-vs-columnar parity gate retired (2026-12-14)
+
+The owner removed the standard-vs-columnar parity gate entirely on 2026-12-14.
+The standard profile is being phased out, so a CI job that compares standard
+against columnar is no longer a release criterion. The `parity-gate` job is
+gone from `.github/workflows/ci.yml`; `scripts/parity_gate.py` is kept only as a
+manual baseline tool with a header saying so.
+
+**Removing the gate is not a PASS of the old thresholds.** The historical
+measurements below stay as history, not as a current verdict:
+
+- the canonical 1M gate rows (`gate-001..004`) passed at the time against the
+  single-store baseline (point p50 `0.8714x`, find+limit `0.1358x`,
+  filter+sort `0.5348x`, count `1.0368x`);
+- the parity investigation `20261214015930-gmap` found no regression; that is
+  now moot because the comparison itself was retired.
+
+No future standard-vs-columnar parity run is required.
+
+### T19d is superseded, not PASS and not done
+
+The 2026-12-13 owner decision **withdrew** the T19d absolute gate
+(`1.10x`/`1.25x` against a 193 B single-store baseline). That baseline is not a
+meaningful target, so the 100M gate, the two 100M "FAIL" rows and the former
+A/B/C choice do not exist any more and no further 100M benchmark is run.
+
+Accepted evidence:
+
+- `gate-001..004` PASS at the canonical 1M fixture against the unchanged
+  single-store baseline (point p50 `0.8714x`, find+limit `0.1358x`,
+  filter+sort `0.5348x`, count `1.0368x`);
+- the 1M columnar-sharded vs 100M columnar-sharded scaling curve, reported as
+  a capacity note, not as gate rows.
+
+100M capacity note: the wide-document rows describe a 76-column, ~61 GB payload
+that does not fit RAM — point p50 `2.79x` (0.016 ms vs 0.005738 ms) and
+find+limit `14.97x` (1.984 ms vs 0.132506 ms). filter+sort (`0.279x`) and count
+(`1.148x`) were already inside the old budget. The rows are recorded as
+`SUPERSEDED`/not-applicable (C02/C03), never as failures or passes.
+
+### Residual limits
+
+These rows are `NOT_RUN` or `DEFERRED` in the coverage matrix. "Number" is the
+amount actually measured, not a target.
+
+| Row | Item | Status | Owner | Reason and number |
+|---|---|---|---|---|
+| A21 | heavy accumulators at 100M | `DEFERRED` | T42 | implemented/tested at small and 1M scale only; 0 of 100,000,000 documents measured |
+| D01 | 100M and vector scale | `DEFERRED` | T47 | no 100M run and no vector fixture; 0 of 100,000,000 documents, 0 vector fields |
+| S30 | hybrid search 1M measurement | `NOT_RUN` | T38d | frozen 1M fixture has no graph definition; 0 measurements |
+| S31 | vector measurement on frozen 1M | `NOT_RUN` | T38d/T47 | 0 vector fields/indexes in the frozen fixture; 0 measurements |
+| P22 | daemon per-shard prune endpoint | `NOT_RUN` | T50b | core plan/apply tested, no committed end-to-end daemon HTTP prune test; 0 daemon-level tests |
+| P24 | GUI browser E2E for sharded replication | `DEFERRED` | T50/T13 | parser/contract-tested only; 0 browser E2E runs |
+| P25 | `sharded_status` index presence from filesystem | `DEFERRED` | T50/T13 | index presence comes from catalog metadata; 0 shard index dirs re-checked |
+| N03 | kill -9 x20 during catalog writes then rollback | `NOT_RUN` | T1b | snapshot checksum is validated at rollback, but the crash drill was not executed; 0 crash runs |
+| N05 | int64/Decimal128 `$sum` across shards, >1 MiB 413, numeric identity routing | `NOT_RUN` | T4 | 0 measurements |
+| N09 | 1M/100M paired probe for accumulators + 1000-of-100M `$sample` | `NOT_RUN` | T9e | 0 of 100,000,000 documents measured |
+| N12 | concurrent same-`request_id` replay | `NOT_RUN` | T7 | 0 concurrent replays measured |
+| N17 | real encrypted-host drill (LUKS/ZFS, dm-crypt swap, encrypted volume) | `NOT_RUN` | T16a | dev host reports `overall=NOT_RUN`; 0 real encrypted hosts |
+| N19 | `relaxed`+`sync` window, live `MDB_DBS_FULL`, 30 s stalled shard, backfill 3.00x, migration/downgrade | `NOT_RUN` | T26 | drills use `full` durability and a 4 MiB shard map; 0 measurements |
+| N27/B06 | 10M sharded export measurement | `NOT_RUN` | T12b | 0 export measurements at 10M; no 10M export harness run |
+| B05 | restore directly from the object store | `NOT_RUN` | T12b | `nonodb-cli restore` has no S3 reader; 0 runs |
+| R12 | remote live lag + incremental over network | `NOT_RUN` | T13 | bootstrap is checksum-equal at 20,100,000 docs, but the live leg was not executed; 0 live-lag samples (primary daemon exit, cause NOT_ESTABLISHED) |
+| R13 | sharded shadow replication to MongoDB at 1M | `NOT_RUN` | T13d | 0 of 1,000,000 shadowed writes, 0 p95 overhead measurements |
+| V04 | sharded vault 1M/100M timing | `NOT_RUN` | T16 | vault surface is PASS (V01-V03); 0 timing measurements |
+| W14 | openCypher TCK on 10 shards | `NOT_RUN` | T18/T27 | engine support landed: `set_graph` binds two sharded collections; the standard-vs-columnar CI gate was retired by owner decision on 2026-12-14 (see above). Measured 874 scenarios: 859 pass / 0 known_gap / 15 unsupported (pass_rate 0.9828) on 1 shard and on 3 shards; the 10-shard run was not executed, so the row stays `NOT_RUN` |
+
+There are no live `FAIL` rows. `PASS` in the matrix always names a committed
+test or measurement artifact; it does not mean the audit re-ran it.
+
 ## Deliberate limitations
 
 ### Transactions and concurrency
@@ -135,12 +216,15 @@ Implemented:
 - **PITR is per database.** There is no atomic multi-database point-in-time
   recovery. PITR is opt-in, bounded by WAL size/age limits, and excludes
   `auth.json`, audit logs, and vault tenant keys.
-- **Replication is asynchronous and primary/replica, not multi-writer.** Sharding
-  and cross-database transactions are not implemented. The control plane
-  replicates auth, backup jobs/state, the database catalog, and the cluster peer
-  token; encrypted vault envelopes also replicate. Backup artifacts, TLS private
-  keys, mode files, node-local settings, and audit logs do not. See the
-  [replication and cluster guide](replication-cluster-guide.md).
+- **Replication is asynchronous and primary/replica, not multi-writer.**
+  Logical sharding is a single-daemon feature: one endpoint serves N LMDB shard
+  environments, and each shard commits independently. Distributed consensus,
+  multi-writer clusters and cross-database transactions are not implemented.
+  The control plane replicates auth, backup jobs/state, the database catalog,
+  and the cluster peer token; encrypted vault envelopes also replicate. Backup
+  artifacts, TLS private keys, mode files, node-local settings, and audit logs
+  do not. See the [replication and cluster guide](replication-cluster-guide.md)
+  and [Sharding](internal/sharding-backend-contract.md).
 
 ### Query language
 
@@ -173,7 +257,8 @@ comparison and practical migration caveats.
   `$size` is not index-backed.
 - No joins. `lookup` is a point/batch lookup, not a general join, and requires a
   matching unique index for non-`_id` keys. Non-unique lookups are not supported.
-- SQL covers one collection. Joins, subqueries, scalar expressions in grouped
+- SQL covers one `FROM` collection plus one equality `JOIN` (local or
+  sharded-to-sharded). `UNION`/CTE/subqueries, scalar expressions in grouped
   `SELECT`, `INSERT ... SELECT`, and `UPDATE ... FROM` are not supported yet.
   Writes support `RETURNING`, and all five aggregate functions support
   `DISTINCT`.
@@ -339,16 +424,21 @@ comparison and practical migration caveats.
 
 No active implementation backlog. Completed work is tracked in
 [CHANGELOG.md](../CHANGELOG.md); the remaining entries below are deliberate
-non-goals and documented limitations, not planned work.
+non-goals and documented limitations, not planned work. Deferred and `NOT_RUN`
+verification rows, including the superseded T19d gate, are listed in
+[Status: superseded performance gate and residual limits](#status-superseded-performance-gate-and-residual-limits)
+above.
 
 ## Non-goals
 
 - Full MongoDB feature parity. The documented MongoDB-compatible subset targets
   common driver workloads and deliberately excludes sessions, multi-document
   transactions, change streams, collation, and other advanced MongoDB features.
-- Distributed consensus, multi-writer clusters, or sharding. Asynchronous
-  primary/replica replication is supported; see the
-  [replication and cluster guide](replication-cluster-guide.md).
+- Distributed consensus, multi-writer clusters, or automatic cross-node
+  rebalancing. Asynchronous primary/replica replication and single-daemon
+  logical sharding are supported; see the
+  [replication and cluster guide](replication-cluster-guide.md) and
+  [Sharding](internal/sharding-backend-contract.md).
 - A general-purpose OLAP engine.
 - Running multiple writers against one LMDB environment.
 - Cross-database queries or transactions.

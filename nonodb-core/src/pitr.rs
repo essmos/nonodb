@@ -70,6 +70,37 @@ pub struct SnapshotMeta {
     pub replication_head: u64,
 }
 
+/// A sequence gap detected while planning a replay. This is data, not an
+/// error, so a sharded restore can name the shard that owns the gap before it
+/// touches any target file.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct WalGap {
+    pub expected: u64,
+    pub found: u64,
+}
+
+/// Read-only description of the WAL range a replay would apply. Computed by
+/// [`plan_replay`] before any write, so a gap on one shard can refuse a whole
+/// sharded restore with the target untouched.
+#[derive(Clone, Debug, Serialize)]
+pub struct ReplayPlan {
+    pub after: u64,
+    pub target_ms: u64,
+    /// First sequence that would be applied; zero when nothing is pending.
+    pub first_seq: u64,
+    /// Highest sequence that would be applied; `after` when nothing is pending.
+    pub last_seq: u64,
+    pub transactions: u64,
+    pub last_created_at_ms: Option<u64>,
+    pub gap: Option<WalGap>,
+}
+
+impl ReplayPlan {
+    pub fn is_empty(&self) -> bool {
+        self.transactions == 0
+    }
+}
+
 /// One PITR restore result.
 #[derive(Clone, Debug, Serialize)]
 pub struct ReplayReport {
@@ -311,6 +342,98 @@ pub fn read_through(
         }
     }
     Ok(out)
+}
+
+/// Scans the WAL after `after` without applying anything and reports the exact
+/// range a replay would use, including the first sequence gap.
+///
+/// Unlike [`replay_to`], a missing sequence is returned as
+/// [`ReplayPlan::gap`] instead of an error so the caller can attach the owning
+/// shard. Corrupt records and unsupported formats still return an error.
+pub fn plan_replay(dir: impl AsRef<Path>, after: u64, target_ms: u64) -> Result<ReplayPlan> {
+    let dir = dir.as_ref();
+    let mut plan = ReplayPlan {
+        after,
+        target_ms,
+        first_seq: 0,
+        last_seq: after,
+        transactions: 0,
+        last_created_at_ms: None,
+        gap: None,
+    };
+    if !dir.is_dir() {
+        return Ok(plan);
+    }
+    let mut segments = scan_segments(dir)?;
+    segments.sort_by_key(|segment| (segment.start_seq, segment.created_at_ms));
+    let mut expected = after.saturating_add(1);
+    for segment in segments {
+        if segment.last_seq <= after {
+            continue;
+        }
+        let file = File::open(&segment.path)
+            .map_err(|e| Error::Query(format!("open WAL segment: {e}")))?;
+        let mut reader = BufReader::new(file);
+        let mut line = String::new();
+        let mut header_seen = false;
+        loop {
+            line.clear();
+            let read = reader
+                .read_line(&mut line)
+                .map_err(|e| Error::Query(format!("read WAL segment: {e}")))?;
+            if read == 0 {
+                break;
+            }
+            if line.trim().is_empty() {
+                continue;
+            }
+            if !header_seen {
+                header_seen = true;
+                let header: WalHeader = serde_json::from_str(line.trim())?;
+                if header.format != WAL_FORMAT || header.version != WAL_VERSION {
+                    return Err(Error::Query(format!(
+                        "unsupported WAL format in {}",
+                        segment.path.display()
+                    )));
+                }
+                continue;
+            }
+            let record: WalRecord = serde_json::from_str(line.trim())?;
+            let actual = hex_digest(&serde_json::to_vec(&record.txn)?);
+            if record.sha256 != actual {
+                return Err(Error::Query(format!(
+                    "WAL checksum mismatch in {} at sequence {}",
+                    segment.path.display(),
+                    record.txn.seq
+                )));
+            }
+            if record.txn.seq <= after {
+                continue;
+            }
+            // A record newer than the target still proves a gap *before* it:
+            // sequences between the head and that record are missing, and it
+            // is not safe to guess that all of them are newer than T. Fail
+            // closed instead of serving an incomplete history.
+            if record.txn.seq != expected {
+                plan.gap = Some(WalGap {
+                    expected,
+                    found: record.txn.seq,
+                });
+                return Ok(plan);
+            }
+            if record.txn.created_at_ms > target_ms {
+                return Ok(plan);
+            }
+            if plan.transactions == 0 {
+                plan.first_seq = record.txn.seq;
+            }
+            plan.last_seq = record.txn.seq;
+            plan.transactions = plan.transactions.saturating_add(1);
+            plan.last_created_at_ms = Some(record.txn.created_at_ms);
+            expected = expected.saturating_add(1);
+        }
+    }
+    Ok(plan)
 }
 
 /// Replays WAL transactions into a restored store until `target_ms`.
@@ -774,6 +897,57 @@ mod tests {
         let rows = read_through(dir.path(), 8, 100_000, 100).unwrap();
         assert!(rows.iter().all(|row| row.seq > 8));
         assert_eq!(last_seq(dir.path()), 12);
+    }
+
+    #[test]
+    fn plan_replay_reports_range_and_gap_without_applying() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut writer = WalWriter::open(dir.path(), 1 << 20).unwrap();
+        for seq in 1..=6 {
+            writer
+                .append(&txn(seq, seq * 1000, &format!("d{seq}")))
+                .unwrap();
+        }
+        writer.sync().unwrap();
+        let plan = plan_replay(dir.path(), 2, 4_500).unwrap();
+        assert_eq!(plan.first_seq, 3);
+        assert_eq!(plan.last_seq, 4);
+        assert_eq!(plan.transactions, 2);
+        assert_eq!(plan.last_created_at_ms, Some(4_000));
+        assert!(plan.gap.is_none());
+
+        // Remove sequence 3 from the segment: the plan must fail closed.
+        let segment = scan_segments(dir.path()).unwrap();
+        let path = segment[0].path.clone();
+        let raw = std::fs::read_to_string(&path).unwrap();
+        let mut kept = String::new();
+        for (index, line) in raw.lines().enumerate() {
+            if index == 0 {
+                kept.push_str(line);
+                kept.push('\n');
+                continue;
+            }
+            let record: WalRecord = serde_json::from_str(line).unwrap();
+            if record.txn.seq == 3 {
+                continue;
+            }
+            kept.push_str(line);
+            kept.push('\n');
+        }
+        std::fs::write(&path, kept).unwrap();
+        let gap = plan_replay(dir.path(), 1, 10_000).unwrap();
+        assert_eq!(
+            gap.gap,
+            Some(WalGap {
+                expected: 3,
+                found: 4
+            })
+        );
+        assert_eq!(gap.transactions, 1);
+
+        let empty = plan_replay(dir.path(), 6, 10_000).unwrap();
+        assert!(empty.is_empty());
+        assert_eq!(empty.last_seq, 6);
     }
 
     #[test]

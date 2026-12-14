@@ -115,6 +115,10 @@ Dates can be set or replaced with normal update operators:
  "update": {"$currentDate": {"updated_at": true}}}
 ```
 
+A multi-write resolves `$currentDate` to **one** instant per request: a
+multi-shard `update` in a sharded collection carries that literal value to every
+shard, so all matched documents and the audit trail share the same timestamp.
+
 BSON Timestamp values are also supported:
 
 ```json

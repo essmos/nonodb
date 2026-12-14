@@ -1,0 +1,67 @@
+{
+  "artifact": "data/coverage/tier-c.json",
+  "tier": "C",
+  "shape": "data/comparable-1m root-level archive, 10 shards, 1,000,000 docs",
+  "operations": {
+    "fixture_restore": {
+      "tier": "C",
+      "status": "pass",
+      "wall_seconds": 2.619,
+      "bytes": 257484423,
+      "log_tail": "restore: 1 entries, 1000000 documents, 12 changed files, 257482752 bytes -> /home/docker/nono-ts-general/data/coverage-work/tier-c/source\n"
+    },
+    "backup": {
+      "tier": "C",
+      "status": "pass",
+      "wall_seconds": 69.055,
+      "bytes": 14346767,
+      "log_tail": "shard: docs/shard-0000 (100177 documents)\nshard: docs/shard-0001 (100177 documents)\nshard: docs/shard-0002 (100082 documents)\nshard: docs/shard-0003 (100082 documents)\nshard: docs/shard-0004 (99999 documents)\nshard: docs/shard-0005 (99999 documents)\nshard: docs/shard-0006 (99921 documents)\nshard: docs/shard-0007 (99921 documents)\nshard: docs/shard-0008 (99821 documents)\nshard: docs/shard-0009 (99821 documents)\nsharded: docs (catalog v1, 10 shards, 1000000 documents)\nbackup: 1 succeeded, 0 failed, 1000000 documents -> /home/docker/nono-ts-general/data/coverage-work/tier-c/.backup-tree-2345010-1796694968504873664/manifest.json\narchive: /home/docker/nono-ts-general/data/coverage-work/tier-c/backup (14346767 bytes, 17.95x, backup 3.2s, archive 65.8s)\n"
+    },
+    "restore": {
+      "tier": "C",
+      "status": "pass",
+      "wall_seconds": 2.468,
+      "bytes": 257484423,
+      "log_tail": "restore: 1 entries, 1000000 documents, 12 changed files, 257482752 bytes -> /home/docker/nono-ts-general/data/coverage-work/tier-c/restored/default\n"
+    },
+    "compact": {
+      "tier": "C",
+      "status": "pass",
+      "wall_seconds": 0.416,
+      "bytes": 257566343,
+      "shards": 10
+    },
+    "verify_data_dir": {
+      "tier": "C",
+      "status": "pass",
+      "wall_seconds": 4.7,
+      "bytes": 257566343,
+      "shards": 10
+    },
+    "import": {
+      "tier": "C",
+      "status": "pass",
+      "wall_seconds": 11.09,
+      "bytes": 181921840
+    },
+    "pitr": {
+      "tier": "C",
+      "status": "fail",
+      "wall_seconds": 0.004,
+      "bytes": 0,
+      "owner": "T13",
+      "reason": "--to/--wal are only supported by the single-database restore command; sharded PITR replay is owned by T13",
+      "log_tail": "nonodb-cli: --to/--wal are only supported by the single-database restore command\n"
+    },
+    "branch": {
+      "tier": "C",
+      "status": "fail",
+      "wall_seconds": 0.004,
+      "bytes": 0,
+      "owner": "T13",
+      "reason": "branch of a root-level sharded source has no default database; sharded branch is owned by T13",
+      "log_tail": "nonodb-cli: source database `default` not found under /home/docker/nono-ts-general/data/coverage-work/tier-c/source (stop the daemon before branching)\n"
+    }
+  },
+  "free_gib_after": 114.87
+}

@@ -1,0 +1,133 @@
+{
+  "source": {
+    "uri": "mongodb://127.0.0.1:37018/?directConnection=true",
+    "database": "t18mig",
+    "collections": {
+      "users": 60,
+      "orders": 40,
+      "events": 25
+    }
+  },
+  "target": {
+    "database": "t18mig",
+    "shards": 10
+  },
+  "command": [
+    "/usr/bin/python3",
+    "/home/docker/nono-ts-general/scripts/nonodb-migrate.py",
+    "--mongo-uri",
+    "mongodb://127.0.0.1:37018/?directConnection=true",
+    "--source-db",
+    "t18mig",
+    "--socket",
+    "/home/docker/nono-ts-general/data/t18/run/nonodb.sock",
+    "--database",
+    "t18mig",
+    "--target-sharded",
+    "10",
+    "--drop",
+    "--skip-unsupported-indexes",
+    "--report",
+    "/home/docker/nono-ts-general/data/t18/migration.migrate.json"
+  ],
+  "collections": {
+    "orders": {
+      "count": 40,
+      "sharded": true,
+      "shards": 10,
+      "evenness": {
+        "avg": 4.0,
+        "max": 6,
+        "max_deviation_pct": 50.0,
+        "min": 3,
+        "shards": 10
+      },
+      "sha256": "8d0e5b2998d0a4acc213f6ad6fbc1c60e970fa025b1c1011adfb2502880fdd64",
+      "indexes": [
+        [
+          "user",
+          "created"
+        ],
+        [
+          "total"
+        ]
+      ]
+    },
+    "users": {
+      "count": 60,
+      "sharded": true,
+      "shards": 10,
+      "evenness": {
+        "avg": 6.0,
+        "max": 8,
+        "max_deviation_pct": 33.333,
+        "min": 5,
+        "shards": 10
+      },
+      "sha256": "85374ca1ba8547570f9d8cfa9c5c57e47940841c9a712ddc70fe0076d4149d85",
+      "indexes": [
+        [
+          "email"
+        ],
+        [
+          "age"
+        ]
+      ]
+    },
+    "events": {
+      "count": 25,
+      "sharded": true,
+      "shards": 10,
+      "evenness": {
+        "avg": 2.5,
+        "max": 4,
+        "max_deviation_pct": 60.0,
+        "min": 2,
+        "shards": 10
+      },
+      "sha256": "6c070fba4e644b5204fc63e307929689f8e88a76faeb8f04fa7bf2cf83a0feb1",
+      "indexes": [
+        [
+          "at"
+        ]
+      ]
+    }
+  },
+  "rows": [
+    {
+      "probe": "unique non-_id index is refused on a sharded target",
+      "status": "PASS",
+      "detail": "unsupported_operation: sharded: unique index is only supported on `_id`; other fields would be local per shard"
+    },
+    {
+      "probe": "nonodb-migrate.py --target-sharded 10 --skip-unsupported-indexes",
+      "status": "PASS",
+      "detail": "s [3 3 3 4 6 6 4 5 3 3]\nCollection 'users'\n  copied 60 documents, 11680 bytes, sha256-sum-v1=85374ca1ba8547570f9d8cfa9c5c57e47940841c9a712ddc70fe0076d4149d85, shard rows [5 6 7 6 8 7 6 5 5 5]\nCollection 'events'\n  copied 25 documents, 2990 bytes, sha256-sum-v1=6c070fba4e644b5204fc63e307929689f8e88a76faeb8f04fa7bf2cf83a0feb1, shard rows [4 2 3 3 2 2 2 3 2 2]\nMigrated 125 documents in 3 collections."
+    },
+    {
+      "probe": "migration report ok",
+      "status": "PASS",
+      "detail": "ok=True collections=3"
+    },
+    {
+      "probe": "verify orders",
+      "status": "PASS",
+      "detail": "count=40/40 shards=10 per_shard_rows=[3, 3, 3, 4, 6, 6, 4, 5, 3, 3] ids_match=True indexes=[['user', 'created'], ['total']]"
+    },
+    {
+      "probe": "verify users",
+      "status": "PASS",
+      "detail": "count=60/60 shards=10 per_shard_rows=[5, 6, 7, 6, 8, 7, 6, 5, 5, 5] ids_match=True indexes=[['email'], ['age']]"
+    },
+    {
+      "probe": "verify events",
+      "status": "PASS",
+      "detail": "count=25/25 shards=10 per_shard_rows=[4, 2, 3, 3, 2, 2, 2, 3, 2, 2] ids_match=True indexes=[['at']]"
+    }
+  ],
+  "counts": {
+    "pass": 6,
+    "fail": 0,
+    "total": 6
+  }
+}

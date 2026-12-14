@@ -1,4 +1,4 @@
-use nonodb_core::Store;
+use nonodb_core::{FindQuery, Store};
 use serde_json::json;
 use std::path::PathBuf;
 
@@ -28,5 +28,17 @@ fn main() {
     };
     eprintln!("collection `{name}` ok");
     eprintln!("count: {:?}", c.count(&json!({})));
-    eprintln!("find: {:?}", c.find(&Default::default()).map(|v| v.len()));
+    let limit = std::env::var("INSPECT_LIMIT")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(10);
+    eprintln!(
+        "sample: {:?}",
+        c.find(&FindQuery {
+            filter: json!({}),
+            limit: Some(limit),
+            ..Default::default()
+        })
+        .map(|v| v.len())
+    );
 }

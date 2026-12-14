@@ -1,0 +1,25 @@
+{
+  "total_rows": 220,
+  "operation_rows": 184,
+  "suite_or_threshold_rows": 36,
+  "per_surface": {
+    "api": 145,
+    "cli": 44,
+    "client": 30,
+    "cypher": 1,
+    "gui": 30,
+    "http": 30,
+    "sql": 2,
+    "wire": 9
+  },
+  "source_documents": {
+    "docs/appendix-b-matrix.json": 219,
+    "docs/api.md": 112,
+    "docs/cli.md": 44,
+    "docs/gui.md": 30,
+    "docs/mongodb-compatibility.md": 9,
+    "docs/sql.md": 2,
+    "docs/cypher.md": 1,
+    "docs/clients.md": 30
+  }
+}

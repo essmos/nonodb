@@ -43,6 +43,12 @@ func (e *APIError) Error() string {
 	return fmt.Sprintf("%s: %s", e.Code, e.Message)
 }
 
+// IsUnsupported reports the daemon's typed sharded refusal. The same code is
+// returned by Python, Node.js and Rust clients and by the HTTP API.
+func (e *APIError) IsUnsupported() bool {
+	return e.Code == "unsupported_operation" || e.Code == "cross_shard"
+}
+
 // BatchEntry is one result from Batch or WriteBatch.
 type BatchEntry struct {
 	OK     bool            `json:"ok"`
@@ -87,6 +93,45 @@ type QueryOptions struct {
 	Comment    *string
 	MaxTimeMS  *int64
 	Durability *string
+}
+
+// ShardedCreateOptions controls CreateShardedCollection. Zero values keep the
+// daemon defaults (10 shards, hash key, columnar profile).
+type ShardedCreateOptions struct {
+	Shards     uint32
+	ShardKey   string
+	MapSize    uint64
+	Profile    string
+	Columnar   map[string]any
+	Timeseries map[string]any
+	TTLSeconds *uint64
+}
+
+// CursorOptions controls FindCursor/AggregateCursor paging.
+type CursorOptions struct {
+	Limit     *int64
+	BatchSize int64
+	Comment   *string
+	MaxTimeMS *int64
+}
+
+// CollectionInfo is the daemon's metadata entry for one collection. Sharded is
+// always present (true or false) so callers need no missing-field branch.
+type CollectionInfo struct {
+	Name           string         `json:"name"`
+	Profile        string         `json:"profile"`
+	Sharded        bool           `json:"sharded"`
+	ShardCount     int            `json:"shard_count,omitempty"`
+	ShardKey       string         `json:"shard_key,omitempty"`
+	CatalogVersion uint64         `json:"catalog_version,omitempty"`
+	RoutingEpoch   uint64         `json:"routing_epoch,omitempty"`
+	Health         map[string]any `json:"health,omitempty"`
+}
+
+// CollectionsInfo is the full list_collections result.
+type CollectionsInfo struct {
+	Collections    []string
+	CollectionInfo []CollectionInfo
 }
 
 // FindOneOptions controls FindOneWithOptions.
@@ -181,6 +226,116 @@ type VectorIndex struct {
 	Dims   int    `json:"dims"`
 	Metric string `json:"metric"`
 	Format int    `json:"format"`
+}
+
+// Cursor is a bounded server-side cursor over a single or sharded collection.
+// The daemon mints the page order and the resume token, so a sharded
+// collection pages exactly like a single store. Close it when stopping early.
+type Cursor struct {
+	client      *Client
+	cursorID    uint64
+	resumeToken string
+	batchSize   int64
+	docs        []map[string]any
+	hasMore     bool
+	closed      bool
+}
+
+// CursorID is the server-side cursor identifier.
+func (c *Cursor) CursorID() uint64 { return c.cursorID }
+
+// ResumeToken is the opaque token for the current page.
+func (c *Cursor) ResumeToken() string { return c.resumeToken }
+
+// NextBatch returns the next page, or nil once the cursor is exhausted.
+func (c *Cursor) NextBatch(ctx context.Context) ([]map[string]any, error) {
+	if len(c.docs) > 0 {
+		docs := c.docs
+		c.docs = nil
+		return docs, nil
+	}
+	if !c.hasMore || c.closed {
+		return nil, nil
+	}
+	payload := map[string]any{"op": "get_more", "cursor_id": c.cursorID}
+	if c.batchSize > 0 {
+		payload["batch_size"] = c.batchSize
+	}
+	raw, err := c.client.execRaw(ctx, payload)
+	if err != nil {
+		return nil, err
+	}
+	page, err := decodeCursorPage(raw)
+	if err != nil {
+		return nil, err
+	}
+	c.resumeToken = page.resumeToken
+	c.docs = page.docs
+	c.hasMore = page.hasMore && len(page.docs) > 0
+	docs := c.docs
+	c.docs = nil
+	return docs, nil
+}
+
+// Next returns the next document and false when the cursor is exhausted.
+func (c *Cursor) Next(ctx context.Context) (map[string]any, bool, error) {
+	for len(c.docs) == 0 {
+		if !c.hasMore || c.closed {
+			return nil, false, nil
+		}
+		if _, err := c.NextBatch(ctx); err != nil {
+			return nil, false, err
+		}
+	}
+	doc := c.docs[0]
+	c.docs = c.docs[1:]
+	return doc, true, nil
+}
+
+// Close releases the server-side cursor.
+func (c *Cursor) Close(ctx context.Context) (bool, error) {
+	if c.closed {
+		return false, nil
+	}
+	c.closed = true
+	c.docs = nil
+	c.hasMore = false
+	raw, err := c.client.execRaw(ctx, map[string]any{"op": "close_cursor", "cursor_id": c.cursorID})
+	if err != nil {
+		return false, err
+	}
+	var result struct {
+		Closed bool `json:"closed"`
+	}
+	if err := decodeInto(raw, &result); err != nil {
+		return false, err
+	}
+	return result.Closed, nil
+}
+
+type cursorPage struct {
+	cursorID    uint64
+	resumeToken string
+	docs        []map[string]any
+	hasMore     bool
+}
+
+func decodeCursorPage(raw json.RawMessage) (cursorPage, error) {
+	var page struct {
+		CursorID    uint64           `json:"cursor_id"`
+		ResumeToken string           `json:"resume_token"`
+		Docs        []map[string]any `json:"docs"`
+		HasMore     bool             `json:"has_more"`
+	}
+	if err := decodeInto(raw, &page); err != nil {
+		return cursorPage{}, err
+	}
+	return cursorPage{
+		cursorID:    page.CursorID,
+		resumeToken: page.ResumeToken,
+		docs:        page.Docs,
+		hasMore:     page.HasMore,
+	}, nil
 }
 
 type config struct {
@@ -775,8 +930,35 @@ func (c *Client) Vault(tenant, keyID, key string) *Client {
 	return &clone
 }
 
-// CreateCollection creates a collection explicitly. Use profile "vault" for
-// encrypted storage.
+// storageProfiles name the daemon's columnar storage instead of a feature.
+// They are accepted for compatibility but never sent as a profile, because new
+// collections are columnar and the storage type is not a user choice.
+var storageProfiles = map[string]bool{"": true, "standard": true, "columnar": true}
+
+// featureProfile maps a requested profile to the feature profile sent on the
+// wire. "standard" and "columnar" mean the daemon's columnar default and are
+// dropped; feature profiles pass through.
+func featureProfile(profile string) string {
+	value := strings.ToLower(strings.TrimSpace(profile))
+	if storageProfiles[value] {
+		return ""
+	}
+	if value == "time-series" {
+		return "timeseries"
+	}
+	return value
+}
+
+func applyProfile(req map[string]any, profile string) {
+	if resolved := featureProfile(profile); resolved != "" {
+		req["profile"] = resolved
+	}
+}
+
+// CreateCollection creates a collection explicitly. New collections are
+// columnar: pass "" for the default, or "vault"/"timeseries" for a feature.
+// The legacy "standard" and "columnar" values are accepted but send no
+// storage profile.
 func (c *Client) CreateCollection(ctx context.Context, name, profile string) error {
 	return c.CreateCollectionWithTTL(ctx, name, profile, nil)
 }
@@ -788,9 +970,8 @@ func (c *Client) CreateCollectionWithTTL(ctx context.Context, name, profile stri
 
 // CreateCollectionWithTTLAndPurge also configures history purging on TTL expiry.
 func (c *Client) CreateCollectionWithTTLAndPurge(ctx context.Context, name, profile string, ttlSeconds *uint64, purgeHistory *bool) error {
-	req := map[string]any{
-		"op": "create_collection", "coll": name, "profile": profile,
-	}
+	req := map[string]any{"op": "create_collection", "coll": name}
+	applyProfile(req, profile)
 	if ttlSeconds != nil {
 		req["ttl_seconds"] = *ttlSeconds
 	}
@@ -798,6 +979,40 @@ func (c *Client) CreateCollectionWithTTLAndPurge(ctx context.Context, name, prof
 		req["ttl_purge_history"] = *purgeHistory
 	}
 	_, err := c.execRaw(ctx, req)
+	return err
+}
+
+// CreateCollectionWithColumnar creates the default (columnar) collection with
+// explicit bucket/compression settings. Settings do not select a storage type.
+func (c *Client) CreateCollectionWithColumnar(ctx context.Context, name string, settings map[string]any, ttlSeconds *uint64) error {
+	req := map[string]any{
+		"op": "create_collection", "coll": name, "columnar": settings,
+	}
+	if ttlSeconds != nil {
+		req["ttl_seconds"] = *ttlSeconds
+	}
+	_, err := c.execRaw(ctx, req)
+	return err
+}
+
+// GetCollectionColumnar returns columnar settings and bucket statistics.
+func (c *Client) GetCollectionColumnar(ctx context.Context, name string) (map[string]any, error) {
+	result, err := c.execRaw(ctx, map[string]any{"op": "get_collection_columnar", "coll": name})
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]any
+	if err := json.Unmarshal(result, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// SetCollectionColumnar replaces columnar bucket/compression settings.
+func (c *Client) SetCollectionColumnar(ctx context.Context, name string, settings map[string]any) error {
+	_, err := c.execRaw(ctx, map[string]any{
+		"op": "set_collection_columnar", "coll": name, "settings": settings,
+	})
 	return err
 }
 
@@ -986,6 +1201,91 @@ func (c *Client) Collections(ctx context.Context) ([]string, error) {
 		return nil, err
 	}
 	return result.Collections, nil
+}
+
+// ListCollections returns collection names plus one metadata entry per
+// collection. A sharded entry carries `sharded: true`, `shard_count`,
+// `shard_key` and `catalog_version`.
+func (c *Client) ListCollections(ctx context.Context) (CollectionsInfo, error) {
+	raw, err := c.execRaw(ctx, map[string]any{"op": "list_collections"})
+	if err != nil {
+		return CollectionsInfo{}, err
+	}
+	var result struct {
+		Collections    []string         `json:"collections"`
+		CollectionInfo []CollectionInfo `json:"collection_info"`
+	}
+	if err := decodeInto(raw, &result); err != nil {
+		return CollectionsInfo{}, err
+	}
+	return CollectionsInfo{Collections: result.Collections, CollectionInfo: result.CollectionInfo}, nil
+}
+
+// CollectionInfo returns metadata for one collection, or nil when it is absent.
+func (c *Client) CollectionInfo(ctx context.Context, name string) (*CollectionInfo, error) {
+	list, err := c.ListCollections(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for index := range list.CollectionInfo {
+		if list.CollectionInfo[index].Name == name {
+			info := list.CollectionInfo[index]
+			return &info, nil
+		}
+	}
+	return nil, nil
+}
+
+// ShardingCapability asks whether one operation is supported on a sharded
+// collection. An unsupported operation returns *APIError with IsUnsupported().
+func (c *Client) ShardingCapability(ctx context.Context, coll, operation string) (map[string]any, error) {
+	raw, err := c.execRaw(ctx, map[string]any{
+		"op": "sharding_capability", "coll": coll, "operation": operation,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var result map[string]any
+	if err := decodeInto(raw, &result); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+// CreateShardedCollection creates a logical sharded collection. The daemon
+// routes each _id to one shard, so clients keep writing to one endpoint.
+func (c *Client) CreateShardedCollection(ctx context.Context, name string, options ShardedCreateOptions) error {
+	shards := options.Shards
+	if shards == 0 {
+		shards = 10
+	}
+	shardKey := options.ShardKey
+	if shardKey == "" {
+		shardKey = "hash"
+	}
+	profile := options.Profile
+	if profile == "" && options.Timeseries != nil {
+		profile = "timeseries"
+	}
+	sharded := map[string]any{"shards": shards, "shard_key": shardKey}
+	if options.MapSize > 0 {
+		sharded["map_size"] = options.MapSize
+	}
+	payload := map[string]any{
+		"op": "create_collection", "coll": name, "sharded": sharded,
+	}
+	applyProfile(payload, profile)
+	if options.Columnar != nil {
+		payload["columnar"] = options.Columnar
+	}
+	if options.Timeseries != nil {
+		payload["timeseries"] = options.Timeseries
+	}
+	if options.TTLSeconds != nil {
+		payload["ttl_seconds"] = *options.TTLSeconds
+	}
+	_, err := c.execRaw(ctx, payload)
+	return err
 }
 
 // SQL runs a read-only SQL SELECT and returns its rows.
@@ -1829,6 +2129,88 @@ func (c *Collection) AggregateWithOptions(
 		return nil, err
 	}
 	return result.Results, nil
+}
+
+// FindCursor opens a keyset cursor. Sort must be empty or a single _id field.
+func (c *Collection) FindCursor(
+	ctx context.Context,
+	query FindQuery,
+	options CursorOptions,
+) (*Cursor, error) {
+	payload := map[string]any{
+		"op": "cursor_find", "coll": c.Name,
+		"filter": nonNilMap(query.Filter), "skip": query.Skip,
+	}
+	if query.Projection != nil {
+		payload["projection"] = query.Projection
+	}
+	if len(query.Sort) > 0 {
+		sort := make([][2]any, len(query.Sort))
+		for index, field := range query.Sort {
+			sort[index] = [2]any{field.Field, field.Direction}
+		}
+		payload["sort"] = sort
+	}
+	if query.Limit != nil {
+		payload["limit"] = *query.Limit
+	}
+	if query.Comment != nil {
+		payload["comment"] = *query.Comment
+	}
+	if query.MaxTimeMS != nil {
+		payload["max_time_ms"] = *query.MaxTimeMS
+	}
+	if query.Hint != nil {
+		payload["hint"] = query.Hint
+	}
+	if options.BatchSize > 0 {
+		payload["batch_size"] = options.BatchSize
+	}
+	return openCursor(ctx, c.client, payload, options.BatchSize)
+}
+
+// AggregateCursor opens a cursor over an optional leading $match and
+// document-local stages.
+func (c *Collection) AggregateCursor(
+	ctx context.Context,
+	pipeline []any,
+	options CursorOptions,
+) (*Cursor, error) {
+	payload := map[string]any{
+		"op": "cursor_aggregate", "coll": c.Name, "pipeline": pipeline,
+	}
+	if options.Limit != nil {
+		payload["limit"] = *options.Limit
+	}
+	if options.BatchSize > 0 {
+		payload["batch_size"] = options.BatchSize
+	}
+	if options.Comment != nil {
+		payload["comment"] = *options.Comment
+	}
+	if options.MaxTimeMS != nil {
+		payload["max_time_ms"] = *options.MaxTimeMS
+	}
+	return openCursor(ctx, c.client, payload, options.BatchSize)
+}
+
+func openCursor(ctx context.Context, client *Client, payload map[string]any, batchSize int64) (*Cursor, error) {
+	raw, err := client.execRaw(ctx, payload)
+	if err != nil {
+		return nil, err
+	}
+	page, err := decodeCursorPage(raw)
+	if err != nil {
+		return nil, err
+	}
+	return &Cursor{
+		client:      client,
+		cursorID:    page.cursorID,
+		resumeToken: page.resumeToken,
+		batchSize:   batchSize,
+		docs:        page.docs,
+		hasMore:     page.hasMore,
+	}, nil
 }
 
 func decodeDocuments(raw json.RawMessage) ([]map[string]any, error) {

@@ -273,7 +273,7 @@ def error_matrix(db: NonoDB) -> None:
         "SELECT name, COUNT(*) FROM users GROUP BY team",
         "SELECT team, COUNT(*) AS n FROM users GROUP BY team ORDER BY score",
         "SELECT age + 1 FROM users GROUP BY team",
-        "SELECT * FROM users JOIN write_users ON users._id = write_users._id",
+        "SELECT * FROM users RIGHT JOIN write_users ON users._id = write_users._id",
         "SELECT * FROM users WHERE age IN (SELECT age FROM write_users)",
         "INSERT INTO users (name, age) VALUES ('x')",
         "INSERT INTO users (name, name) VALUES ('x', 'y')",

@@ -8,5 +8,5 @@
     "unsupported": 15
   },
   "pass_rate": 0.9828,
-  "note": "Broad read-only baseline; per-scenario results and 741 exclusions are in tck-report.json. No known wrong-result failures remain."
+  "note": "Broad read-only baseline; the harness reports per-scenario results and 741 exclusions. No known wrong-result failures remain."
 }

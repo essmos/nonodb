@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
-"""End-to-end test for `nonodb-cli restore --to <timestamp>`.
+"""End-to-end test for restoring a sharded data root to a timestamp.
 
-Creates three valid snapshots with different document counts, restores the
-latest snapshot at or before a requested timestamp, and verifies the result.
+Collections are sharded by default, so the documented PITR contract for a
+sharded database is the offline `shard-replication` flow (see docs/pitr.md):
+`snapshot` captures the catalog and every shard, `verify-snapshot` checks every
+hash and row count, `wal-archive` materialises each shard's WAL, and `restore`
+replays every shard to one timestamp. The legacy single-store
+`data-<unix-ms>.mdb` snapshots that the old `restore --to` assembled do not
+exist for sharded catalogs.
 
     NONODB_DAEMON=target/release/nonodb-daemon \
     NONODB_CLI=target/release/nonodb-cli \
@@ -25,7 +30,6 @@ sys.path.insert(0, str(ROOT / "client"))
 from nonodb import NonoDB  # noqa: E402
 
 COLL = "restore_to"
-BASE_MS = 1_700_000_000_000
 
 
 def binary(env: str, name: str) -> Path:
@@ -47,6 +51,8 @@ class Daemon:
             NONODB_SOCK=str(sock),
             NONODB_MAP_SIZE="64MiB",
             RUST_LOG="warn",
+            NONODB_PITR_ENABLED="1",
+            NONODB_SNAPSHOT_INTERVAL="3600",
         )
         self.handle = log.open("wb")
         self.process = subprocess.Popen(
@@ -83,17 +89,24 @@ def run_cli(cli: Path, *args: str) -> str:
     return result.stdout + result.stderr
 
 
-def expect_failure(cli: Path, *args: str) -> str:
+def run_json(cli: Path, *args: str) -> dict:
+    return json.loads(run_cli(cli, *args, "--json"))
+
+
+def expect_failure(cli: Path, needle: str, *args: str) -> str:
     result = subprocess.run(
         [str(cli), *map(str, args)], cwd=ROOT, text=True, capture_output=True
     )
     if result.returncode == 0:
         raise AssertionError(f"command unexpectedly succeeded: {args}")
-    return result.stdout + result.stderr
+    output = result.stdout + result.stderr
+    assert needle in output, output
+    return output
 
 
-def backup(cli: Path, data: Path, out: Path) -> None:
-    run_cli(cli, "backup", data, out)
+def snapshot_created(path: Path) -> int:
+    manifest = json.loads((path / "sharded-snapshot.json").read_text())
+    return int(manifest["created_at_ms"])
 
 
 def main() -> int:
@@ -102,37 +115,64 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="nonodb-restore-to-") as tmp:
         tmp = Path(tmp)
         source = tmp / "source"
-        snapshots = tmp / "snapshots"
-        (snapshots / "default").mkdir(parents=True)
         restored = tmp / "restored"
         sock = tmp / "source.sock"
+
+        # Three snapshots at different logical times. The sharded PITR CLI takes
+        # one snapshot directory and a target timestamp; the operator (or this
+        # test) selects the snapshot at or before the target from its recorded
+        # manifest timestamp.
+        snapshots = []
         d = Daemon(daemon, source, sock, tmp / "source.log")
         try:
             db = NonoDB(str(sock), timeout=30)
             db.collection(COLL).insert({"_id": "one", "phase": 1})
-            for phase, timestamp in enumerate(
-                (BASE_MS, BASE_MS + 1000, BASE_MS + 2000), start=1
-            ):
-                out = tmp / f"backup-{phase}"
-                backup(cli, source, out)
-                snapshot = snapshots / "default" / f"data-{timestamp}.mdb"
-                snapshot.write_bytes((out / "data.mdb").read_bytes())
-                if phase < 3:
-                    db.collection(COLL).insert({"_id": f"phase-{phase}", "phase": phase})
             db.close()
         finally:
             d.stop()
+        for phase in range(1, 4):
+            path = tmp / f"snapshot-{phase}"
+            run_json(cli, "shard-replication", "snapshot", "--source", source, "--out", path)
+            snapshots.append(path)
+            if phase < 3:
+                d = Daemon(daemon, source, sock, tmp / "source.log")
+                try:
+                    db = NonoDB(str(sock), timeout=30)
+                    db.collection(COLL).insert({"_id": f"phase-{phase}", "phase": phase})
+                    db.close()
+                finally:
+                    d.stop()
 
-        # Select the snapshot at 1.5s: the middle snapshot with two documents.
-        run_cli(
-            cli,
-            "restore",
-            "--to",
-            str(BASE_MS + 1500),
-            snapshots,
-            restored,
-            "--verify",
+        target = snapshot_created(snapshots[1]) + 1
+        selected = max(
+            (path for path in snapshots if snapshot_created(path) <= target),
+            key=snapshot_created,
         )
+        assert selected == snapshots[1], (selected, target)
+        checked = run_json(cli, "shard-replication", "verify-snapshot", "--snapshot", selected)
+        assert checked["mismatched"] == [], checked
+        assert checked["rows"] == 2, checked
+        run_json(cli, "shard-replication", "wal-archive", "--root", source)
+
+        # The target is after the selected snapshot but before the next write,
+        # so the snapshot itself is the final state; restoring it must not
+        # silently import the later phase-2 document.
+        report = run_json(
+            cli,
+            "shard-replication",
+            "restore",
+            "--snapshot",
+            selected,
+            "--target",
+            restored,
+            "--to",
+            target,
+            "--wal-root",
+            source,
+            "--allow-snapshot-only",
+        )
+        assert report["snapshot_only"] is True, report
+
         d2 = Daemon(daemon, restored, tmp / "restored.sock", tmp / "restored.log")
         try:
             db = NonoDB(str(tmp / "restored.sock"), timeout=30)
@@ -142,23 +182,39 @@ def main() -> int:
         finally:
             d2.stop()
 
+        # A target older than the selected snapshot is refused before the
+        # target is created; the typed error names the snapshot timestamp.
+        too_old = tmp / "too-old"
         expect_failure(
             cli,
+            "pitr_target_before_snapshot",
+            "shard-replication",
             "restore",
+            "--snapshot",
+            selected,
+            "--target",
+            too_old,
             "--to",
-            str(BASE_MS - 1),
-            snapshots,
-            tmp / "too-old",
-            "--force",
+            str(snapshot_created(selected) - 1),
+            "--wal-root",
+            source,
         )
+        assert not too_old.exists(), "a refused restore must not create the target"
+
+        # A target newer than the snapshot with no shard WAL is not silently
+        # treated as snapshot-only; it must be refused unless the caller opts
+        # in explicitly.
         expect_failure(
             cli,
+            "pitr_wal_missing",
+            "shard-replication",
             "restore",
-            "--to",
-            "4102444800000",
-            snapshots,
+            "--snapshot",
+            selected,
+            "--target",
             tmp / "future",
-            "--force",
+            "--to",
+            str(target + 3_600_000),
         )
 
     print("restore --to test: ok")

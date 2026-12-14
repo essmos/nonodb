@@ -631,6 +631,76 @@ fn now_millis() -> i64 {
     (time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000) as i64
 }
 
+/// Rewrites every `$currentDate` spec in an update document into the literal
+/// value of one instant, so an operation that fans out across shards writes the
+/// same timestamp on every shard.
+///
+/// Returns `None` when the update has no `$currentDate` operator, which keeps
+/// the hot path allocation-free. A `$currentDate` that already shares the
+/// document with a `$set` is merged into that `$set`; the resolved date wins on
+/// a path conflict.
+pub fn freeze_current_date(update: &Value) -> Result<Option<Value>> {
+    let Some(object) = update.as_object() else {
+        return Ok(None);
+    };
+    if !object.contains_key("$currentDate") {
+        return Ok(None);
+    }
+    let now = now_millis();
+    let now_date = date::canonical(now);
+    let now_timestamp = bson_types::timestamp_value(bson_types::Timestamp {
+        time: u32::try_from(now / 1_000).unwrap_or(u32::MAX),
+        increment: 1,
+    });
+    let mut frozen = serde_json::Map::new();
+    let mut resolved: serde_json::Map<String, Value> = serde_json::Map::new();
+    for (key, value) in object {
+        if key != "$currentDate" {
+            frozen.insert(key.clone(), value.clone());
+            continue;
+        }
+        let Some(specs) = value.as_object() else {
+            return Err(Error::Query("$currentDate expects an object".into()));
+        };
+        for (path, spec) in specs {
+            let value = match spec {
+                Value::Bool(true) => now_date.clone(),
+                Value::Bool(false) => continue,
+                Value::Object(spec) if spec.len() == 1 => match spec.get("$type") {
+                    Some(Value::String(kind)) if kind == "date" => now_date.clone(),
+                    Some(Value::String(kind)) if kind == "timestamp" => now_timestamp.clone(),
+                    _ => return Err(current_date_type_error()),
+                },
+                _ => return Err(current_date_type_error()),
+            };
+            resolved.insert(path.clone(), value);
+        }
+    }
+    if resolved.is_empty() {
+        return Ok(Some(Value::Object(frozen)));
+    }
+    match frozen.get_mut("$set") {
+        Some(Value::Object(set)) => {
+            for (path, value) in resolved {
+                set.insert(path, value);
+            }
+        }
+        Some(_) => {
+            return Err(Error::Query(
+                "$currentDate cannot be merged into a non-object $set".into(),
+            ))
+        }
+        None => {
+            frozen.insert("$set".into(), Value::Object(resolved));
+        }
+    }
+    Ok(Some(Value::Object(frozen)))
+}
+
+fn current_date_type_error() -> Error {
+    Error::Query("$currentDate expects true or {$type: \"date\"|\"timestamp\"}".into())
+}
+
 struct PushSpec {
     values: Vec<Value>,
     position: Option<i64>,
@@ -778,28 +848,9 @@ fn sort_array(arr: &mut [Value], spec: &Value) -> Result<()> {
 }
 
 fn compare_sort_values(a: Option<&Value>, b: Option<&Value>) -> std::cmp::Ordering {
-    use std::cmp::Ordering;
-    match (a, b) {
-        (None, None) => Ordering::Equal,
-        (None, Some(_)) => Ordering::Less,
-        (Some(_), None) => Ordering::Greater,
-        (Some(a), Some(b)) => {
-            if let Some(ord) = numeric::cmp_values(a, b) {
-                return ord;
-            }
-            if let Some(ord) = bson_types::cmp_values(a, b) {
-                return ord;
-            }
-            match (a, b) {
-                (Value::Null, Value::Null) => Ordering::Equal,
-                (Value::Null, _) => Ordering::Less,
-                (_, Value::Null) => Ordering::Greater,
-                (Value::String(x), Value::String(y)) => x.cmp(y),
-                (Value::Bool(x), Value::Bool(y)) => x.cmp(y),
-                _ => date::cmp(a, b).unwrap_or(Ordering::Equal),
-            }
-        }
-    }
+    // Arrays `$sort` uses the same canonical order as `find`/`$sort`: a
+    // missing field is the explicit `null` value, not a separate sentinel.
+    bson_types::compare_total(a.unwrap_or(&Value::Null), b.unwrap_or(&Value::Null))
 }
 
 fn pull_matches(item: &Value, cond: &Value) -> bool {

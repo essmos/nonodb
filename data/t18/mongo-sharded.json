@@ -1,0 +1,159 @@
+{
+  "database": "t18wire_005839",
+  "collection": "shard_wire_005839",
+  "shards": 10,
+  "rows_expected": 60,
+  "rows": [
+    {
+      "probe": "hello/ping",
+      "status": "PASS",
+      "detail": "1.0"
+    },
+    {
+      "probe": "listCollections(sharded metadata)",
+      "status": "PASS",
+      "detail": "shard_count=10 shard_key_field=_id catalog_version=1"
+    },
+    {
+      "probe": "insert_many",
+      "status": "PASS",
+      "detail": "n=60"
+    },
+    {
+      "probe": "10 shards hold rows",
+      "status": "PASS",
+      "detail": "rows per shard=[5, 5, 7, 7, 7, 7, 5, 5, 6, 6] sum=60"
+    },
+    {
+      "probe": "find + getMore batches",
+      "status": "PASS",
+      "detail": "60 documents over getMore batches of 7"
+    },
+    {
+      "probe": "find/getMore/killCursors",
+      "status": "PASS",
+      "detail": "killed=1, getMore after kill => code 43 CursorNotFound"
+    },
+    {
+      "probe": "100 cursors killed",
+      "status": "PASS",
+      "detail": "100/100 cursors killed"
+    },
+    {
+      "probe": "update (point)",
+      "status": "PASS",
+      "detail": "exact _id update: n=1 nModified=1"
+    },
+    {
+      "probe": "update (multi-shard fan-out)",
+      "status": "PASS",
+      "detail": "multi:true n=12 verified=12"
+    },
+    {
+      "probe": "findAndModify",
+      "status": "PASS",
+      "detail": "findAndModify exact _id returned the new image"
+    },
+    {
+      "probe": "delete (multi-shard fan-out)",
+      "status": "PASS",
+      "detail": "multi-shard delete n=12"
+    },
+    {
+      "probe": "count/distinct/aggregate",
+      "status": "PASS",
+      "detail": "count=48 distinct=[0, 3, 4, 2, 9, 8] aggregate=6 groups ($match+$group)"
+    },
+    {
+      "probe": "driver count_documents ($group sidecar)",
+      "status": "PASS",
+      "detail": "count_documents=48"
+    },
+    {
+      "probe": "aggregate bare $group (sidecar rule)",
+      "status": "EXPECTED_ERROR",
+      "detail": "code 1: `$group` as the first stage needs a materialized sidecar (documented); `$match`+`$group` is served"
+    },
+    {
+      "probe": "aggregate cursor batching",
+      "status": "PASS",
+      "detail": "paged 48 rows by 6, killCursors released the live aggregate cursor"
+    },
+    {
+      "probe": "createIndexes/listIndexes/dropIndexes",
+      "status": "PASS",
+      "detail": "created ['_id_', 'group_1', 'n_desc'], dropped group_1 -> ['_id_', 'n_desc']"
+    },
+    {
+      "probe": "collStats/dbStats",
+      "status": "PASS",
+      "detail": "collStats count=48 shardCount=10; dbStats objects=58 collections=2"
+    },
+    {
+      "probe": "typed error: cross-shard update",
+      "status": "PASS",
+      "detail": "WriteError code=2: sharded: update not supported (without exact `_id` touches multiple shards (multi=false)), full error: {'index': 0, 'cod"
+    },
+    {
+      "probe": "typed error: sharded upsert",
+      "status": "PASS",
+      "detail": "WriteError code=2: cross-shard operation unsupported: upsert needs an exact `_id` and a single shard, full error: {'index': 0, 'code': 2, '"
+    },
+    {
+      "probe": "typed error: $text unsupported",
+      "status": "PASS",
+      "detail": "OperationFailure code=2: sharded: find not supported (search), full error: {'ok': 0.0, 'errmsg': 'sharded: find not supported (search)', 'code': "
+    },
+    {
+      "probe": "typed error: transaction",
+      "status": "PASS",
+      "detail": "ConfigurationError: Sessions are not supported by this MongoDB deployment"
+    },
+    {
+      "probe": "drop sharded collection",
+      "status": "PASS",
+      "detail": "drop removed catalog and shards; listIndexes => code 26 NamespaceNotFound"
+    }
+  ],
+  "sharded_info": {
+    "sharded": true,
+    "shard_count": 10,
+    "shard_key": "hash",
+    "catalog_version": 1,
+    "routing_epoch": 1,
+    "health": {
+      "active_catalog_version": 1,
+      "repair_required": false,
+      "shards_failed": 0,
+      "shards_missing": 0,
+      "shards_open": 10,
+      "shards_total": 10,
+      "state": "ok"
+    }
+  },
+  "per_shard_rows": [
+    5,
+    5,
+    7,
+    7,
+    7,
+    7,
+    5,
+    5,
+    6,
+    6
+  ],
+  "db_stats": {
+    "db": "t18wire_005839",
+    "collections": 2,
+    "objects": 58,
+    "dataSize": 14580,
+    "storageSize": 14580
+  },
+  "counts": {
+    "pass": 21,
+    "expected_error": 1,
+    "fail": 0,
+    "total": 22
+  }
+}

@@ -1,0 +1,148 @@
+{
+  "data": {
+    "result": [
+      {
+        "metric": {
+          "__name__": "nonodb_shard_routing_epoch",
+          "collection": "epochdocs",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "shard": "0"
+        },
+        "value": [
+          1797125045.554,
+          "1"
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "nonodb_shard_routing_epoch",
+          "collection": "epochdocs",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "shard": "1"
+        },
+        "value": [
+          1797125045.554,
+          "1"
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "nonodb_shard_routing_epoch",
+          "collection": "epochdocs",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "shard": "2"
+        },
+        "value": [
+          1797125045.554,
+          "1"
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "nonodb_shard_routing_epoch",
+          "collection": "epochdocs",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "shard": "3"
+        },
+        "value": [
+          1797125045.554,
+          "1"
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "nonodb_shard_routing_epoch",
+          "collection": "epochdocs",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "shard": "4"
+        },
+        "value": [
+          1797125045.554,
+          "1"
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "nonodb_shard_routing_epoch",
+          "collection": "epochdocs",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "shard": "5"
+        },
+        "value": [
+          1797125045.554,
+          "1"
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "nonodb_shard_routing_epoch",
+          "collection": "epochdocs",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "shard": "6"
+        },
+        "value": [
+          1797125045.554,
+          "1"
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "nonodb_shard_routing_epoch",
+          "collection": "epochdocs",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "shard": "7"
+        },
+        "value": [
+          1797125045.554,
+          "1"
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "nonodb_shard_routing_epoch",
+          "collection": "epochdocs",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "shard": "8"
+        },
+        "value": [
+          1797125045.554,
+          "1"
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "nonodb_shard_routing_epoch",
+          "collection": "epochdocs",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "shard": "9"
+        },
+        "value": [
+          1797125045.554,
+          "1"
+        ]
+      }
+    ],
+    "resultType": "vector"
+  },
+  "status": "success"
+}

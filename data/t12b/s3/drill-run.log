@@ -1,0 +1,6 @@
+[2026-12-13T02:12:46Z] MinIO ready
+[2026-12-13T02:12:46Z] fixture: 2000 docs over 10 shards, per-shard [(0, 210), (1, 210), (2, 183), (3, 183), (4, 207), (5, 207), (6, 205), (7, 205), (8, 195), (9, 195)]
+[2026-12-13T02:12:47Z] backup job ok: 23399 bytes -> s3://nonodb-backups/t12b/t12b-s3/1797127966777/backup.zst
+[2026-12-13T02:12:48Z] S3 objects: ['t12b/t12b-s3/1797127966777/backup.zst', 't12b/t12b-s3/1797127966777/backup.zst.report.json']
+[2026-12-13T02:12:48Z] restore ok in 0.012s
+[2026-12-13T02:12:52Z] drill PASS: {"job_status_ok": true, "s3_objects_only_archive_and_report": true, "transient_hash_equals_s3_etag": true, "s3_object_size_matches_transient": true, "no_archive_in_source_after_backup": true, "staging_empty_after_backup": true, "no_local_backup_artifacts": true, "restore_target_catalog_present": true, "restore_target_shard_dirs": true, "per_shard_sha256_match": true, "per_shard_counts_match": true, "total_count_match": true, "archive_gone_after_cleanup": true, "no_repo_archive_copy": true, "s3_object_still_present": true, "archive_verify_ok": true}

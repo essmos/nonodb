@@ -179,6 +179,17 @@ pub struct WriteJob {
     pub durability: Durability,
 }
 
+/// The typed denial every write path returns on a node that may not accept
+/// writes: a replica, a standby, or a primary whose quorum lease expired. The
+/// single-store writer queue and the sharded dispatch path share this
+/// constructor so a blocked write always has the same `read_only` 403 shape.
+pub(crate) fn write_blocked() -> ApiError {
+    ApiError::new(
+        "read_only",
+        "replica is read-only; promote this node before accepting writes",
+    )
+}
+
 /// Writer thread loop. Ends when the channel is closed.
 pub fn run(
     store: Arc<Store>,
@@ -262,17 +273,15 @@ fn run_batch(store: &Store, cache: &QueryCache, quota: &Quota, jobs: Vec<WriteJo
         let err = ApiError {
             code: "wal_full".to_string(),
             message: "PITR WAL has reached its hard limit; wait for snapshot retention to prune covered segments".to_string(),
-        };
+            details: None,
+            };
         for job in jobs {
             let _ = job.resp.send(Err(err.clone()));
         }
         return;
     }
     if !crate::replicator::writable() {
-        let err = ApiError {
-            code: "read_only".to_string(),
-            message: "replica is read-only; promote this node before accepting writes".to_string(),
-        };
+        let err = write_blocked();
         for job in jobs {
             let _ = job.resp.send(Err(err.clone()));
         }
@@ -352,7 +361,7 @@ fn run_batch(store: &Store, cache: &QueryCache, quota: &Quota, jobs: Vec<WriteJo
                     // The transaction is committed and visible; only durability
                     // failed. Invalidate reads and dispatch live events anyway.
                     cache.invalidate();
-                    live::after_commit();
+                    live::after_commit(store);
                     let err = ApiError::from(e);
                     for job in jobs {
                         let _ = job.resp.send(Err(err.clone()));
@@ -365,7 +374,7 @@ fn run_batch(store: &Store, cache: &QueryCache, quota: &Quota, jobs: Vec<WriteJo
                 note_unsynced(store);
             }
             cache.invalidate();
-            live::after_commit();
+            live::after_commit(store);
             for (job, res) in jobs.into_iter().zip(results) {
                 let _ = job.resp.send(res);
             }
@@ -383,11 +392,19 @@ fn run_batch(store: &Store, cache: &QueryCache, quota: &Quota, jobs: Vec<WriteJo
 
 fn run_single(store: &Store, cache: &QueryCache, quota: &Quota, job: WriteJob) {
     metrics::inc(&metrics::WRITE_BATCHES);
+    // An atomic/isolated group runs job by job, outside `run_batch`, so the
+    // lease/role gate has to be repeated here or an atomic batch would still be
+    // accepted by a zombie primary.
+    if !crate::replicator::writable() {
+        let _ = job.resp.send(Err(write_blocked()));
+        return;
+    }
     if crate::wal::is_full(store) {
         let _ = job.resp.send(Err(ApiError {
             code: "wal_full".to_string(),
             message: "PITR WAL has reached its hard limit; wait for snapshot retention to prune covered segments".to_string(),
-        }));
+            details: None,
+            }));
         return;
     }
     if let Err(err) = quota.check_write(store, &[&job.req]) {
@@ -439,7 +456,7 @@ fn run_single(store: &Store, cache: &QueryCache, quota: &Quota, job: WriteJob) {
                     if sync {
                         if let Err(e) = store.force_sync() {
                             cache.invalidate();
-                            live::after_commit();
+                            live::after_commit(store);
                             let _ = job.resp.send(Err(ApiError::from(e)));
                             return;
                         }
@@ -449,7 +466,7 @@ fn run_single(store: &Store, cache: &QueryCache, quota: &Quota, job: WriteJob) {
                         note_unsynced(store);
                     }
                     cache.invalidate();
-                    live::after_commit();
+                    live::after_commit(store);
                     let _ = job.resp.send(Ok(value));
                 }
                 Err(e) => {
@@ -484,6 +501,8 @@ fn write_collection<'a>(
             Some(_) => return Err(vault::key_unexpected().into()),
             None => return Err(vault::not_a_vault_collection().into()),
         }
+    } else {
+        create_missing_as_columnar(store, wtxn, coll)?;
     }
     let c = store.collection_in(wtxn, coll)?;
     if c.profile().is_field_vault() {
@@ -491,6 +510,22 @@ fn write_collection<'a>(
         return Ok(c.with_field_vault(auth.key.clone(), &auth.tenant, &auth.kid)?);
     }
     Ok(c)
+}
+
+/// Creates a collection that a write implicitly references.
+///
+/// Insert/upsert on a missing collection has always materialised one. Public
+/// write paths now materialise the columnar default in this one LMDB
+/// environment instead of a new `standard` collection (owner decision).
+fn create_missing_as_columnar(
+    store: &Store,
+    wtxn: &mut nonodb_core::heed::RwTxn<'_>,
+    coll: &str,
+) -> Result<(), ApiError> {
+    if store.collection_profile_in_rw(wtxn, coll)?.is_none() {
+        store.create_collection_in(wtxn, coll, nonodb_core::CollectionProfile::Columnar)?;
+    }
+    Ok(())
 }
 
 fn standard_collection<'a>(
@@ -506,6 +541,7 @@ fn policy_collection<'a>(
     wtxn: &mut nonodb_core::heed::RwTxn<'_>,
     coll: &str,
 ) -> Result<Collection<'a>, ApiError> {
+    create_missing_as_columnar(store, wtxn, coll)?;
     Ok(store.collection_in(wtxn, coll)?)
 }
 
@@ -555,10 +591,11 @@ fn emit_event(
     replication: &mut ReplicationContext,
 ) -> Result<(), ApiError> {
     let target = store.collection_in(wtxn, coll)?;
-    let subscription_events = target.evaluate_subscriptions(wtxn, op, id, before, after)?;
+    // The writer never evaluates a subscription. Rules are logical metadata and
+    // a separate worker consumes the outbox below; the write transaction only
+    // appends the normal change event.
     live::collect_pending(&target, &*wtxn, coll, op, id, before, after)?;
     replication.capture(coll, op, id, before, after);
-    let _ = subscription_events;
     let Some(event) = events::change_event(coll, op, id, before, after, config) else {
         return Ok(());
     };
@@ -590,6 +627,66 @@ fn emit_by_id(
         config,
         replication,
     )
+}
+
+/// Builds the export documents of a completed graph-analytics job.
+///
+/// Shared by the single-store writer and the sharded export path so a job
+/// exported into a logical (sharded) collection writes the identical rows.
+pub(crate) fn export_documents(kind: &str, result: &Value) -> Result<Vec<Value>, ApiError> {
+    let mut docs = Vec::new();
+    match kind {
+        "connected_components" => {
+            for component in result["components"].as_array().into_iter().flatten() {
+                for node in component["nodes"].as_array().into_iter().flatten() {
+                    let Some(node_id) = node.as_str() else {
+                        return Err(ApiError {
+                            code: "invalid_query".into(),
+                            message: "analytic result node id is not a string".into(),
+
+                            details: None,
+                        });
+                    };
+                    docs.push(json!({
+                        "_id": format!("connected_components:{node_id}"),
+                        "kind": kind,
+                        "node_id": node_id,
+                        "component_id": component["id"].clone(),
+                        "size": component["size"].clone(),
+                    }));
+                }
+            }
+        }
+        "degree_distribution" => {
+            for item in result["items"].as_array().into_iter().flatten() {
+                let degree = item["degree"].as_u64().unwrap_or(0);
+                docs.push(json!({
+                    "_id": format!("degree_distribution:{degree}"),
+                    "kind": kind,
+                    "degree": item["degree"].clone(),
+                    "count": item["count"].clone(),
+                }));
+            }
+        }
+        _ => {
+            for item in result["items"].as_array().into_iter().flatten() {
+                let Some(id) = item["id"].as_str() else {
+                    return Err(ApiError {
+                        code: "invalid_query".into(),
+                        message: "analytic result item id is not a string".into(),
+
+                        details: None,
+                    });
+                };
+                let mut doc = item.as_object().cloned().unwrap_or_default();
+                doc.insert("_id".into(), json!(format!("{kind}:{id}")));
+                doc.insert("kind".into(), json!(kind));
+                doc.insert("node_id".into(), json!(id));
+                docs.push(Value::Object(doc));
+            }
+        }
+    }
+    Ok(docs)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -628,6 +725,8 @@ fn aggregate_target<'a>(
         return Err(ApiError {
             code: "invalid_query".into(),
             message: "$out/$merge cannot write to the internal `_events` collection".into(),
+
+            details: None,
         });
     }
     standard_collection(store, wtxn, target)
@@ -654,6 +753,8 @@ fn merge_needs_unique_index(
                 "$merge requires a unique index on the `on` fields: {}",
                 on.join(", ")
             ),
+
+            details: None,
         })
     }
 }
@@ -700,6 +801,8 @@ fn aggregate_out(
             let id = id::key_from_document(doc).ok_or_else(|| ApiError {
                 code: "invalid_id".into(),
                 message: "document has no valid _id".into(),
+
+                details: None,
             })?;
             emit_event(
                 store,
@@ -757,6 +860,8 @@ fn merge_when_matched_pipeline(
         return Err(ApiError {
             code: "invalid_query".into(),
             message: "$merge whenMatched pipeline must produce exactly one document".into(),
+
+            details: None,
         });
     }
     let replacement = out.pop().expect("checked length");
@@ -764,6 +869,8 @@ fn merge_when_matched_pipeline(
         return Err(ApiError {
             code: "invalid_query".into(),
             message: "$merge whenMatched pipeline must produce an object".into(),
+
+            details: None,
         });
     }
     Ok(replacement)
@@ -789,6 +896,8 @@ fn aggregate_merge(
             return Err(ApiError {
                 code: "invalid_query".into(),
                 message: "$merge inputs must be objects".into(),
+
+                details: None,
             });
         };
         let filter = merge_filter(&doc, &spec.on)?;
@@ -798,16 +907,22 @@ fn aggregate_merge(
             let id = id::key_from_document(&existing).ok_or_else(|| ApiError {
                 code: "invalid_id".into(),
                 message: "document has no valid _id".into(),
+
+                details: None,
             })?;
             let existing_id = existing.get("_id").cloned().ok_or_else(|| ApiError {
                 code: "invalid_id".into(),
                 message: "document has no valid _id".into(),
+
+                details: None,
             })?;
             if let Some(result_id) = obj.get("_id") {
                 if id::key_from_value(result_id).as_deref() != Some(id.as_str()) {
                     return Err(ApiError {
                         code: "invalid_query".into(),
                         message: "$merge cannot change an existing document `_id`".into(),
+
+                        details: None,
                     });
                 }
             }
@@ -820,6 +935,8 @@ fn aggregate_merge(
                         code: "invalid_query".into(),
                         message: "$merge matched an existing document and whenMatched is `fail`"
                             .into(),
+
+                        details: None,
                     });
                 }
                 nonodb_core::aggregate::MergeWhenMatched::Replace => {
@@ -861,6 +978,8 @@ fn aggregate_merge(
                             return Err(ApiError {
                                 code: "invalid_query".into(),
                                 message: "$merge cannot change an existing document `_id`".into(),
+
+                                details: None,
                             });
                         }
                     } else {
@@ -936,6 +1055,8 @@ fn aggregate_merge(
                         code: "invalid_query".into(),
                         message: "$merge found no matching document and whenNotMatched is `fail`"
                             .into(),
+
+                        details: None,
                     });
                 }
                 nonodb_core::aggregate::MergeWhenNotMatched::Insert => {
@@ -980,12 +1101,16 @@ fn aggregate_write(
     let spec = nonodb_core::aggregate::write_stage_spec(pipeline)?.ok_or_else(|| ApiError {
         code: "invalid_query".into(),
         message: "aggregation has no write stage".into(),
+
+        details: None,
     })?;
     if let Some(target_database) = &spec.database {
         if target_database != database {
             return Err(ApiError {
                 code: "invalid_query".into(),
                 message: "cross-database $out/$merge is not supported".into(),
+
+                details: None,
             });
         }
     }
@@ -1039,6 +1164,73 @@ fn create_field_vault_indexes(
     Ok(())
 }
 
+/// Executes one write request atomically on an already-resolved store.
+///
+/// The daemon's one-shard sharded fast path uses this with the shard's own
+/// `Store`, so `write_batch`, upsert and unique indexes keep one LMDB
+/// transaction exactly like plain columnar. It deliberately does not join the
+/// per-database writer queue: sharded data already lives outside that
+/// environment, and caller-side validation has run before this point.
+///
+/// A sharded write bypasses the root writer queue, so the shard's own
+/// replication log is appended inside the same transaction. Without it a
+/// replica replays every routed insert but misses the writes that take the
+/// one-shard atomic path (updates, atomic batches), which silently diverges the
+/// shard-replicated graph adjacency.
+pub(crate) fn execute_atomic_on_store_with_replication(
+    store: &Store,
+    req: &WriteReq,
+    origin: Option<&str>,
+    epoch: u64,
+) -> Result<Value, ApiError> {
+    let mut replication = ReplicationContext {
+        origin: origin.map(str::to_string),
+        changes: Vec::new(),
+        ops: Vec::new(),
+    };
+    let mut wtxn = store.write_txn()?;
+    match execute(store, &mut wtxn, req, &mut replication) {
+        Ok(value) => {
+            if let Some(origin) = origin {
+                // Only the changes this call captured: the SQL change buffer and
+                // the outbox belong to the root writer/drain paths. Draining
+                // them here would attribute a routed insert's staged event to
+                // this shard transaction and replay it as a second document
+                // write on the replica (`duplicate key`).
+                if !replication.changes.is_empty() || !replication.ops.is_empty() {
+                    capture_replicated_ttls(store, &mut wtxn, &mut replication.changes);
+                    if let Err(error) = store.append_replication_txn_ops_with_epoch_in(
+                        &mut wtxn,
+                        origin,
+                        epoch,
+                        replication.changes,
+                        replication.ops,
+                    ) {
+                        drop(wtxn);
+                        live::discard_pending();
+                        return Err(ApiError::from(error));
+                    }
+                }
+            }
+            match wtxn.commit() {
+                Ok(()) => {
+                    live::after_commit(store);
+                    Ok(value)
+                }
+                Err(error) => {
+                    live::discard_pending();
+                    Err(ApiError::from(nonodb_core::Error::from(error)))
+                }
+            }
+        }
+        Err(error) => {
+            drop(wtxn);
+            live::discard_pending();
+            Err(error)
+        }
+    }
+}
+
 fn execute(
     store: &Store,
     wtxn: &mut nonodb_core::heed::RwTxn<'_>,
@@ -1061,6 +1253,7 @@ fn execute(
                     code: "vault_key_required".into(),
                     message: "rotate_vault_key requires `old,new` pairs in X-NonoDB-Key-Id and X-NonoDB-Key"
                         .into(),
+                    details: None,
                 });
             };
             let old = nonodb_core::field_vault::Context::new(
@@ -1098,6 +1291,7 @@ fn execute(
             ttl_seconds,
             ttl_purge_history,
             timeseries,
+            columnar,
         } => {
             let _c = store.create_collection_with_ttl_and_purge_in(
                 wtxn,
@@ -1117,6 +1311,9 @@ fn execute(
                 c.set_timeseries_settings_in(wtxn, settings)?;
                 nonodb_core::timeseries::init_bucket_index(wtxn, store.env(), coll)?;
             }
+            if let Some(settings) = columnar {
+                c.set_columnar_settings_in(wtxn, settings)?;
+            }
             replication.capture_op(ReplicationOp::CollectionCreate {
                 name: coll.clone(),
                 profile: profile.as_str().to_string(),
@@ -1124,6 +1321,11 @@ fn execute(
                 ttl_field: None,
                 ttl_purge_history: *ttl_purge_history,
                 timeseries: timeseries
+                    .as_ref()
+                    .map(serde_json::to_string)
+                    .transpose()
+                    .map_err(nonodb_core::Error::from)?,
+                columnar: columnar
                     .as_ref()
                     .map(serde_json::to_string)
                     .transpose()
@@ -1163,6 +1365,25 @@ fn execute(
                 "coll": coll,
                 "ttl_seconds": ttl_seconds,
                 "purge_history": purge_history,
+            }))
+        }
+        WriteReq::SetCollectionColumnar { coll, settings } => {
+            let c = write_collection(store, wtxn, coll, None)?;
+            if !c.profile().is_columnar() {
+                return Err(nonodb_core::Error::Query(format!(
+                    "collection `{coll}` is not a columnar collection"
+                ))
+                .into());
+            }
+            settings.validate()?;
+            c.set_columnar_settings_in(wtxn, settings)?;
+            replication.capture_op(ReplicationOp::ColumnarSettings {
+                coll: coll.clone(),
+                settings: settings.clone(),
+            });
+            Ok(json!({
+                "coll": coll,
+                "columnar": settings,
             }))
         }
         WriteReq::SetCollectionTimeSeries { coll, settings } => {
@@ -1336,8 +1557,12 @@ fn execute(
             def.retention = retention.clone();
             // Creating a stream on a collection that does not exist yet is a
             // normal bootstrap step; create it as a standard collection instead
-            // of failing with "collection does not exist".
-            if store.collection_profile_in_rw(wtxn, coll)?.is_none() {
+            // of failing with "collection does not exist". A *sharded* logical
+            // collection has no root LMDB sub-database by design: creating one
+            // here would shadow the shards with an empty standard collection.
+            if store.sharded_catalog_in(&*wtxn, coll)?.is_none()
+                && store.collection_profile_in_rw(wtxn, coll)?.is_none()
+            {
                 store.create_collection_with_ttl_and_purge_in(
                     wtxn,
                     coll,
@@ -1354,6 +1579,7 @@ fn execute(
                     ttl_field: None,
                     ttl_purge_history: None,
                     timeseries: None,
+                    columnar: None,
                     field_vault_policy: None,
                 });
             }
@@ -1602,6 +1828,8 @@ fn execute(
             rule.validate().map_err(|message| ApiError {
                 code: "invalid_query".into(),
                 message,
+
+                details: None,
             })?;
             let _ = store.collection_in(wtxn, &rule.coll)?;
             crate::webhooks::ensure_events(store, wtxn, &rule.coll).map_err(ApiError::internal)?;
@@ -1688,6 +1916,14 @@ fn execute(
             let deleted = store.prune_history_in(wtxn, *limit)?;
             Ok(json!({ "pruned": deleted }))
         }
+        WriteReq::MaintainColumnar { coll } => {
+            let Some(settings) = store.columnar_settings(coll)? else {
+                return Ok(json!({ "buckets": 0 }));
+            };
+            let buckets =
+                nonodb_core::columnar::reencode_compact(wtxn, store.env(), coll, &settings)?;
+            Ok(json!({ "buckets": buckets }))
+        }
         WriteReq::Insert { coll, doc, vault } => {
             let c = write_collection(store, wtxn, coll, vault.as_ref())?;
             let config = event_config(store, wtxn, coll)?;
@@ -1764,82 +2000,10 @@ fn execute(
         WriteReq::ExportGraphResult { coll, kind, result } => {
             let c = standard_collection(store, wtxn, coll)?;
             let config = event_config(store, wtxn, coll)?;
-            let mut count = 0usize;
-            match kind.as_str() {
-                "connected_components" => {
-                    for component in result["components"].as_array().into_iter().flatten() {
-                        for node in component["nodes"].as_array().into_iter().flatten() {
-                            let Some(node_id) = node.as_str() else {
-                                return Err(ApiError {
-                                    code: "invalid_query".into(),
-                                    message: "analytic result node id is not a string".into(),
-                                });
-                            };
-                            let doc = json!({
-                                "_id": format!("connected_components:{node_id}"),
-                                "kind": kind,
-                                "node_id": node_id,
-                                "component_id": component["id"].clone(),
-                                "size": component["size"].clone(),
-                            });
-                            insert_export_doc(
-                                store,
-                                wtxn,
-                                &c,
-                                coll,
-                                config.as_ref(),
-                                replication,
-                                doc,
-                            )?;
-                            count += 1;
-                        }
-                    }
-                }
-                "degree_distribution" => {
-                    for item in result["items"].as_array().into_iter().flatten() {
-                        let degree = item["degree"].as_u64().unwrap_or(0);
-                        let doc = json!({
-                            "_id": format!("degree_distribution:{degree}"),
-                            "kind": kind,
-                            "degree": item["degree"].clone(),
-                            "count": item["count"].clone(),
-                        });
-                        insert_export_doc(
-                            store,
-                            wtxn,
-                            &c,
-                            coll,
-                            config.as_ref(),
-                            replication,
-                            doc,
-                        )?;
-                        count += 1;
-                    }
-                }
-                _ => {
-                    for item in result["items"].as_array().into_iter().flatten() {
-                        let Some(id) = item["id"].as_str() else {
-                            return Err(ApiError {
-                                code: "invalid_query".into(),
-                                message: "analytic result item id is not a string".into(),
-                            });
-                        };
-                        let mut doc = item.as_object().cloned().unwrap_or_default();
-                        doc.insert("_id".into(), json!(format!("{kind}:{id}")));
-                        doc.insert("kind".into(), json!(kind));
-                        doc.insert("node_id".into(), json!(id));
-                        insert_export_doc(
-                            store,
-                            wtxn,
-                            &c,
-                            coll,
-                            config.as_ref(),
-                            replication,
-                            Value::Object(doc),
-                        )?;
-                        count += 1;
-                    }
-                }
+            let docs = export_documents(kind, result)?;
+            let count = docs.len();
+            for doc in docs {
+                insert_export_doc(store, wtxn, &c, coll, config.as_ref(), replication, doc)?;
             }
             Ok(json!({ "exported": count }))
         }
@@ -1853,6 +2017,18 @@ fn execute(
             default_id,
             vault,
         } => {
+            // A non-upsert update on a missing collection affects nothing and
+            // must not materialise one: `delete-all; create_collection` and
+            // other cleanup-then-create sequences rely on the old single-store
+            // contract, where such a write left no registered collection.
+            if vault.is_none() && !*upsert && store.collection_profile_in_rw(wtxn, coll)?.is_none()
+            {
+                return Ok(json!({
+                    "matched": 0,
+                    "modified": 0,
+                    "upserted_id": Value::Null,
+                }));
+            }
             let c = write_collection(store, wtxn, coll, vault.as_ref())?;
             let config = event_config(store, wtxn, coll)?;
             let before_docs = if config.is_some() {
@@ -1902,6 +2078,7 @@ fn execute(
                         let id = id::key_from_document(before).ok_or_else(|| ApiError {
                             code: "invalid_id".into(),
                             message: "document has no valid _id".into(),
+                            details: None,
                         })?;
                         if out.moved.iter().any(|(old, _)| old == &id) {
                             continue;
@@ -2019,6 +2196,7 @@ fn execute(
                         .ok_or_else(|| ApiError {
                             code: "invalid_id".into(),
                             message: "document has no string _id".into(),
+                            details: None,
                         })?;
                     if *remove {
                         emit_event(
@@ -2088,6 +2266,12 @@ fn execute(
             multi,
             vault,
         } => {
+            // A delete on a missing collection deletes nothing and must stay a
+            // no-op for the catalogue, exactly like the single-store path that
+            // only opened an unregistered sub-database.
+            if vault.is_none() && store.collection_profile_in_rw(wtxn, coll)?.is_none() {
+                return Ok(json!({ "deleted": 0 }));
+            }
             let c = write_collection(store, wtxn, coll, vault.as_ref())?;
             let config = event_config(store, wtxn, coll)?;
             let before_docs = if config.is_some() {
@@ -2116,6 +2300,7 @@ fn execute(
                     let id = id::key_from_document(before).ok_or_else(|| ApiError {
                         code: "invalid_id".into(),
                         message: "document has no valid _id".into(),
+                        details: None,
                     })?;
                     emit_event(
                         store,
@@ -2173,8 +2358,16 @@ fn execute(
         }
         WriteReq::CreateIndexes { coll, indexes } => {
             let c = policy_collection(store, wtxn, coll)?;
-            c.create_indexes_txn(wtxn, indexes)?;
+            let report = c.create_indexes_report_txn(wtxn, indexes)?;
             for index in indexes {
+                let name = if index.name.is_empty() {
+                    index.fields.join("+")
+                } else {
+                    index.name.clone()
+                };
+                if !report.created.contains(&name) {
+                    continue;
+                }
                 replication.capture_op(ReplicationOp::IndexCreate {
                     coll: coll.clone(),
                     fields: index.fields.clone(),
@@ -2185,8 +2378,10 @@ fn execute(
                     geo: index.geo,
                 });
             }
-            let names: Vec<_> = indexes.iter().map(|index| index.fields.join("+")).collect();
-            Ok(json!({ "created": names }))
+            Ok(json!({
+                "created": report.created,
+                "unchanged": report.unchanged
+            }))
         }
         WriteReq::CreateSearchIndex { coll, index } => {
             let c = standard_collection(store, wtxn, coll)?;
@@ -2320,6 +2515,8 @@ fn execute(
                 return Err(ApiError {
                     code: "invalid_query".into(),
                     message: "graph `node_collection` must equal `coll`".into(),
+
+                    details: None,
                 });
             }
             let c = standard_collection(store, wtxn, coll)?;
@@ -2357,6 +2554,8 @@ fn execute(
             let c = store.collection_at(wtxn, edge)?.ok_or_else(|| ApiError {
                 code: "not_found".into(),
                 message: format!("collection `{edge}` does not exist"),
+
+                details: None,
             })?;
             let state = c.graph_rebuild_state_in(wtxn)?;
             let out = c.step_graph_rebuild_txn(wtxn, *limit)?;
@@ -2380,6 +2579,8 @@ fn execute(
                 return Err(ApiError {
                     code: "invalid_sql".into(),
                     message: "SQL writes require INSERT or UPDATE".into(),
+
+                    details: None,
                 });
             }
             let c = standard_collection(store, wtxn, prepared.collection())?;
@@ -2409,6 +2610,8 @@ fn execute(
                         return Err(ApiError {
                             code: e.code,
                             message: format!("write_batch operation {idx} failed: {}", e.message),
+
+                            details: None,
                         });
                     }
                 }
@@ -2462,6 +2665,93 @@ mod tests {
     }
 
     #[test]
+    fn columnar_changes_feed_events_and_do_not_evaluate_subscriptions() {
+        use nonodb_core::subscriptions::Subscription;
+
+        let (_dir, store) = setup();
+        execute_commit(
+            &store,
+            &WriteReq::CreateCollection {
+                coll: "items".into(),
+                profile: CollectionProfile::Columnar,
+                encryption: None,
+                ttl_seconds: None,
+                ttl_purge_history: None,
+                timeseries: None,
+                columnar: Some(nonodb_core::columnar::Settings::default()),
+            },
+        )
+        .unwrap();
+        execute_commit(
+            &store,
+            &WriteReq::CreateSubscription {
+                coll: "items".into(),
+                subscription: Subscription {
+                    name: "watch-items".into(),
+                    ops: vec!["insert".into()],
+                    filter: json!({"v": {"$gte": 1}}),
+                    ..Default::default()
+                },
+            },
+        )
+        .unwrap();
+
+        execute_commit(
+            &store,
+            &WriteReq::Insert {
+                coll: "items".into(),
+                doc: json!({"_id": "a", "v": 1}),
+                vault: None,
+            },
+        )
+        .unwrap();
+        execute_commit(
+            &store,
+            &WriteReq::Update {
+                coll: "items".into(),
+                filter: json!({"_id": "a"}),
+                update: json!({"$set": {"v": 2}}),
+                multi: false,
+                upsert: false,
+                array_filters: Vec::new(),
+                default_id: None,
+                vault: None,
+            },
+        )
+        .unwrap();
+        execute_commit(
+            &store,
+            &WriteReq::Delete {
+                coll: "items".into(),
+                filter: json!({"_id": "a"}),
+                multi: false,
+                vault: None,
+            },
+        )
+        .unwrap();
+        let events = all(&store, nonodb_core::events::EVENTS_COLLECTION);
+        let ops: Vec<&str> = events
+            .iter()
+            .filter(|event| event["payload"]["coll"] == json!("items"))
+            .filter(|event| event["payload"].get("subscription").is_none())
+            .filter_map(|event| event["payload"]["op"].as_str())
+            .collect();
+        assert_eq!(ops, vec!["insert", "update", "delete"]);
+        // No subscription evaluation happens in the writer: the rule is stored
+        // and the outbox carries only normal collection change events. A
+        // separate worker is responsible for matching it.
+        assert!(
+            !events
+                .iter()
+                .any(|event| event["type"] == json!("subscription.watch-items")),
+            "writer must not emit subscription events"
+        );
+        let rules = store.list_subscriptions("items").unwrap();
+        assert_eq!(rules.len(), 1);
+        assert!(!rules[0].last_matched, "writer must not update rule state");
+    }
+
+    #[test]
     fn timeseries_changes_feed_events_and_live() {
         use nonodb_core::subscriptions::{CountCondition, Subscription};
 
@@ -2480,6 +2770,7 @@ mod tests {
                 ttl_seconds: None,
                 ttl_purge_history: None,
                 timeseries: Some(settings),
+                columnar: None,
             },
         )
         .unwrap();
@@ -2494,24 +2785,6 @@ mod tests {
                 include_before: true,
                 include_after: true,
                 projection: None,
-            },
-        )
-        .unwrap();
-
-        // A persisted subscription also writes watch events into `_events`.
-        execute_commit(
-            &store,
-            &WriteReq::CreateSubscription {
-                coll: "metrics".into(),
-                subscription: Subscription {
-                    name: "watch-metrics".into(),
-                    ops: vec!["insert".into()],
-                    count: Some(CountCondition {
-                        gte: Some(2),
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                },
             },
         )
         .unwrap();
@@ -2542,7 +2815,7 @@ mod tests {
             },
         )
         .unwrap();
-        crate::live::after_commit();
+        crate::live::after_commit(&store);
         assert!(
             live_rx.try_recv().is_err(),
             "count threshold not reached yet"
@@ -2556,7 +2829,7 @@ mod tests {
             },
         )
         .unwrap();
-        crate::live::after_commit();
+        crate::live::after_commit(&store);
         let live = live_rx
             .try_recv()
             .expect("live subscription should fire at count >= 2");
@@ -2603,16 +2876,6 @@ mod tests {
             .find(|event| event["payload"]["op"] == json!("update"))
             .unwrap();
         assert_eq!(update_event["payload"]["after"]["value"], json!(7));
-        let subscription_events: Vec<&Value> = events
-            .iter()
-            .filter(|event| event["type"] == json!("subscription.watch-metrics"))
-            .collect();
-        assert_eq!(subscription_events.len(), 1);
-        assert_eq!(
-            subscription_events[0]["payload"]["count"],
-            json!(2),
-            "watch event carries the threshold count"
-        );
     }
 
     #[test]
@@ -2626,6 +2889,7 @@ mod tests {
                 profile: CollectionProfile::TimeSeries,
                 ttl_seconds: None,
                 ttl_purge_history: None,
+                columnar: None,
                 timeseries: Some(nonodb_core::timeseries::Settings {
                     time_field: "t".into(),
                     meta_field: Some("sym".into()),
@@ -2682,6 +2946,7 @@ mod tests {
                 profile: CollectionProfile::TimeSeries,
                 ttl_seconds: None,
                 ttl_purge_history: None,
+                columnar: None,
                 timeseries: Some(nonodb_core::timeseries::Settings {
                     time_field: "ts".into(),
                     ..Default::default()
@@ -2715,6 +2980,7 @@ mod tests {
                 ttl_seconds: None,
                 ttl_purge_history: None,
                 timeseries: Some(initial),
+                columnar: None,
             },
         )
         .unwrap();
@@ -2795,6 +3061,121 @@ mod tests {
     }
 
     #[test]
+    fn set_collection_columnar_validates_and_replicates() {
+        let (_dir, store) = setup();
+        execute_commit(
+            &store,
+            &WriteReq::CreateCollection {
+                coll: "events".into(),
+                profile: CollectionProfile::Columnar,
+                encryption: None,
+                ttl_seconds: None,
+                ttl_purge_history: None,
+                timeseries: None,
+                columnar: Some(nonodb_core::columnar::Settings {
+                    bucket_max_docs: 128,
+                    ..nonodb_core::columnar::Settings::default()
+                }),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            store
+                .columnar_settings("events")
+                .unwrap()
+                .unwrap()
+                .bucket_max_docs,
+            128
+        );
+
+        let mut wtxn = store.write_txn().unwrap();
+        let mut replication = ReplicationContext {
+            origin: Some("test".into()),
+            changes: Vec::new(),
+            ops: Vec::new(),
+        };
+        let out = execute(
+            &store,
+            &mut wtxn,
+            &WriteReq::SetCollectionColumnar {
+                coll: "events".into(),
+                settings: nonodb_core::columnar::Settings {
+                    bucket_max_docs: 64,
+                    bucket_max_bytes: 256 * 1024,
+                    ..nonodb_core::columnar::Settings::default()
+                },
+            },
+            &mut replication,
+        )
+        .unwrap();
+        wtxn.commit().unwrap();
+        assert_eq!(out["columnar"]["bucket_max_docs"], json!(64));
+        assert!(replication.ops.iter().any(|op| matches!(
+            op,
+            nonodb_core::replication::ReplicationOp::ColumnarSettings { .. }
+        )));
+        let stored = store.columnar_settings("events").unwrap().unwrap();
+        assert_eq!(stored.bucket_max_docs, 64);
+        assert_eq!(stored.bucket_max_bytes, 256 * 1024);
+
+        execute_commit(
+            &store,
+            &WriteReq::Insert {
+                coll: "events".into(),
+                doc: json!({"k": 1}),
+                vault: None,
+            },
+        )
+        .unwrap();
+        let stats = store.columnar_stats("events").unwrap().unwrap();
+        assert_eq!(stats.rows, 1);
+
+        let mut wtxn = store.write_txn().unwrap();
+        let mut replication = ReplicationContext {
+            origin: None,
+            changes: Vec::new(),
+            ops: Vec::new(),
+        };
+        let error = execute(
+            &store,
+            &mut wtxn,
+            &WriteReq::SetCollectionColumnar {
+                coll: "events".into(),
+                settings: nonodb_core::columnar::Settings {
+                    bucket_max_docs: 0,
+                    ..nonodb_core::columnar::Settings::default()
+                },
+            },
+            &mut replication,
+        )
+        .unwrap_err();
+        assert!(error.message.contains("bucket"));
+        drop(wtxn);
+
+        execute_commit(
+            &store,
+            &WriteReq::CreateCollection {
+                coll: "plain".into(),
+                profile: CollectionProfile::Standard,
+                encryption: None,
+                ttl_seconds: None,
+                ttl_purge_history: None,
+                timeseries: None,
+                columnar: None,
+            },
+        )
+        .unwrap();
+        let error = execute_commit(
+            &store,
+            &WriteReq::SetCollectionColumnar {
+                coll: "plain".into(),
+                settings: nonodb_core::columnar::Settings::default(),
+            },
+        );
+        assert!(error.is_err());
+    }
+
+    #[test]
     fn drop_collection_is_idempotent() {
         let (_dir, store) = setup();
         let c = store.collection("drop_me").unwrap();
@@ -2864,6 +3245,105 @@ mod tests {
     }
 
     #[test]
+    fn out_and_merge_write_through_columnar_collections() {
+        let (_dir, store) = setup();
+        for name in ["source", "target"] {
+            execute_commit(
+                &store,
+                &WriteReq::CreateCollection {
+                    coll: name.into(),
+                    profile: CollectionProfile::Columnar,
+                    encryption: None,
+                    ttl_seconds: None,
+                    ttl_purge_history: None,
+                    timeseries: None,
+                    columnar: Some(nonodb_core::columnar::Settings::default()),
+                },
+            )
+            .unwrap();
+        }
+        for doc in [
+            json!({"_id": "a", "k": 1, "v": "a"}),
+            json!({"_id": "b", "k": 2, "v": "b"}),
+        ] {
+            execute_commit(
+                &store,
+                &WriteReq::Insert {
+                    coll: "source".into(),
+                    doc,
+                    vault: None,
+                },
+            )
+            .unwrap();
+        }
+        store
+            .collection("target")
+            .unwrap()
+            .create_index("k", true)
+            .unwrap();
+        execute_commit(
+            &store,
+            &WriteReq::Insert {
+                coll: "target".into(),
+                doc: json!({"_id": "old", "k": 9, "v": "old"}),
+                vault: None,
+            },
+        )
+        .unwrap();
+        let out = execute_commit(
+            &store,
+            &WriteReq::Aggregate {
+                coll: "source".into(),
+                pipeline: vec![json!({"$out": "target"})],
+                max_time_ms: None,
+                database: "default".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(out["deleted"], 1);
+        assert_eq!(out["inserted"], 2);
+        assert_eq!(all(&store, "target").len(), 2);
+
+        execute_commit(
+            &store,
+            &WriteReq::Update {
+                coll: "source".into(),
+                filter: json!({"_id": "a"}),
+                update: json!({"$set": {"v": "updated"}}),
+                multi: false,
+                upsert: false,
+                array_filters: Vec::new(),
+                default_id: None,
+                vault: None,
+            },
+        )
+        .unwrap();
+        let merged = execute_commit(
+            &store,
+            &WriteReq::Aggregate {
+                coll: "source".into(),
+                pipeline: vec![
+                    json!({"$match": {"_id": "a"}}),
+                    json!({"$merge": {"into": "target", "on": "_id"}}),
+                ],
+                max_time_ms: None,
+                database: "default".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(merged["matched"], 1);
+        assert_eq!(
+            store
+                .collection("target")
+                .unwrap()
+                .find_by_key("a")
+                .unwrap()
+                .unwrap()["v"],
+            "updated"
+        );
+    }
+
+    #[test]
     fn failed_timeseries_unique_write_leaves_no_partial_rows() {
         let (_dir, store) = setup();
         let settings = nonodb_core::timeseries::Settings {
@@ -2879,6 +3359,7 @@ mod tests {
                 ttl_seconds: None,
                 ttl_purge_history: None,
                 timeseries: Some(settings),
+                columnar: None,
             },
         )
         .unwrap();
@@ -2980,6 +3461,7 @@ mod tests {
                     ttl_seconds: None,
                     ttl_purge_history: None,
                     timeseries: Some(settings.clone()),
+                    columnar: None,
                 },
             )
             .unwrap();
@@ -3214,5 +3696,175 @@ mod tests {
         let docs = all(&store, "target");
         assert_eq!(docs.len(), 1);
         assert_eq!(docs[0]["_id"], "old");
+    }
+
+    fn default_create_request(coll: &str) -> WriteReq {
+        WriteReq::CreateCollection {
+            coll: coll.into(),
+            profile: crate::resolve_create_profile(None, false, false, false).unwrap(),
+            encryption: None,
+            ttl_seconds: None,
+            ttl_purge_history: None,
+            timeseries: None,
+            columnar: Some(nonodb_core::columnar::Settings::default()),
+        }
+    }
+
+    #[test]
+    fn default_create_is_one_columnar_environment_with_atomic_writes() {
+        let (dir, store) = setup();
+        execute_commit(&store, &default_create_request("items")).unwrap();
+
+        // Columnar profile in the single LMDB environment: no sharded catalog
+        // and no per-collection shard directory exists.
+        assert_eq!(
+            store.collection_profile("items").unwrap(),
+            Some(CollectionProfile::Columnar)
+        );
+        assert!(!dir.path().join("catalog.json").exists());
+        assert!(!dir.path().join("items").exists());
+
+        store
+            .collection("items")
+            .unwrap()
+            .create_indexes(&[IndexSpec {
+                fields: vec!["sku".into()],
+                name: "sku_unique".into(),
+                directions: Vec::new(),
+                unique: true,
+                sparse: false,
+                partial_filter_expression: None,
+                include: Vec::new(),
+                geo: false,
+            }])
+            .unwrap();
+
+        execute_commit(
+            &store,
+            &WriteReq::Insert {
+                coll: "items".into(),
+                doc: json!({"_id": "a", "sku": "A"}),
+                vault: None,
+            },
+        )
+        .unwrap();
+        execute_commit(
+            &store,
+            &WriteReq::Insert {
+                coll: "items".into(),
+                doc: json!({"_id": "b", "sku": "B"}),
+                vault: None,
+            },
+        )
+        .unwrap();
+
+        // A duplicate on the unique non-`_id` index aborts the whole batch.
+        let error = execute_commit(
+            &store,
+            &WriteReq::Batch {
+                ops: vec![
+                    WriteReq::Insert {
+                        coll: "items".into(),
+                        doc: json!({"_id": "c", "sku": "C"}),
+                        vault: None,
+                    },
+                    WriteReq::Insert {
+                        coll: "items".into(),
+                        doc: json!({"_id": "d", "sku": "A"}),
+                        vault: None,
+                    },
+                ],
+            },
+        )
+        .unwrap_err();
+        assert_eq!(error.code, "duplicate_key");
+        let items = store.collection("items").unwrap();
+        assert_eq!(items.count(&json!({})).unwrap(), 2);
+        assert!(items.find_by_key("c").unwrap().is_none());
+        assert!(items.find_by_key("d").unwrap().is_none());
+
+        // The unique index still rejects a direct duplicate insert.
+        let error = execute_commit(
+            &store,
+            &WriteReq::Insert {
+                coll: "items".into(),
+                doc: json!({"_id": "e", "sku": "A"}),
+                vault: None,
+            },
+        )
+        .unwrap_err();
+        assert_eq!(error.code, "duplicate_key");
+
+        // A successful batch commits both documents atomically.
+        execute_commit(
+            &store,
+            &WriteReq::Batch {
+                ops: vec![
+                    WriteReq::Insert {
+                        coll: "items".into(),
+                        doc: json!({"_id": "f", "sku": "F"}),
+                        vault: None,
+                    },
+                    WriteReq::Insert {
+                        coll: "items".into(),
+                        doc: json!({"_id": "g", "sku": "G"}),
+                        vault: None,
+                    },
+                ],
+            },
+        )
+        .unwrap();
+        assert_eq!(items.count(&json!({})).unwrap(), 4);
+    }
+
+    #[test]
+    fn legacy_standard_profile_never_creates_a_standard_collection() {
+        let (_dir, store) = setup();
+        let profile = crate::resolve_create_profile(Some("standard"), false, false, false).unwrap();
+        assert_eq!(profile, CollectionProfile::Columnar);
+        execute_commit(
+            &store,
+            &WriteReq::CreateCollection {
+                coll: "legacy".into(),
+                profile,
+                encryption: None,
+                ttl_seconds: None,
+                ttl_purge_history: None,
+                timeseries: None,
+                columnar: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            store.collection_profile("legacy").unwrap(),
+            Some(CollectionProfile::Columnar)
+        );
+
+        // Core keeps the legacy standard profile for fixtures/imports/backups.
+        store
+            .create_collection("imported", CollectionProfile::Standard)
+            .unwrap();
+        assert_eq!(
+            store.collection_profile("imported").unwrap(),
+            Some(CollectionProfile::Standard)
+        );
+    }
+
+    #[test]
+    fn implicit_write_create_is_columnar() {
+        let (_dir, store) = setup();
+        execute_commit(
+            &store,
+            &WriteReq::Insert {
+                coll: "implicit".into(),
+                doc: json!({"_id": "a"}),
+                vault: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            store.collection_profile("implicit").unwrap(),
+            Some(CollectionProfile::Columnar)
+        );
     }
 }

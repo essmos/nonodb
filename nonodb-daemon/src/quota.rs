@@ -190,7 +190,6 @@ impl Quota {
         let usage = self.usage(store)?;
         Ok(self.evaluate(usage))
     }
-
     fn evaluate(&self, usage: QuotaUsage) -> QuotaReport {
         let limits = self.limits();
         let soft = soft_percent();
@@ -231,6 +230,10 @@ impl Quota {
         }
     }
 
+    /// Global usage for one database: the single root environment plus every
+    /// shard of every logical sharded collection. A quota is per database, so
+    /// ten shards each at 15 % are one database at 150 %, not ten green
+    /// databases.
     fn usage(&self, store: &nonodb_core::Store) -> Result<QuotaUsage, ApiError> {
         let stats = store.storage_stats()?;
         let mut data = 0u64;
@@ -249,12 +252,39 @@ impl Quota {
             .ok_or_else(|| ApiError::internal("quota path has no parent directory"))?;
         let sidecar = directory_bytes(&root.join("search"))
             .saturating_add(directory_bytes(&root.join("vector-ann")));
-        Ok(QuotaUsage {
+        let mut usage = QuotaUsage {
             data_bytes: data,
             index_bytes: index,
             history_bytes: history,
             sidecar_bytes: sidecar,
-        })
+        };
+        for name in store.sharded_names().map_err(ApiError::from)? {
+            match crate::sharding::cached_sharded_read(root, &name) {
+                Ok(collection) => match collection.storage_usage() {
+                    Ok(sharded) => {
+                        usage.data_bytes = usage.data_bytes.saturating_add(sharded.data_bytes);
+                        usage.index_bytes = usage.index_bytes.saturating_add(sharded.index_bytes);
+                        usage.history_bytes =
+                            usage.history_bytes.saturating_add(sharded.history_bytes);
+                        usage.sidecar_bytes =
+                            usage.sidecar_bytes.saturating_add(sharded.sidecar_bytes);
+                    }
+                    Err(error) => tracing::warn!(
+                        database = %self.database,
+                        collection = %name,
+                        %error,
+                        "quota usage skipped an unreadable sharded collection"
+                    ),
+                },
+                Err(error) => tracing::warn!(
+                    database = %self.database,
+                    collection = %name,
+                    message = %error.message,
+                    "quota usage skipped a sharded collection that cannot be opened"
+                ),
+            }
+        }
+        Ok(usage)
     }
 
     /// Reject a writer batch when a resource is exhausted or the request
@@ -265,8 +295,7 @@ impl Quota {
         store: &nonodb_core::Store,
         jobs: &[&WriteReq],
     ) -> Result<(), ApiError> {
-        let limits = self.limits();
-        if limits.is_unlimited() {
+        if self.limits().is_unlimited() {
             return Ok(());
         }
         let mut growth = Growth::default();
@@ -278,9 +307,54 @@ impl Quota {
                 estimate = estimate.saturating_add(format!("{req:?}").len() as u64);
             }
         }
+        self.check_growth(store, growth, estimate)
+    }
+
+    /// Pre-flight check for a request that a sharded collection will execute
+    /// outside the writer queue. It returns `Ok` for every request that does
+    /// not target a sharded collection, because the writer applies the same
+    /// check for the single-environment path.
+    ///
+    /// The decision is taken before `try_execute` touches any shard, so a
+    /// `quota_exceeded` denial can never leave a partial write behind.
+    pub fn check_request(
+        &self,
+        store: &nonodb_core::Store,
+        req: &crate::protocol::Request,
+    ) -> Result<(), ApiError> {
+        if self.limits().is_unlimited() || req.is_read_only() {
+            return Ok(());
+        }
+        let mut sharded = false;
+        for coll in req.collections() {
+            if matches!(store.sharded_catalog(&coll), Ok(Some(_))) {
+                sharded = true;
+                break;
+            }
+        }
+        if !sharded {
+            return Ok(());
+        }
+        let growth = Growth::for_api_request(req);
         if !growth.any() {
             return Ok(());
         }
+        let estimate = serde_json::to_vec(req)
+            .map(|encoded| encoded.len() as u64)
+            .unwrap_or(0);
+        self.check_growth(store, growth, estimate)
+    }
+
+    fn check_growth(
+        &self,
+        store: &nonodb_core::Store,
+        growth: Growth,
+        estimate: u64,
+    ) -> Result<(), ApiError> {
+        if self.limits().is_unlimited() || !growth.any() {
+            return Ok(());
+        }
+        let limits = self.limits();
         let usage = self.usage(store)?;
         let report = self.evaluate(usage);
         if report.status != "ok" {
@@ -319,6 +393,8 @@ impl Quota {
                 return Err(ApiError {
                     code: "quota_exceeded".to_string(),
                     message,
+
+                    details: None,
                 });
             }
         }
@@ -393,6 +469,92 @@ impl Growth {
         self.sidecar |= other.sidecar;
     }
 
+    /// Growth for a request the sharded path executes outside the writer
+    /// queue. Only the resource classes matter for the quota decision, so this
+    /// mirrors `for_request` at the operation level. Read-only requests and
+    /// pure read paths never reach here (the caller checks first).
+    fn for_api_request(req: &crate::protocol::Request) -> Self {
+        use crate::protocol::Request;
+        let document = Self {
+            data: true,
+            index: true,
+            history: true,
+            sidecar: false,
+        };
+        match req {
+            Request::Insert { .. }
+            | Request::InsertMany { .. }
+            | Request::Update { .. }
+            | Request::Sql { .. }
+            | Request::Aggregate { .. }
+            | Request::Batch { .. }
+            | Request::WriteBatch { .. }
+            | Request::ExportGraphJob { .. } => document,
+            Request::FindAndModify { remove, .. } => {
+                if *remove {
+                    Self::default()
+                } else {
+                    document
+                }
+            }
+            // Space-releasing operations stay allowed after a quota is hit so
+            // an operator can recover without raising the limit.
+            Request::Delete { .. }
+            | Request::DropCollection { .. }
+            | Request::DropIndex { .. }
+            | Request::DropTextIndex { .. }
+            | Request::DropFuzzyIndex { .. }
+            | Request::DropVectorIndex { .. }
+            | Request::DropGraph { .. }
+            | Request::CancelGraphRebuild { .. }
+            | Request::CancelGraphJob { .. }
+            | Request::CloseCursor { .. }
+            | Request::DeleteSubscription { .. }
+            | Request::DeleteWebhook { .. }
+            | Request::RetainTimeSeries { .. }
+            | Request::DropStream { .. }
+            | Request::ResetStreamGroup { .. }
+            | Request::DeleteStreamGroup { .. }
+            | Request::CommitStreamGroup { .. }
+            | Request::ClaimStreamGroup { .. }
+            | Request::NackStreamGroup { .. }
+            | Request::PruneStream { .. }
+            | Request::RetryStreamDead { .. }
+            | Request::DropStreamDead { .. } => Self::default(),
+            Request::CreateIndex { .. }
+            | Request::CreateIndexes { .. }
+            | Request::Reindex { .. }
+            | Request::CreateStream { .. } => Self {
+                index: true,
+                ..Self::default()
+            },
+            Request::CreateTextIndex { .. }
+            | Request::CreateFuzzyIndex { .. }
+            | Request::CreateVectorIndex { .. } => Self {
+                index: true,
+                sidecar: true,
+                ..Self::default()
+            },
+            Request::SetCollectionHistory { max_versions, .. } => Self {
+                history: *max_versions > 0,
+                ..Self::default()
+            },
+            Request::CreateCollection { .. }
+            | Request::SetGraph { .. }
+            | Request::ReindexGraph { .. }
+            | Request::SetCollectionTtl { .. }
+            | Request::SetCollectionTtlAfter { .. }
+            | Request::SetCollectionTimeSeries { .. }
+            | Request::SetCollectionColumnar { .. }
+            | Request::BackfillCollectionTtl { .. } => Self {
+                data: true,
+                ..Self::default()
+            },
+            // Everything else is metadata or a read and adds no storage.
+            _ => Self::default(),
+        }
+    }
+
     fn grows(self, resource: Resource) -> bool {
         match resource {
             Resource::Data => self.data,
@@ -435,6 +597,7 @@ impl Growth {
             | CancelGraphRebuild { .. }
             | PruneSubscriptions
             | PruneHistory { .. }
+            | MaintainColumnar { .. }
             | Expire { .. }
             | DeleteSubscription { .. }
             | DeleteWebhook { .. }
@@ -448,6 +611,7 @@ impl Growth {
             | SetCollectionTtl { .. }
             | SetCollectionTtlAfter { .. }
             | SetCollectionTimeSeries { .. }
+            | SetCollectionColumnar { .. }
             | BackfillCollectionTtl { .. } => Self {
                 data: true,
                 ..Self::default()

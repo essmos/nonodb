@@ -1,0 +1,46 @@
+  single http_healthz x150 x3
+  single http_readyz x60 x3
+  single http_readyz_write x60 x3
+  single http_server x150 x3
+  single http_network x150 x3
+  single http_network_firewall_put x60 x3
+  single http_network_firewall_delete x60 x3
+  single http_auth x150 x3
+  single http_capabilities x150 x3
+  single http_list_collections x120 x3
+  single http_healthz_plus_sidebar x100 x3
+  single admin_database_stats x30 x3
+  single admin_get_quota x100 x3
+  single admin_set_quota x60 x3
+  single admin_sync x30 x3
+  single admin_map_info x100 x3
+  single admin_resize_map x10 x3
+  single wire_hello_buildinfo_getparameter x40 x3
+  sharded http_healthz x150 x3
+  sharded http_readyz x60 x3
+  sharded http_readyz_write x60 x3
+  sharded http_server x150 x3
+  sharded http_network x150 x3
+  sharded http_network_firewall_put x60 x3
+  sharded http_network_firewall_delete x60 x3
+  sharded http_auth x150 x3
+  sharded http_capabilities x150 x3
+  sharded http_list_collections x120 x3
+  sharded http_healthz_plus_sidebar x100 x3
+  sharded admin_database_stats x30 x3
+  sharded admin_get_quota x100 x3
+  sharded admin_set_quota x60 x3
+  sharded admin_sync x30 x3
+  sharded admin_map_info x100 x3
+  sharded admin_resize_map x10 x3
+  sharded wire_hello_buildinfo_getparameter x40 x3
+{
+  "rows": 16,
+  "measured": 15,
+  "typed_reason": 1,
+  "missing": 0,
+  "endpoints": 19,
+  "endpoint_measured": 18,
+  "endpoint_typed_reason": 1,
+  "backlog_text_present": false
+}

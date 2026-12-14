@@ -322,6 +322,7 @@ pub async fn join(
             let api = ApiError {
                 code: "pairing_failed".into(),
                 message,
+                details: None,
             };
             failure(error_status(&api), &api.code, api.message)
         }
