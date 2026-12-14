@@ -1,0 +1,36 @@
+{
+  "data": {
+    "result": [
+      {
+        "metric": {
+          "__name__": "nonodb_shard_map_used_ratio",
+          "collection": "mapfull",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "shard": "0"
+        },
+        "value": [
+          1797125045.55,
+          "0.87109375"
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "nonodb_shard_map_used_ratio",
+          "collection": "mapfull",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "shard": "1"
+        },
+        "value": [
+          1797125045.55,
+          "0.87109375"
+        ]
+      }
+    ],
+    "resultType": "vector"
+  },
+  "status": "success"
+}

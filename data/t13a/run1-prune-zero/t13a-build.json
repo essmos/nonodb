@@ -1,0 +1,108 @@
+{
+  "phase": "build",
+  "rows_requested": 20000000,
+  "rows_inserted": 20000000,
+  "shards": 10,
+  "chunk": 2000,
+  "origin": "node-a",
+  "epoch": 1,
+  "insert_elapsed_ms": 1711800,
+  "primary_du_bytes": 5525172353,
+  "snapshot": {
+    "root": "data/t13a/primary",
+    "shards": [
+      {
+        "applied": 0,
+        "epoch": 0,
+        "head": 10000,
+        "id_sha256": "09330bb7c806afd66e28da71463c9c14280c1d9acc4971f3b6cefc75ab59b009",
+        "relative": "docs/shard-0000",
+        "rows": 2000276,
+        "shard": 0
+      },
+      {
+        "applied": 0,
+        "epoch": 0,
+        "head": 10000,
+        "id_sha256": "47a1afa4fc39170d7d22bc81bfa5cf72ca5361ecbda8bff21fcb0f58d3f4e19d",
+        "relative": "docs/shard-0001",
+        "rows": 2000277,
+        "shard": 1
+      },
+      {
+        "applied": 0,
+        "epoch": 0,
+        "head": 10000,
+        "id_sha256": "956321b52cedebef63e9b8d3f1fdb2f03895b90872d1cb77db17646d982109a7",
+        "relative": "docs/shard-0002",
+        "rows": 2000733,
+        "shard": 2
+      },
+      {
+        "applied": 0,
+        "epoch": 0,
+        "head": 10000,
+        "id_sha256": "fc9ec2e80ce6792364645ac672317c7b4f527459aeb1dc931395beda628b2442",
+        "relative": "docs/shard-0003",
+        "rows": 2000733,
+        "shard": 3
+      },
+      {
+        "applied": 0,
+        "epoch": 0,
+        "head": 10000,
+        "id_sha256": "aa7bae5d080d9749652cbc2be4da8ac4f732f3edda3b15f3327502fbba87c1e8",
+        "relative": "docs/shard-0004",
+        "rows": 1999625,
+        "shard": 4
+      },
+      {
+        "applied": 0,
+        "epoch": 0,
+        "head": 10000,
+        "id_sha256": "6bfa427832733b77981bdf08d1429208b0d197019333aa9c212e15239c9dd600",
+        "relative": "docs/shard-0005",
+        "rows": 1999625,
+        "shard": 5
+      },
+      {
+        "applied": 0,
+        "epoch": 0,
+        "head": 10000,
+        "id_sha256": "959fe4b67a5ec11753fa10eec3b4213c62f562693a3627a7d3787e41341c8918",
+        "relative": "docs/shard-0006",
+        "rows": 1999823,
+        "shard": 6
+      },
+      {
+        "applied": 0,
+        "epoch": 0,
+        "head": 10000,
+        "id_sha256": "e83bd9c8b9daa5dfa2e7f92e0deefca81081db9faaae45c73f542c34a0500159",
+        "relative": "docs/shard-0007",
+        "rows": 1999822,
+        "shard": 7
+      },
+      {
+        "applied": 0,
+        "epoch": 0,
+        "head": 10000,
+        "id_sha256": "db95eb53b6063e37d77673acdd4dcc43395dd0deaa4a7d089ffd09961235d22c",
+        "relative": "docs/shard-0008",
+        "rows": 1999543,
+        "shard": 8
+      },
+      {
+        "applied": 0,
+        "epoch": 0,
+        "head": 10000,
+        "id_sha256": "1ac3dd4945e4bf31a2c9e4137e227d8e8ca09a6839089c44c71cc8b4d7cb7880",
+        "relative": "docs/shard-0009",
+        "rows": 1999543,
+        "shard": 9
+      }
+    ],
+    "total_rows": 20000000
+  },
+  "note": "build log rates: 1M 9.5s -> 20M 1711.8s; initial build snapshot via streamed find because shard_replication::sorted_id_checksum hits the 100k unbounded-find budget at 2M rows/shard"
+}

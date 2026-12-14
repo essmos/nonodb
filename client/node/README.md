@@ -67,13 +67,33 @@ Enable history per collection with `set_collection_history(coll, max_versions)`,
 ## Document TTL
 
 ```js
-await db.createCollection('sessions', 'standard', 86400);
+await db.createCollection('sessions', null, 86400);
 await db.setCollectionTtl('sessions', 3600);
 const ttl = await db.collectionTtl('sessions');
 ```
 
 Documents use the reserved `_ttl` field for a per-document override. See
 [Document TTL](../../docs/ttl.md).
+
+## Collection storage
+
+New collections are columnar; the storage type is not a choice. Pass no
+profile (or `null`) and optionally tune buckets:
+
+```js
+await db.createCollection('events', null, null, null, null, {
+  bucket_max_docs: 512,
+  compression: 'balanced',
+});
+await db.getCollectionColumnar('events');
+await db.setCollectionColumnar('events', { compression: 'max' });
+```
+
+`profile` is only for features: `'vault'` and `'timeseries'`. The legacy
+`'standard'`/`'columnar'` values are accepted but send no storage profile.
+Existing standard collections still work and are migrated offline with
+`nonodb-cli migrate-collection`.
+See [Columnar collections](../../docs/columnar.md).
 
 ## Aggregation
 
@@ -153,6 +173,23 @@ await articles.dropVectorIndex('embedding');
 sidecar accelerates unfiltered queries. Missing or wrong-length vectors are
 skipped. See [Vector search](../../docs/clients.md#vector-search)
 for common semantics and the other clients.
+
+## Sharded collections
+
+```js
+await db.createShardedCollection('events', { shards: 10, shardKey: 'hash' });
+const info = await db.collectionInfo('events');
+assert.equal(info.sharded, true);
+
+const cursor = await db.collection('events').findCursor({}, { batchSize: 500 });
+for await (const doc of cursor) consume(doc);
+await cursor.close();
+```
+
+The daemon routes `_id` to one shard and merges reads, so the client keeps one
+endpoint. `err instanceof NonoDBError && err.isUnsupported` is the typed
+sharded refusal. `listCollections`, `collectionInfo`, `shardedInfo` and
+`shardingCapability` expose the same metadata the other clients use.
 
 ## Vault collections
 

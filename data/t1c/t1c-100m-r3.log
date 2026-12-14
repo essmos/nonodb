@@ -1,0 +1,4 @@
+t1c op=get_collection_metrics ms=14.141 ok=true value={"buckets":870,"data_bytes":29571458604,"id_bytes":5600013440,"open_bytes":84260,"rows":100000045,"sealed_bytes":29571374344,"shards":10}
+t1c op=get_collection_columnar ms=0.342 ok=true value={"settings":{"bucket_max_bytes":524288,"bucket_max_docs":512,"compression":"balanced","storage":"segment"},"shards":10,"write_profile":"segment"}
+t1c op=index_status ms=0.000 ok=true value=0
+t1c op=backfill_collection_ttl ms=13.170 ok=true value={"scanned":1000,"shards":10}

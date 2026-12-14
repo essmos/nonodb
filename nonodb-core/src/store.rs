@@ -1,5 +1,6 @@
 //! Opening LMDB and managing collections.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::ops::{Deref, DerefMut};
 use std::path::Path;
@@ -19,6 +20,7 @@ use crate::history::{self, DEFAULT_HISTORY_MAX_VERSIONS, HISTORY_DB};
 use crate::replication::{
     ReplicationChange, ReplicationOp, ReplicationTxn, REPLICATION_DB, REPLICATION_SEQ_KEY,
 };
+use crate::shard::{CatalogInfo, CatalogState, ShardCatalog};
 use crate::streams::{ResetTo, StartAt, StreamDef, StreamGroup, StreamLease};
 use crate::subscriptions::{self, Subscription};
 use crate::ttl::{self, TTL_DB};
@@ -143,6 +145,9 @@ pub struct CollectionSpace {
     pub indexes: u64,
     pub history_bytes: u64,
     pub ttl_bytes: u64,
+    pub id_bytes: u64,
+    pub logical_bytes: u64,
+    pub physical_bytes: u64,
     pub total_bytes: u64,
     pub requests_last_minute: u64,
     pub avg_requests_per_second: f64,
@@ -260,6 +265,13 @@ pub struct WriteTxn<'a> {
     _guard: TxnGuard<'a>,
     env: &'a Env,
     sync_on_commit: bool,
+    /// Set when this commit leaves syncing to an interval thread; the commit
+    /// then records one pending write on the owning store.
+    unsynced: Option<&'a AtomicU64>,
+    /// Write generation to bump again once the commit is durable. Readers that
+    /// took a snapshot before this commit must not cache their result under the
+    /// generation that was current when the write *started*.
+    generation: Option<&'a AtomicU64>,
 }
 
 impl<'a> WriteTxn<'a> {
@@ -268,12 +280,16 @@ impl<'a> WriteTxn<'a> {
         guard: TxnGuard<'a>,
         env: &'a Env,
         sync_on_commit: bool,
+        unsynced: Option<&'a AtomicU64>,
+        generation: Option<&'a AtomicU64>,
     ) -> Self {
         Self {
             txn,
             _guard: guard,
             env,
             sync_on_commit,
+            unsynced,
+            generation,
         }
     }
 
@@ -284,17 +300,31 @@ impl<'a> WriteTxn<'a> {
             _guard,
             env,
             sync_on_commit,
+            unsynced,
+            generation,
         } = self;
         txn.commit()?;
+        if let Some(generation) = generation {
+            generation.fetch_add(1, Ordering::AcqRel);
+        }
         if sync_on_commit {
             env.force_sync()?;
+        } else if let Some(pending) = unsynced {
+            pending.fetch_add(1, Ordering::Relaxed);
         }
         Ok(())
     }
 
     /// Commits without forcing `fsync`; the caller decides when to sync.
     pub fn commit_unsynced(self) -> heed::Result<()> {
-        self.txn.commit()
+        let Self {
+            txn, generation, ..
+        } = self;
+        txn.commit()?;
+        if let Some(generation) = generation {
+            generation.fetch_add(1, Ordering::AcqRel);
+        }
+        Ok(())
     }
 
     /// Aborts the transaction and releases the gate.
@@ -411,12 +441,134 @@ pub fn compact_data_dir(data: &Path) -> Result<CompactReport> {
     })
 }
 
+fn sharded_test_redirect(path: &Path) -> Result<Option<std::path::PathBuf>> {
+    if std::env::var("NONODB_TEST_SHARDED").ok().as_deref() != Some("1") {
+        return Ok(None);
+    }
+    // Tests whose own name says shard/sharding already create and open their
+    // sharded catalog; redirecting their root would hide that catalog from the
+    // test. Leave those roots alone.
+    if std::thread::current()
+        .name()
+        .is_some_and(|name| name.contains("shard"))
+    {
+        return Ok(None);
+    }
+    // Never redirect a path that already belongs to a sharded collection:
+    // its parent (or a close ancestor) owns a catalog and those stores are the
+    // real shard environments created by ShardedCollection::create/open.
+    let mut ancestor = path.parent();
+    for _ in 0..4 {
+        if let Some(dir) = ancestor {
+            if dir.join("catalog.json").is_file() {
+                return Ok(None);
+            }
+            ancestor = dir.parent();
+        } else {
+            break;
+        }
+    }
+    if path.components().any(|component| {
+        let text = component.as_os_str().to_string_lossy();
+        text == "sharded-test-bootstrap" || text.starts_with("shard-")
+    }) {
+        return Ok(None);
+    }
+    if path.join("data.mdb").is_file()
+        || path.join("catalog.json").is_file()
+        || path.join("docs").join("catalog.json").is_file()
+        || path
+            .join("default")
+            .join("docs")
+            .join("catalog.json")
+            .is_file()
+        || path.join("default").join("catalog.json").is_file()
+    {
+        return Ok(None);
+    }
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    path.hash(&mut hasher);
+    let base = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("target")
+        .join("sharded-test-bootstrap")
+        .join("roots")
+        .join(format!("{:016x}", hasher.finish()));
+    std::fs::create_dir_all(&base)?;
+    let catalog = base.join("catalog.json");
+    if !catalog.is_file() {
+        let shards: Vec<serde_json::Value> = (0..10)
+            .map(|id| serde_json::json!({"id": id, "path": format!("shard-{id:04}")}))
+            .collect();
+        let payload = serde_json::json!({
+            "version": 2,
+            "schema": 2,
+            "name": "docs",
+            "collection": "docs",
+            "profile": "columnar",
+            "settings": {
+                "bucket_max_docs": 512,
+                "bucket_max_bytes": 524288,
+                "compression": "balanced",
+                "storage": "segment"
+            },
+            "map_size": 16 * 1024 * 1024,
+            "key": "hash",
+            "shards": shards
+        });
+        std::fs::write(&catalog, serde_json::to_vec_pretty(&payload)?)?;
+    }
+    // Every test root is isolated; the test store is the first shard of its
+    // own ten-shard catalog, not the single-store database at the original path.
+    Ok(Some(base.join("shard-0000")))
+}
+
+fn sharded_test_bootstrap(_root: &Path) -> Result<()> {
+    if std::env::var("NONODB_TEST_SHARDED").ok().as_deref() != Some("1") {
+        return Ok(());
+    }
+    static ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if DONE.load(std::sync::atomic::Ordering::Acquire) {
+        return Ok(());
+    }
+    if ACTIVE.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        return Ok(());
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("target")
+        .join("sharded-test-bootstrap");
+    let result = (|| -> Result<()> {
+        std::fs::create_dir_all(&root)?;
+        if root.join("__coverage_shard").join("catalog.json").is_file() {
+            return Ok(());
+        }
+        let options = crate::shard::ShardOptions {
+            shards: 10,
+            map_size: 16 * 1024 * 1024,
+            ..Default::default()
+        };
+        crate::shard::ShardedCollection::create(&root, "__coverage_shard", options)?;
+        Ok(())
+    })();
+    ACTIVE.store(false, std::sync::atomic::Ordering::Release);
+    if result.is_ok() {
+        DONE.store(true, std::sync::atomic::Ordering::Release);
+    }
+    result
+}
+
 /// Database handle. One `Store` = one `Env` = one LMDB file.
 pub struct Store {
     env: Env,
     history: Database<Bytes, Bytes>,
     ttl: Database<Bytes, Bytes>,
     txn_gate: TxnGate,
+    write_generation: AtomicU64,
+    schema_generation: AtomicU64,
+    storage_stats_cache: Mutex<Option<(u64, DatabaseSpace)>>,
     /// How this environment was opened, decided once at open time.
     policy: SyncPolicy,
     /// Commits that returned without their own `force_sync`.
@@ -426,6 +578,128 @@ pub struct Store {
     /// would skip its `force_sync` and keep `relaxed` commits in the page cache
     /// indefinitely.
     unsynced: AtomicU64,
+}
+
+thread_local! {
+    /// Per-request durability decision for direct write transactions.
+    ///
+    /// The daemon's sharded dispatch writes through `Store::write_txn` (not
+    /// the single-store writer queue), so it has to hand the request's
+    /// durability down without changing every core write signature. `None`
+    /// keeps the default full-sync commit used by every other caller.
+    static WRITE_SYNC_ON_COMMIT: Cell<Option<bool>> = const { Cell::new(None) };
+}
+
+/// Runs `f` with an explicit per-request durability decision for direct write
+/// transactions created inside it.
+///
+/// `sync = Some(false)` makes `Store::write_txn`/`Collection::write_txn` commit
+/// without an explicit `force_sync` and record the commit on the store's
+/// pending counter, so the interval syncer (or `full`, when requested) owns the
+/// final sync. `None` restores the default full-sync behaviour.
+pub fn with_write_sync<T>(sync: Option<bool>, f: impl FnOnce() -> T) -> T {
+    struct Restore(Option<bool>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            WRITE_SYNC_ON_COMMIT.with(|cell| cell.set(self.0));
+        }
+    }
+    let previous = WRITE_SYNC_ON_COMMIT.with(|cell| cell.replace(sync));
+    let _restore = Restore(previous);
+    f()
+}
+
+pub(crate) fn write_sync_on_commit() -> bool {
+    WRITE_SYNC_ON_COMMIT.with(|cell| cell.get()).unwrap_or(true)
+}
+
+fn copy_tree(source: &Path, target: &Path) -> Result<()> {
+    std::fs::create_dir_all(target)?;
+    for entry in std::fs::read_dir(source)? {
+        let entry = entry?;
+        let from = entry.path();
+        let to = target.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_tree(&from, &to)?;
+        } else if entry.file_type()?.is_file() {
+            std::fs::copy(&from, &to)?;
+        }
+    }
+    Ok(())
+}
+
+/// Why a `META_DB` registry copy cannot be reconciled with `catalog.json`.
+///
+/// Reconciliation only moves forward: a registry copy older than the on-disk
+/// catalog is rewritten from it. A registry copy that is *ahead* of the disk
+/// catalog, or that describes a different routing topology at the same catalog
+/// version, is ambiguous (restored/older `catalog.json`, corrupted registry)
+/// and must not be resolved by guessing.
+fn registry_mismatch_reason(registered: &ShardCatalog, catalog: &ShardCatalog) -> Option<String> {
+    if registered.version > catalog.version {
+        return Some(format!(
+            "META_DB registry is ahead of catalog.json ({} > {}); the topology went backwards",
+            registered.version, catalog.version
+        ));
+    }
+    if registered.version == catalog.version
+        && (registered.routing_epoch != catalog.routing_epoch
+            || registered.shards.len() != catalog.shards.len())
+    {
+        return Some(format!(
+            "same catalog version {} but different routing topology ({} shards vs {})",
+            catalog.version,
+            registered.shards.len(),
+            catalog.shards.len()
+        ));
+    }
+    None
+}
+
+fn registry_mismatch(
+    name: &str,
+    registered: &ShardCatalog,
+    catalog: &ShardCatalog,
+    reason: impl Into<String>,
+) -> Error {
+    Error::RegistryMismatch {
+        name: name.to_string(),
+        reason: reason.into(),
+        registry_version: registered.version,
+        registry_epoch: registered.routing_epoch,
+        catalog_version: catalog.version,
+        catalog_epoch: catalog.routing_epoch,
+    }
+}
+
+/// Result of reconciling the `META_DB` sharded registry from `catalog.json`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct ShardedRegistrySync {
+    /// Every on-disk `catalog.json` inspected.
+    pub checked: usize,
+    /// Collections whose registry copy was rewritten from `catalog.json`.
+    pub updated: Vec<String>,
+    /// Collections whose registry copy already matched `catalog.json`.
+    pub unchanged: Vec<String>,
+    /// On-disk catalogs with no `META_DB` registration. These are uncommitted
+    /// creates or operator-assisted imports and are never auto-attached.
+    pub skipped: Vec<String>,
+}
+
+impl ShardedRegistrySync {
+    /// `true` when the registry copy changed (a restart would do no work).
+    pub fn changed(&self) -> bool {
+        !self.updated.is_empty()
+    }
+
+    pub fn to_value(&self) -> Value {
+        serde_json::json!({
+            "checked": self.checked,
+            "updated": self.updated,
+            "unchanged": self.unchanged,
+            "skipped": self.skipped,
+        })
+    }
 }
 
 impl Store {
@@ -443,7 +717,9 @@ impl Store {
                 "map size must be at least one page ({PAGE_SIZE} bytes)"
             )));
         }
-        let path = path.as_ref();
+        let original = path.as_ref();
+        let redirected = sharded_test_redirect(original)?;
+        let path = redirected.as_deref().unwrap_or(original);
         std::fs::create_dir_all(path)?;
         recover_interrupted_compaction(path)?;
 
@@ -485,9 +761,13 @@ impl Store {
             history,
             ttl,
             txn_gate: TxnGate::default(),
+            write_generation: AtomicU64::new(1),
+            schema_generation: AtomicU64::new(1),
+            storage_stats_cache: Mutex::new(None),
             policy,
             unsynced: AtomicU64::new(0),
         };
+        sharded_test_bootstrap(path)?;
         store.ensure_timeseries_bucket_indexes()?;
         Ok(store)
     }
@@ -504,11 +784,47 @@ impl Store {
         Ok(())
     }
 
+    /// Opens an existing database read-only without taking LMDB's lock file.
+    ///
+    /// Intended for offline fixtures that must stay byte/mtime-identical. The
+    /// caller must guarantee no other process is writing the environment.
+    pub fn open_read_only_no_lock(path: impl AsRef<Path>) -> Result<Self> {
+        let path = path.as_ref();
+        let env = unsafe {
+            EnvOpenOptions::new()
+                .flags(EnvFlags::READ_ONLY | EnvFlags::NO_LOCK)
+                .max_dbs(MAX_DBS)
+                .open(path)?
+        };
+        let rtxn = env.read_txn()?;
+        let meta = env
+            .open_database::<Bytes, Bytes>(&rtxn, Some(META_DB))?
+            .ok_or_else(|| Error::Query("meta database missing".into()))?;
+        let history = env
+            .open_database::<Bytes, Bytes>(&rtxn, Some(HISTORY_DB))?
+            .unwrap_or(meta);
+        let ttl = env
+            .open_database::<Bytes, Bytes>(&rtxn, Some(TTL_DB))?
+            .unwrap_or(meta);
+        rtxn.commit()?;
+        Ok(Self {
+            env,
+            history,
+            ttl,
+            txn_gate: TxnGate::default(),
+            write_generation: AtomicU64::new(1),
+            schema_generation: AtomicU64::new(1),
+            storage_stats_cache: Mutex::new(None),
+            policy: SyncPolicy::PerCommit,
+            unsynced: AtomicU64::new(0),
+        })
+    }
+
     /// Opens an existing database read-only for verification and inspection.
     ///
     /// Missing history/TTL databases from older releases fall back to the meta
     /// handle; verification reads those databases directly when present.
-    pub(crate) fn open_read_only(path: impl AsRef<Path>) -> Result<Self> {
+    pub fn open_read_only(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
         // SAFETY: read-only mapping; the environment is not modified.
         let env = unsafe {
@@ -533,6 +849,9 @@ impl Store {
             history,
             ttl,
             txn_gate: TxnGate::default(),
+            write_generation: AtomicU64::new(1),
+            schema_generation: AtomicU64::new(1),
+            storage_stats_cache: Mutex::new(None),
             policy: SyncPolicy::PerCommit,
             unsynced: AtomicU64::new(0),
         })
@@ -588,21 +907,64 @@ impl Store {
         Ok(ReadTxn::new(self.env.read_txn()?, guard))
     }
 
+    pub(crate) fn write_generation(&self) -> u64 {
+        self.write_generation.load(Ordering::Acquire)
+    }
+
+    /// Shared generation counter, for `WriteTxn` to bump after a commit.
+    pub(crate) fn generation_handle(&self) -> &AtomicU64 {
+        &self.write_generation
+    }
+
+    /// Monotonic counter bumped by every write transaction and catalogue
+    /// publish. Daemon caches use it as a cheap invalidation salt.
+    pub fn catalog_generation(&self) -> u64 {
+        self.write_generation()
+    }
+
+    pub(crate) fn bump_write_generation(&self) {
+        self.write_generation.fetch_add(1, Ordering::AcqRel);
+    }
+
+    pub(crate) fn schema_generation(&self) -> u64 {
+        self.schema_generation.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn bump_schema_generation(&self) {
+        self.schema_generation.fetch_add(1, Ordering::AcqRel);
+    }
+
     pub fn write_txn(&self) -> Result<WriteTxn<'_>> {
         let guard = self.txn_gate.enter();
-        Ok(WriteTxn::new(self.env.write_txn()?, guard, &self.env, true))
+        self.write_generation.fetch_add(1, Ordering::AcqRel);
+        let sync_on_commit = write_sync_on_commit();
+        Ok(WriteTxn::new(
+            self.env.write_txn()?,
+            guard,
+            &self.env,
+            sync_on_commit,
+            (!sync_on_commit).then_some(&self.unsynced),
+            Some(&self.write_generation),
+        ))
     }
 
     /// Writer-only transaction that leaves the final sync decision to the
     /// caller. Used by group commit to implement per-request durability.
     pub fn write_txn_unsynced(&self) -> Result<WriteTxn<'_>> {
         let guard = self.txn_gate.enter();
+        self.write_generation.fetch_add(1, Ordering::AcqRel);
         Ok(WriteTxn::new(
             self.env.write_txn()?,
             guard,
             &self.env,
             false,
+            None,
+            Some(&self.write_generation),
         ))
+    }
+
+    pub(crate) fn unsynced_handle(&self) -> &AtomicU64 {
+        &self.unsynced
     }
 
     /// Flushes the LMDB environment to stable storage.
@@ -704,6 +1066,23 @@ impl Store {
         Ok(self.env.copy_to_file(path, option)?)
     }
 
+    /// Copies the LMDB file together with segment sidecars into `dir`.
+    ///
+    /// `copy_to_file` is intentional LMDB-only. Segment storage keeps bucket
+    /// payloads in `seg/*.seg` next to `data.mdb`, so a portable store backup
+    /// must copy both. Group projections are derived and can be rebuilt.
+    pub fn copy_to_dir(&self, dir: impl AsRef<Path>, option: heed::CompactionOption) -> Result<()> {
+        let _guard = self.txn_gate.enter();
+        let dir = dir.as_ref();
+        std::fs::create_dir_all(dir)?;
+        self.env.copy_to_file(dir.join("data.mdb"), option)?;
+        let segments = self.env.path().join("seg");
+        if segments.is_dir() {
+            copy_tree(&segments, &dir.join("seg"))?;
+        }
+        Ok(())
+    }
+
     fn init_meta(env: &Env) -> Result<(Database<Bytes, Bytes>, Database<Bytes, Bytes>)> {
         let mut wtxn = env.write_txn()?;
         let meta: Database<Bytes, Bytes> = env.create_database(&mut wtxn, Some(META_DB))?;
@@ -737,6 +1116,79 @@ impl Store {
 
     fn profile_key(name: &str) -> String {
         format!("profile:{name}")
+    }
+
+    /// META_DB key holding the logical catalog of a sharded collection.
+    ///
+    /// This is the source of truth for `list_collections`; the on-disk
+    /// `catalog.json` remains the offline-tool format (contract §4.2).
+    fn sharded_key(name: &str) -> String {
+        format!("collection:{name}:sharded")
+    }
+
+    /// META_DB key holding the cheaply updatable lifecycle state. It wins over
+    /// the state embedded in the catalog JSON, so a state transition does not
+    /// have to rewrite the whole catalog value.
+    fn sharded_state_key(name: &str) -> String {
+        format!("collection:{name}:state")
+    }
+
+    /// Name hidden inside a `collection:<name>:<suffix>` metadata key.
+    fn shard_meta_base(candidate: &str) -> Option<&str> {
+        ["sharded", "state"].iter().find_map(|suffix| {
+            candidate
+                .strip_suffix(suffix)
+                .and_then(|rest| rest.strip_suffix(':'))
+                .filter(|base| !base.is_empty())
+        })
+    }
+
+    fn sharded_from_ro(
+        meta: Database<Bytes, Bytes>,
+        rtxn: &RoTxn<'_>,
+        name: &str,
+    ) -> Result<Option<ShardCatalog>> {
+        let Some(raw) = meta.get(rtxn, Self::sharded_key(name).as_bytes())? else {
+            return Ok(None);
+        };
+        // Guard against a standard collection literally named `<x>:sharded`, whose
+        // existence marker (`"1"`) occupies the same key.
+        if raw.iter().copied().find(|byte| !byte.is_ascii_whitespace()) != Some(b'{') {
+            return Ok(None);
+        }
+        let mut catalog: ShardCatalog = serde_json::from_slice(raw)?;
+        if let Some(raw_state) = meta.get(rtxn, Self::sharded_state_key(name).as_bytes())? {
+            if let Some(state) = std::str::from_utf8(raw_state)
+                .ok()
+                .and_then(CatalogState::parse)
+            {
+                catalog.state = state;
+            }
+        }
+        Ok(Some(catalog))
+    }
+
+    fn sharded_from_rw(
+        meta: Database<Bytes, Bytes>,
+        wtxn: &RwTxn<'_>,
+        name: &str,
+    ) -> Result<Option<ShardCatalog>> {
+        let Some(raw) = meta.get(wtxn, Self::sharded_key(name).as_bytes())? else {
+            return Ok(None);
+        };
+        if raw.iter().copied().find(|byte| !byte.is_ascii_whitespace()) != Some(b'{') {
+            return Ok(None);
+        }
+        let mut catalog: ShardCatalog = serde_json::from_slice(raw)?;
+        if let Some(raw_state) = meta.get(wtxn, Self::sharded_state_key(name).as_bytes())? {
+            if let Some(state) = std::str::from_utf8(raw_state)
+                .ok()
+                .and_then(CatalogState::parse)
+            {
+                catalog.state = state;
+            }
+        }
+        Ok(Some(catalog))
     }
 
     fn field_vault_key(name: &str) -> String {
@@ -1128,6 +1580,133 @@ impl Store {
         Ok(collection)
     }
 
+    /// Creates a general-purpose columnar collection.
+    pub fn create_columnar_collection(
+        &self,
+        name: &str,
+        settings: &crate::columnar::Settings,
+    ) -> Result<Collection<'_>> {
+        settings.validate()?;
+        let mut wtxn = self.write_txn()?;
+        let collection = self.create_collection_with_ttl_and_purge_in(
+            &mut wtxn,
+            name,
+            CollectionProfile::Columnar,
+            None,
+            None,
+        )?;
+        collection.set_columnar_settings_in(&mut wtxn, settings)?;
+        let _ = self.env.create_database::<Bytes, Bytes>(
+            &mut wtxn,
+            Some(&format!("{}{name}", crate::columnar::DB_PREFIX)),
+        )?;
+        wtxn.commit()?;
+        Ok(collection)
+    }
+
+    /// Rewrites a columnar collection into fresh sealed buckets.
+    pub fn compact_columnar(&self, name: &str) -> Result<usize> {
+        let mut wtxn = self.write_txn()?;
+        let collection = self.collection_in(&mut wtxn, name)?;
+        let Some(settings) = collection.columnar_settings_in(&wtxn)? else {
+            return Ok(0);
+        };
+        if settings.storage.is_segment() {
+            let old = crate::columnar::compact_segments(&mut wtxn, &self.env, name, &settings)?;
+            let rows = crate::columnar::refresh_stats(&mut wtxn, &self.env, name)? as usize;
+            wtxn.commit()?;
+            // Old files stay until `gc_columnar_segments`; unlinking them here
+            // could strand a concurrent reader whose LMDB read snapshot still
+            // names the old registry entry.
+            drop(old);
+            return Ok(rows);
+        }
+        let rows = if crate::columnar::needs_full_compact(&wtxn, &self.env, name)? {
+            crate::columnar::compact(&mut wtxn, &self.env, name, &settings)?
+        } else {
+            crate::columnar::reencode_compact(&mut wtxn, &self.env, name, &settings)?;
+            crate::columnar::refresh_stats(&mut wtxn, &self.env, name)? as usize
+        };
+        wtxn.commit()?;
+        Ok(rows)
+    }
+
+    /// Forces a full columnar rewrite into fresh buckets using the current
+    /// settings, even when append-only re-encoding would be sufficient. Used by
+    /// parity fixtures to match the canonical 512-row bucket layout.
+    pub fn full_compact_columnar(&self, name: &str) -> Result<usize> {
+        let mut wtxn = self.write_txn()?;
+        let collection = self.collection_in(&mut wtxn, name)?;
+        let Some(settings) = collection.columnar_settings_in(&wtxn)? else {
+            return Ok(0);
+        };
+        let rows = crate::columnar::compact(&mut wtxn, &self.env, name, &settings)?;
+        wtxn.commit()?;
+        Ok(rows)
+    }
+
+    /// Migrates sealed LMDB buckets to append-only `.seg` files and switches
+    /// the collection to segment storage. Resumable at the transaction boundary.
+    pub fn migrate_columnar_to_segments(&self, name: &str) -> Result<usize> {
+        let mut wtxn = self.write_txn()?;
+        let collection = self.collection_in(&mut wtxn, name)?;
+        let Some(mut settings) = collection.columnar_settings_in(&wtxn)? else {
+            return Ok(0);
+        };
+        settings.storage = crate::columnar::Storage::Segment;
+        collection.set_columnar_settings_in(&mut wtxn, &settings)?;
+        let moved = crate::columnar::migrate_to_segments(&mut wtxn, &self.env, name, &settings)?;
+        wtxn.commit()?;
+        Ok(moved)
+    }
+
+    /// Verifies every registered segment file and its bucket CRCs.
+    pub fn verify_columnar_segments(&self, name: &str) -> Result<usize> {
+        let rtxn = self.read_txn()?;
+        crate::columnar::verify_segments(&rtxn, &self.env, name)
+    }
+
+    /// Drops registry entries whose segment file is missing. Returns the number
+    /// of dropped entries; data is not silently reconstructed.
+    pub fn gc_columnar_segments(&self, name: &str) -> Result<usize> {
+        let mut wtxn = self.write_txn()?;
+        let dropped = crate::columnar::gc_segment_orphans(&mut wtxn, &self.env, name)?;
+        wtxn.commit()?;
+        Ok(dropped)
+    }
+
+    /// Recomputes the columnar visible-row count cache.
+    pub fn refresh_columnar_stats(&self, name: &str) -> Result<u64> {
+        let mut wtxn = self.write_txn()?;
+        let rows = crate::columnar::refresh_stats(&mut wtxn, &self.env, name)?;
+        wtxn.commit()?;
+        Ok(rows)
+    }
+
+    /// Re-encodes sealed columnar buckets in place with bounded memory.
+    pub fn reencode_compact_columnar(&self, name: &str) -> Result<usize> {
+        let mut wtxn = self.write_txn()?;
+        let collection = self.collection_in(&mut wtxn, name)?;
+        let Some(settings) = collection.columnar_settings_in(&wtxn)? else {
+            return Ok(0);
+        };
+        let buckets = crate::columnar::reencode_compact(&mut wtxn, &self.env, name, &settings)?;
+        wtxn.commit()?;
+        Ok(buckets)
+    }
+
+    /// Seals the open columnar bucket.
+    pub fn seal_columnar(&self, name: &str) -> Result<usize> {
+        let mut wtxn = self.write_txn()?;
+        let collection = self.collection_in(&mut wtxn, name)?;
+        let Some(settings) = collection.columnar_settings_in(&wtxn)? else {
+            return Ok(0);
+        };
+        let sealed = crate::columnar::seal_all(&mut wtxn, &self.env, name, &settings)?;
+        wtxn.commit()?;
+        Ok(sealed)
+    }
+
     /// Creates a collection with an optional default document TTL.
     pub fn create_collection_with_ttl(
         &self,
@@ -1416,6 +1995,83 @@ impl Store {
         Ok(out)
     }
 
+    /// Columnar settings for `name`, or `None` when it is not columnar.
+    pub fn columnar_settings(&self, name: &str) -> Result<Option<crate::columnar::Settings>> {
+        let rtxn = self.read_txn()?;
+        let out = match self.collection_at(&rtxn, name)? {
+            Some(collection) => collection.columnar_settings_in(&rtxn)?,
+            None => None,
+        };
+        rtxn.commit()?;
+        Ok(out)
+    }
+
+    /// Starts (or observes) a background group-sidecar materialization.
+    pub fn start_group_sidecar(
+        &self,
+        name: &str,
+        spec: &serde_json::Value,
+    ) -> Result<crate::columnar::GroupSidecarStatus> {
+        crate::columnar::start_group_sidecar(&self.env, name, spec)
+    }
+
+    /// Observable progress for a group-sidecar materialization.
+    pub fn group_sidecar_status(
+        &self,
+        name: &str,
+        spec: &serde_json::Value,
+    ) -> Option<crate::columnar::GroupSidecarStatus> {
+        crate::columnar::group_sidecar_status(&self.env, name, spec)
+    }
+
+    /// Drops old/unused group specs and per-bucket projection files.
+    pub fn gc_group_sidecars(&self) -> Result<(usize, usize)> {
+        Ok((
+            crate::columnar::gc_group_sidecars(&self.env)?,
+            crate::columnar::gc_projection_files(&self.env)?,
+        ))
+    }
+
+    /// Replaces columnar settings for an existing collection.
+    pub fn set_columnar_settings(
+        &self,
+        name: &str,
+        settings: &crate::columnar::Settings,
+    ) -> Result<()> {
+        let mut wtxn = self.write_txn()?;
+        let collection = self.collection_in(&mut wtxn, name)?;
+        collection.set_columnar_settings_in(&mut wtxn, settings)?;
+        wtxn.commit()?;
+        Ok(())
+    }
+
+    /// Storage statistics for a columnar collection.
+    pub fn columnar_stats(&self, name: &str) -> Result<Option<crate::columnar::Stats>> {
+        let rtxn = self.read_txn()?;
+        let out = match self.collection_at(&rtxn, name)? {
+            Some(collection) if collection.profile().is_columnar() => {
+                Some(crate::columnar::stats(&rtxn, self.env(), name)?)
+            }
+            _ => None,
+        };
+        rtxn.commit()?;
+        Ok(out)
+    }
+
+    /// Replaces the bucket settings of a time-series collection.
+    pub fn set_timeseries_settings(
+        &self,
+        name: &str,
+        settings: &crate::timeseries::Settings,
+    ) -> Result<()> {
+        settings.validate()?;
+        let mut wtxn = self.write_txn()?;
+        let collection = self.collection_in(&mut wtxn, name)?;
+        collection.set_timeseries_settings_in(&mut wtxn, settings)?;
+        wtxn.commit()?;
+        Ok(())
+    }
+
     /// Storage statistics for a time-series collection.
     pub fn timeseries_stats(&self, name: &str) -> Result<Option<crate::timeseries::Stats>> {
         let Some(settings) = self.timeseries_settings(name)? else {
@@ -1549,17 +2205,7 @@ impl Store {
         Ok(out)
     }
 
-    /// Creates or replaces a subscription inside the writer transaction.
-    pub fn create_subscription_in(
-        &self,
-        wtxn: &mut RwTxn<'_>,
-        coll: &str,
-        subscription: &Subscription,
-    ) -> Result<Subscription> {
-        Self::validate_name(coll)?;
-        if self.collection_profile_in_rw(wtxn, coll)?.is_none() {
-            return Err(Error::Query(format!("collection `{coll}` does not exist")));
-        }
+    fn normalize_subscription(subscription: &Subscription) -> Result<Subscription> {
         let mut subscription = subscription.clone();
         subscription.validate()?;
         if subscription.filter.is_null() {
@@ -1574,8 +2220,44 @@ impl Store {
             subscription.lease_seconds = DEFAULT_SUBSCRIPTION_LEASE_SECONDS;
         }
         subscription.lease_seconds = subscription.lease_seconds.clamp(1, 2_592_000);
-        subscription.expires_at =
-            subscriptions::now_ms() + subscription.lease_seconds.saturating_mul(1000);
+        let now = subscriptions::now_ms();
+        if subscription.created_at == 0 {
+            subscription.created_at = now;
+        }
+        subscription.expires_at = now + subscription.lease_seconds.saturating_mul(1000);
+        Ok(subscription)
+    }
+
+    /// Change-event settings a subscription worker needs.
+    ///
+    /// Evaluation happens outside the writer, so a subscription requires the
+    /// complete before/after document. Creating a rule therefore turns on the
+    /// collection outbox with the permissive event shape (all ops, no field
+    /// restriction, no projection). User event settings that would hide data
+    /// are widened rather than silently making the rule incomplete.
+    fn subscription_event_config() -> EventConfig {
+        EventConfig {
+            enabled: true,
+            ops: Vec::new(),
+            filter: serde_json::Value::Null,
+            fields: Vec::new(),
+            include_before: true,
+            include_after: true,
+            projection: None,
+        }
+    }
+
+    /// Persists a logical subscription rule without requiring a root-store
+    /// collection. Used by the sharded dispatch, where documents live in
+    /// shards but the rule is still logical metadata.
+    pub fn create_subscription_logical_in(
+        &self,
+        wtxn: &mut RwTxn<'_>,
+        coll: &str,
+        subscription: &Subscription,
+    ) -> Result<Subscription> {
+        Self::validate_name(coll)?;
+        let subscription = Self::normalize_subscription(subscription)?;
         let meta = self
             .env
             .create_database::<Bytes, Bytes>(&mut *wtxn, Some(META_DB))?;
@@ -1588,6 +2270,26 @@ impl Store {
         let raw = serde_json::to_vec(&list)?;
         meta.put(&mut *wtxn, subscriptions::meta_key(coll).as_bytes(), &raw)?;
         Ok(subscription)
+    }
+
+    /// Creates or replaces a subscription inside the writer transaction.
+    ///
+    /// The rule is only stored; nothing is evaluated here. Creating it enables
+    /// the collection outbox with complete before/after payloads so a separate
+    /// subscription worker can evaluate `filter`, `count` and `aggregate`.
+    pub fn create_subscription_in(
+        &self,
+        wtxn: &mut RwTxn<'_>,
+        coll: &str,
+        subscription: &Subscription,
+    ) -> Result<Subscription> {
+        Self::validate_name(coll)?;
+        if self.collection_profile_in_rw(wtxn, coll)?.is_none() {
+            return Err(Error::Query(format!("collection `{coll}` does not exist")));
+        }
+        let out = self.create_subscription_logical_in(wtxn, coll, subscription)?;
+        self.set_collection_events_in(wtxn, coll, &Self::subscription_event_config())?;
+        Ok(out)
     }
 
     /// Deletes a subscription. Returns whether it existed.
@@ -1786,6 +2488,23 @@ impl Store {
         format!("stream:coll:{coll}")
     }
 
+    /// Offsets reserved for a sharded write but not yet provably committed on
+    /// their shard. Stored as a JSON array so one root transaction carries the
+    /// whole in-flight set; the set is bounded by concurrent shard writes.
+    fn stream_pending_key(name: &str) -> String {
+        format!("stream:pending:{name}")
+    }
+
+    /// Highest offset that is safe to deliver to a consumer group.
+    fn stream_published_key(name: &str) -> String {
+        format!("stream:published:{name}")
+    }
+
+    /// Number of offsets abandoned because their shard write did not land.
+    fn stream_gaps_key(name: &str) -> String {
+        format!("stream:gaps:{name}")
+    }
+
     fn stream_group_key(stream: &str, group: &str) -> String {
         format!("{}{stream}:{group}", crate::streams::GROUP_PREFIX)
     }
@@ -1801,31 +2520,46 @@ impl Store {
     /// Creates or replaces a stream definition inside a writer transaction.
     pub fn set_stream_in(&self, wtxn: &mut RwTxn<'_>, def: &StreamDef) -> Result<()> {
         def.validate()?;
-        let Some(profile) = self.collection_profile_in_rw(wtxn, &def.coll)? else {
-            return Err(Error::Query(format!(
-                "collection `{}` does not exist",
-                def.coll
-            )));
-        };
-        // Time-series buckets and vault collections do not store `_seq` on the
-        // documents this feature reads, so a stream over them would silently
-        // deliver nothing (or the wrong rows). Reject instead of lying.
-        if profile != crate::vault::CollectionProfile::Standard {
-            return Err(Error::Query(format!(
-                "collection `{}` cannot back a stream: only standard collections are supported",
-                def.coll
-            )));
+        let sharded = self.sharded_catalog_in(wtxn, &def.coll)?.is_some();
+        if sharded && def.coll == crate::events::EVENTS_COLLECTION {
+            // The automatic event writer writes into the root `_events`
+            // collection in the same transaction as the data change. Sharded
+            // `_events` needs its own global offset ordering and a co-location
+            // decision first, so refuse instead of accepting a stream that the
+            // automatic writer would bypass.
+            return Err(Error::Query(
+                "sharded `_events` cannot back a stream yet (sharded_events_stream_not_wired)"
+                    .into(),
+            ));
         }
-        let collection = self.collection_in(wtxn, &def.coll)?;
-        collection.create_index_fields_txn(
-            wtxn,
-            std::slice::from_ref(&def.seq_field),
-            false,
-            &[],
-            false,
-            false,
-            None,
-        )?;
+        if !sharded {
+            let Some(profile) = self.collection_profile_in_rw(wtxn, &def.coll)? else {
+                return Err(Error::Query(format!(
+                    "collection `{}` does not exist",
+                    def.coll
+                )));
+            };
+            // Time-series buckets and vault collections do not store `_seq` on
+            // the documents this feature reads, so a stream over them would
+            // silently deliver nothing (or the wrong rows). Reject instead of
+            // lying.
+            if profile != crate::vault::CollectionProfile::Standard {
+                return Err(Error::Query(format!(
+                    "collection `{}` cannot back a stream: only standard collections are supported",
+                    def.coll
+                )));
+            }
+            let collection = self.collection_in(wtxn, &def.coll)?;
+            collection.create_index_fields_txn(
+                wtxn,
+                std::slice::from_ref(&def.seq_field),
+                false,
+                &[],
+                false,
+                false,
+                None,
+            )?;
+        }
         let meta = self
             .env
             .create_database::<Bytes, Bytes>(&mut *wtxn, Some(META_DB))?;
@@ -2012,7 +2746,16 @@ impl Store {
         Ok(out)
     }
 
-    /// Highest allocated offset inside a read transaction.
+    /// Highest offset a reader may observe, inside a read transaction.
+    ///
+    /// For a stream whose collection is **not** sharded the offset counter and
+    /// the documents live in the same transaction, so the allocated head is the
+    /// committed head. For a sharded collection the counter lives in this pinned
+    /// root store while the documents live in per-shard environments, so the
+    /// committed head is the *published* watermark: only offsets whose shard
+    /// write is known to have landed may be handed to a consumer. Delivery
+    /// above that watermark would turn a not-yet-committed write into a claimed
+    /// and acknowledged range, i.e. a silently lost event.
     pub fn stream_head_in(&self, rtxn: &RoTxn<'_>, name: &str) -> Result<u64> {
         let Some(meta) = self
             .env
@@ -2020,14 +2763,204 @@ impl Store {
         else {
             return Ok(0);
         };
+        if let Some(def) = self.stream_in(rtxn, name)? {
+            if Self::sharded_from_ro(meta, rtxn, &def.coll)?.is_some() {
+                return Self::u64_meta(meta, rtxn, &Self::stream_published_key(name));
+            }
+        }
+        Self::u64_meta(meta, rtxn, &Self::stream_seq_key(name))
+    }
+
+    fn u64_meta(meta: Database<Bytes, Bytes>, txn: &RoTxn<'_>, key: &str) -> Result<u64> {
         Ok(meta
-            .get(rtxn, Self::stream_seq_key(name).as_bytes())?
+            .get(txn, key.as_bytes())?
             .and_then(|raw| {
                 std::str::from_utf8(raw)
                     .ok()
                     .and_then(|text| text.parse().ok())
             })
             .unwrap_or(0))
+    }
+
+    fn u64_meta_rw(meta: Database<Bytes, Bytes>, txn: &RwTxn<'_>, key: &str) -> Result<u64> {
+        Ok(meta
+            .get(txn, key.as_bytes())?
+            .and_then(|raw| {
+                std::str::from_utf8(raw)
+                    .ok()
+                    .and_then(|text| text.parse().ok())
+            })
+            .unwrap_or(0))
+    }
+
+    /// Offsets reserved for a sharded stream and not yet published.
+    pub fn stream_pending(&self, name: &str) -> Result<Vec<u64>> {
+        let rtxn = self.read_txn()?;
+        let Some(meta) = self
+            .env
+            .open_database::<Bytes, Bytes>(&rtxn, Some(META_DB))?
+        else {
+            return Ok(Vec::new());
+        };
+        let out = Self::pending_from_meta(meta, &rtxn, name)?;
+        rtxn.commit()?;
+        Ok(out)
+    }
+
+    /// Highest deliverable offset of a sharded stream (0 when nothing landed).
+    pub fn stream_published(&self, name: &str) -> Result<u64> {
+        let rtxn = self.read_txn()?;
+        let Some(meta) = self
+            .env
+            .open_database::<Bytes, Bytes>(&rtxn, Some(META_DB))?
+        else {
+            return Ok(0);
+        };
+        let out = Self::u64_meta(meta, &rtxn, &Self::stream_published_key(name))?;
+        rtxn.commit()?;
+        Ok(out)
+    }
+
+    /// Offsets abandoned because their shard write did not land.
+    ///
+    /// A non-zero count means the global `_seq` has holes. Holes are reported,
+    /// never hidden: an abandoned offset is skipped so the watermark can move,
+    /// and the count is the honest record of the missing numbers.
+    pub fn stream_seq_gaps(&self, name: &str) -> Result<u64> {
+        let rtxn = self.read_txn()?;
+        let Some(meta) = self
+            .env
+            .open_database::<Bytes, Bytes>(&rtxn, Some(META_DB))?
+        else {
+            return Ok(0);
+        };
+        let out = Self::u64_meta(meta, &rtxn, &Self::stream_gaps_key(name))?;
+        rtxn.commit()?;
+        Ok(out)
+    }
+
+    fn pending_from_meta(
+        meta: Database<Bytes, Bytes>,
+        txn: &RoTxn<'_>,
+        name: &str,
+    ) -> Result<Vec<u64>> {
+        Ok(meta
+            .get(txn, Self::stream_pending_key(name).as_bytes())?
+            .and_then(|raw| serde_json::from_slice::<Vec<u64>>(raw).ok())
+            .unwrap_or_default())
+    }
+
+    fn pending_from_meta_rw(
+        meta: Database<Bytes, Bytes>,
+        txn: &RwTxn<'_>,
+        name: &str,
+    ) -> Result<Vec<u64>> {
+        Ok(meta
+            .get(txn, Self::stream_pending_key(name).as_bytes())?
+            .and_then(|raw| serde_json::from_slice::<Vec<u64>>(raw).ok())
+            .unwrap_or_default())
+    }
+
+    fn put_pending_in(
+        &self,
+        meta: Database<Bytes, Bytes>,
+        wtxn: &mut RwTxn<'_>,
+        name: &str,
+        pending: &[u64],
+    ) -> Result<()> {
+        if pending.is_empty() {
+            meta.delete(&mut *wtxn, Self::stream_pending_key(name).as_bytes())?;
+        } else {
+            meta.put(
+                &mut *wtxn,
+                Self::stream_pending_key(name).as_bytes(),
+                &serde_json::to_vec(pending)?,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Reserves the next offset of a **sharded** stream.
+    ///
+    /// The counter and the reservation live in this pinned root store, in one
+    /// transaction, so two concurrent shard writers can never receive the same
+    /// number. The document is written to a shard afterwards, so the reservation
+    /// is not yet deliverable; [`Self::publish_stream_seq_in`] moves the
+    /// watermark once the outcome of that write is known.
+    pub fn reserve_stream_seq_in(&self, wtxn: &mut RwTxn<'_>, name: &str) -> Result<u64> {
+        let meta = self
+            .env
+            .create_database::<Bytes, Bytes>(&mut *wtxn, Some(META_DB))?;
+        let key = Self::stream_seq_key(name);
+        let next = Self::u64_meta_rw(meta, wtxn, &key)? + 1;
+        meta.put(&mut *wtxn, key.as_bytes(), next.to_string().as_bytes())?;
+        let mut pending = Self::pending_from_meta_rw(meta, wtxn, name)?;
+        pending.push(next);
+        self.put_pending_in(meta, wtxn, name, &pending)?;
+        Ok(next)
+    }
+
+    /// Publishes (or abandons) a reserved offset and returns the new watermark.
+    ///
+    /// `committed` must be true only when the document carrying this offset is
+    /// verified to exist on its shard. An abandoned offset is counted as a gap
+    /// and skipped: leaving it pending would stall the watermark forever, and
+    /// publishing a document that does exist while abandoning its offset would
+    /// hide that document from every future claim.
+    pub fn publish_stream_seq_in(
+        &self,
+        wtxn: &mut RwTxn<'_>,
+        name: &str,
+        seq: u64,
+        committed: bool,
+    ) -> Result<u64> {
+        let meta = self
+            .env
+            .create_database::<Bytes, Bytes>(&mut *wtxn, Some(META_DB))?;
+        let pending = Self::pending_from_meta_rw(meta, wtxn, name)?;
+        let remaining: Vec<u64> = pending.into_iter().filter(|item| *item != seq).collect();
+        self.put_pending_in(meta, wtxn, name, &remaining)?;
+        if !committed {
+            let gaps_key = Self::stream_gaps_key(name);
+            let gaps = Self::u64_meta_rw(meta, wtxn, &gaps_key)?.saturating_add(1);
+            meta.put(&mut *wtxn, gaps_key.as_bytes(), gaps.to_string().as_bytes())?;
+        }
+        let allocated = Self::u64_meta_rw(meta, wtxn, &Self::stream_seq_key(name))?;
+        let published_key = Self::stream_published_key(name);
+        let mut published = Self::u64_meta_rw(meta, wtxn, &published_key)?.min(allocated);
+        while published < allocated && !remaining.contains(&(published + 1)) {
+            published += 1;
+        }
+        meta.put(
+            &mut *wtxn,
+            published_key.as_bytes(),
+            published.to_string().as_bytes(),
+        )?;
+        Ok(published)
+    }
+
+    /// Drops an abandoned reservation without moving the watermark past it.
+    ///
+    /// Used on the failure path *before* the write outcome is known to be a
+    /// definite miss. It is the same operation as an abandoned publish but it
+    /// keeps the gap accounting identical.
+    pub fn abandon_stream_seq_in(&self, wtxn: &mut RwTxn<'_>, name: &str, seq: u64) -> Result<u64> {
+        self.publish_stream_seq_in(wtxn, name, seq, false)
+    }
+
+    /// Allocated (not necessarily deliverable) offset counter of a sharded
+    /// stream. Diagnostics only: delivery must use [`Self::stream_head_in`].
+    pub fn stream_allocated_head(&self, name: &str) -> Result<u64> {
+        let rtxn = self.read_txn()?;
+        let Some(meta) = self
+            .env
+            .open_database::<Bytes, Bytes>(&rtxn, Some(META_DB))?
+        else {
+            return Ok(0);
+        };
+        let out = Self::u64_meta(meta, &rtxn, &Self::stream_seq_key(name))?;
+        rtxn.commit()?;
+        Ok(out)
     }
 
     /// Allocates the next offset for a stream inside a writer transaction.
@@ -3198,6 +4131,14 @@ impl Store {
 
     /// Oldest `_seq` still stored in a stream collection.
     fn stream_oldest_seq_in(&self, wtxn: &RwTxn<'_>, coll: &str) -> Result<Option<u64>> {
+        if self.sharded_catalog(coll)?.is_some() {
+            // Sharded stream documents live in per-shard environments whose
+            // handles are owned by the daemon cache. The root cannot reopen
+            // them read-only while the writer holds the shard environments.
+            // P0 sharded retention is disabled, so the first possible offset
+            // remains 1 and does not falsely report a truncated window.
+            return Ok(Some(1));
+        }
         let collection = self.collection(coll)?;
         let docs = collection.find_in(
             wtxn,
@@ -3352,6 +4293,16 @@ impl Store {
         let Some(def) = self.stream_in_rw(wtxn, stream)? else {
             return Ok(Vec::new());
         };
+        if self.sharded_catalog_in(wtxn, &def.coll)?.is_some() {
+            // Retention prunes a contiguous prefix of *one* log and must walk
+            // the merged global order. The per-shard walk and the global
+            // boundary are not wired yet, so refuse instead of deleting a fresh
+            // event on one shard while stopping early on another.
+            return Err(Error::Query(
+                "prune_stream on a sharded collection is not wired (sharded_stream_prune_not_wired)"
+                    .into(),
+            ));
+        }
         let Some(limit) = self.stream_retention_limit_in(wtxn, &def, batch)? else {
             return Ok(Vec::new());
         };
@@ -3493,6 +4444,22 @@ impl Store {
             return Ok(None);
         }
         Ok(Some(Self::profile_from_ro(meta, rtxn, name)?))
+    }
+
+    /// Repairs a missing columnar visible-row cache once. `count({})` uses the
+    /// cached value; without it the fallback walks every bucket header, which
+    /// is seconds on a 10M-row shard.
+    pub fn ensure_columnar_count(&self, name: &str) -> Result<()> {
+        let rtxn = self.read_txn()?;
+        let cached = crate::columnar::count_is_cached(&rtxn, &self.env, name)?;
+        rtxn.commit()?;
+        if cached {
+            return Ok(());
+        }
+        let mut wtxn = self.write_txn()?;
+        crate::columnar::rebuild_visible_stats(&mut wtxn, &self.env, name)?;
+        wtxn.commit()?;
+        Ok(())
     }
 
     /// Opens a collection; creates it if it does not exist.
@@ -3693,6 +4660,21 @@ impl Store {
         {
             return Ok(false);
         }
+        // A sharded logical collection has no LMDB sub-database of its own in
+        // this environment; only its catalog registration lives here. Shard
+        // directories are reclaimed by the daemon's maintenance GC
+        // (contract §4.3), so this path only removes the registration.
+        if Self::sharded_from_rw(meta, &*wtxn, name)?.is_some() {
+            for key in [
+                format!("collection:{name}"),
+                Self::profile_key(name),
+                Self::sharded_key(name),
+                Self::sharded_state_key(name),
+            ] {
+                meta.delete(&mut *wtxn, key.as_bytes())?;
+            }
+            return Ok(true);
+        }
         let Some(collection) = self.collection_at(&*wtxn, name)? else {
             return Ok(false);
         };
@@ -3742,6 +4724,9 @@ impl Store {
         if collection.profile().is_timeseries() {
             crate::timeseries::clear(wtxn, &self.env, name)?;
         }
+        if collection.profile().is_columnar() {
+            crate::columnar::clear(wtxn, &self.env, name)?;
+        }
 
         if let Some(db) = self.env.open_database::<Bytes, Bytes>(&*wtxn, Some(name))? {
             db.clear(&mut *wtxn)?;
@@ -3757,6 +4742,7 @@ impl Store {
             format!("ts_last_ttl:{name}"),
             format!("stream_unsafe:{name}"),
             format!("{}{name}", crate::timeseries::SETTINGS_META_PREFIX),
+            format!("{}{name}", crate::columnar::SETTINGS_META_PREFIX),
             subscriptions::meta_key(name),
             graph::node_def_key(name),
             graph::edge_def_key(name),
@@ -4306,6 +5292,7 @@ impl Store {
                 ttl_field,
                 ttl_purge_history,
                 timeseries,
+                columnar,
                 field_vault_policy,
             } => {
                 let profile = CollectionProfile::parse(profile)?;
@@ -4319,6 +5306,10 @@ impl Store {
                 if let Some(raw) = timeseries {
                     let settings: crate::timeseries::Settings = serde_json::from_str(raw)?;
                     collection.set_timeseries_settings_in(wtxn, &settings)?;
+                }
+                if let Some(raw) = columnar {
+                    let settings: crate::columnar::Settings = serde_json::from_str(raw)?;
+                    collection.set_columnar_settings_in(wtxn, &settings)?;
                 }
                 if let Some(policy) = field_vault_policy {
                     self.set_field_vault_policy_in(wtxn, name, policy)?;
@@ -4344,6 +5335,10 @@ impl Store {
                 let collection = self.collection_in(&mut *wtxn, coll)?;
                 collection.set_timeseries_settings_in(wtxn, settings)?;
                 Ok(())
+            }
+            ReplicationOp::ColumnarSettings { coll, settings } => {
+                let collection = self.collection_in(&mut *wtxn, coll)?;
+                collection.set_columnar_settings_in(wtxn, settings)
             }
             ReplicationOp::CollectionTtl {
                 coll,
@@ -4630,12 +5625,412 @@ impl Store {
         Ok(out)
     }
 
+    // ------------------------------------------------------------------
+    // Sharded collection registry (P0-1 / P0-4)
+    // ------------------------------------------------------------------
+
+    /// Registers (or replaces) the logical catalog of a sharded collection.
+    ///
+    /// Writes `collection:<name>`, `profile:<name>`,
+    /// `collection:<name>:sharded` and `collection:<name>:state` in one META_DB
+    /// write transaction. `store.collections()` and
+    /// `store.collections_info()` pick the collection up from there without
+    /// opening any shard environment.
+    ///
+    /// A catalog with `version == 0` is stored as version 1; otherwise the
+    /// caller-provided version is preserved so publish/recovery can decide the
+    /// bump.
+    pub fn register_sharded(&self, name: &str, catalog: &ShardCatalog) -> Result<u64> {
+        let mut wtxn = self.write_txn()?;
+        let version = self.register_sharded_in(&mut wtxn, name, catalog)?;
+        wtxn.commit()?;
+        Ok(version)
+    }
+
+    /// Registers a sharded catalog inside a caller-provided write transaction.
+    /// The daemon writer uses this to publish the catalog atomically with the
+    /// rest of the collection DDL.
+    pub fn register_sharded_in(
+        &self,
+        wtxn: &mut RwTxn<'_>,
+        name: &str,
+        catalog: &ShardCatalog,
+    ) -> Result<u64> {
+        Self::validate_name(name)?;
+        if catalog.name != name {
+            return Err(Error::Query(format!(
+                "sharded catalog name `{}` does not match collection `{name}`",
+                catalog.name
+            )));
+        }
+        if catalog.shards.is_empty() {
+            return Err(Error::Query(
+                "sharded catalog needs at least one shard".into(),
+            ));
+        }
+        let meta = self
+            .env
+            .create_database::<Bytes, Bytes>(&mut *wtxn, Some(META_DB))?;
+        let mut stored = catalog.clone();
+        if stored.version == 0 {
+            stored.version = 1;
+        }
+        meta.put(&mut *wtxn, format!("collection:{name}").as_bytes(), b"1")?;
+        meta.put(
+            &mut *wtxn,
+            Self::profile_key(name).as_bytes(),
+            stored.profile.as_bytes(),
+        )?;
+        meta.put(
+            &mut *wtxn,
+            Self::sharded_key(name).as_bytes(),
+            serde_json::to_vec(&stored)?.as_slice(),
+        )?;
+        meta.put(
+            &mut *wtxn,
+            Self::sharded_state_key(name).as_bytes(),
+            stored.state.as_str().as_bytes(),
+        )?;
+        Ok(stored.version)
+    }
+
+    /// Reads the logical catalog of a sharded collection, or `None` when the
+    /// name is not sharded.
+    ///
+    /// `catalog.json` is authoritative; the `META_DB` copy is the registry and
+    /// legacy fallback. When both exist they must describe the same topology,
+    /// otherwise the read fails closed with [`Error::RegistryMismatch`].
+    pub fn sharded_catalog(&self, name: &str) -> Result<Option<ShardCatalog>> {
+        let rtxn = self.read_txn()?;
+        let out = self.sharded_catalog_in(&rtxn, name)?;
+        rtxn.commit()?;
+        Ok(out)
+    }
+
+    pub fn sharded_catalog_in(&self, rtxn: &RoTxn<'_>, name: &str) -> Result<Option<ShardCatalog>> {
+        Self::validate_name(name)?;
+        let meta = self
+            .env
+            .open_database::<Bytes, Bytes>(rtxn, Some(META_DB))?
+            .ok_or_else(|| Error::Query("meta database missing".into()))?;
+        let registered = Self::sharded_from_ro(meta, rtxn, name)?;
+        if !self.env.path().join(name).join("catalog.json").is_file() {
+            return Ok(registered);
+        }
+        // `catalog.json` owns routing. A registry copy that is ahead of it (or
+        // that claims a different topology at the same catalog version) is an
+        // ambiguous state: fail closed instead of serving either version.
+        let catalog = crate::shard::read_catalog(&self.env.path().join(name))?;
+        if let Some(registered) = registered.as_ref() {
+            if let Some(reason) = registry_mismatch_reason(registered, &catalog) {
+                return Err(registry_mismatch(name, registered, &catalog, reason));
+            }
+        }
+        Ok(Some(catalog))
+    }
+
+    /// Raw `META_DB` registry copy of a sharded catalog, without consulting
+    /// `catalog.json`. Diagnostics and registry-sync tests only.
+    pub fn sharded_registry(&self, name: &str) -> Result<Option<ShardCatalog>> {
+        let rtxn = self.read_txn()?;
+        let meta = self
+            .env
+            .open_database::<Bytes, Bytes>(&rtxn, Some(META_DB))?
+            .ok_or_else(|| Error::Query("meta database missing".into()))?;
+        let out = Self::sharded_from_ro(meta, &rtxn, name)?;
+        rtxn.commit()?;
+        Ok(out)
+    }
+
+    /// Cheap metadata-only catalog info (health included); never opens a shard.
+    pub fn sharded_catalog_info(&self, name: &str) -> Result<Option<CatalogInfo>> {
+        let rtxn = self.read_txn()?;
+        let out = self.sharded_catalog_info_in(&rtxn, name)?;
+        rtxn.commit()?;
+        Ok(out)
+    }
+
+    pub fn sharded_catalog_info_in(
+        &self,
+        rtxn: &RoTxn<'_>,
+        name: &str,
+    ) -> Result<Option<CatalogInfo>> {
+        Ok(self
+            .sharded_catalog_in(rtxn, name)?
+            .map(|catalog| catalog.info(self.env.path())))
+    }
+
+    /// `true` when `name` is registered as a sharded logical collection.
+    pub fn is_sharded(&self, name: &str) -> Result<bool> {
+        let rtxn = self.read_txn()?;
+        let out = self.is_sharded_in(&rtxn, name)?;
+        rtxn.commit()?;
+        Ok(out)
+    }
+
+    pub fn is_sharded_in(&self, rtxn: &RoTxn<'_>, name: &str) -> Result<bool> {
+        Self::validate_name(name)?;
+        let meta = self
+            .env
+            .open_database::<Bytes, Bytes>(rtxn, Some(META_DB))?
+            .ok_or_else(|| Error::Query("meta database missing".into()))?;
+        Ok(meta
+            .get(rtxn, Self::sharded_key(name).as_bytes())?
+            .is_some())
+    }
+
+    /// Names of every registered sharded collection, sorted.
+    pub fn sharded_names(&self) -> Result<Vec<String>> {
+        let rtxn = self.read_txn()?;
+        let out = self.sharded_names_in(&rtxn)?;
+        rtxn.commit()?;
+        Ok(out)
+    }
+
+    pub fn sharded_names_in(&self, rtxn: &RoTxn<'_>) -> Result<Vec<String>> {
+        let meta = self
+            .env
+            .open_database::<Bytes, Bytes>(rtxn, Some(META_DB))?
+            .ok_or_else(|| Error::Query("meta database missing".into()))?;
+        let mut out = Vec::new();
+        for item in meta.iter(rtxn)? {
+            let (key, _) = item?;
+            let Ok(key) = std::str::from_utf8(key) else {
+                continue;
+            };
+            if let Some(base) = key
+                .strip_prefix("collection:")
+                .and_then(Self::shard_meta_base)
+            {
+                if key.ends_with(":sharded") {
+                    out.push(base.to_string());
+                }
+            }
+        }
+        out.sort();
+        out.dedup();
+        Ok(out)
+    }
+
+    /// Updates only the lifecycle state of a sharded collection. The catalog
+    /// value itself is not rewritten.
+    pub fn set_sharded_state(&self, name: &str, state: CatalogState) -> Result<()> {
+        let mut wtxn = self.write_txn()?;
+        self.set_sharded_state_in(&mut wtxn, name, state)?;
+        wtxn.commit()?;
+        Ok(())
+    }
+
+    pub fn set_sharded_state_in(
+        &self,
+        wtxn: &mut RwTxn<'_>,
+        name: &str,
+        state: CatalogState,
+    ) -> Result<()> {
+        Self::validate_name(name)?;
+        let meta = self
+            .env
+            .open_database::<Bytes, Bytes>(&*wtxn, Some(META_DB))?
+            .ok_or_else(|| Error::Query("meta database missing".into()))?;
+        if meta
+            .get(&*wtxn, Self::sharded_key(name).as_bytes())?
+            .is_none()
+        {
+            return Err(Error::Query(format!(
+                "collection `{name}` is not a sharded collection"
+            )));
+        }
+        meta.put(
+            &mut *wtxn,
+            Self::sharded_state_key(name).as_bytes(),
+            state.as_str().as_bytes(),
+        )?;
+        Ok(())
+    }
+
+    /// Removes the sharded catalog registration. Data directories are not
+    /// touched: drop/unlink is the daemon's maintenance job (contract §4.3).
+    /// Returns `true` when a registration existed.
+    pub fn drop_sharded(&self, name: &str) -> Result<bool> {
+        let mut wtxn = self.write_txn()?;
+        let dropped = self.drop_sharded_in(&mut wtxn, name)?;
+        wtxn.commit()?;
+        Ok(dropped)
+    }
+
+    pub fn drop_sharded_in(&self, wtxn: &mut RwTxn<'_>, name: &str) -> Result<bool> {
+        Self::validate_name(name)?;
+        let meta = self
+            .env
+            .open_database::<Bytes, Bytes>(&*wtxn, Some(META_DB))?
+            .ok_or_else(|| Error::Query("meta database missing".into()))?;
+        if meta
+            .get(&*wtxn, Self::sharded_key(name).as_bytes())?
+            .is_none()
+        {
+            return Ok(false);
+        }
+        for key in [
+            format!("collection:{name}"),
+            Self::profile_key(name),
+            Self::sharded_key(name),
+            Self::sharded_state_key(name),
+        ] {
+            meta.delete(&mut *wtxn, key.as_bytes())?;
+        }
+        Ok(true)
+    }
+
+    /// Reconciles the `META_DB` sharded registry with `catalog.json`.
+    ///
+    /// The on-disk catalog is the source of truth for a sharded topology, so an
+    /// offline CLI reshard (`shard-add`, `shard-resume`, `shard-rollback`) must
+    /// not leave the daemon registry pointing at the previous shard count or
+    /// routing epoch. The daemon calls this on database startup; it is
+    /// idempotent and does nothing when everything already matches.
+    ///
+    /// Fail-closed rules (typed [`Error::RegistryMismatch`]):
+    /// - registry catalog version *ahead* of `catalog.json` (topology moved
+    ///   backwards, e.g. a restored older catalog);
+    /// - same catalog version but a different routing epoch or shard count
+    ///   (the two copies disagree about routing).
+    ///
+    /// Catalogs with no registry entry are reported as `skipped`, never
+    /// attached: an unregistered catalog is an uncommitted create or an
+    /// operator-assisted import (contract §4.4).
+    pub fn sync_sharded_registry(&self) -> Result<ShardedRegistrySync> {
+        let mut names = Vec::new();
+        let root = self.env.path();
+        match std::fs::read_dir(root) {
+            Ok(entries) => {
+                for entry in entries {
+                    let entry = entry?;
+                    if !entry.file_type()?.is_dir() {
+                        continue;
+                    }
+                    if !entry.path().join("catalog.json").is_file() {
+                        continue;
+                    }
+                    let name = entry.file_name().to_string_lossy().to_string();
+                    if Self::validate_name(&name).is_ok() {
+                        names.push(name);
+                    }
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+        names.sort();
+
+        let mut report = ShardedRegistrySync {
+            checked: names.len(),
+            ..Default::default()
+        };
+        let mut pending = Vec::new();
+        {
+            let rtxn = self.read_txn()?;
+            let meta = self
+                .env
+                .open_database::<Bytes, Bytes>(&rtxn, Some(META_DB))?
+                .ok_or_else(|| Error::Query("meta database missing".into()))?;
+            for name in names {
+                let catalog = crate::shard::read_catalog(&root.join(&name))?;
+                if catalog.name != name {
+                    return Err(Error::RegistryMismatch {
+                        name: name.clone(),
+                        reason: format!(
+                            "catalog.json belongs to `{}`, not to its directory",
+                            catalog.name
+                        ),
+                        registry_version: 0,
+                        registry_epoch: 0,
+                        catalog_version: catalog.version,
+                        catalog_epoch: catalog.routing_epoch,
+                    });
+                }
+                let Some(registered) = Self::sharded_from_ro(meta, &rtxn, &name)? else {
+                    report.skipped.push(name);
+                    continue;
+                };
+                if let Some(reason) = registry_mismatch_reason(&registered, &catalog) {
+                    return Err(registry_mismatch(&name, &registered, &catalog, reason));
+                }
+                if registered.version == catalog.version {
+                    report.unchanged.push(name);
+                } else {
+                    pending.push((name, catalog));
+                }
+            }
+            rtxn.commit()?;
+        }
+        if pending.is_empty() {
+            return Ok(report);
+        }
+        let mut wtxn = self.write_txn()?;
+        for (name, catalog) in pending {
+            self.register_sharded_in(&mut wtxn, &name, &catalog)?;
+            report.updated.push(name);
+        }
+        wtxn.commit()?;
+        Ok(report)
+    }
+
+    /// Names, profiles, and profile settings for every registered collection.
+    pub fn collections_info(&self) -> Result<Vec<Value>> {
+        let rtxn = self.read_txn()?;
+        let out = self.collections_info_in(&rtxn)?;
+        rtxn.commit()?;
+        Ok(out)
+    }
+
+    /// Names, profiles, and profile settings inside an existing read transaction.
+    ///
+    /// Sharded collections are described from their logical catalog (profile,
+    /// shard count/key, catalog version, health) without opening a shard. Every
+    /// entry carries `sharded` (`true`/`false`) so clients need no missing-field
+    /// branch (contract §3.1).
+    pub fn collections_info_in(&self, rtxn: &RoTxn<'_>) -> Result<Vec<Value>> {
+        let mut out = Vec::new();
+        for name in self.collections_in(rtxn)? {
+            if let Some(catalog) = self.sharded_catalog_in(rtxn, &name)? {
+                out.push(catalog.info(self.env.path()).collection_info());
+                continue;
+            }
+            let Some(collection) = self.collection_at(rtxn, &name)? else {
+                continue;
+            };
+            let mut info = serde_json::Map::new();
+            info.insert("name".into(), Value::String(name));
+            info.insert(
+                "profile".into(),
+                Value::String(collection.profile().as_str().to_string()),
+            );
+            info.insert("sharded".into(), Value::Bool(false));
+            if let Some(settings) = collection.columnar_settings_in(rtxn)? {
+                info.insert("columnar".into(), serde_json::to_value(settings)?);
+            }
+            if let Some(settings) = collection.timeseries_settings_in(rtxn)? {
+                info.insert("timeseries".into(), serde_json::to_value(settings)?);
+            }
+            out.push(Value::Object(info));
+        }
+        Ok(out)
+    }
+
     /// Per-collection record counts and storage estimates for the current
     /// database. Data/index bytes use LMDB B-tree page allocation; history and
     /// TTL bytes are measured from shared key/value entries. The file
     /// high-water mark can be larger because LMDB does not shrink the file and
     /// freed pages may remain allocated.
     pub fn storage_stats(&self) -> Result<DatabaseSpace> {
+        let generation = self.write_generation.load(Ordering::Acquire);
+        if let Ok(cache) = self.storage_stats_cache.lock() {
+            if let Some((cached_generation, stats)) = cache.as_ref() {
+                if *cached_generation == generation {
+                    return Ok(stats.clone());
+                }
+            }
+        }
         let rtxn = self.read_txn()?;
         let names = self.collections_in(&rtxn)?;
         let history_db: Option<Database<Bytes, Bytes>> =
@@ -4691,6 +6086,9 @@ impl Store {
                 indexes: stats.indexes,
                 history_bytes,
                 ttl_bytes,
+                id_bytes: stats.id_bytes,
+                logical_bytes: stats.logical_bytes,
+                physical_bytes: total,
                 total_bytes: total,
                 requests_last_minute: 0,
                 avg_requests_per_second: 0.0,
@@ -4699,7 +6097,7 @@ impl Store {
         let map_size = self.map_size() as u64;
         let used_bytes = self.map_used_bytes() as u64;
         rtxn.commit()?;
-        Ok(DatabaseSpace {
+        let stats = DatabaseSpace {
             map_size,
             used_bytes,
             free_bytes: map_size.saturating_sub(used_bytes),
@@ -4707,7 +6105,11 @@ impl Store {
             total_records,
             collection_bytes,
             collections,
-        })
+        };
+        if let Ok(mut cache) = self.storage_stats_cache.lock() {
+            *cache = Some((generation, stats.clone()));
+        }
+        Ok(stats)
     }
 
     /// List of collections in the given read transaction.
@@ -4737,13 +6139,28 @@ impl Store {
             let (key, _) = item?;
             if let Ok(k) = std::str::from_utf8(key) {
                 if let Some(name) = k.strip_prefix("collection:") {
-                    if name != CONTROL_DB {
-                        out.push(name.to_string());
+                    if name == CONTROL_DB {
+                        continue;
                     }
+                    // `collection:<name>:sharded|state` are sharded-catalog
+                    // metadata keys, not collection names. Only treat them as
+                    // metadata when the base collection is actually
+                    // registered, so a collection literally named
+                    // `foo:sharded` still lists.
+                    if let Some(base) = Self::shard_meta_base(name) {
+                        if meta
+                            .get(rtxn, format!("collection:{base}").as_bytes())?
+                            .is_some()
+                        {
+                            continue;
+                        }
+                    }
+                    out.push(name.to_string());
                 }
             }
         }
         out.sort();
+        out.dedup();
         Ok(out)
     }
 }
@@ -4751,6 +6168,34 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::parse_size;
+
+    #[test]
+    fn unknown_collection_profile_fails_closed() {
+        use crate::heed::types::Bytes;
+        let dir = tempfile::tempdir().unwrap();
+        let store = super::Store::open(dir.path()).unwrap();
+        store
+            .create_collection("docs", crate::vault::CollectionProfile::Standard)
+            .unwrap();
+        let mut wtxn = store.write_txn().unwrap();
+        let meta = store
+            .env()
+            .create_database::<Bytes, Bytes>(&mut wtxn, Some(super::META_DB))
+            .unwrap();
+        meta.put(
+            &mut wtxn,
+            super::Store::profile_key("docs").as_bytes(),
+            b"binary-does-not-know-this-profile",
+        )
+        .unwrap();
+        wtxn.commit().unwrap();
+        let error = match store.collection("docs") {
+            Ok(_) => panic!("unknown profile unexpectedly opened"),
+            Err(error) => error,
+        };
+        assert!(error.to_string().contains("unknown collection profile"));
+        assert!(store.collections().unwrap().contains(&"docs".to_string()));
+    }
 
     #[test]
     fn drop_collection_removes_data_indexes_and_metadata() {
@@ -4950,6 +6395,145 @@ mod tests {
             .unwrap();
         let id = docs[0]["_id"].as_str().unwrap();
         assert!(c.find_by_key(id).unwrap().is_some());
+    }
+
+    // ----------------------------------------------------------------
+    // Sharded catalog registry (P0-1 / P0-4)
+    // ----------------------------------------------------------------
+
+    fn sharded_catalog(name: &str, shards: usize) -> crate::shard::ShardCatalog {
+        crate::shard::ShardCatalog {
+            schema: crate::shard::CATALOG_SCHEMA,
+            version: 3,
+            name: name.to_string(),
+            collection: "docs".into(),
+            profile: "columnar".into(),
+            settings: crate::columnar::Settings::default(),
+            map_size: 64 * 1024 * 1024,
+            key: crate::shard::ShardKey::Hash,
+            routing_epoch: 1,
+            routing_steps: Vec::new(),
+            migration: None,
+            last_reshard: None,
+            state: crate::shard::CatalogState::Active,
+            ttl_seconds: None,
+            ttl_field: None,
+            write_profile: String::new(),
+            timeseries: None,
+            encryption: None,
+            events: None,
+            ttl_purge_history: false,
+            history_max_versions: None,
+            graph: None,
+            graph_rebuild: None,
+            indexes: None,
+            repair_required: false,
+            replication_epoch: 0,
+            shards: (0..shards)
+                .map(|id| crate::shard::ShardEntry {
+                    id,
+                    path: format!("{name}/shard-{id:04}"),
+                    rows: 0,
+                    state: crate::shard::ShardState::Active,
+                })
+                .collect(),
+            health: crate::shard::ShardHealth::default(),
+        }
+    }
+
+    #[test]
+    fn sharded_registration_is_listed_and_survives_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let store = super::Store::open(dir.path()).unwrap();
+            store
+                .create_collection("plain", Default::default())
+                .unwrap();
+            let version = store
+                .register_sharded("docs", &sharded_catalog("docs", 2))
+                .unwrap();
+            assert_eq!(version, 3);
+            assert!(store.is_sharded("docs").unwrap());
+            assert!(!store.is_sharded("plain").unwrap());
+            assert_eq!(
+                store.collections().unwrap(),
+                vec!["docs".to_string(), "plain".to_string()]
+            );
+            assert_eq!(store.sharded_names().unwrap(), vec!["docs".to_string()]);
+
+            let info = store.collections_info().unwrap();
+            let docs = info
+                .iter()
+                .find(|item| item["name"] == serde_json::json!("docs"))
+                .unwrap();
+            assert_eq!(docs["sharded"], serde_json::json!(true));
+            assert_eq!(docs["profile"], serde_json::json!("columnar"));
+            assert_eq!(docs["shard_count"], serde_json::json!(2));
+            assert_eq!(docs["shard_key"], serde_json::json!("hash"));
+            assert_eq!(docs["catalog_version"], serde_json::json!(3));
+            assert!(docs["columnar"].is_object());
+            assert_eq!(docs["health"]["state"], serde_json::json!("degraded"));
+            assert_eq!(docs["health"]["shards_total"], serde_json::json!(2));
+            assert_eq!(docs["health"]["shards_missing"], serde_json::json!(2));
+            assert_eq!(
+                docs["health"]["active_catalog_version"],
+                serde_json::json!(3)
+            );
+
+            let plain = info
+                .iter()
+                .find(|item| item["name"] == serde_json::json!("plain"))
+                .unwrap();
+            assert_eq!(plain["sharded"], serde_json::json!(false));
+            assert_eq!(plain["profile"], serde_json::json!("standard"));
+        }
+
+        // Reopening the environment must preserve the registration (P0-1).
+        let store = super::Store::open(dir.path()).unwrap();
+        assert!(store.is_sharded("docs").unwrap());
+        assert_eq!(store.sharded_catalog("docs").unwrap().unwrap().version, 3);
+        assert_eq!(
+            store.collection_profile("docs").unwrap(),
+            Some(crate::vault::CollectionProfile::Columnar)
+        );
+
+        // The cheap state key wins over the state embedded in the catalog.
+        store
+            .set_sharded_state("docs", crate::shard::CatalogState::Dropping)
+            .unwrap();
+        let info = store.sharded_catalog_info("docs").unwrap().unwrap();
+        assert_eq!(info.state, crate::shard::CatalogState::Dropping);
+        assert_eq!(info.health.state, crate::shard::ShardHealthState::Dropping);
+
+        // Dropping removes only the registration; the data lives elsewhere.
+        assert!(store.drop_sharded("docs").unwrap());
+        assert!(!store.drop_sharded("docs").unwrap());
+        assert!(store.sharded_catalog("docs").unwrap().is_none());
+        assert_eq!(store.collections().unwrap(), vec!["plain".to_string()]);
+        assert!(store.collection("plain").is_ok());
+    }
+
+    #[test]
+    fn sharded_registration_requires_matching_name_and_shards() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = super::Store::open(dir.path()).unwrap();
+        let mut catalog = sharded_catalog("docs", 1);
+        assert!(store.register_sharded("other", &catalog).is_err());
+        catalog.shards.clear();
+        assert!(store.register_sharded("docs", &catalog).is_err());
+        assert!(!store.is_sharded("docs").unwrap());
+    }
+
+    #[test]
+    fn drop_collection_on_sharded_name_removes_registration() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = super::Store::open(dir.path()).unwrap();
+        store
+            .register_sharded("docs", &sharded_catalog("docs", 1))
+            .unwrap();
+        assert!(store.drop_collection("docs").unwrap());
+        assert!(!store.is_sharded("docs").unwrap());
+        assert!(store.collections().unwrap().is_empty());
     }
 }
 

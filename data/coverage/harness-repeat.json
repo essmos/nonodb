@@ -1,0 +1,19 @@
+{
+  "artifact": "data/coverage/harness-repeat.json",
+  "compared_rows": 257,
+  "run_a": "data/coverage/after-a.json",
+  "run_b": "data/coverage/after-b.json",
+  "class_counts_a": {
+    "pass": 245,
+    "unsupported-by-design": 12
+  },
+  "class_counts_b": {
+    "pass": 245,
+    "unsupported-by-design": 12
+  },
+  "changed_ids": [],
+  "flaky_classification": 0,
+  "generated_at": "2026-12-09T08:45:44.877429+00:00",
+  "method": "two independent raw harness runs were merged with the suites artifacts and classified by matrix.py; only the harness rows are independent repeats. Suite/threshold rows are deterministic reads of committed logs/measurements and are not claimed as a second independent run.",
+  "suite_rows_note": "suite/threshold rows read fixed artifacts; s15-007 and the s17 rows use current logs/artifacts."
+}

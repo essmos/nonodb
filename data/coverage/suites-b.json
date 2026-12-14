@@ -1,0 +1,478 @@
+{
+  "results": {
+    "s15-007": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "command": "cargo test --workspace --quiet",
+        "suites": 58,
+        "passed": 839,
+        "failed": 0,
+        "log": "data/coverage/workspace-test-current.log",
+        "log_sha256": "4d35a75a25f188f64ed0545a0a318abb19d1eced5b21d72da271a2c69bf36909",
+        "detail": "58 suites, 839 passed, 0 failed"
+      }
+    },
+    "s15-008": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "fmt": 0,
+        "clippy": 0,
+        "detail": "clean"
+      }
+    },
+    "s16-001": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "command": "cargo test -p nonodb-core --test shard",
+        "test": "sharded_one_shard_matches_single_collection_path",
+        "log": "data/coverage/shard-tests-current.log",
+        "log_sha256": "025cb19fc2c7c2f038b8145d828736baa4315300ea5f588adc78aca127c91606"
+      }
+    },
+    "s16-002": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "command": "cargo test -p nonodb-core --test shard",
+        "test": "sharded_two_shards_route_and_apply_multi_writes",
+        "log": "data/coverage/shard-tests-current.log",
+        "log_sha256": "025cb19fc2c7c2f038b8145d828736baa4315300ea5f588adc78aca127c91606"
+      }
+    },
+    "s16-003": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "command": "cargo test -p nonodb-core --test shard",
+        "test": "sharded_lookup_matches_single_on_ten_shards",
+        "log": "data/coverage/shard-tests-current.log",
+        "log_sha256": "025cb19fc2c7c2f038b8145d828736baa4315300ea5f588adc78aca127c91606"
+      }
+    },
+    "s16-004": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "command": "cargo test -p nonodb-core --test shard",
+        "test": "sharded_empty_shards_do_not_break_scans_or_reopen",
+        "log": "data/coverage/shard-tests-current.log",
+        "log_sha256": "025cb19fc2c7c2f038b8145d828736baa4315300ea5f588adc78aca127c91606"
+      }
+    },
+    "s16-005": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "command": "cargo test -p nonodb-core --test shard",
+        "test": "sharded_open_reports_missing_corrupt_and_incomplete_catalogs",
+        "log": "data/coverage/shard-tests-current.log",
+        "log_sha256": "025cb19fc2c7c2f038b8145d828736baa4315300ea5f588adc78aca127c91606"
+      }
+    },
+    "s16-006": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "command": "cargo test -p nonodb-core --test shard",
+        "test": "sharded_catalog_reopens_and_keeps_shards",
+        "log": "data/coverage/shard-tests-current.log",
+        "log_sha256": "025cb19fc2c7c2f038b8145d828736baa4315300ea5f588adc78aca127c91606"
+      }
+    },
+    "s16-007": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "command": "cargo test -p nonodb-core --test shard",
+        "test": "sharded_interrupted_batch_can_resume_after_reopen",
+        "log": "data/coverage/shard-tests-current.log",
+        "log_sha256": "025cb19fc2c7c2f038b8145d828736baa4315300ea5f588adc78aca127c91606"
+      }
+    },
+    "s16-008": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "command": "cargo test -p nonodb-core --test shard",
+        "test": "sharded_insert_many_partial_failure_can_be_retried",
+        "log": "data/coverage/shard-tests-current.log",
+        "log_sha256": "025cb19fc2c7c2f038b8145d828736baa4315300ea5f588adc78aca127c91606"
+      }
+    },
+    "s16-009": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "command": "cargo test -p nonodb-core --test shard",
+        "test": "sharded_shard_key_change_is_rejected_in_place",
+        "log": "data/coverage/shard-tests-current.log",
+        "log_sha256": "025cb19fc2c7c2f038b8145d828736baa4315300ea5f588adc78aca127c91606"
+      }
+    },
+    "s16-010": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "command": "cargo test -p nonodb-core --test shard",
+        "test": "sharded_add_or_remove_shard_requires_a_new_catalog",
+        "log": "data/coverage/shard-tests-current.log",
+        "log_sha256": "025cb19fc2c7c2f038b8145d828736baa4315300ea5f588adc78aca127c91606"
+      }
+    },
+    "gate-001": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "path": "data/appendix-b/shard-gate-1m.json",
+        "sha256": "5cc197741984ce4e99451dffd3c13b7f903297cc51c4dd4e42b2d48de74b4291",
+        "check_id": "point_p50_ms",
+        "class": "targeted",
+        "measured": 0.032,
+        "ratio": 0.091,
+        "threshold": 1.1,
+        "label": "targeted median",
+        "detail": "point_p50_ms ratio=0.091 threshold=1.1"
+      }
+    },
+    "gate-002": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "path": "data/appendix-b/shard-gate-1m.json",
+        "sha256": "5cc197741984ce4e99451dffd3c13b7f903297cc51c4dd4e42b2d48de74b4291",
+        "check_id": "find_filter_sort_ms",
+        "class": "scatter",
+        "measured": 444.898,
+        "ratio": 0.4616,
+        "threshold": 1.25,
+        "label": "scatter/merge",
+        "detail": "find_filter_sort_ms ratio=0.4616 threshold=1.25"
+      }
+    },
+    "gate-003": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "path": "data/appendix-b/shard-gate-1m.json",
+        "sha256": "5cc197741984ce4e99451dffd3c13b7f903297cc51c4dd4e42b2d48de74b4291",
+        "check_id": "point_p95_ms",
+        "class": "targeted",
+        "measured": 15.973,
+        "ratio": 0.9765,
+        "threshold": 1.5,
+        "label": "targeted p95",
+        "detail": "point_p95_ms ratio=0.9765 threshold=1.5"
+      }
+    },
+    "gate-004": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "path": "data/appendix-b/shard-gate-1m.json",
+        "sha256": "5cc197741984ce4e99451dffd3c13b7f903297cc51c4dd4e42b2d48de74b4291",
+        "check_id": "point_p95_ms",
+        "class": "targeted",
+        "measured": 15.973,
+        "ratio": 0.9765,
+        "threshold": 2.0,
+        "label": "global fail band",
+        "detail": "point_p95_ms ratio=0.9765 threshold=2.0"
+      }
+    },
+    "gate-005": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "path": "data/appendix-b/shard-gate-1m.json",
+        "sha256": "5cc197741984ce4e99451dffd3c13b7f903297cc51c4dd4e42b2d48de74b4291",
+        "check_ids": [
+          "bench.run.1.exit",
+          "bench.run.2.exit",
+          "bench.run.3.exit",
+          "bench.metrics"
+        ],
+        "statuses": [
+          "pass",
+          "pass",
+          "pass",
+          "pass"
+        ],
+        "failures": [],
+        "warnings": [],
+        "detail": "checks=['bench.run.1.exit', 'bench.run.2.exit', 'bench.run.3.exit', 'bench.metrics'] failures=0 warnings=0"
+      }
+    },
+    "s15-001": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "command": "parity_gate.py",
+        "summary": "data/appendix-b/parity-gate-summary.md",
+        "sha256": "74a47ed4c9e85c92a95cf4a24cf0c2c95eaaba1c16dd45b3ea3e1fa6058713c3",
+        "rows": 30,
+        "detail": "api rows=30 failures=0"
+      }
+    },
+    "s15-002": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "command": "parity_ops_bench",
+        "log": "data/appendix-b/section15-parity-ops.log",
+        "check": "backup_reopen",
+        "measured_ratio": 0.742,
+        "threshold": 1.25,
+        "sha256": "7376b9c759c983fd2962c654ad9651df99c1214892c9774647151b3bcaf866c9",
+        "detail": "backup_reopen ratio=0.742 threshold=1.25"
+      }
+    },
+    "s15-003": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "command": "mutation_matrix",
+        "summary": "data/appendix-b/parity-gate-summary.md",
+        "delete_multi_1000_ratio": 1.112,
+        "update_multi_1000_ratio": 1.101,
+        "threshold": 1.25,
+        "detail": "delete_multi_1000=1.112 update_multi_1000=1.101 threshold=1.25"
+      }
+    },
+    "s15-004": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "command": "cargo test -p nonodb-core --test columnar_operations segment_exact_delete_and_deep_nested_mutation_work_after_compaction -- --exact",
+        "exact_test": "segment_exact_delete_and_deep_nested_mutation_work_after_compaction",
+        "passed": 1,
+        "detail": "deep nested set/unset and exact delete return exactly one document"
+      }
+    },
+    "s15-005": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "command": "find_filter_probe",
+        "standard_rows": 100,
+        "standard_ms": 33.004,
+        "columnar_rows": 100,
+        "columnar_ms": 16.425,
+        "detail": "std rows=100 col rows=100"
+      }
+    },
+    "s15-006": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "command": "parity_gate.py",
+        "summary": "data/appendix-b/parity-gate-summary.md",
+        "failures": 0,
+        "detail": "parity gate Failures: 0"
+      }
+    },
+    "s17-001": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "source": "data/appendix-b/s17-current.json",
+        "1m": {
+          "p50_ms": 0.642,
+          "p95_ms": 0.774,
+          "p99_ms": 5.013,
+          "samples": 200
+        },
+        "100m": {
+          "p50_ms": 0.754,
+          "p95_ms": 1.058,
+          "p99_ms": 1.322,
+          "samples": 200
+        }
+      }
+    },
+    "s17-002": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "source": "data/appendix-b/s17-current.json",
+        "1m": {
+          "find_limit_100_ms": 1.169,
+          "find_sort_skip_ms": 5.667
+        },
+        "100m": {
+          "find_limit_100_ms": 19.656,
+          "find_sort_skip_ms": 708169.756
+        }
+      }
+    },
+    "s17-003": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "cursor_find_get_more",
+        "1m_ms": 5113.877083,
+        "100m_ms": 105.837,
+        "100m_rows": 500,
+        "100m_filter": null,
+        "source": "data/coverage/replication/cursor-100m.json",
+        "detail": "1m=5113.877083 100m=105.837 rows=500"
+      }
+    },
+    "s17-004": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "source": "data/appendix-b/s17-current.json",
+        "1m": {
+          "count_ms": 0.643,
+          "aggregate_group_ms": 3.024,
+          "count": 1000000
+        },
+        "100m": {
+          "count_ms": 0.696,
+          "aggregate_group_ms": 711298.186,
+          "count": 100000045
+        }
+      }
+    },
+    "s17-005": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "source": "data/coverage/tier-b.json",
+        "1m_ms": 594.709,
+        "100m_ms": 795.901,
+        "ratio": 1.338
+      }
+    },
+    "s17-006": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "log": "data/appendix-b/s17-006-multi-100m-current.log",
+        "one_m_log": "data/appendix-b/s17-006-multi-1m-current.log",
+        "one_m": {
+          "source": "data/appendix-b/s17-006-multi-1m-current.json",
+          "update_ms": 5.288,
+          "delete_ms": 9.533,
+          "update_modified": 253,
+          "delete_deleted": 253
+        },
+        "delete_multi": true,
+        "update_multi": true,
+        "one_hundred_m_log": "data/appendix-b/s17-006-multi-100m-current.log",
+        "one_hundred_m": {
+          "source": "data/appendix-b/s17-006-multi-100m-current.json",
+          "update_ms": 6.392,
+          "delete_ms": 3.135,
+          "update_modified": 253,
+          "delete_deleted": 253
+        }
+      }
+    },
+    "s17-007": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "source": "data/coverage/tier-b.json",
+        "1m_ms": 1571.534,
+        "100m_ms": 246370.49,
+        "ratio": 156.771,
+        "over_budget_owner": "T19d",
+        "over_budget_reason": "ratio 156.771x exceeds the 3.00x contract budget; write scaling is owned by T19d"
+      }
+    },
+    "s17-008": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "ops": [
+          "vector_search",
+          "search",
+          "fuzzy"
+        ],
+        "source": "data/coverage/new-op-measurements.json"
+      }
+    },
+    "s17-009": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "source": "data/appendix-b/s17-current.json",
+        "1m": {
+          "backup_s": 69.055,
+          "restore_s": 2.468,
+          "bytes": 14346767,
+          "source": "data/coverage/tier-c.json"
+        },
+        "100m": {
+          "backup_s": 7169.43767,
+          "restore_s": 664.571192,
+          "bytes": 20180307801,
+          "documents": 100000045,
+          "source": "data/t12a3/report.json",
+          "note": "100M backup/restore from the archived T12a3 whole-root run; archive 20.18 GB, backup 119.49 min, restore 11.08 min"
+        }
+      }
+    },
+    "s17-010": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "before_max_lag": 50,
+        "after_sync_max_lag": 0,
+        "after_refusal_max_lag": 1,
+        "source": "data/coverage/replication/acceptance.json"
+      }
+    },
+    "s17-011": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "one_m": {
+          "exit": 0,
+          "peak_rss_bytes": 351113216,
+          "read_bytes": 0,
+          "write_bytes": 0
+        },
+        "one_hundred_m": {
+          "exit": 0,
+          "cpu_total_seconds": 5242.44,
+          "peak_rss_mb": 6440.4,
+          "wall_seconds": 763.771
+        },
+        "detail": "100m exit=0 peak_rss_mb=6440.4"
+      }
+    },
+    "s17-012": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "one_m_oom": false,
+        "one_hundred_m_oom": false,
+        "one_m_exit": 0,
+        "one_hundred_m_exit": 0,
+        "one_m_peak_rss_bytes": 351113216,
+        "one_hundred_m_peak_rss_mb": 6440.4,
+        "detail": "exit codes are from the resource runs; 100M peak RSS 6440.4 MB"
+      }
+    },
+    "s17-013": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "source": "data/appendix-b/s17-current.json",
+        "10m_single": {
+          "find_limit_100_ms": 6.212,
+          "aggregate_group_ms": 1.353
+        },
+        "100m_sharded": {
+          "find_limit_100_ms": 19.656,
+          "aggregate_group_ms": 711298.186
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,28 @@
+PASS hello/ping: 1.0
+PASS listCollections(sharded metadata): shard_count=10 shard_key_field=_id catalog_version=1
+PASS insert_many: n=60
+PASS 10 shards hold rows: rows per shard=[5, 5, 7, 7, 7, 7, 5, 5, 6, 6] sum=60
+PASS find + getMore batches: 60 documents over getMore batches of 7
+PASS find/getMore/killCursors: killed=1, getMore after kill => code 43 CursorNotFound
+PASS 100 cursors killed: 100/100 cursors killed
+PASS update (point): exact _id update: n=1 nModified=1
+PASS update (multi-shard fan-out): multi:true n=12 verified=12
+PASS findAndModify: findAndModify exact _id returned the new image
+PASS delete (multi-shard fan-out): multi-shard delete n=12
+PASS count/distinct/aggregate: count=48 distinct=[0, 3, 4, 2, 9, 8] aggregate=6 groups ($match+$group)
+PASS driver count_documents ($group sidecar): count_documents=48
+EXPECTED_ERROR aggregate bare $group (sidecar rule): code 1: `$group` as the first stage needs a materialized sidecar (documented); `$match`+`$group` is served
+PASS aggregate cursor batching: paged 48 rows by 6, killCursors released the live aggregate cursor
+PASS createIndexes/listIndexes/dropIndexes: created ['_id_', 'group_1', 'n_desc'], dropped group_1 -> ['_id_', 'n_desc']
+PASS collStats/dbStats: collStats count=48 shardCount=10; dbStats objects=58 collections=2
+PASS typed error: cross-shard update: WriteError code=2: sharded: update not supported (without exact `_id` touches multiple shards (multi=false)), full error: {'index': 0, 'cod
+PASS typed error: sharded upsert: WriteError code=2: cross-shard operation unsupported: upsert needs an exact `_id` and a single shard, full error: {'index': 0, 'code': 2, '
+PASS typed error: $text unsupported: OperationFailure code=2: sharded: find not supported (search), full error: {'ok': 0.0, 'errmsg': 'sharded: find not supported (search)', 'code': 
+PASS typed error: transaction: ConfigurationError: Sessions are not supported by this MongoDB deployment
+PASS drop sharded collection: drop removed catalog and shards; listIndexes => code 26 NamespaceNotFound
+{
+  "pass": 21,
+  "expected_error": 1,
+  "fail": 0,
+  "total": 22
+}

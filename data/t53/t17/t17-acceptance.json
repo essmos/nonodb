@@ -1,0 +1,353 @@
+{
+  "task": "T17",
+  "generated_at": "2026-12-13T02:35:02Z",
+  "branch": "wip/t35-typed-partials",
+  "commit": "eeb5fabaaa790c030cce2a88f69fc46bd3229dd6",
+  "daemon": "/home/docker/nono-ts-general/target/debug/nonodb-daemon",
+  "cli": "/home/docker/nono-ts-general/target/debug/nonodb-cli",
+  "rows": [
+    {
+      "id": "FIX-01",
+      "surface": "fixture",
+      "status": "PASS",
+      "evidence": "docs: 3 shards, 40 rows; single: 40 rows",
+      "detail": "built through the daemon API, not a second sharding implementation"
+    },
+    {
+      "id": "CLI-01",
+      "surface": "CLI",
+      "status": "PASS",
+      "evidence": "nonodb-cli ping",
+      "detail": "{\n  \"ok\": true\n}"
+    },
+    {
+      "id": "CLI-02",
+      "surface": "CLI",
+      "status": "PASS",
+      "evidence": "nonodb-cli capabilities",
+      "detail": "{\n  \"api\": {\n    \"http_json\": true,\n    \"mongodb_wire\": true,\n    \"native_clients\": [\n      \"python\",\n      \"node\",\n      \"rust\",\n      \"go\"\n    ],\n    \"sql\": true\n  },\n  \"features\": {\n    \"aggregation\": {\n      \"convers"
+    },
+    {
+      "id": "CLI-03",
+      "surface": "CLI",
+      "status": "PASS",
+      "evidence": "nonodb-cli collections",
+      "detail": "{\n  \"collection_info\": [\n    {\n      \"catalog_version\": 3,\n      \"columnar\": {\n        \"bucket_max_bytes\": 65536,\n        \"bucket_max_docs\": 64,\n        \"compression\": \"max\",\n        \"storage\": \"segment\"\n      },\n      \""
+    },
+    {
+      "id": "CLI-04",
+      "surface": "CLI",
+      "status": "PASS",
+      "evidence": "nonodb-cli count docs",
+      "detail": "{\n  \"count\": 40\n}"
+    },
+    {
+      "id": "CLI-05",
+      "surface": "CLI",
+      "status": "PASS",
+      "evidence": "nonodb-cli find docs {} --limit 5",
+      "detail": "[\n  {\n    \"_id\": \"d03\",\n    \"g\": \"g0\",\n    \"n\": 3,\n    \"txt\": \"word3\"\n  },\n  {\n    \"_id\": \"d04\",\n    \"g\": \"g1\",\n    \"n\": 4,\n    \"txt\": \"word4\"\n  },\n  {\n    \"_id\": \"d08\",\n    \"g\": \"g2\",\n    \"n\": 8,\n    \"txt\": \"word3\"\n  },"
+    },
+    {
+      "id": "CLI-06",
+      "surface": "CLI",
+      "status": "PASS",
+      "evidence": "nonodb-cli exec {\"op\": \"list_text_indexes\", \"coll\": \"docs\"}",
+      "detail": "{\n  \"ok\": true,\n  \"result\": {\n    \"text_indexes\": [\n      \"txt\"\n    ]\n  }\n}"
+    },
+    {
+      "id": "CLI-07",
+      "surface": "CLI",
+      "status": "PASS",
+      "evidence": "nonodb-cli map",
+      "detail": "{\n  \"collections\": [\n    {\n      \"catalog_map_size\": 34359738368,\n      \"catalog_version\": 3,\n      \"collection\": \"docs\",\n      \"shard_count\": 3,\n      \"shards\": [\n        {\n          \"free_bytes\": 34359689216,\n         "
+    },
+    {
+      "id": "CLI-08",
+      "surface": "CLI",
+      "status": "PASS",
+      "evidence": "nonodb-cli quota",
+      "detail": "{\n  \"database\": \"default\",\n  \"limits\": {},\n  \"soft_limit_percent\": 80,\n  \"status\": \"ok\",\n  \"usage\": {\n    \"data_bytes\": 16384,\n    \"history_bytes\": 0,\n    \"index_bytes\": 0,\n    \"sidecar_bytes\": 3676\n  },\n  \"warnings\": []"
+    },
+    {
+      "id": "CLI-09",
+      "surface": "CLI",
+      "status": "PASS",
+      "evidence": "nonodb-cli search-all docs --query word1 --limit 3",
+      "detail": "{\n  \"candidate_count\": 8,\n  \"mode\": \"lexical\",\n  \"results\": [\n    {\n      \"_id\": \"d01\",\n      \"_score\": 0.01639344262295082,\n      \"_sources\": {\n        \"lexical:txt\": {\n          \"rank\": 1,\n          \"score\": 1.38629436"
+    },
+    {
+      "id": "CLI-10",
+      "surface": "CLI",
+      "status": "PASS",
+      "evidence": "nonodb-cli exec {\"op\": \"aggregate\", \"coll\": \"docs\", \"pipeline\": [{\"$match\": {\"n\": {\"$gte\": 38}}}]}",
+      "detail": "{\n  \"ok\": true,\n  \"result\": {\n    \"results\": [\n      {\n        \"_id\": \"d38\",\n        \"g\": \"g2\",\n        \"n\": 38,\n        \"txt\": \"word3\"\n      },\n      {\n        \"_id\": \"d39\",\n        \"g\": \"g0\",\n        \"n\": 39,\n        \""
+    },
+    {
+      "id": "LIM-01",
+      "surface": "limits",
+      "status": "PASS",
+      "evidence": "doc size: single 413/document_too_large == sharded 413/document_too_large",
+      "detail": ""
+    },
+    {
+      "id": "LIM-02",
+      "surface": "limits",
+      "status": "PASS",
+      "evidence": "lookup 10,001 values: single 400/invalid_query == sharded 400/invalid_query",
+      "detail": ""
+    },
+    {
+      "id": "LIM-03",
+      "surface": "limits",
+      "status": "PASS",
+      "evidence": "request body >4 MiB: single 413 == sharded 413",
+      "detail": ""
+    },
+    {
+      "id": "LIM-04",
+      "surface": "limits",
+      "status": "PASS",
+      "evidence": "search limit 5,000 clamps identically: single 8 == sharded 8 rows",
+      "detail": ""
+    },
+    {
+      "id": "LIM-05",
+      "surface": "limits",
+      "status": "EXPECTED_ERROR",
+      "evidence": "65 shards -> 507/shard_limit (max_shards=64), no collection created",
+      "detail": ""
+    },
+    {
+      "id": "LIM-06",
+      "surface": "limits",
+      "status": "EXPECTED_ERROR",
+      "evidence": "suffix key without allow-flag -> 400/invalid_query",
+      "detail": ""
+    },
+    {
+      "id": "LIM-07",
+      "surface": "limits",
+      "status": "EXPECTED_ERROR",
+      "evidence": "cross-shard write_batch -> 400/unsupported_operation; single -> 200 ok",
+      "detail": ""
+    },
+    {
+      "id": "CAP-01",
+      "surface": "capabilities",
+      "status": "PASS",
+      "evidence": "features.sharding.enabled=true, max_shards=64",
+      "detail": ""
+    },
+    {
+      "id": "CAP-02",
+      "surface": "capabilities",
+      "status": "PASS",
+      "evidence": "sharding_capability(find) -> supported",
+      "detail": ""
+    },
+    {
+      "id": "CAP-03",
+      "surface": "capabilities",
+      "status": "EXPECTED_ERROR",
+      "evidence": "sharding_capability(watch) -> 400/unsupported_operation",
+      "detail": ""
+    },
+    {
+      "id": "MON-01",
+      "surface": "monitoring",
+      "status": "PASS",
+      "evidence": "/readyz 200, /readyz/write 200 with 3/3 shards open",
+      "detail": ""
+    },
+    {
+      "id": "MON-02",
+      "surface": "monitoring",
+      "status": "PASS",
+      "evidence": "Prometheus /metrics/prometheus exports nonodb_shard_rows/ready/skew for default/docs/* (writable is only probed by /readyz/write)",
+      "detail": ""
+    },
+    {
+      "id": "MS-01",
+      "surface": "clients",
+      "status": "PASS",
+      "evidence": "scripts/t17_client_sharded.py",
+      "detail": "python sharded smoke: ok (py_sharded_1797129300306)"
+    },
+    {
+      "id": "MS-02",
+      "surface": "clients",
+      "status": "PASS",
+      "evidence": "client/node/sharded_smoke.js",
+      "detail": "node T27 sharded smoke: ok (node_sharded_1797129300532)"
+    },
+    {
+      "id": "MON-03",
+      "surface": "monitoring",
+      "status": "PASS",
+      "evidence": "missing shard: /readyz 503, /readyz/write 503, failing shard named docs#1",
+      "detail": ""
+    },
+    {
+      "id": "MON-04",
+      "surface": "monitoring",
+      "status": "PASS",
+      "evidence": "per-shard metrics still scrape while one shard is missing",
+      "detail": ""
+    },
+    {
+      "id": "MON-05",
+      "surface": "monitoring",
+      "status": "PASS",
+      "evidence": "list_collections health degraded, shards_missing=1",
+      "detail": ""
+    },
+    {
+      "id": "CLI-11",
+      "surface": "CLI",
+      "status": "PASS",
+      "evidence": "nonodb-cli inspect /tmp/nonodb-t17-wp11okol/data",
+      "detail": "data: /tmp/nonodb-t17-wp11okol/data/.node\ncollections: 0\ndata: /tmp/nonodb-t17-wp11okol/data/default\ncollections: 5\n  __nonodb_control: 1 docs (standard)\n  docs: 40 docs (sharded columnar, 3 shards: 0 buckets, 1710 data "
+    },
+    {
+      "id": "CLI-12",
+      "surface": "CLI",
+      "status": "PASS",
+      "evidence": "nonodb-cli verify /tmp/nonodb-t17-wp11okol/data --json",
+      "detail": "{\n  \"path\": \"/tmp/nonodb-t17-wp11okol/data/default\",\n  \"schema_version\": 1,\n  \"collections\": {\n    \"docs\": {\n      \"documents\": 40,\n      \"bytes\": 1710,\n      \"indexes\": [],\n      \"text_indexes\": [\n        \"txt\"\n      ],"
+    },
+    {
+      "id": "CLI-13",
+      "surface": "CLI",
+      "status": "PASS",
+      "evidence": "nonodb-cli shard-repair /tmp/nonodb-t17-wp11okol/data/default docs --json",
+      "detail": "{\n  \"activated_building\": false,\n  \"catalog_version_after\": 3,\n  \"catalog_version_before\": 3,\n  \"cleared_repair_required\": false,\n  \"name\": \"docs\",\n  \"removed_temp_files\": 0,\n  \"repaired\": false,\n  \"shards_present\": 3,\n "
+    },
+    {
+      "id": "CLI-14",
+      "surface": "CLI",
+      "status": "PASS",
+      "evidence": "nonodb-cli backup /tmp/nonodb-t17-wp11okol/data /tmp/nonodb-t17-wp11okol/backup",
+      "detail": "single: default (1 collections, 42 documents)\nshard: docs/shard-0000 (13 documents)\nshard: docs/shard-0001 (13 documents)\nshard: docs/shard-0002 (14 documents)\nsharded: docs (catalog v3, 3 shards, 40 documents)\ndatabase:"
+    },
+    {
+      "id": "CLI-15",
+      "surface": "CLI",
+      "status": "PASS",
+      "evidence": "verify-backup on a whole-root manifest: catalog and per-shard SHA-256 checked",
+      "detail": "entries=1 shards=3 documents=82"
+    },
+    {
+      "id": "CLI-16",
+      "surface": "CLI",
+      "status": "PASS",
+      "evidence": "restore --verify + inspect restored root",
+      "detail": "data: /tmp/nonodb-t17-wp11okol/restored/default\ncollections: 5\n  __nonodb_control: 1 docs (standard)\n  docs: 40 docs (sharded columnar, 3 shards: 0 buckets, 1710 data bytes, 1710 open, 0 sealed)\n  single: 42 docs (standa"
+    },
+    {
+      "id": "CLI-17",
+      "surface": "CLI",
+      "status": "PASS",
+      "evidence": "shard-add 3->4 shards (real binary)",
+      "detail": ""
+    },
+    {
+      "id": "CLI-18",
+      "surface": "CLI",
+      "status": "EXPECTED_ERROR",
+      "evidence": "shard-resume with no interrupted reshard -> typed error",
+      "detail": "nonodb-cli: invalid query: collection `docs` has no interrupted reshard to resume\n"
+    },
+    {
+      "id": "CLI-19",
+      "surface": "CLI",
+      "status": "PASS",
+      "evidence": "shard-rollback 4->3 shards (real binary)",
+      "detail": "{\n  \"catalog_version_after\": 14,\n  \"catalog_version_before\": 13,\n  \"moved_documents\": 10,\n  \"name\": \"docs\",\n  \"operation\": \"rollback\",\n  \"phase\": \"complete\",\n  \"resumed\": true,\n  \"routing_epoch_after\": 1,\n  \"routing_epoc"
+    },
+    {
+      "id": "GUI-01",
+      "surface": "GUI",
+      "status": "PASS",
+      "evidence": "gui/tests/*:: flat list_collections + health parser",
+      "detail": "npm test (node --experimental-strip-types)"
+    },
+    {
+      "id": "GUI-02",
+      "surface": "GUI",
+      "status": "PASS",
+      "evidence": "gui/tests/*:: nested shard_stats/shard_list parser",
+      "detail": "npm test (node --experimental-strip-types)"
+    },
+    {
+      "id": "GUI-03",
+      "surface": "GUI",
+      "status": "PASS",
+      "evidence": "gui/tests/*:: max_shards fallback == daemon 64",
+      "detail": "npm test (node --experimental-strip-types)"
+    },
+    {
+      "id": "GUI-04",
+      "surface": "GUI",
+      "status": "PASS",
+      "evidence": "gui/tests/*:: sharded create honours TTL/history",
+      "detail": "npm test (node --experimental-strip-types)"
+    },
+    {
+      "id": "GUI-05",
+      "surface": "GUI",
+      "status": "PASS",
+      "evidence": "gui/tests/*:: single create keeps TTL on create",
+      "detail": "npm test (node --experimental-strip-types)"
+    },
+    {
+      "id": "GUI-06",
+      "surface": "GUI",
+      "status": "PASS",
+      "evidence": "gui/tests/*:: replication status parser",
+      "detail": "npm test (node --experimental-strip-types)"
+    },
+    {
+      "id": "GUI-07",
+      "surface": "GUI",
+      "status": "DEFERRED",
+      "evidence": "docs/gui.md + .pi/TODO-FUTURE.md",
+      "detail": "browser E2E (click-through) for sharded pages: 0 runs; parser/render unit tests only"
+    },
+    {
+      "id": "PAR-01",
+      "surface": "limits-parity",
+      "status": "PASS",
+      "evidence": "missing-index search code invalid_query",
+      "detail": ""
+    },
+    {
+      "id": "TCK-01",
+      "surface": "TCK",
+      "status": "NOT_RUN",
+      "evidence": "docs/tck-baseline.json; T18 residual note; no live MongoDB, driver, or real mongosh on this host",
+      "detail": "sharded tck-report.json / Rust-Python-Node-Go drivers / real mongosh were not exercised"
+    },
+    {
+      "id": "MON-06",
+      "surface": "monitoring",
+      "status": "NOT_RUN",
+      "evidence": "deploy/prometheus-alerts.yml",
+      "detail": "partial-commit alert rules were not evaluated against a live Alertmanager"
+    }
+  ],
+  "counts": {
+    "PASS": 39,
+    "EXPECTED_ERROR": 5,
+    "DEFERRED": 1,
+    "NOT_RUN": 2
+  },
+  "notes": [
+    "missing text index: single 400/invalid_query vs sharded 400/invalid_query"
+  ],
+  "not_run": [
+    "TCK / live MongoDB: no mongod or MongoDB TCK fixture on this host; real mongosh and a driver were not exercised.",
+    "GUI browser E2E: no browser harness in this session; parser/render unit tests only.",
+    "Prometheus alert rules were not evaluated against a live Alertmanager."
+  ]
+}

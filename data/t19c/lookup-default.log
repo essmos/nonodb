@@ -1,0 +1,17 @@
+fixture: reused /home/docker/nono-ts-general/data/lookup-single-1m collection=lookup_bench docs=1000000 inserts=0
+
+RESULTS
+{"keys": 500, "keys_per_s": 816.5606604171762, "name": "lookup _id full n=1", "p50_ms": 1.1899969540536404, "p95_ms": 1.4235209673643112, "p99_ms": 1.739224884659052, "req_per_s": 816.5606604171762, "requests": 500, "total_s": 0.612324379850179}
+{"keys": 500, "keys_per_s": 809.1007303247467, "name": "lookup email covering n=1", "p50_ms": 1.203683903440833, "p95_ms": 1.488642068579793, "p99_ms": 1.8054130487143993, "req_per_s": 809.1007303247467, "requests": 500, "total_s": 0.6179700267966837}
+{"keys": 500, "keys_per_s": 825.5609533813482, "name": "lookup email full n=1", "p50_ms": 1.1745081283152103, "p95_ms": 1.4978810213506222, "p99_ms": 1.7849071882665157, "req_per_s": 825.5609533813482, "requests": 500, "total_s": 0.6056487991008908}
+{"keys": 30000, "keys_per_s": 18723.462751362673, "name": "lookup _id full n=100", "p50_ms": 5.056952824816108, "p95_ms": 7.236998062580824, "p99_ms": 8.609982905909419, "req_per_s": 187.23462751362675, "requests": 300, "total_s": 1.6022677214350551}
+{"keys": 30000, "keys_per_s": 53102.4692778126, "name": "lookup email covering n=100", "p50_ms": 1.7951671034097672, "p95_ms": 2.40251119248569, "p99_ms": 2.785647986456752, "req_per_s": 531.024692778126, "requests": 300, "total_s": 0.564945480087772}
+{"keys": 30000, "keys_per_s": 53420.59016567133, "name": "lookup email full n=100", "p50_ms": 1.7886420246213675, "p95_ms": 2.257609972730279, "p99_ms": 2.727898070588708, "req_per_s": 534.2059016567133, "requests": 300, "total_s": 0.5615812162868679}
+{"keys": 10000, "keys_per_s": 10362.812590861537, "name": "batch find_one _id n=100", "p50_ms": 9.141921065747738, "p95_ms": 12.035729829221964, "p99_ms": 12.614536099135876, "req_per_s": 103.62812590861537, "requests": 100, "total_s": 0.9649889846332371}
+{"keys": 150000, "keys_per_s": 25650.94395862869, "name": "lookup _id full n=1000", "p50_ms": 36.73293720930815, "p95_ms": 49.91945787332952, "p99_ms": 56.219551945105195, "req_per_s": 25.65094395862869, "requests": 150, "total_s": 5.8477380108088255}
+{"keys": 150000, "keys_per_s": 130585.85986424341, "name": "lookup email covering n=1000", "p50_ms": 7.300536846742034, "p95_ms": 10.047939838841558, "p99_ms": 11.768033960834146, "req_per_s": 130.5858598642434, "requests": 150, "total_s": 1.148669543210417}
+{"keys": 150000, "keys_per_s": 141842.1144293865, "name": "lookup email full n=1000", "p50_ms": 6.658175028860569, "p95_ms": 9.215754922479391, "p99_ms": 11.056607821956277, "req_per_s": 141.8421144293865, "requests": 150, "total_s": 1.0575138463173062}
+{"keys": 60000, "keys_per_s": 12031.35267764758, "name": "batch find_one _id n=1000", "p50_ms": 78.31104402430356, "p95_ms": 97.7392210625112, "p99_ms": 100.5046849604696, "req_per_s": 12.031352677647579, "requests": 60, "total_s": 4.986970426980406}
+{"keys": 150000, "keys_per_s": 29947.161876714883, "name": "lookup _id full n=1000, 50% duplicates", "p50_ms": 32.199417939409614, "p95_ms": 40.570697048678994, "p99_ms": 45.00678996555507, "req_per_s": 29.947161876714883, "requests": 150, "total_s": 5.008821891620755}
+
+DATA /home/docker/nono-ts-general/data/lookup-single-1m/default/data.mdb 426.6 MiB

@@ -1,0 +1,266 @@
+{
+  "archive": {
+    "path": "/home/docker/nono-ts-general/data/fixtures/shard-perf-write.clean.zst",
+    "sha256": "b5d14b4232b2874f9aa03a9951a9d461f47d44cae7131e4afe64ed0459c025e6",
+    "size_bytes": 22746197153,
+    "uncompressed_bytes": 64153383253,
+    "documents": 100000045,
+    "shards": 10,
+    "backup_wall_seconds": 5562.066368534,
+    "compression_wall_seconds": 830.220104471,
+    "total_wall_seconds": 6392.286473005,
+    "within_23gb": true,
+    "within_130min": true
+  },
+  "source": {
+    "path": "data/shard-perf-write",
+    "documents": 100000045,
+    "shard_counts": [
+      10000001,
+      10000006,
+      10000004,
+      10000004,
+      10000006,
+      10000006,
+      10000005,
+      10000005,
+      10000004,
+      10000004
+    ],
+    "shard_data_mdb_sha256": {
+      "shard-00": "52fdd0a906e49b3218ade2cd1439c39566742b4e72f1cf058c559dddfbcc6487",
+      "shard-01": "90853b92270dd2460fd74dd11a18ba663abe9ad50de86ca5272896036bf52ca7",
+      "shard-02": "abaac5d643b764172530cfe547cb65f2e4c2527138dfb131a402f1b624f3fd60",
+      "shard-03": "640cd61827cb7cc4d546449d15d4746a565fa5bc54d7a3369e5e1427b1483a70",
+      "shard-04": "5490a597e5b3342d96c957ad138bd7d5955a0a45104602fd339b0a72bc82091f",
+      "shard-05": "b01268b379ebf78ad8dc0545fd72537545f89f0e67c986f0d56ed1cabbf9a6d1",
+      "shard-06": "4f46f247af52c36aead5b2f4d58d623c300289e4bb7029978f1be0e8d0e9b9ee",
+      "shard-07": "0c86056932dcd538b4f21ca5752006be875fd202e976830134099b61b61dcd9f",
+      "shard-08": "05aa9b81986468f4b889718c14561f90abbd1eafb6587bc3358827b0c6682f1a",
+      "shard-09": "cbffb71dbd18a90e0bff83a98af9ffb65ebae0c2c217010bb872198ec8b36b32"
+    },
+    "archive_manifest": "data/fixtures/shard-perf-write.clean.manifest.json",
+    "note": "The backup uses LMDB compaction, so raw source data.mdb bytes differ by free-page layout; the archive manifest sha256 is the frozen per-shard identity checked here. Source per-shard document counts and the total match exactly."
+  },
+  "restores": [
+    {
+      "run": 1,
+      "restore": {
+        "path": "/home/docker/nono-ts-general/data/fixtures/shard-perf-write.clean.zst",
+        "sha256": "b5d14b4232b2874f9aa03a9951a9d461f47d44cae7131e4afe64ed0459c025e6",
+        "size_bytes": 22746197153,
+        "documents": 100000045,
+        "target": "/home/docker/nono-ts-general/data/t12a4/run-r1",
+        "database": "docs",
+        "wall_seconds": 653.5780651569366,
+        "log": "/home/docker/nono-ts-general/data/t12a4/restore-r1.log",
+        "restore_stdout": "restore: 1 entries, 100000045 documents, 882 changed files, 64153172888 bytes -> /home/docker/nono-ts-general/data/t12a4/run-r1\n"
+      },
+      "counts": {
+        "shards": [
+          10000001,
+          10000006,
+          10000004,
+          10000004,
+          10000006,
+          10000006,
+          10000005,
+          10000005,
+          10000004,
+          10000004
+        ],
+        "total": 100000045,
+        "log": "/home/docker/nono-ts-general/data/t12a4/counts-r1.log",
+        "wall_seconds": 72.8741979598999
+      },
+      "counts_equal_source": true,
+      "data_mdb_sha256": {
+        "shard-0000": "7a0573a8622ed439f2c87ac125ef7a0aa1d14d6e8bd9ff70a1f9f0971b7273b3",
+        "shard-0001": "408df88e08b3d8998abe523f92e701328d2da986cb9e96e532c28dca1f1a4897",
+        "shard-0002": "4a3e422bd0b9b037b0d3cf7f02524a8ac6909083ea5c80f6a9abcc65b700c9e5",
+        "shard-0003": "c7f7d5f3a7e04f7f054a808ebed828c9367179ab593b92e2f52af90386ee9823",
+        "shard-0004": "482dc8f006268839716bd80baae1ee8e634e5bcd977d57b6e64de2dfe814a3fc",
+        "shard-0005": "ab50ba3b5a0bc183ae0fe1d0373ec8bd2d564b828cee67daf00d1355f0986f6e",
+        "shard-0006": "62de1a1ee771eadb0e74153cd4119e33d1d2cbc74a4b2708f4ce2d0bc39cd090",
+        "shard-0007": "53ffa5c763c978f24fd016ffce41aae603f373bd0fedf56580145ae0456f6720",
+        "shard-0008": "bf53cec06e57ec9e14cede2aabac84a6b97f665dbf8417f58a7f2f05a59daf3c",
+        "shard-0009": "4b155014076a7941f87624b7e15bdcd671a19656b2c73fd7706fdfc97ad774d7"
+      },
+      "data_mdb_identical_to_source": false,
+      "write": {
+        "metrics": {
+          "insert_single_p50_ms": 1.105,
+          "insert_single_p95_ms": 10.111,
+          "insert_many_total_ms": 17.893,
+          "insert_many_per_batch_ms": 17.893,
+          "update_single_p50_ms": 0.838,
+          "update_single_p95_ms": 0.968,
+          "delete_single_p50_ms": 0.998,
+          "delete_single_p95_ms": 1.5
+        },
+        "wall_seconds": 108.42957019805908,
+        "log": "/home/docker/nono-ts-general/data/t12a4/write-r1.log",
+        "archive_path": "/home/docker/nono-ts-general/data/fixtures/shard-perf-write.clean.zst",
+        "archive_sha256": "b5d14b4232b2874f9aa03a9951a9d461f47d44cae7131e4afe64ed0459c025e6"
+      },
+      "data_mdb_identical_to_archive": true,
+      "data_mdb_identical_to_source_raw": false
+    },
+    {
+      "run": 2,
+      "restore": {
+        "path": "/home/docker/nono-ts-general/data/fixtures/shard-perf-write.clean.zst",
+        "sha256": "b5d14b4232b2874f9aa03a9951a9d461f47d44cae7131e4afe64ed0459c025e6",
+        "size_bytes": 22746197153,
+        "documents": 100000045,
+        "target": "/home/docker/nono-ts-general/data/t12a4/run-r2",
+        "database": "docs",
+        "wall_seconds": 633.8245179653168,
+        "log": "/home/docker/nono-ts-general/data/t12a4/restore-r2.log",
+        "restore_stdout": "restore: 1 entries, 100000045 documents, 882 changed files, 64153172888 bytes -> /home/docker/nono-ts-general/data/t12a4/run-r2\n"
+      },
+      "counts": {
+        "shards": [
+          10000001,
+          10000006,
+          10000004,
+          10000004,
+          10000006,
+          10000006,
+          10000005,
+          10000005,
+          10000004,
+          10000004
+        ],
+        "total": 100000045,
+        "log": "/home/docker/nono-ts-general/data/t12a4/counts-r2.log",
+        "wall_seconds": 73.31431412696838
+      },
+      "counts_equal_source": true,
+      "data_mdb_sha256": {
+        "shard-0000": "7a0573a8622ed439f2c87ac125ef7a0aa1d14d6e8bd9ff70a1f9f0971b7273b3",
+        "shard-0001": "408df88e08b3d8998abe523f92e701328d2da986cb9e96e532c28dca1f1a4897",
+        "shard-0002": "4a3e422bd0b9b037b0d3cf7f02524a8ac6909083ea5c80f6a9abcc65b700c9e5",
+        "shard-0003": "c7f7d5f3a7e04f7f054a808ebed828c9367179ab593b92e2f52af90386ee9823",
+        "shard-0004": "482dc8f006268839716bd80baae1ee8e634e5bcd977d57b6e64de2dfe814a3fc",
+        "shard-0005": "ab50ba3b5a0bc183ae0fe1d0373ec8bd2d564b828cee67daf00d1355f0986f6e",
+        "shard-0006": "62de1a1ee771eadb0e74153cd4119e33d1d2cbc74a4b2708f4ce2d0bc39cd090",
+        "shard-0007": "53ffa5c763c978f24fd016ffce41aae603f373bd0fedf56580145ae0456f6720",
+        "shard-0008": "bf53cec06e57ec9e14cede2aabac84a6b97f665dbf8417f58a7f2f05a59daf3c",
+        "shard-0009": "4b155014076a7941f87624b7e15bdcd671a19656b2c73fd7706fdfc97ad774d7"
+      },
+      "data_mdb_identical_to_source": false,
+      "write": {
+        "metrics": {
+          "insert_single_p50_ms": 1.12,
+          "insert_single_p95_ms": 7.976,
+          "insert_many_total_ms": 17.348,
+          "insert_many_per_batch_ms": 17.348,
+          "update_single_p50_ms": 0.852,
+          "update_single_p95_ms": 1.136,
+          "delete_single_p50_ms": 1.021,
+          "delete_single_p95_ms": 6.97
+        },
+        "wall_seconds": 109.20325255393982,
+        "log": "/home/docker/nono-ts-general/data/t12a4/write-r2.log",
+        "archive_path": "/home/docker/nono-ts-general/data/fixtures/shard-perf-write.clean.zst",
+        "archive_sha256": "b5d14b4232b2874f9aa03a9951a9d461f47d44cae7131e4afe64ed0459c025e6"
+      },
+      "data_mdb_identical_to_archive": true,
+      "data_mdb_identical_to_source_raw": false
+    },
+    {
+      "run": 3,
+      "restore": {
+        "path": "/home/docker/nono-ts-general/data/fixtures/shard-perf-write.clean.zst",
+        "sha256": "b5d14b4232b2874f9aa03a9951a9d461f47d44cae7131e4afe64ed0459c025e6",
+        "size_bytes": 22746197153,
+        "documents": 100000045,
+        "target": "/home/docker/nono-ts-general/data/t12a4/run-r3",
+        "database": "docs",
+        "wall_seconds": 651.7405259609222,
+        "log": "/home/docker/nono-ts-general/data/t12a4/restore-r3.log",
+        "restore_stdout": "restore: 1 entries, 100000045 documents, 882 changed files, 64153172888 bytes -> /home/docker/nono-ts-general/data/t12a4/run-r3\n"
+      },
+      "counts": {
+        "shards": [
+          10000001,
+          10000006,
+          10000004,
+          10000004,
+          10000006,
+          10000006,
+          10000005,
+          10000005,
+          10000004,
+          10000004
+        ],
+        "total": 100000045,
+        "log": "/home/docker/nono-ts-general/data/t12a4/counts-r3.log",
+        "wall_seconds": 73.3644049167633
+      },
+      "counts_equal_source": true,
+      "data_mdb_sha256": {
+        "shard-0000": "7a0573a8622ed439f2c87ac125ef7a0aa1d14d6e8bd9ff70a1f9f0971b7273b3",
+        "shard-0001": "408df88e08b3d8998abe523f92e701328d2da986cb9e96e532c28dca1f1a4897",
+        "shard-0002": "4a3e422bd0b9b037b0d3cf7f02524a8ac6909083ea5c80f6a9abcc65b700c9e5",
+        "shard-0003": "c7f7d5f3a7e04f7f054a808ebed828c9367179ab593b92e2f52af90386ee9823",
+        "shard-0004": "482dc8f006268839716bd80baae1ee8e634e5bcd977d57b6e64de2dfe814a3fc",
+        "shard-0005": "ab50ba3b5a0bc183ae0fe1d0373ec8bd2d564b828cee67daf00d1355f0986f6e",
+        "shard-0006": "62de1a1ee771eadb0e74153cd4119e33d1d2cbc74a4b2708f4ce2d0bc39cd090",
+        "shard-0007": "53ffa5c763c978f24fd016ffce41aae603f373bd0fedf56580145ae0456f6720",
+        "shard-0008": "bf53cec06e57ec9e14cede2aabac84a6b97f665dbf8417f58a7f2f05a59daf3c",
+        "shard-0009": "4b155014076a7941f87624b7e15bdcd671a19656b2c73fd7706fdfc97ad774d7"
+      },
+      "data_mdb_identical_to_source": false,
+      "write": {
+        "metrics": {
+          "insert_single_p50_ms": 1.117,
+          "insert_single_p95_ms": 7.895,
+          "insert_many_total_ms": 18.555,
+          "insert_many_per_batch_ms": 18.555,
+          "update_single_p50_ms": 0.862,
+          "update_single_p95_ms": 2.713,
+          "delete_single_p50_ms": 1.035,
+          "delete_single_p95_ms": 7.633
+        },
+        "wall_seconds": 108.92456817626953,
+        "log": "/home/docker/nono-ts-general/data/t12a4/write-r3.log",
+        "archive_path": "/home/docker/nono-ts-general/data/fixtures/shard-perf-write.clean.zst",
+        "archive_sha256": "b5d14b4232b2874f9aa03a9951a9d461f47d44cae7131e4afe64ed0459c025e6"
+      },
+      "data_mdb_identical_to_archive": true,
+      "data_mdb_identical_to_source_raw": false
+    }
+  ],
+  "verdicts": {
+    "restores_within_15min": true,
+    "counts_equal_source": true,
+    "two_restores_identical": true,
+    "write_medians": {
+      "delete_single_p50_ms": 1.021,
+      "delete_single_p95_ms": 6.97,
+      "insert_many_per_batch_ms": 17.893,
+      "insert_many_total_ms": 17.893,
+      "insert_single_p50_ms": 1.117,
+      "insert_single_p95_ms": 7.976,
+      "update_single_p50_ms": 0.852,
+      "update_single_p95_ms": 1.136
+    },
+    "write_spreads": {
+      "delete_single_p50_ms": 0.022526934378060637,
+      "delete_single_p95_ms": 0.7847919655667145,
+      "insert_many_per_batch_ms": 0.03699770860112888,
+      "insert_many_total_ms": 0.03699770860112888,
+      "insert_single_p50_ms": 0.010743061772605202,
+      "insert_single_p95_ms": 0.267678034102307,
+      "update_single_p50_ms": 0.016431924882629123,
+      "update_single_p95_ms": 1.388204225352113
+    },
+    "primary_metric": "insert_many_total_ms",
+    "primary_spread_within_5pct": true,
+    "data_mdb_identical_to_archive": true,
+    "source_raw_data_mdb_identical": false
+  },
+  "runs": 3
+}

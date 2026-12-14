@@ -15,9 +15,25 @@ from urllib.parse import quote
 from bson import Int64, ObjectId
 from bson.regex import Regex
 from pymongo import MongoClient, ReturnDocument
-from pymongo.errors import BulkWriteError, OperationFailure
+from pymongo.errors import DuplicateKeyError, OperationFailure
 from pymongo.read_concern import ReadConcern
 from pymongo.write_concern import WriteConcern
+
+
+def expect_refusal(label: str, operation, message: str) -> None:
+    """Assert a documented sharded typed refusal (MongoDB code 2/BadValue).
+
+    ObjectId `_id` values and text indexes/$text are refused on sharded
+    collections (docs/migration.md documents the string-id rule; the text
+    refusal is the documented `sharded: <op> not supported (search)` shape).
+    """
+    try:
+        operation()
+    except OperationFailure as error:
+        assert error.code == 2, (label, error)
+        assert message in str(error), (label, error)
+        return
+    raise AssertionError(f"{label} was accepted")
 
 
 def main() -> int:
@@ -42,11 +58,27 @@ def main() -> int:
     coll = db[f"items_{os.getpid()}"]
     try:
         client.admin.command("ping")
-        inserted = coll.insert_many(
-            [{"i": i, "group": "smoke", "tags": ["a", "b"]} for i in range(10)]
+        # A sharded collection requires a string `_id`, so PyMongo's default
+        # driver-generated ObjectId is a documented typed refusal. Proving it
+        # here keeps the smoke honest instead of silently supplying an id.
+        expect_refusal(
+            "driver-generated ObjectId _id",
+            lambda: coll.insert_one({"i": -1}),
+            "document `_id` must be a string",
         )
-        assert len(inserted.inserted_ids) == 10
-        assert all(isinstance(value, ObjectId) for value in inserted.inserted_ids)
+        expect_refusal(
+            "explicit ObjectId _id",
+            lambda: coll.insert_one({"_id": ObjectId(), "i": -1}),
+            "document `_id` must be a string",
+        )
+        inserted = coll.insert_many(
+            [
+                {"_id": f"item-{i}", "i": i, "group": "smoke", "tags": ["a", "b"]}
+                for i in range(10)
+            ]
+        )
+        assert inserted.inserted_ids == [f"item-{i}" for i in range(10)]
+        assert coll.count_documents({}) == 10
         try:
             coll.insert_one({"_id": inserted.inserted_ids[0]})
         except OperationFailure as error:
@@ -54,10 +86,12 @@ def main() -> int:
         else:
             raise AssertionError("duplicate _id was accepted")
 
-        for ordered, expected_inserted, expected_ids in (
-            (True, 1, ["batch-a", "batch-b"]),
-            (False, 2, ["batch-a", "batch-b", "batch-c"]),
-        ):
+        # A sharded insert batch is one transaction per shard. With the
+        # implicit one-shard catalog a duplicate `_id` aborts the whole local
+        # batch with `duplicate_key`, unlike MongoDB's ordered partial insert.
+        # Assert the documented sharded shape explicitly for both `ordered`
+        # values instead of expecting MongoDB's partial-insert counts.
+        for ordered in (True, False):
             batch = db[f"batch_{ordered}_{os.getpid()}"]
             batch.insert_one({"_id": "batch-a"})
             try:
@@ -65,12 +99,11 @@ def main() -> int:
                     [{"_id": "batch-b"}, {"_id": "batch-a"}, {"_id": "batch-c"}],
                     ordered=ordered,
                 )
-            except BulkWriteError as error:
-                assert error.details["nInserted"] == expected_inserted, error.details
-                assert error.details["writeErrors"][0]["index"] == 1, error.details
+            except DuplicateKeyError as error:
+                assert error.code == 11000, error
             else:
                 raise AssertionError("duplicate batch _id was accepted")
-            assert sorted(doc["_id"] for doc in batch.find({})) == expected_ids
+            assert sorted(doc["_id"] for doc in batch.find({})) == ["batch-a"]
         for label, command, expected_code in [
             (
                 "namespace not found",
@@ -146,36 +179,52 @@ def main() -> int:
         ] == [db.name]
 
         upsert_coll = db[f"upsert_smoke_{os.getpid()}"]
-        generated = upsert_coll.update_one(
-            {"key": "generated"}, {"$set": {"n": 1}}, upsert=True
+        # A sharded upsert must name its exact `_id`; without one it cannot
+        # pick a shard. Assert the documented refusal, then exercise every
+        # supported exact-`_id` upsert shape.
+        expect_refusal(
+            "sharded upsert without exact _id",
+            lambda: upsert_coll.update_one(
+                {"key": "unanchored"}, {"$set": {"n": 0}}, upsert=True
+            ),
+            "upsert needs an exact `_id`",
         )
-        assert isinstance(generated.upserted_id, ObjectId), generated.upserted_id
-        generated_doc = upsert_coll.find_one({"key": "generated"})
-        assert generated_doc["_id"] == generated.upserted_id
-        explicit = upsert_coll.update_one(
-            {"key": "explicit"},
-            {"$setOnInsert": {"_id": "kept"}, "$set": {"n": 2}},
+        generated = upsert_coll.update_one(
+            {"_id": "generated", "key": "generated"},
+            {"$set": {"n": 1}},
             upsert=True,
         )
-        assert explicit.upserted_id == "kept"
+        assert generated.upserted_id == "generated", generated.upserted_id
+        generated_doc = upsert_coll.find_one({"_id": "generated"})
+        assert generated_doc["_id"] == generated.upserted_id
+        explicit = upsert_coll.update_one(
+            {"_id": "explicit"},
+            {"$setOnInsert": {"key": "explicit"}, "$set": {"n": 2}},
+            upsert=True,
+        )
+        assert explicit.upserted_id == "explicit"
         asserted = upsert_coll.find_one_and_update(
-            {"key": "fam"},
-            {"$set": {"n": 3}},
+            {"_id": "fam"},
+            {"$set": {"key": "fam", "n": 3}},
             upsert=True,
             return_document=ReturnDocument.AFTER,
         )
-        assert isinstance(asserted["_id"], ObjectId), asserted["_id"]
+        assert asserted["_id"] == "fam", asserted["_id"]
         pipeline = upsert_coll.update_one(
-            {"key": "pipeline"}, [{"$set": {"n": 4}}], upsert=True
+            {"_id": "pipeline"},
+            [{"$set": {"key": "pipeline", "n": 4}}],
+            upsert=True,
         )
-        assert isinstance(pipeline.upserted_id, ObjectId), pipeline.upserted_id
+        assert pipeline.upserted_id == "pipeline", pipeline.upserted_id
         replacement = upsert_coll.replace_one(
-            {"key": "replacement"}, {"n": 5}, upsert=True
+            {"_id": "replacement"}, {"key": "replacement", "n": 5}, upsert=True
         )
-        assert isinstance(replacement.upserted_id, ObjectId), replacement.upserted_id
+        assert replacement.upserted_id == "replacement", replacement.upserted_id
 
         regex_coll = db[f"regex_smoke_{os.getpid()}"]
-        regex_coll.insert_many([{"name": "abc"}, {"name": "xyz"}])
+        regex_coll.insert_many(
+            [{"_id": "abc", "name": "abc"}, {"_id": "xyz", "name": "xyz"}]
+        )
         assert regex_coll.find_one({"name": re.compile("^a")})["name"] == "abc"
         assert regex_coll.find_one({"name": {"$regex": re.compile("^a")}})[
             "name"
@@ -220,7 +269,8 @@ def main() -> int:
             (
                 "bypassDocumentValidation",
                 lambda: coll.insert_one(
-                    {"unsupported": True}, bypass_document_validation=True
+                    {"_id": "unsupported-bypass", "unsupported": True},
+                    bypass_document_validation=True,
                 ),
             ),
             (
@@ -237,7 +287,7 @@ def main() -> int:
                 "writeConcern majority",
                 lambda: coll.with_options(
                     write_concern=WriteConcern("majority")
-                ).insert_one({"unsupported": True}),
+                ).insert_one({"_id": "unsupported-write-concern", "unsupported": True}),
             ),
             (
                 "readConcern snapshot",
@@ -269,7 +319,9 @@ def main() -> int:
         assert coll.find_one_and_delete({"_id": "fm"})["n"] == 2
 
         sort_coll = db[f"sort_smoke_{os.getpid()}"]
-        sort_coll.insert_many([{"n": i, "m": i % 2} for i in range(7)])
+        sort_coll.insert_many(
+            [{"_id": f"sort-{i}", "n": i, "m": i % 2} for i in range(7)]
+        )
         assert [doc["n"] for doc in sort_coll.find({}, sort=[("n", -1)], batch_size=2)] == [
             6,
             5,
@@ -290,7 +342,7 @@ def main() -> int:
         ddl_name = f"ddl_smoke_{uuid.uuid4().hex[:8]}"
         ddl = db.create_collection(ddl_name)
         assert ddl_name in db.list_collection_names()
-        ddl.insert_one({"ddl": True})
+        ddl.insert_one({"_id": "ddl", "ddl": True})
         assert ddl.count_documents({}) == 1
         ddl.drop()
         assert ddl_name not in db.list_collection_names()
@@ -298,7 +350,7 @@ def main() -> int:
 
         dropdb_name = f"dropdb_smoke_{uuid.uuid4().hex[:8]}"
         dropdb = client[dropdb_name]
-        dropdb.items.insert_one({"drop": True})
+        dropdb.items.insert_one({"_id": "drop", "drop": True})
         assert dropdb_name in client.list_database_names()
         client.drop_database(dropdb_name)
         assert dropdb_name not in client.list_database_names()
@@ -329,143 +381,74 @@ def main() -> int:
         text_coll = db[f"text_smoke_{uuid.uuid4().hex[:8]}"]
         text_coll.insert_many(
             [
-                {"n": 1, "title": "Alpha beta", "body": "gamma delta"},
-                {"n": 2, "title": "Alpha", "body": "beta gamma"},
-                {"n": 3, "title": "Delta", "body": "epsilon"},
-                {"n": 4, "title": "alpha beta gamma", "body": "delta"},
+                {"_id": "t1", "n": 1, "title": "Alpha beta", "body": "gamma delta"},
+                {"_id": "t2", "n": 2, "title": "Alpha", "body": "beta gamma"},
+                {"_id": "t3", "n": 3, "title": "Delta", "body": "epsilon"},
+                {"_id": "t4", "n": 4, "title": "alpha beta gamma", "body": "delta"},
             ]
         )
-        try:
-            text_coll.create_index(
-                [("title", "text"), ("body", "text")],
-                default_language="none",
-            )
-        except OperationFailure as error:
-            assert error.code == 2, error
-        else:
-            raise AssertionError("multi-field text index was accepted")
-        try:
-            text_coll.create_index(
-                [("title", "text")],
-                weights={"title": 2},
-                default_language="none",
-            )
-        except OperationFailure as error:
-            assert error.code == 2, error
-        else:
-            raise AssertionError("non-default text weight was accepted")
-        text_name = text_coll.create_index(
-            [("title", "text")],
-            default_language="none",
+        assert text_coll.count_documents({}) == 4
+        # MongoDB-style text indexes and `$text` are a documented typed
+        # refusal on sharded collections. Use the native search API or the
+        # supported `$search` aggregate stages instead (docs/mongodb-
+        # compatibility.md). Assert every advertised refusal surface; never
+        # silently skip it.
+        expect_refusal(
+            "sharded text index",
+            lambda: text_coll.create_index(
+                [("title", "text")], default_language="none"
+            ),
+            "sharded: createIndexes not supported (search)",
         )
-        assert text_name == "title_text"
-        text_index = next(
-            index for index in text_coll.list_indexes() if index["name"] == text_name
+        expect_refusal(
+            "sharded $text find",
+            lambda: list(text_coll.find({"$text": {"$search": "alpha"}})),
+            "sharded: find not supported (search)",
         )
-        assert list(text_index["key"].items()) == [("title", "text")]
-        assert text_index["default_language"] == "none"
-        assert "weights" not in text_index
-        assert sorted(
-            doc["n"]
-            for doc in text_coll.find(
-                {"$text": {"$search": '"alpha beta"'}}, {"n": 1, "_id": 0}
-            )
-        ) == [1, 4]
-        assert sorted(
-            doc["n"]
-            for doc in text_coll.find(
-                {"$text": {"$search": "alpha gamma"}}, {"n": 1, "_id": 0}
-            )
-        ) == [4]
-        assert sorted(
-            doc["n"]
-            for doc in text_coll.find(
-                {"$text": {"$search": "alpha -beta"}}, {"n": 1, "_id": 0}
-            )
-        ) == [2]
-        scored = list(
-            text_coll.find(
-                {"$text": {"$search": "alpha beta"}},
-                {"n": 1, "_id": 0, "score": {"$meta": "textScore"}},
-                sort=[("score", {"$meta": "textScore"})],
-            )
-        )
-        assert sorted(doc["n"] for doc in scored) == [1, 4]
-        scores = [doc["score"] for doc in scored]
-        assert scores == sorted(scores, reverse=True)
-        assert all(score >= 0 for score in scores)
-        assert (
-            db.command(
+        expect_refusal(
+            "sharded $text count",
+            lambda: db.command(
                 {
                     "count": text_coll.name,
-                    "query": {
-                        "$text": {"$search": "alpha"},
-                        "n": {"$gte": 2},
-                    },
+                    "query": {"$text": {"$search": "alpha"}, "n": {"$gte": 2}},
                 }
-            )["n"]
-            == 2
+            ),
+            "sharded: count not supported (search)",
         )
-        assert sorted(
-            db.command(
+        expect_refusal(
+            "sharded $text distinct",
+            lambda: db.command(
                 {
                     "distinct": text_coll.name,
                     "key": "n",
                     "query": {"$text": {"$search": "alpha"}},
                 }
-            )["values"]
-        ) == [1, 2, 4]
-        try:
-            list(
-                text_coll.find(
-                    {"$text": {"$search": "alpha"}}, max_time_ms=1000
-                )
-            )
-        except OperationFailure as error:
-            assert error.code == 2, error
-        else:
-            raise AssertionError("maxTimeMS with $text was accepted")
-        assert sorted(
-            doc["n"]
-            for doc in text_coll.aggregate(
-                [
-                    {
-                        "$match": {
-                            "$text": {"$search": "alpha"},
-                            "n": {"$gte": 2},
-                        }
-                    },
-                    {"$project": {"_id": 0, "n": 1}},
-                ]
-            )
-        ) == [2, 4]
-        try:
-            list(
+            ),
+            "sharded: distinct not supported (search)",
+        )
+        expect_refusal(
+            "sharded $text aggregate",
+            lambda: list(
                 text_coll.aggregate(
                     [
-                        {"$match": {"n": {"$gte": 1}}},
                         {"$match": {"$text": {"$search": "alpha"}}},
+                        {"$project": {"_id": 0, "n": 1}},
                     ]
                 )
-            )
-        except OperationFailure as error:
-            assert error.code == 2, error
-        else:
-            raise AssertionError("non-leading aggregate $text was accepted")
-        assert (
-            db.command(
-                {
-                    "dropIndexes": text_coll.name,
-                    "index": {"title": "text"},
-                }
-            )["ok"]
-            == 1.0
+            ),
+            "sharded: aggregate not supported (search)",
         )
-        assert text_name not in [index["name"] for index in text_coll.list_indexes()]
         text_coll.drop()
 
+        # This collection is the implicit one-shard catalog: a single delete
+        # without an exact `_id` has one possible store, so it deletes the
+        # first match (single-store semantics). The multi-shard refusal for
+        # the same shape is covered by the daemon unit tests.
         assert coll.delete_one({"group": "smoke"}).deleted_count == 1
-        assert coll.delete_many({"group": "smoke"}).deleted_count == 9
+        remaining = sorted(doc["_id"] for doc in coll.find({"group": "smoke"}))
+        assert len(remaining) == 9
+        assert coll.delete_one({"_id": remaining[0]}).deleted_count == 1
+        assert coll.delete_many({"group": "smoke"}).deleted_count == 8
         rows = list(
             coll.aggregate(
                 [{"$match": {}}, {"$group": {"_id": "$group", "n": {"$sum": 1}}}]

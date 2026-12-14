@@ -1,9 +1,11 @@
 //! Process memory budget and cooperative pressure checks.
 //!
-//! Rust allocation failure is not recoverable, so large read operations must
+//! This is intentionally a coarse, operation-level budget: Rust allocation
+//! failure is not recoverable, so large read operations must reserve or
 //! estimate their footprint before they allocate and check pressure while they
-//! build a result. The watchdog samples anonymous RSS, which is the heap/stack
-//! portion most likely to trigger an OOM kill in a container.
+//! build a result (`find`, `find_many`, aggregation scans, sharded reads). The
+//! watchdog samples anonymous RSS (the heap/stack portion that causes an OOM
+//! kill in a container) and exposes a pressure level for long-running loops.
 
 use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use std::sync::{Once, OnceLock};
@@ -15,6 +17,24 @@ use crate::error::{Error, Result};
 const DEFAULT_SOFT_RATIO: f64 = 0.75;
 const DEFAULT_HARD_RATIO: f64 = 0.90;
 const DEFAULT_TOTAL_RATIO: f64 = 0.85;
+
+/// Budget used when the host reports no usable total (for example macOS, where
+/// there is neither cgroup nor `/proc/meminfo`). A zero total would make the
+/// hard limit zero and reject every reservation as `resource_exhausted`.
+const FALLBACK_TOTAL_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+
+/// Upper bound on how often the cooperative `check` re-reads `/proc/self/status`.
+///
+/// A sample costs about 20-40 us, which is more than a point read, so sampling
+/// on *every* `check` made the per-shard loops (one check per shard per query)
+/// pay it ten times for a scatter. The watchdog already samples in the
+/// background; `check` re-samples at most once per window here, which bounds
+/// pressure staleness to one window instead of removing the check.
+const CHECK_SAMPLE_INTERVAL_MS: u64 = 10;
+
+/// Estimates at or above this size always take a fresh RSS sample in
+/// `check_estimate`; smaller incremental estimates reuse the last sample.
+const CHECK_ESTIMATE_FRESH_BYTES: u64 = 4 * 1024 * 1024;
 
 /// Configuration for the process-wide memory budget.
 #[derive(Debug, Clone)]
@@ -30,7 +50,7 @@ pub struct MemoryConfig {
 impl MemoryConfig {
     pub fn from_env() -> Self {
         let disabled = env_truthy("NONODB_MEMORY_DISABLE");
-        let detected = detected_total_bytes();
+        let detected = effective_total_bytes(detected_total_bytes());
         let limit_bytes = env_bytes("NONODB_MEMORY_LIMIT_BYTES")
             .or_else(|| {
                 env_bytes("NONODB_MEMORY_LIMIT_MB").map(|value| value.saturating_mul(1024 * 1024))
@@ -78,6 +98,16 @@ pub struct MemoryBudget {
     pub config: MemoryConfig,
     reserved: AtomicU64,
     pressure: AtomicU8,
+    /// Nanoseconds since `started` of the last sample taken by `check`, or 0
+    /// when `check` has not sampled yet.
+    last_check_ns: AtomicU64,
+    /// Samples actually taken (watchdog + `check` + `check_estimate`).
+    /// Observability for probes and tests; it never feeds a decision.
+    samples: AtomicU64,
+    /// RSS of the last sample, so a burst of small checks does not re-read
+    /// `/proc/self/status` each time.
+    last_used: AtomicU64,
+    started: std::time::Instant,
 }
 
 impl MemoryBudget {
@@ -86,7 +116,23 @@ impl MemoryBudget {
             config,
             reserved: AtomicU64::new(0),
             pressure: AtomicU8::new(0),
+            last_check_ns: AtomicU64::new(0),
+            samples: AtomicU64::new(0),
+            last_used: AtomicU64::new(0),
+            started: std::time::Instant::now(),
         }
+    }
+
+    /// Number of RSS samples taken so far. Used by probes and tests to prove
+    /// that a hot loop is not re-reading `/proc` on every call.
+    pub fn sample_count(&self) -> u64 {
+        self.samples.load(Ordering::Relaxed)
+    }
+
+    /// Interval between samples taken by `check`.
+    fn check_interval_ns(&self) -> u64 {
+        let window = self.config.watchdog_ms.clamp(1, CHECK_SAMPLE_INTERVAL_MS);
+        window * 1_000_000
     }
 
     pub fn pressure(&self) -> u8 {
@@ -101,12 +147,29 @@ impl MemoryBudget {
         current_anonymous_rss_bytes()
     }
 
+    /// RSS as of the last sample. Non-zero after the first sampled call, which
+    /// both `check` and `check_estimate` guarantee before reading it.
+    fn sampled_used_bytes(&self) -> u64 {
+        self.last_used.load(Ordering::Relaxed)
+    }
+
     /// Returns an error if `additional` bytes would exceed the hard budget.
+    ///
+    /// The reserved-bytes accounting stays exact. The RSS side is sampled at
+    /// most once per window for the small incremental estimates a scan makes
+    /// per shard; an estimate at or above [`CHECK_ESTIMATE_FRESH_BYTES`] still
+    /// takes a fresh sample, because that is the case where one stale value
+    /// could admit a large allocation.
     pub fn check_estimate(&self, operation: &str, additional: u64) -> Result<()> {
         if self.config.disabled {
             return Ok(());
         }
-        let used = self.used_bytes();
+        if additional >= CHECK_ESTIMATE_FRESH_BYTES {
+            self.sample();
+        } else {
+            self.sample_throttled();
+        }
+        let used = self.sampled_used_bytes();
         let reserved = self.reserved_bytes();
         let hard = self.config.hard_limit();
         let projected = used.saturating_add(reserved).saturating_add(additional);
@@ -129,26 +192,54 @@ impl MemoryBudget {
         })
     }
 
-    /// Cooperative check for long-running loops.
+    /// Cooperative check for long-running loops. Cheap enough to call every
+    /// few hundred/thousand documents, and per shard in a scatter: the RSS
+    /// sample is rate-limited to one per window instead of one per call. The
+    /// pressure it reports is therefore at most one window old.
     pub fn check(&self, operation: &str) -> Result<()> {
         if self.config.disabled {
             return Ok(());
         }
-        self.sample();
+        self.sample_throttled();
         if self.pressure() >= 2 {
             return Err(Error::ResourceExhausted(format!(
-                "{operation}: process memory exceeded {} bytes",
-                self.config.hard_limit()
+                "{operation}: process memory exceeded {} bytes (used {})",
+                self.config.hard_limit(),
+                self.sampled_used_bytes()
             )));
         }
         Ok(())
+    }
+
+    /// Samples at most once per window. The first call in a process always
+    /// samples, so a budget that is already exceeded is reported immediately
+    /// (`last_check_ns == 0` is the never-sampled sentinel).
+    fn sample_throttled(&self) {
+        let now = self.started.elapsed().as_nanos().min(u64::MAX as u128) as u64;
+        let interval = self.check_interval_ns();
+        loop {
+            let last = self.last_check_ns.load(Ordering::Acquire);
+            if last != 0 && now.saturating_sub(last) < interval {
+                return;
+            }
+            if self
+                .last_check_ns
+                .compare_exchange(last, now.max(1), Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+            {
+                self.sample();
+                return;
+            }
+        }
     }
 
     fn sample(&self) {
         if self.config.disabled {
             return;
         }
+        self.samples.fetch_add(1, Ordering::Relaxed);
         let used = self.used_bytes();
+        self.last_used.store(used, Ordering::Relaxed);
         let level = if used >= self.config.hard_limit() {
             2
         } else if used >= self.config.soft_limit() {
@@ -253,6 +344,15 @@ fn detected_total_bytes() -> u64 {
     0
 }
 
+/// Applies the safe fallback when host detection has no answer.
+fn effective_total_bytes(detected: u64) -> u64 {
+    if detected == 0 {
+        FALLBACK_TOTAL_BYTES
+    } else {
+        detected
+    }
+}
+
 fn env_bytes(name: &str) -> Option<u64> {
     let raw = std::env::var(name).ok()?;
     parse_bytes(&raw)
@@ -316,18 +416,106 @@ mod tests {
             watchdog_ms: 0,
             disabled: false,
         })));
-        let error = match budget.reserve("find", 1024) {
+        let error = match budget.reserve("sharded_find", 1024) {
             Ok(_) => panic!("reservation must fail under a tiny budget"),
             Err(error) => error,
         };
         match error {
             Error::ResourceExhausted(message) => {
-                assert!(message.contains("find"));
+                assert!(message.contains("sharded_find"));
                 assert!(message.contains("1024"));
             }
             other => panic!("unexpected error: {other}"),
         }
         assert_eq!(budget.reserved_bytes(), 0);
+    }
+
+    #[test]
+    fn cooperative_check_throttles_the_rss_sample() {
+        let budget: &'static MemoryBudget = Box::leak(Box::new(MemoryBudget::new(MemoryConfig {
+            limit_bytes: 64 * 1024 * 1024 * 1024,
+            soft_ratio: 0.75,
+            hard_ratio: 0.90,
+            watchdog_ms: 250,
+            disabled: false,
+        })));
+        assert_eq!(budget.sample_count(), 0);
+        // The first call must sample even though the window has just opened, so
+        // an already-exceeded budget is still reported on the first check.
+        budget.check("first").unwrap();
+        assert_eq!(budget.sample_count(), 1);
+        for _ in 0..200 {
+            budget.check("hot-loop").unwrap();
+        }
+        // 201 calls before this change meant 201 reads of /proc/self/status.
+        assert!(
+            budget.sample_count() <= 25,
+            "check must throttle RSS sampling, took {} samples for 201 calls",
+            budget.sample_count()
+        );
+    }
+
+    #[test]
+    fn throttled_check_still_reports_an_exceeded_budget() {
+        let budget: &'static MemoryBudget = Box::leak(Box::new(MemoryBudget::new(MemoryConfig {
+            limit_bytes: 1024,
+            soft_ratio: 0.7,
+            hard_ratio: 0.9,
+            watchdog_ms: 250,
+            disabled: false,
+        })));
+        // Every call after the first one is answered from the cached pressure.
+        for _ in 0..10 {
+            assert!(matches!(
+                budget.check("sharded_find"),
+                Err(Error::ResourceExhausted(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn estimate_check_samples_fresh_only_for_large_estimates() {
+        let budget: &'static MemoryBudget = Box::leak(Box::new(MemoryBudget::new(MemoryConfig {
+            limit_bytes: 64 * 1024 * 1024 * 1024,
+            soft_ratio: 0.75,
+            hard_ratio: 0.90,
+            watchdog_ms: 250,
+            disabled: false,
+        })));
+        budget.check_estimate("small", 4096).unwrap();
+        assert_eq!(budget.sample_count(), 1);
+        for _ in 0..100 {
+            budget.check_estimate("small", 4096).unwrap();
+        }
+        let throttled = budget.sample_count();
+        assert!(
+            throttled <= 10,
+            "small estimates must reuse the sample, took {throttled} for 101 calls"
+        );
+        // A single estimate big enough to matter always re-samples.
+        budget
+            .check_estimate("large", CHECK_ESTIMATE_FRESH_BYTES)
+            .unwrap();
+        assert_eq!(budget.sample_count(), throttled + 1);
+    }
+
+    #[test]
+    fn unknown_host_total_falls_back_to_a_safe_budget() {
+        // macOS has neither cgroup limits nor /proc/meminfo, so detection
+        // returns 0; a 0-byte total made `hard_limit()` zero and turned every
+        // reservation into `resource_exhausted`.
+        assert_eq!(effective_total_bytes(0), FALLBACK_TOTAL_BYTES);
+        assert_eq!(FALLBACK_TOTAL_BYTES, 4 * 1024 * 1024 * 1024);
+        // A real detection result is preserved unchanged.
+        assert_eq!(effective_total_bytes(512 * 1024 * 1024), 512 * 1024 * 1024);
+        let config = MemoryConfig {
+            limit_bytes: effective_total_bytes(0) * 85 / 100,
+            soft_ratio: DEFAULT_SOFT_RATIO,
+            hard_ratio: DEFAULT_HARD_RATIO,
+            watchdog_ms: 250,
+            disabled: false,
+        };
+        assert!(config.hard_limit() >= 3 * 1024 * 1024 * 1024);
     }
 
     #[test]

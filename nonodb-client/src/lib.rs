@@ -27,6 +27,26 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+/// Values that name the daemon's columnar storage instead of a feature. They
+/// are accepted for compatibility but never sent as a `profile`: new
+/// collections are columnar and the storage type is not a caller choice.
+const STORAGE_PROFILES: [&str; 3] = ["", "standard", "columnar"];
+
+/// Maps a requested collection `profile` to the feature profile sent on the
+/// wire. The default and the legacy `standard`/`columnar` spellings are
+/// dropped; `vault`, `timeseries`, and future profiles pass through.
+fn feature_profile(profile: &str) -> Option<&str> {
+    let value = profile.trim();
+    let lower = value.to_ascii_lowercase();
+    if STORAGE_PROFILES.contains(&lower.as_str()) {
+        return None;
+    }
+    if lower == "time-series" {
+        return Some("timeseries");
+    }
+    Some(value)
+}
+
 /// Error returned by the client or by the daemon.
 #[derive(Debug)]
 pub enum Error {
@@ -78,6 +98,157 @@ impl From<reqwest::Error> for Error {
 impl From<serde_json::Error> for Error {
     fn from(value: serde_json::Error) -> Self {
         Error::Json(value)
+    }
+}
+
+impl Error {
+    /// The daemon error code, when the failure came from the API.
+    pub fn code(&self) -> Option<&str> {
+        match self {
+            Error::Api { code, .. } => Some(code),
+            _ => None,
+        }
+    }
+
+    /// True for the daemon's typed sharded refusal. Python, Node.js and Go
+    /// clients expose the same code; the HTTP API uses the same message.
+    pub fn is_unsupported(&self) -> bool {
+        matches!(self.code(), Some("unsupported_operation" | "cross_shard"))
+    }
+}
+
+/// Options for [`Client::create_sharded_collection`].
+#[derive(Debug, Clone, Default)]
+pub struct ShardedCreate {
+    /// Number of shards; the daemon defaults to 10.
+    pub shards: Option<u32>,
+    /// `hash` (default), `suffix`, or a field/range spec object.
+    pub shard_key: Option<String>,
+    /// Per-shard LMDB map size in bytes.
+    pub map_size: Option<u64>,
+    /// `columnar` (default) or `timeseries`.
+    pub profile: Option<String>,
+    pub columnar: Option<Value>,
+    pub timeseries: Option<Value>,
+    pub ttl_seconds: Option<u64>,
+}
+
+impl ShardedCreate {
+    /// Options for `shards` shards, hashing `_id`.
+    pub fn new(shards: u32) -> Self {
+        Self {
+            shards: Some(shards),
+            ..Self::default()
+        }
+    }
+}
+
+/// A bounded server-side cursor over a single or sharded collection.
+///
+/// The daemon mints the page order and the resume token, so a sharded
+/// collection pages exactly like a single store. Call [`Cursor::close`] when
+/// stopping early.
+pub struct Cursor {
+    client: Client,
+    cursor_id: u64,
+    resume_token: Option<String>,
+    batch_size: Option<u64>,
+    docs: std::collections::VecDeque<Value>,
+    has_more: bool,
+    closed: bool,
+}
+
+impl Cursor {
+    /// The server-side cursor identifier.
+    pub fn cursor_id(&self) -> u64 {
+        self.cursor_id
+    }
+
+    /// The opaque resume token for the current page.
+    pub fn resume_token(&self) -> Option<&str> {
+        self.resume_token.as_deref()
+    }
+
+    /// Return the next page, or an empty vector once exhausted.
+    pub fn next_batch(&mut self) -> Result<Vec<Value>> {
+        if !self.docs.is_empty() {
+            return Ok(self.docs.drain(..).collect());
+        }
+        if !self.has_more || self.closed {
+            return Ok(Vec::new());
+        }
+        let mut payload = json!({"op": "get_more", "cursor_id": self.cursor_id});
+        if let Some(batch_size) = self.batch_size {
+            payload["batch_size"] = json!(batch_size);
+        }
+        let result = self.client.exec(payload)?;
+        self.apply_page(result)
+    }
+
+    /// Release the server-side cursor.
+    pub fn close(&mut self) -> Result<bool> {
+        if self.closed {
+            return Ok(false);
+        }
+        self.closed = true;
+        self.docs.clear();
+        self.has_more = false;
+        let result = self.client.exec(json!({
+            "op": "close_cursor",
+            "cursor_id": self.cursor_id,
+        }))?;
+        Ok(result
+            .get("closed")
+            .and_then(Value::as_bool)
+            .unwrap_or(false))
+    }
+
+    fn apply_page(&mut self, result: Value) -> Result<Vec<Value>> {
+        if let Some(token) = result.get("resume_token").and_then(Value::as_str) {
+            self.resume_token = Some(token.to_string());
+        }
+        let docs = result
+            .get("docs")
+            .cloned()
+            .map(value_array)
+            .transpose()?
+            .unwrap_or_default();
+        self.has_more = result
+            .get("has_more")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+            && !docs.is_empty();
+        Ok(docs)
+    }
+
+    fn from_page(client: Client, result: Value, batch_size: Option<u64>) -> Result<Self> {
+        let cursor_id = result
+            .get("cursor_id")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| Error::InvalidResponse("missing cursor_id".into()))?;
+        let resume_token = result
+            .get("resume_token")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let docs = result
+            .get("docs")
+            .cloned()
+            .map(value_array)
+            .transpose()?
+            .unwrap_or_default();
+        let has_more = result
+            .get("has_more")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        Ok(Self {
+            client,
+            cursor_id,
+            resume_token,
+            batch_size,
+            docs: docs.into(),
+            has_more,
+            closed: false,
+        })
     }
 }
 
@@ -603,7 +774,12 @@ impl Client {
         client
     }
 
-    /// Create a collection explicitly (`profile` is `standard` or `vault`).
+    /// Create a collection explicitly.
+    ///
+    /// New collections are columnar: `profile` exists only for the `vault` and
+    /// `timeseries` features. The legacy `"standard"`/`"columnar"` values are
+    /// accepted but send no storage profile, because the daemon defaults to
+    /// columnar and the storage type is not a caller choice.
     pub fn create_collection(&self, name: impl Into<String>, profile: &str) -> Result<Value> {
         self.create_collection_with_ttl(name, profile, None)
     }
@@ -626,12 +802,50 @@ impl Client {
         ttl_seconds: Option<u64>,
         purge_history: Option<bool>,
     ) -> Result<Value> {
+        let mut payload = json!({
+            "op": "create_collection",
+            "coll": name.into(),
+            "ttl_seconds": ttl_seconds,
+            "ttl_purge_history": purge_history,
+        });
+        if let Some(profile) = feature_profile(profile) {
+            payload["profile"] = json!(profile);
+        }
+        self.exec(payload)
+    }
+
+    /// Create the default (columnar) collection with explicit bucket/compression
+    /// settings. Settings never select a storage type.
+    pub fn create_collection_with_columnar(
+        &self,
+        name: impl Into<String>,
+        columnar: Value,
+    ) -> Result<Value> {
         self.exec(json!({
             "op": "create_collection",
             "coll": name.into(),
-            "profile": profile,
-            "ttl_seconds": ttl_seconds,
-            "ttl_purge_history": purge_history,
+            "columnar": columnar,
+        }))
+    }
+
+    /// Read columnar settings and bucket statistics.
+    pub fn get_collection_columnar(&self, name: impl Into<String>) -> Result<Value> {
+        self.exec(json!({
+            "op": "get_collection_columnar",
+            "coll": name.into(),
+        }))
+    }
+
+    /// Replace columnar bucket/compression settings.
+    pub fn set_collection_columnar(
+        &self,
+        name: impl Into<String>,
+        settings: Value,
+    ) -> Result<Value> {
+        self.exec(json!({
+            "op": "set_collection_columnar",
+            "coll": name.into(),
+            "settings": settings,
         }))
     }
 
@@ -806,6 +1020,105 @@ impl Client {
             .transpose()
             .map_err(Error::from)
             .map(|value| value.unwrap_or_default())
+    }
+
+    /// Full `list_collections` result: names plus one `collection_info` per
+    /// collection. A sharded entry carries `sharded`, `shard_count`,
+    /// `shard_key` and `catalog_version`.
+    pub fn list_collections(&self) -> Result<Value> {
+        self.exec(json!({"op": "list_collections"}))
+    }
+
+    /// Metadata for one collection, or `None` when it does not exist.
+    pub fn collection_info(&self, name: &str) -> Result<Option<Value>> {
+        let result = self.list_collections()?;
+        Ok(result
+            .get("collection_info")
+            .and_then(Value::as_array)
+            .and_then(|entries| {
+                entries
+                    .iter()
+                    .find(|entry| entry.get("name").and_then(Value::as_str) == Some(name))
+            })
+            .cloned())
+    }
+
+    /// Sharding metadata only; `{"sharded": false}` for a single-store collection.
+    pub fn sharded_info(&self, name: &str) -> Result<Value> {
+        let info = self
+            .collection_info(name)?
+            .ok_or_else(|| Error::InvalidResponse(format!("collection `{name}` does not exist")))?;
+        let mut out = serde_json::Map::new();
+        for key in [
+            "sharded",
+            "shard_count",
+            "shard_key",
+            "catalog_version",
+            "routing_epoch",
+            "health",
+        ] {
+            if let Some(value) = info.get(key) {
+                out.insert(key.to_string(), value.clone());
+            }
+        }
+        Ok(Value::Object(out))
+    }
+
+    /// Ask whether one operation is supported on a sharded collection. An
+    /// unsupported operation returns [`Error::Api`] with [`Error::is_unsupported`].
+    pub fn sharding_capability(&self, coll: &str, operation: &str) -> Result<Value> {
+        self.exec(json!({
+            "op": "sharding_capability",
+            "coll": coll,
+            "operation": operation,
+        }))
+    }
+
+    /// Create a logical sharded collection.
+    ///
+    /// The daemon routes each `_id` to one shard, so clients keep writing to
+    /// the same single endpoint and need no per-shard primary map.
+    pub fn create_sharded_collection(
+        &self,
+        name: impl Into<String>,
+        options: ShardedCreate,
+    ) -> Result<Value> {
+        let profile = options
+            .profile
+            .as_deref()
+            .and_then(feature_profile)
+            .map(str::to_string);
+        let profile = match profile {
+            Some(profile) => Some(profile),
+            None if options.timeseries.is_some() => Some("timeseries".to_string()),
+            None => None,
+        };
+        let mut sharded = json!({
+            "shards": options.shards.unwrap_or(10),
+            "shard_key": options.shard_key.clone().unwrap_or_else(|| "hash".into()),
+        });
+        if let Some(map_size) = options.map_size {
+            sharded["map_size"] = json!(map_size);
+        }
+        let mut payload = json!({
+            "op": "create_collection",
+            "coll": name.into(),
+            "sharded": sharded,
+        });
+        let object = payload.as_object_mut().expect("object payload");
+        if let Some(profile) = profile {
+            object.insert("profile".into(), json!(profile));
+        }
+        if let Some(columnar) = options.columnar {
+            object.insert("columnar".into(), columnar);
+        }
+        if let Some(timeseries) = options.timeseries {
+            object.insert("timeseries".into(), timeseries);
+        }
+        if let Some(ttl_seconds) = options.ttl_seconds {
+            object.insert("ttl_seconds".into(), json!(ttl_seconds));
+        }
+        self.exec(payload)
     }
 
     /// Run a read-only SQL SELECT and return its rows.
@@ -1744,6 +2057,56 @@ impl Collection<'_> {
             .map(value_array)
             .unwrap_or_else(|| Err(Error::InvalidResponse("missing aggregate results".into())))
     }
+
+    /// Open a keyset cursor. Sort must be empty or a single `_id` field.
+    pub fn find_cursor(&self, query: &FindQuery, batch_size: Option<u64>) -> Result<Cursor> {
+        let mut payload = json!({
+            "op": "cursor_find",
+            "coll": self.name,
+            "filter": query.filter,
+            "skip": query.skip,
+        });
+        let object = payload
+            .as_object_mut()
+            .ok_or_else(|| Error::InvalidResponse("payload is not an object".into()))?;
+        if let Some(projection) = &query.projection {
+            object.insert("projection".into(), projection.clone());
+        }
+        if let Some(sort) = &query.sort {
+            object.insert("sort".into(), json!(sort));
+        }
+        if let Some(limit) = query.limit {
+            object.insert("limit".into(), json!(limit));
+        }
+        if let Some(batch_size) = batch_size {
+            object.insert("batch_size".into(), json!(batch_size));
+        }
+        let result = self.client.exec(payload)?;
+        Cursor::from_page(self.client.clone(), result, batch_size)
+    }
+
+    /// Open a cursor over an optional leading `$match` and document-local stages.
+    pub fn aggregate_cursor(
+        &self,
+        pipeline: &[Value],
+        limit: Option<u64>,
+        batch_size: Option<u64>,
+    ) -> Result<Cursor> {
+        let mut payload = json!({
+            "op": "cursor_aggregate",
+            "coll": self.name,
+            "pipeline": pipeline,
+        });
+        let object = payload.as_object_mut().expect("object payload");
+        if let Some(limit) = limit {
+            object.insert("limit".into(), json!(limit));
+        }
+        if let Some(batch_size) = batch_size {
+            object.insert("batch_size".into(), json!(batch_size));
+        }
+        let result = self.client.exec(payload)?;
+        Cursor::from_page(self.client.clone(), result, batch_size)
+    }
 }
 
 /// Options for [`Collection::find`].
@@ -1832,6 +2195,18 @@ pub struct UpdateResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn create_profiles_hide_storage_type() {
+        assert_eq!(feature_profile(""), None);
+        assert_eq!(feature_profile("standard"), None);
+        assert_eq!(feature_profile("Standard"), None);
+        assert_eq!(feature_profile("columnar"), None);
+        assert_eq!(feature_profile("vault"), Some("vault"));
+        assert_eq!(feature_profile("timeseries"), Some("timeseries"));
+        assert_eq!(feature_profile("time-series"), Some("timeseries"));
+        assert_eq!(feature_profile("future"), Some("future"));
+    }
 
     #[test]
     fn find_query_builds_sort_and_limit() {

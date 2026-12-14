@@ -1,0 +1,312 @@
+imported 1000000 docs in 101.6s (9841 docs/s)
+imported 2000000 docs in 213.5s (9366 docs/s)
+imported 3000000 docs in 327.3s (9167 docs/s)
+imported 4000000 docs in 440.7s (9077 docs/s)
+imported 5000000 docs in 560.8s (8916 docs/s)
+imported 6000000 docs in 698.0s (8596 docs/s)
+imported 7000000 docs in 844.4s (8290 docs/s)
+imported 8000000 docs in 995.1s (8040 docs/s)
+imported 9000000 docs in 1152.4s (7810 docs/s)
+imported 10000000 docs in 1328.8s (7526 docs/s)
+done: 10000000 docs in 1328.8s (7526 docs/s), skipped=0, rows=10000000 data_bytes=4153384960 id_bytes=560000000 index_bytes=0 logical_bytes=3517170187
+{
+  "label": "phase0-import-shard-00",
+  "command": [
+    "/home/docker/nono-ts-general/target/release/examples/import_jsonl",
+    "/home/docker/nono-ts-general/data/shard-phase0/shard-00",
+    "docs",
+    "/home/docker/nono-ts-general/data/smoke-10m/events.jsonl.gz",
+    "10000"
+  ],
+  "exit_code": 0,
+  "wall_seconds": 1338.007,
+  "cpu_user_seconds": 1461.837,
+  "cpu_sys_seconds": 206.085,
+  "cpu_total_seconds": 1667.922,
+  "cpu_percent": 124.66,
+  "peak_rss_kb": 2032408,
+  "peak_rss_mb": 1984.8,
+  "samples": 5346
+}
+imported 1000000 docs in 95.7s (10447 docs/s)
+imported 2000000 docs in 198.9s (10055 docs/s)
+imported 3000000 docs in 304.9s (9840 docs/s)
+imported 4000000 docs in 417.8s (9574 docs/s)
+imported 5000000 docs in 543.6s (9197 docs/s)
+imported 6000000 docs in 676.9s (8864 docs/s)
+imported 7000000 docs in 821.7s (8519 docs/s)
+imported 8000000 docs in 984.2s (8128 docs/s)
+imported 9000000 docs in 1176.6s (7649 docs/s)
+imported 10000000 docs in 1373.7s (7280 docs/s)
+done: 10000000 docs in 1373.7s (7280 docs/s), skipped=0, rows=10000000 data_bytes=4151672832 id_bytes=560000000 index_bytes=0 logical_bytes=3517191309
+{
+  "label": "phase0-import-shard-01",
+  "command": [
+    "/home/docker/nono-ts-general/target/release/examples/import_jsonl",
+    "/home/docker/nono-ts-general/data/shard-phase0/shard-01",
+    "docs",
+    "/home/docker/nono-ts-general/data/smoke-10m/events.jsonl.gz",
+    "10000"
+  ],
+  "exit_code": 0,
+  "wall_seconds": 1388.016,
+  "cpu_user_seconds": 1473.203,
+  "cpu_sys_seconds": 213.565,
+  "cpu_total_seconds": 1686.767,
+  "cpu_percent": 121.52,
+  "peak_rss_kb": 1825844,
+  "peak_rss_mb": 1783.1,
+  "samples": 5546
+}
+imported 1000000 docs in 100.0s (9998 docs/s)
+imported 2000000 docs in 208.0s (9615 docs/s)
+imported 3000000 docs in 316.6s (9476 docs/s)
+imported 4000000 docs in 430.5s (9292 docs/s)
+imported 5000000 docs in 548.3s (9119 docs/s)
+imported 6000000 docs in 685.9s (8748 docs/s)
+imported 7000000 docs in 872.4s (8024 docs/s)
+imported 8000000 docs in 1047.2s (7640 docs/s)
+imported 9000000 docs in 1215.3s (7406 docs/s)
+imported 10000000 docs in 1618.7s (6178 docs/s)
+done: 10000000 docs in 1618.7s (6178 docs/s), skipped=0, rows=10000000 data_bytes=4153614336 id_bytes=560000000 index_bytes=0 logical_bytes=3517192708
+{
+  "label": "phase0-import-shard-02",
+  "command": [
+    "/home/docker/nono-ts-general/target/release/examples/import_jsonl",
+    "/home/docker/nono-ts-general/data/shard-phase0/shard-02",
+    "docs",
+    "/home/docker/nono-ts-general/data/smoke-10m/events.jsonl.gz",
+    "10000"
+  ],
+  "exit_code": 0,
+  "wall_seconds": 1630.435,
+  "cpu_user_seconds": 1466.37,
+  "cpu_sys_seconds": 223.896,
+  "cpu_total_seconds": 1690.266,
+  "cpu_percent": 103.67,
+  "peak_rss_kb": 1956168,
+  "peak_rss_mb": 1910.3,
+  "samples": 6514
+}
+imported 1000000 docs in 100.2s (9979 docs/s)
+imported 2000000 docs in 205.8s (9720 docs/s)
+imported 3000000 docs in 323.2s (9283 docs/s)
+imported 4000000 docs in 444.2s (9004 docs/s)
+imported 5000000 docs in 576.5s (8673 docs/s)
+imported 6000000 docs in 775.6s (7736 docs/s)
+imported 7000000 docs in 931.6s (7514 docs/s)
+imported 8000000 docs in 1152.2s (6943 docs/s)
+imported 9000000 docs in 1552.7s (5796 docs/s)
+imported 10000000 docs in 1943.2s (5146 docs/s)
+done: 10000000 docs in 1943.2s (5146 docs/s), skipped=0, rows=10000000 data_bytes=4152963072 id_bytes=560000000 index_bytes=0 logical_bytes=3517184761
+{
+  "label": "phase0-import-shard-03",
+  "command": [
+    "/home/docker/nono-ts-general/target/release/examples/import_jsonl",
+    "/home/docker/nono-ts-general/data/shard-phase0/shard-03",
+    "docs",
+    "/home/docker/nono-ts-general/data/smoke-10m/events.jsonl.gz",
+    "10000"
+  ],
+  "exit_code": 0,
+  "wall_seconds": 1956.033,
+  "cpu_user_seconds": 1489.311,
+  "cpu_sys_seconds": 233.018,
+  "cpu_total_seconds": 1722.329,
+  "cpu_percent": 88.05,
+  "peak_rss_kb": 1780540,
+  "peak_rss_mb": 1738.8,
+  "samples": 7814
+}
+imported 1000000 docs in 108.5s (9215 docs/s)
+imported 2000000 docs in 223.1s (8966 docs/s)
+imported 3000000 docs in 349.0s (8595 docs/s)
+imported 4000000 docs in 475.8s (8408 docs/s)
+imported 5000000 docs in 629.2s (7947 docs/s)
+imported 6000000 docs in 777.6s (7716 docs/s)
+imported 7000000 docs in 964.6s (7257 docs/s)
+imported 8000000 docs in 1202.1s (6655 docs/s)
+imported 9000000 docs in 1591.2s (5656 docs/s)
+imported 10000000 docs in 1925.0s (5195 docs/s)
+done: 10000000 docs in 1925.0s (5195 docs/s), skipped=0, rows=10000000 data_bytes=4151197696 id_bytes=560000000 index_bytes=0 logical_bytes=3517199355
+{
+  "label": "phase0-import-shard-04",
+  "command": [
+    "/home/docker/nono-ts-general/target/release/examples/import_jsonl",
+    "/home/docker/nono-ts-general/data/shard-phase0/shard-04",
+    "docs",
+    "/home/docker/nono-ts-general/data/smoke-10m/events.jsonl.gz",
+    "10000"
+  ],
+  "exit_code": 0,
+  "wall_seconds": 1934.39,
+  "cpu_user_seconds": 1483.854,
+  "cpu_sys_seconds": 237.638,
+  "cpu_total_seconds": 1721.492,
+  "cpu_percent": 88.99,
+  "peak_rss_kb": 1905904,
+  "peak_rss_mb": 1861.2,
+  "samples": 7727
+}
+imported 1000000 docs in 103.6s (9648 docs/s)
+imported 2000000 docs in 216.4s (9240 docs/s)
+imported 3000000 docs in 331.3s (9056 docs/s)
+imported 4000000 docs in 448.9s (8912 docs/s)
+imported 5000000 docs in 575.1s (8694 docs/s)
+imported 6000000 docs in 717.5s (8363 docs/s)
+imported 7000000 docs in 949.7s (7370 docs/s)
+imported 8000000 docs in 1183.8s (6758 docs/s)
+imported 9000000 docs in 1597.6s (5634 docs/s)
+imported 10000000 docs in 2043.0s (4895 docs/s)
+done: 10000000 docs in 2043.0s (4895 docs/s), skipped=0, rows=10000000 data_bytes=4152078336 id_bytes=560000000 index_bytes=0 logical_bytes=3517213152
+{
+  "label": "phase0-import-shard-05",
+  "command": [
+    "/home/docker/nono-ts-general/target/release/examples/import_jsonl",
+    "/home/docker/nono-ts-general/data/shard-phase0/shard-05",
+    "docs",
+    "/home/docker/nono-ts-general/data/smoke-10m/events.jsonl.gz",
+    "10000"
+  ],
+  "exit_code": 0,
+  "wall_seconds": 2048.789,
+  "cpu_user_seconds": 1480.101,
+  "cpu_sys_seconds": 239.586,
+  "cpu_total_seconds": 1719.687,
+  "cpu_percent": 83.94,
+  "peak_rss_kb": 1970268,
+  "peak_rss_mb": 1924.1,
+  "samples": 8185
+}
+imported 1000000 docs in 108.3s (9232 docs/s)
+imported 2000000 docs in 218.7s (9143 docs/s)
+imported 3000000 docs in 340.6s (8808 docs/s)
+imported 4000000 docs in 466.8s (8569 docs/s)
+imported 5000000 docs in 609.1s (8209 docs/s)
+imported 6000000 docs in 761.8s (7876 docs/s)
+imported 7000000 docs in 1008.3s (6942 docs/s)
+imported 8000000 docs in 1303.3s (6138 docs/s)
+imported 9000000 docs in 1600.7s (5622 docs/s)
+imported 10000000 docs in 1908.9s (5239 docs/s)
+done: 10000000 docs in 1908.9s (5239 docs/s), skipped=0, rows=10000000 data_bytes=4153602048 id_bytes=560000000 index_bytes=0 logical_bytes=3517198946
+{
+  "label": "phase0-import-shard-06",
+  "command": [
+    "/home/docker/nono-ts-general/target/release/examples/import_jsonl",
+    "/home/docker/nono-ts-general/data/shard-phase0/shard-06",
+    "docs",
+    "/home/docker/nono-ts-general/data/smoke-10m/events.jsonl.gz",
+    "10000"
+  ],
+  "exit_code": 0,
+  "wall_seconds": 1916.103,
+  "cpu_user_seconds": 1482.101,
+  "cpu_sys_seconds": 245.725,
+  "cpu_total_seconds": 1727.826,
+  "cpu_percent": 90.17,
+  "peak_rss_kb": 1929944,
+  "peak_rss_mb": 1884.7,
+  "samples": 7654
+}
+imported 1000000 docs in 108.9s (9184 docs/s)
+imported 2000000 docs in 223.8s (8937 docs/s)
+imported 3000000 docs in 339.5s (8835 docs/s)
+imported 4000000 docs in 452.6s (8839 docs/s)
+imported 5000000 docs in 577.0s (8666 docs/s)
+imported 6000000 docs in 726.3s (8261 docs/s)
+imported 7000000 docs in 1062.8s (6586 docs/s)
+imported 8000000 docs in 1363.9s (5865 docs/s)
+imported 9000000 docs in 1806.0s (4983 docs/s)
+imported 10000000 docs in 2159.0s (4632 docs/s)
+done: 10000000 docs in 2159.0s (4632 docs/s), skipped=0, rows=10000000 data_bytes=4151349248 id_bytes=560000000 index_bytes=0 logical_bytes=3517196756
+{
+  "label": "phase0-import-shard-07",
+  "command": [
+    "/home/docker/nono-ts-general/target/release/examples/import_jsonl",
+    "/home/docker/nono-ts-general/data/shard-phase0/shard-07",
+    "docs",
+    "/home/docker/nono-ts-general/data/smoke-10m/events.jsonl.gz",
+    "10000"
+  ],
+  "exit_code": 0,
+  "wall_seconds": 2167.965,
+  "cpu_user_seconds": 1465.732,
+  "cpu_sys_seconds": 245.655,
+  "cpu_total_seconds": 1711.387,
+  "cpu_percent": 78.94,
+  "peak_rss_kb": 1896956,
+  "peak_rss_mb": 1852.5,
+  "samples": 8661
+}
+imported 1000000 docs in 108.7s (9201 docs/s)
+imported 2000000 docs in 224.2s (8919 docs/s)
+imported 3000000 docs in 337.7s (8883 docs/s)
+imported 4000000 docs in 456.9s (8755 docs/s)
+imported 5000000 docs in 590.6s (8466 docs/s)
+imported 6000000 docs in 738.3s (8127 docs/s)
+imported 7000000 docs in 922.2s (7590 docs/s)
+imported 8000000 docs in 1284.9s (6226 docs/s)
+imported 9000000 docs in 1586.5s (5673 docs/s)
+imported 10000000 docs in 1942.1s (5149 docs/s)
+done: 10000000 docs in 1942.1s (5149 docs/s), skipped=0, rows=10000000 data_bytes=4154281984 id_bytes=560000000 index_bytes=0 logical_bytes=3517197377
+{
+  "label": "phase0-import-shard-08",
+  "command": [
+    "/home/docker/nono-ts-general/target/release/examples/import_jsonl",
+    "/home/docker/nono-ts-general/data/shard-phase0/shard-08",
+    "docs",
+    "/home/docker/nono-ts-general/data/smoke-10m/events.jsonl.gz",
+    "10000"
+  ],
+  "exit_code": 0,
+  "wall_seconds": 1949.629,
+  "cpu_user_seconds": 1471.121,
+  "cpu_sys_seconds": 249.456,
+  "cpu_total_seconds": 1720.577,
+  "cpu_percent": 88.25,
+  "peak_rss_kb": 1893448,
+  "peak_rss_mb": 1849.1,
+  "samples": 7789
+}
+imported 1000000 docs in 111.3s (8982 docs/s)
+imported 2000000 docs in 229.7s (8706 docs/s)
+imported 3000000 docs in 347.9s (8623 docs/s)
+imported 4000000 docs in 468.9s (8530 docs/s)
+imported 5000000 docs in 622.7s (8030 docs/s)
+imported 6000000 docs in 803.7s (7466 docs/s)
+imported 7000000 docs in 1068.6s (6551 docs/s)
+imported 8000000 docs in 1382.5s (5787 docs/s)
+imported 9000000 docs in 1718.5s (5237 docs/s)
+imported 10000000 docs in 2062.8s (4848 docs/s)
+done: 10000000 docs in 2062.8s (4848 docs/s), skipped=0, rows=10000000 data_bytes=4153286656 id_bytes=560000000 index_bytes=0 logical_bytes=3517194955
+{
+  "label": "phase0-import-shard-09",
+  "command": [
+    "/home/docker/nono-ts-general/target/release/examples/import_jsonl",
+    "/home/docker/nono-ts-general/data/shard-phase0/shard-09",
+    "docs",
+    "/home/docker/nono-ts-general/data/smoke-10m/events.jsonl.gz",
+    "10000"
+  ],
+  "exit_code": 0,
+  "wall_seconds": 2071.412,
+  "cpu_user_seconds": 1463.932,
+  "cpu_sys_seconds": 270.045,
+  "cpu_total_seconds": 1733.977,
+  "cpu_percent": 83.71,
+  "peak_rss_kb": 1861688,
+  "peak_rss_mb": 1818.1,
+  "samples": 8155
+}
+phase0 import: shards=10 parallel=1 source=/home/docker/nono-ts-general/data/smoke-10m/events.jsonl.gz
+shard 00: exit=0 wall=1338.007s rss=1984.8MB
+shard 01: exit=0 wall=1388.016s rss=1783.1MB
+shard 02: exit=0 wall=1630.435s rss=1910.3MB
+shard 03: exit=0 wall=1956.033s rss=1738.8MB
+shard 04: exit=0 wall=1934.39s rss=1861.2MB
+shard 05: exit=0 wall=2048.789s rss=1924.1MB
+shard 06: exit=0 wall=1916.103s rss=1884.7MB
+shard 07: exit=0 wall=2167.965s rss=1852.5MB
+shard 08: exit=0 wall=1949.629s rss=1849.1MB
+shard 09: exit=0 wall=2071.412s rss=1818.1MB
+summary: /home/docker/nono-ts-general/data/shard-phase0/phase0-summary.json

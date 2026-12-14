@@ -1,0 +1,200 @@
+{
+  "task": "T28",
+  "artifact": "feature-completeness",
+  "generated_at": "2026-12-12T15:58:44Z",
+  "branch": "wip/t35-typed-partials",
+  "commit": "a9132e5f342b1ac9c588951690fe689970cfdc23",
+  "counts": {
+    "PASS": 12,
+    "EXPECTED_ERROR": 1,
+    "NOT_RUN": 3,
+    "DEFERRED": 1
+  },
+  "total": 17,
+  "not_run_deferred": [
+    {
+      "id": "AUTO-01",
+      "feature": "auto-index",
+      "status": "NOT_RUN",
+      "owner": "T28",
+      "reason": "automatic index creation/cleanup on 10 shards not implemented or measured"
+    },
+    {
+      "id": "REV-01",
+      "feature": "revisions",
+      "status": "NOT_RUN",
+      "owner": "T28",
+      "reason": "global revision uniqueness and collection retention across shards not implemented"
+    },
+    {
+      "id": "GUI-02",
+      "feature": "gui",
+      "status": "DEFERRED",
+      "owner": "T28/T17",
+      "reason": "browser click-through E2E for sharded pages (0 runs)"
+    },
+    {
+      "id": "AUTH-01",
+      "feature": "auth/quota",
+      "status": "NOT_RUN",
+      "owner": "T26",
+      "reason": "collection-scoped auth/quota parity on a sharded collection not re-probed here"
+    }
+  ],
+  "rows": [
+    {
+      "id": "FIX-01",
+      "feature": "fixture",
+      "status": "PASS",
+      "evidence": "10 shards, 1 routing epoch, 2200 documents per store",
+      "detail": "built through the daemon API, not a second sharding implementation",
+      "owner": null,
+      "reason": null
+    },
+    {
+      "id": "CAP-01",
+      "feature": "capabilities",
+      "status": "PASS",
+      "evidence": "features.sharding.enabled=true, max_shards=64, 95 operation verdicts, 8 unsupported",
+      "detail": "[\"create_subscription\", \"delete_subscription\", \"get_collection_events\", \"list_subscriptions\", \"prune_stream\", \"renew_subscription\", \"set_collection_events\", \"watch\"]",
+      "owner": null,
+      "reason": null
+    },
+    {
+      "id": "CAP-02",
+      "feature": "capabilities",
+      "status": "PASS",
+      "evidence": "sharding_capability matched capabilities for 95/95 operations, 0 discrepancies (8 typed refusals named an owner)",
+      "detail": "",
+      "owner": null,
+      "reason": null
+    },
+    {
+      "id": "CAP-03",
+      "feature": "capabilities",
+      "status": "PASS",
+      "evidence": "boolean flags agree with the operation table; auto_index is true for sharded logical collections; global_revision_ids remains false; backup/restore sharded flags are true",
+      "detail": "",
+      "owner": null,
+      "reason": null
+    },
+    {
+      "id": "TTL-01",
+      "feature": "ttl",
+      "status": "PASS",
+      "evidence": "sharded read: 0 expired leaked / 1000 alive visible / 200 parity rows; expected 1000 alive",
+      "detail": "",
+      "owner": null,
+      "reason": null
+    },
+    {
+      "id": "TTL-02",
+      "feature": "ttl",
+      "status": "PASS",
+      "evidence": "sharded count: expired=0, alive=1000, false hides=0",
+      "detail": "0 expired documents counted on any of the 10 shards",
+      "owner": null,
+      "reason": null
+    },
+    {
+      "id": "TTL-03",
+      "feature": "ttl",
+      "status": "PASS",
+      "evidence": "single: 0 expired leaked / 1000 alive visible; sharded == single",
+      "detail": "paired control",
+      "owner": null,
+      "reason": null
+    },
+    {
+      "id": "SEARCH-01",
+      "feature": "search",
+      "status": "PASS",
+      "evidence": "search 'term1': sharded and single returned the same 67 ids (0 duplicates, 0 missing)",
+      "detail": "",
+      "owner": null,
+      "reason": null
+    },
+    {
+      "id": "AGG-01",
+      "feature": "aggregate",
+      "status": "PASS",
+      "evidence": "$group/$sort over 200 rows: sharded == single for 4 groups (0 discrepancies)",
+      "detail": "",
+      "owner": null,
+      "reason": null
+    },
+    {
+      "id": "IDX-01",
+      "feature": "indexes",
+      "status": "PASS",
+      "evidence": "index_status reports 10/10 shards and the text index on 10/10 shards",
+      "detail": "per-shard index state matches the 10-shard catalog",
+      "owner": null,
+      "reason": null
+    },
+    {
+      "id": "GUARD-01",
+      "feature": "unsupported features",
+      "status": "EXPECTED_ERROR",
+      "evidence": "4 operations refused with the typed reason and owner (watch/prune_stream/subscriptions/events -> T10)",
+      "detail": "",
+      "owner": null,
+      "reason": null
+    },
+    {
+      "id": "BACKUP-01",
+      "feature": "backup/restore",
+      "status": "PASS",
+      "evidence": "reused committed T17 artifact: CLI-14 backup of 3 shards (13/13/14 documents) PASS, CLI-16 restore --verify PASS",
+      "detail": "not re-run in this probe; capabilities.backup_includes_shards/restore_validates_catalog=true",
+      "owner": null,
+      "reason": null
+    },
+    {
+      "id": "GUI-01",
+      "feature": "gui",
+      "status": "PASS",
+      "evidence": "npm test: # pass 14; capability-driven search/aggregate/watch/subscriptions/unique label assertions included",
+      "detail": "# pass 14 | # fail 0 | # cancelled 0 | # skipped 0 | # todo 0 | # duration_ms 217.771729",
+      "owner": null,
+      "reason": null
+    },
+    {
+      "id": "AUTO-01",
+      "feature": "auto-index",
+      "status": "NOT_RUN",
+      "evidence": "nonodb-daemon/src/auto_index.rs still has no sharded branch",
+      "detail": "",
+      "owner": "T28",
+      "reason": "automatic index creation/cleanup on 10 shards not implemented or measured"
+    },
+    {
+      "id": "REV-01",
+      "feature": "revisions",
+      "status": "NOT_RUN",
+      "evidence": "per-shard collection revision ids; catalog has no global revision counter",
+      "detail": "",
+      "owner": "T28",
+      "reason": "global revision uniqueness and collection retention across shards not implemented"
+    },
+    {
+      "id": "GUI-02",
+      "feature": "gui",
+      "status": "DEFERRED",
+      "evidence": "no browser harness on this host; Node parser/render tests only",
+      "detail": "",
+      "owner": "T28/T17",
+      "reason": "browser click-through E2E for sharded pages (0 runs)"
+    },
+    {
+      "id": "AUTH-01",
+      "feature": "auth/quota",
+      "status": "NOT_RUN",
+      "evidence": "T17 CLI-08 quota + T26 84b1c79 per-shard map limits cover single-collection paths",
+      "detail": "",
+      "owner": "T26",
+      "reason": "collection-scoped auth/quota parity on a sharded collection not re-probed here"
+    }
+  ],
+  "notes": []
+}

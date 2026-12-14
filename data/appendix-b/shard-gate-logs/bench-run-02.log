@@ -1,0 +1,15 @@
+$ /home/docker/nono-ts-general/target/release/examples/shard_bench /home/docker/nono-ts-general/data/perf-1m docs 10
+env: NONODB_MAP_SIZE=34359738368
+cwd: /home/docker/nono-ts-general
+exit: 0
+timed_out: False
+wall_seconds: 0.570
+
+--- stdout ---
+stats shards=10 rows=1000000 buckets=1959 data_bytes=265746512 id_bytes=55960000 open_bytes=2410513 sealed_bytes=263335999
+count=1000000 ms=0.119
+find_limit_10 rows=10 ms=0.195 p50=0.195 min=0.184 max=2.436 runs=5
+point p50=0.020ms p95=15.973ms n=10
+find_filter_sort rows=100 ms=440.430
+
+--- stderr ---

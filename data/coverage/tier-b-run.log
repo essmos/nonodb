@@ -1,0 +1,4 @@
+1m run 1: restore+measure
+1m run 2: restore+measure
+1m run 3: restore+measure
+100m run 1: restore+measure

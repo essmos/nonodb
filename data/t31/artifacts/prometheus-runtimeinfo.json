@@ -1,0 +1,1 @@
+{"status":"success","data":{"startTime":"2026-12-13T01:23:10.108905066Z","CWD":"/prometheus","reloadConfigSuccess":true,"lastConfigTime":"2026-12-13T01:23:10Z","corruptionCount":0,"goroutineCount":31,"GOMAXPROCS":12,"GOMEMLIMIT":9223372036854775807,"GOGC":"75","GODEBUG":"","storageRetention":"15d"}}

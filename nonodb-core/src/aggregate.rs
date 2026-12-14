@@ -7,12 +7,16 @@
 use std::cmp::Ordering;
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BinaryHeap, HashSet, VecDeque};
+use std::fs::File;
+use std::io::{BufRead, BufReader, BufWriter, Seek, SeekFrom, Write};
 use std::str::FromStr;
 use std::sync::Arc;
 
 use bigdecimal::num_traits::{ToPrimitive, Zero};
 use bigdecimal::{BigDecimal, FromPrimitive};
-use rand::seq::SliceRandom;
+use rand::rngs::StdRng;
+use rand::{Rng, SeedableRng};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use time::{Date, Duration, Month, OffsetDateTime, Time, UtcOffset, Weekday};
 
@@ -35,14 +39,30 @@ pub const DEFAULT_QUERY_MEMORY_BYTES: usize = 64 * 1024 * 1024;
 /// Hard upper bound for the configurable aggregation memory budget (1 GiB).
 pub const MAX_QUERY_MEMORY_BYTES: usize = 1024 * 1024 * 1024;
 
-/// Effective aggregation document budget. A missing, invalid, or zero value
-/// falls back to [`MAX_AGGREGATE_DOCS`].
+/// Effective aggregation document budget. `NONODB_AGGREGATE_MAX_DOCS` is an
+/// explicit override. Otherwise the budget is derived from the process
+/// MemoryBudget: roughly 256 bytes of transient state per input document,
+/// bounded below by the legacy default and never below 1.
 pub fn max_docs() -> usize {
-    std::env::var("NONODB_AGGREGATE_MAX_DOCS")
+    if let Some(value) = std::env::var("NONODB_AGGREGATE_MAX_DOCS")
         .ok()
         .and_then(|value| value.parse::<usize>().ok())
         .filter(|value| *value > 0)
-        .unwrap_or(MAX_AGGREGATE_DOCS)
+    {
+        return value;
+    }
+    let budget = crate::memory::global();
+    let used = budget.used_bytes().saturating_add(budget.reserved_bytes());
+    let available = budget.config.hard_limit().saturating_sub(used);
+    let estimated = (available / 256).max(1) as usize;
+    estimated.max(MAX_AGGREGATE_DOCS)
+}
+
+/// Explicit group-cardinality limit derived from the same budget. A group map
+/// is more expensive than the input vector, so reserve 16x the per-document
+/// estimate for it.
+pub fn max_groups() -> usize {
+    max_docs().saturating_div(16).max(1)
 }
 
 /// Effective aggregation memory budget. A missing, invalid, or zero value
@@ -220,6 +240,68 @@ pub(crate) fn validate_pipeline(pipeline: &[Value]) -> Result<()> {
                 }
                 _ => {}
             }
+        }
+    }
+    Ok(())
+}
+
+/// Validates a rule's read-only aggregation pipeline.
+///
+/// `$out`/`$merge` are rejected so a subscription rule can never write. Every
+/// top-level stage must be one the read-only engine implements; nested filter
+/// validation is shared with `aggregate`.
+pub(crate) fn validate_read_pipeline(pipeline: &[Value]) -> Result<()> {
+    if write_stage_spec(pipeline)?.is_some() {
+        return Err(Error::Query(
+            "subscription aggregate pipeline must be read-only; $out/$merge are not allowed".into(),
+        ));
+    }
+    validate_pipeline(pipeline)?;
+    const SUPPORTED: &[&str] = &[
+        "$match",
+        "$project",
+        "$addFields",
+        "$set",
+        "$unset",
+        "$unwind",
+        "$sort",
+        "$skip",
+        "$limit",
+        "$count",
+        "$group",
+        "$bucket",
+        "$bucketAuto",
+        "$facet",
+        "$fill",
+        "$graphLookup",
+        "$lookup",
+        "$unionWith",
+        "$replaceRoot",
+        "$replaceWith",
+        "$sample",
+        "$sortByCount",
+        "$densify",
+        "$setWindowFields",
+        "$timeBucketGapfill",
+        "$marketSession",
+    ];
+    for stage in pipeline {
+        let obj = stage
+            .as_object()
+            .ok_or_else(|| Error::Query("aggregation stage must be an object".into()))?;
+        if obj.len() != 1 {
+            return Err(Error::Query(
+                "aggregation stage must contain exactly one operator".into(),
+            ));
+        }
+        let name = obj.keys().next().expect("one entry");
+        if !name.starts_with('$') {
+            return Err(Error::Query(format!("invalid aggregation stage `{name}`")));
+        }
+        if !SUPPORTED.contains(&name.as_str()) {
+            return Err(Error::Query(format!(
+                "unsupported aggregation stage `{name}` in a subscription"
+            )));
         }
     }
     Ok(())
@@ -437,9 +519,115 @@ pub(crate) fn pushdown(pipeline: &[Value]) -> Result<Pushdown> {
             i += 1;
         }
     }
+    // `$sortByCount` only needs the counted field from its input. Fetch just
+    // that field (plus `_id` for deterministic output) instead of full docs.
+    if plan.projection.is_none() {
+        if let Some(("$sortByCount", Value::String(expr))) = stage_at(pipeline, i) {
+            if let Some(field) = expr.strip_prefix('$') {
+                if !field.is_empty() && !field.contains('.') && !field.contains('$') {
+                    plan.projection = Some(Value::Object(Map::from_iter([
+                        ("_id".to_string(), Value::from(1)),
+                        (field.to_string(), Value::from(1)),
+                    ])));
+                }
+            }
+        }
+    }
+    // A group with order-dependent accumulators cannot use the parallel group
+    // path, but its group stage still only observes the referenced fields.
+    if plan.projection.is_none() {
+        if let Some(("$group", arg)) = stage_at(pipeline, i) {
+            if group_has_order_dependent_accumulator(arg) {
+                plan.projection = referenced_fields_projection(arg);
+            }
+        }
+    }
+    // Bucketing and facets produce entirely new output documents. When the
+    // terminal stage only references a few top-level fields, project them so
+    // the columnar reader decodes fewer columns.
+    if plan.projection.is_none() {
+        if let Some((name, arg)) = stage_at(pipeline, i) {
+            if matches!(name, "$bucket" | "$bucketAuto" | "$facet") && i + 1 == pipeline.len() {
+                plan.projection = referenced_fields_projection(arg);
+            }
+        }
+    }
 
     plan.next = i;
     Ok(plan)
+}
+
+fn group_has_order_dependent_accumulator(spec: &Value) -> bool {
+    spec.as_object().is_some_and(|object| {
+        object.iter().any(|(field, accumulator)| {
+            field != "_id"
+                && accumulator.as_object().is_some_and(|accumulator| {
+                    accumulator
+                        .keys()
+                        .any(|op| matches!(op.as_str(), "$addToSet" | "$push" | "$first" | "$last"))
+                })
+        })
+    })
+}
+
+/// Builds a top-level inclusion projection for the fields referenced anywhere
+/// in an aggregation expression/stage. Returns `None` when the expression can
+/// observe the whole input document (`$$ROOT`/`$$CURRENT`).
+pub(crate) fn referenced_fields_projection(value: &Value) -> Option<Value> {
+    let mut fields = std::collections::BTreeSet::new();
+    fields.insert("_id".to_string());
+    if !collect_referenced_fields(value, &mut fields) {
+        return None;
+    }
+    Some(Value::Object(
+        fields
+            .into_iter()
+            .map(|field| (field, Value::from(1)))
+            .collect(),
+    ))
+}
+
+fn collect_referenced_fields(
+    value: &Value,
+    fields: &mut std::collections::BTreeSet<String>,
+) -> bool {
+    match value {
+        Value::Object(object) => {
+            for (key, value) in object {
+                if key.starts_with('$') {
+                    if !collect_referenced_fields(value, fields) {
+                        return false;
+                    }
+                } else {
+                    if let Some(field) = key.split('.').next().filter(|field| !field.is_empty()) {
+                        fields.insert(field.to_string());
+                    }
+                    if !collect_referenced_fields(value, fields) {
+                        return false;
+                    }
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                if !collect_referenced_fields(item, fields) {
+                    return false;
+                }
+            }
+        }
+        Value::String(text) => {
+            if text.starts_with("$$") {
+                return !matches!(text.as_str(), "$$ROOT" | "$$CURRENT");
+            }
+            if let Some(path) = text.strip_prefix('$') {
+                if let Some(field) = path.split('.').next().filter(|field| !field.is_empty()) {
+                    fields.insert(field.to_string());
+                }
+            }
+        }
+        _ => {}
+    }
+    true
 }
 
 fn stage_at(pipeline: &[Value], index: usize) -> Option<(&str, &Value)> {
@@ -602,6 +790,856 @@ fn is_doc_local_stage(name: &str) -> bool {
     )
 }
 
+/// Deterministic row source used by the streaming aggregation driver.
+pub(crate) trait RowCursor {
+    fn next_row(&mut self) -> Result<Option<Value>>;
+}
+
+pub(crate) struct VecRowCursor {
+    rows: std::vec::IntoIter<Value>,
+}
+
+impl VecRowCursor {
+    pub(crate) fn new(rows: Vec<Value>) -> Self {
+        Self {
+            rows: rows.into_iter(),
+        }
+    }
+}
+
+impl RowCursor for VecRowCursor {
+    fn next_row(&mut self) -> Result<Option<Value>> {
+        Ok(self.rows.next())
+    }
+}
+
+/// Applies the document-local prefix of a pipeline lazily, including
+/// `$unwind` one-to-many expansion. This lets a blocking sink consume the
+/// input without ever holding the full input vector.
+pub(crate) struct PrefixedRowCursor<'a> {
+    source: Box<dyn RowCursor + 'a>,
+    stages: Vec<Value>,
+    vars: BTreeMap<String, Value>,
+    pending: VecDeque<Value>,
+    done: bool,
+}
+
+impl<'a> PrefixedRowCursor<'a> {
+    pub(crate) fn new(
+        source: Box<dyn RowCursor + 'a>,
+        stages: &[Value],
+        vars: &BTreeMap<String, Value>,
+    ) -> Self {
+        Self {
+            source,
+            stages: stages.to_vec(),
+            vars: vars.clone(),
+            pending: VecDeque::new(),
+            done: false,
+        }
+    }
+}
+
+impl RowCursor for PrefixedRowCursor<'_> {
+    fn next_row(&mut self) -> Result<Option<Value>> {
+        loop {
+            if let Some(row) = self.pending.pop_front() {
+                return Ok(Some(row));
+            }
+            if self.done {
+                return Ok(None);
+            }
+            match self.source.next_row()? {
+                Some(doc) => {
+                    apply_prefix_stages(doc, &self.stages, &self.vars, &mut self.pending)?;
+                }
+                None => {
+                    self.done = true;
+                    return Ok(None);
+                }
+            }
+        }
+    }
+}
+
+fn is_stream_prefix_stage(name: &str) -> bool {
+    matches!(
+        name,
+        "$match"
+            | "$project"
+            | "$addFields"
+            | "$set"
+            | "$unset"
+            | "$replaceRoot"
+            | "$replaceWith"
+            | "$unwind"
+    )
+}
+
+fn apply_prefix_stages(
+    mut doc: Value,
+    stages: &[Value],
+    vars: &BTreeMap<String, Value>,
+    out: &mut VecDeque<Value>,
+) -> Result<()> {
+    let mut index = 0usize;
+    while index < stages.len() {
+        let (name, arg) = parse_stage(&stages[index])?;
+        match name {
+            "$match" => {
+                if !matches_with_vars(&doc, arg, vars) {
+                    return Ok(());
+                }
+            }
+            "$project" => doc = project(doc, arg, vars)?,
+            "$addFields" | "$set" => doc = add_fields(doc, arg, vars)?,
+            "$unset" => doc = unset_fields(doc, arg)?,
+            "$replaceRoot" => {
+                let expression = arg
+                    .as_object()
+                    .and_then(|obj| obj.get("newRoot"))
+                    .ok_or_else(|| Error::Query("$replaceRoot requires `newRoot`".into()))?;
+                doc = match eval_expr_vars(&doc, expression, vars)? {
+                    value @ Value::Object(_) => value,
+                    _ => {
+                        return Err(Error::Query(
+                            "$replaceRoot expression must evaluate to an object".into(),
+                        ))
+                    }
+                };
+            }
+            "$replaceWith" => {
+                doc = match eval_expr_vars(&doc, arg, vars)? {
+                    value @ Value::Object(_) => value,
+                    _ => {
+                        return Err(Error::Query(
+                            "$replaceWith expression must evaluate to an object".into(),
+                        ))
+                    }
+                };
+            }
+            "$unwind" => {
+                for row in unwind(vec![doc], arg)? {
+                    apply_prefix_stages(row, &stages[index + 1..], vars, out)?;
+                }
+                return Ok(());
+            }
+            other => {
+                return Err(Error::Query(format!(
+                    "stage `{other}` is not document-local"
+                )))
+            }
+        }
+        index += 1;
+    }
+    out.push_back(doc);
+    Ok(())
+}
+
+/// Seeded reservoir sampler shared by the local and sharded `$sample` paths.
+/// Keeping one algorithm makes seeded sharded output byte-identical to the
+/// local reference without shuffling every input document.
+pub(crate) struct ReservoirSampler {
+    size: usize,
+    seen: u64,
+    items: Vec<Value>,
+    rng: Option<StdRng>,
+}
+
+impl ReservoirSampler {
+    pub(crate) fn new(size: usize) -> Self {
+        let rng = std::env::var("NONODB_SAMPLE_SEED")
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+            .map(StdRng::seed_from_u64);
+        Self {
+            size,
+            seen: 0,
+            items: Vec::new(),
+            rng,
+        }
+    }
+
+    pub(crate) fn push(&mut self, doc: Value) -> Result<()> {
+        if self.size == 0 {
+            self.seen = self.seen.saturating_add(1);
+            return Ok(());
+        }
+        if self.items.len() < self.size {
+            self.items.push(doc);
+            self.seen = self.seen.saturating_add(1);
+            return Ok(());
+        }
+        let pick = match &mut self.rng {
+            Some(rng) => rng.gen_range(0..=self.seen),
+            None => rand::thread_rng().gen_range(0..=self.seen),
+        };
+        if (pick as usize) < self.size {
+            self.items[pick as usize] = doc;
+        }
+        self.seen = self.seen.saturating_add(1);
+        Ok(())
+    }
+
+    pub(crate) fn finish(self) -> Vec<Value> {
+        self.items
+    }
+}
+
+/// Exact external sort with a bounded in-memory run.
+///
+/// `$bucketAuto` needs exact quantiles and `$setWindowFields` needs stable
+/// partition ordering, both of which are unsound as one-pass streaming
+/// approximations. Runs are written to anonymous temporary files and merged
+/// with a k-way merge, so heap usage stays bounded by the run size instead of
+/// the collection size. Records are `(key, sequence, document)`; the sequence
+/// preserves the deterministic global `_id` input order for equal keys.
+pub(crate) struct SpillSorter {
+    buffer: Vec<(Value, u64, Value)>,
+    runs: Vec<File>,
+    limit: usize,
+}
+
+impl SpillSorter {
+    pub(crate) fn new() -> Self {
+        let limit = std::env::var("NONODB_STREAM_SORT_ROWS")
+            .ok()
+            .and_then(|value| value.parse::<usize>().ok())
+            .filter(|value| *value > 0)
+            .unwrap_or(16_384);
+        Self {
+            buffer: Vec::new(),
+            runs: Vec::new(),
+            limit,
+        }
+    }
+
+    pub(crate) fn push(&mut self, key: Value, seq: u64, doc: Value) -> Result<()> {
+        if self.buffer.len() >= self.limit {
+            self.flush_run()?;
+        }
+        self.buffer.push((key, seq, doc));
+        if self.buffer.len().is_multiple_of(1024) {
+            crate::memory::check("sharded_stream_sort")?;
+        }
+        Ok(())
+    }
+
+    fn flush_run(&mut self) -> Result<()> {
+        self.buffer
+            .sort_by(|left, right| compare_value(&left.0, &right.0).then(left.1.cmp(&right.1)));
+        let mut file = tempfile::tempfile()?;
+        {
+            let mut writer = BufWriter::new(&mut file);
+            for (key, seq, doc) in self.buffer.drain(..) {
+                serde_json::to_writer(&mut writer, &(key, seq, doc))?;
+                writer.write_all(b"\n")?;
+            }
+            writer.flush()?;
+        }
+        file.seek(SeekFrom::Start(0))?;
+        self.runs.push(file);
+        Ok(())
+    }
+
+    pub(crate) fn into_rows(mut self) -> Result<SpillRows> {
+        if self.runs.is_empty() {
+            self.buffer
+                .sort_by(|left, right| compare_value(&left.0, &right.0).then(left.1.cmp(&right.1)));
+            return Ok(SpillRows::Memory(self.buffer.into_iter()));
+        }
+        if !self.buffer.is_empty() {
+            self.flush_run()?;
+        }
+        let mut readers = Vec::with_capacity(self.runs.len());
+        let mut heads = Vec::with_capacity(self.runs.len());
+        for file in self.runs.drain(..) {
+            let mut reader = BufReader::new(file);
+            heads.push(read_spill_record(&mut reader)?);
+            readers.push(reader);
+        }
+        Ok(SpillRows::Disk { readers, heads })
+    }
+}
+
+pub(crate) enum SpillRows {
+    Memory(std::vec::IntoIter<(Value, u64, Value)>),
+    Disk {
+        readers: Vec<BufReader<File>>,
+        heads: Vec<Option<(Value, u64, Value)>>,
+    },
+}
+
+impl SpillRows {
+    pub(crate) fn next(&mut self) -> Result<Option<(Value, u64, Value)>> {
+        match self {
+            SpillRows::Memory(rows) => Ok(rows.next()),
+            SpillRows::Disk { readers, heads } => {
+                let mut best: Option<usize> = None;
+                for index in 0..heads.len() {
+                    let Some((key, seq, _)) = heads[index].as_ref() else {
+                        continue;
+                    };
+                    if best.is_none_or(|current| {
+                        let (other_key, other_seq, _) =
+                            heads[current].as_ref().expect("selected head is present");
+                        compare_value(key, other_key)
+                            .then(seq.cmp(other_seq))
+                            .is_lt()
+                    }) {
+                        best = Some(index);
+                    }
+                }
+                let Some(index) = best else { return Ok(None) };
+                let record = heads[index].take().expect("selected head is present");
+                heads[index] = read_spill_record(&mut readers[index])?;
+                Ok(Some(record))
+            }
+        }
+    }
+}
+
+fn read_spill_record(reader: &mut BufReader<File>) -> Result<Option<(Value, u64, Value)>> {
+    let mut line = String::new();
+    loop {
+        line.clear();
+        if reader.read_line(&mut line)? == 0 {
+            return Ok(None);
+        }
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let (key, seq, doc): (Value, u64, Value) = serde_json::from_str(trimmed)?;
+        return Ok(Some((key, seq, doc)));
+    }
+}
+
+fn check_stream_row_count(rows: &[Value], max_docs: usize) -> Result<()> {
+    if rows.len() > max_docs {
+        return Err(Error::Query(format!(
+            "aggregation intermediate result exceeds {max_docs} documents"
+        )));
+    }
+    Ok(())
+}
+
+fn collect_cursor(cursor: &mut dyn RowCursor, max_docs: usize) -> Result<Vec<Value>> {
+    let mut rows = Vec::new();
+    while let Some(doc) = cursor.next_row()? {
+        rows.push(doc);
+        check_stream_row_count(&rows, max_docs)?;
+    }
+    Ok(rows)
+}
+
+fn stream_group_sink(cursor: &mut dyn RowCursor, spec: &Value) -> Result<Vec<Value>> {
+    let mut builder = GroupBuilder::new(spec)?;
+    let mut seen = 0usize;
+    while let Some(doc) = cursor.next_row()? {
+        builder.update(doc)?;
+        seen += 1;
+        if seen.is_multiple_of(4096) {
+            crate::memory::check("sharded_stream_group")?;
+        }
+    }
+    builder.finish()
+}
+
+fn stream_sort_top_sink(
+    cursor: &mut dyn RowCursor,
+    sort: Vec<(String, i32)>,
+    skip: usize,
+    limit: usize,
+) -> Result<Vec<Value>> {
+    let keep = skip.saturating_add(limit);
+    if keep == 0 {
+        while cursor.next_row()?.is_some() {}
+        return Ok(Vec::new());
+    }
+    let sort = Arc::new(sort);
+    let mut heap = BinaryHeap::with_capacity(keep + 1);
+    let mut seq = 0usize;
+    while let Some(doc) = cursor.next_row()? {
+        heap.push(SortEntry {
+            doc,
+            sort: Arc::clone(&sort),
+            seq,
+        });
+        if heap.len() > keep {
+            heap.pop();
+        }
+        seq += 1;
+        if seq.is_multiple_of(4096) {
+            crate::memory::check("sharded_stream_sort")?;
+        }
+    }
+    Ok(heap
+        .into_sorted_vec()
+        .into_iter()
+        .skip(skip)
+        .take(limit)
+        .map(|entry| entry.doc)
+        .collect())
+}
+
+fn stream_sort_all_sink(
+    cursor: &mut dyn RowCursor,
+    sort: Vec<(String, i32)>,
+    max_docs: usize,
+) -> Result<Vec<Value>> {
+    let mut rows = collect_cursor(cursor, max_docs)?;
+    rows.sort_by(|left, right| compare_docs(left, right, &sort));
+    Ok(rows)
+}
+
+fn stream_sort_by_count_sink(cursor: &mut dyn RowCursor, arg: &Value) -> Result<Vec<Value>> {
+    let group_arg = Value::Object(Map::from_iter([
+        ("_id".to_string(), arg.clone()),
+        (
+            "count".to_string(),
+            Value::Object(Map::from_iter([("$sum".to_string(), Value::from(1))])),
+        ),
+    ]));
+    let mut rows = stream_group_sink(cursor, &group_arg)?;
+    let sort = parse_sort(&Value::Object(Map::from_iter([
+        ("count".to_string(), Value::from(-1)),
+        ("_id".to_string(), Value::from(1)),
+    ])))?;
+    rows.sort_by(|left, right| compare_docs(left, right, &sort));
+    Ok(rows)
+}
+
+fn stream_count_sink(cursor: &mut dyn RowCursor, arg: &Value) -> Result<Vec<Value>> {
+    let field = count_field_name(arg)?;
+    let mut count = 0u64;
+    while cursor.next_row()?.is_some() {
+        count += 1;
+        if count.is_multiple_of(4096) {
+            crate::memory::check("sharded_stream_count")?;
+        }
+    }
+    if count == 0 {
+        return Ok(Vec::new());
+    }
+    Ok(vec![Value::Object(Map::from_iter([(
+        field,
+        Value::from(count),
+    )]))])
+}
+
+fn stream_sample_sink(cursor: &mut dyn RowCursor, arg: &Value) -> Result<Vec<Value>> {
+    let size = arg
+        .as_object()
+        .and_then(|obj| obj.get("size"))
+        .ok_or_else(|| Error::Query("$sample requires `size`".into()))
+        .and_then(|size| as_usize(size, "$sample"))?;
+    let mut sampler = ReservoirSampler::new(size);
+    while let Some(doc) = cursor.next_row()? {
+        sampler.push(doc)?;
+    }
+    Ok(sampler.finish())
+}
+
+fn stream_skip_sink(
+    cursor: &mut dyn RowCursor,
+    skip: usize,
+    max_docs: usize,
+) -> Result<Vec<Value>> {
+    let mut remaining = skip;
+    let mut rows = Vec::new();
+    while let Some(doc) = cursor.next_row()? {
+        if remaining > 0 {
+            remaining -= 1;
+            continue;
+        }
+        rows.push(doc);
+        check_stream_row_count(&rows, max_docs)?;
+    }
+    Ok(rows)
+}
+
+fn stream_limit_sink(cursor: &mut dyn RowCursor, limit: usize) -> Result<Vec<Value>> {
+    let mut rows = Vec::new();
+    while rows.len() < limit {
+        let Some(doc) = cursor.next_row()? else { break };
+        rows.push(doc);
+    }
+    Ok(rows)
+}
+
+/// Exact `$bucketAuto` over a re-iterable source: one counting pass, then an
+/// external sort by `groupBy` value, then a streaming bucket assignment.
+fn stream_bucket_auto_sink<'a>(
+    make: &mut dyn FnMut() -> Result<Box<dyn RowCursor + 'a>>,
+    spec: &Value,
+    vars: &BTreeMap<String, Value>,
+) -> Result<Vec<Value>> {
+    let spec_object = spec
+        .as_object()
+        .ok_or_else(|| Error::Query("$bucketAuto requires an object".into()))?;
+    let group_by = spec_object
+        .get("groupBy")
+        .ok_or_else(|| Error::Query("$bucketAuto requires `groupBy`".into()))?;
+    let buckets = spec_object
+        .get("buckets")
+        .ok_or_else(|| Error::Query("$bucketAuto requires `buckets`".into()))
+        .and_then(|value| as_usize(value, "$bucketAuto buckets"))?;
+    if buckets == 0 {
+        return Err(Error::Query("$bucketAuto buckets must be positive".into()));
+    }
+    let group_spec = bucket_output_spec(spec_object.get("output"))?;
+
+    let mut total = 0u64;
+    let mut cursor = make()?;
+    while let Some(doc) = cursor.next_row()? {
+        eval_expr_vars(&doc, group_by, vars)?;
+        total += 1;
+        if total.is_multiple_of(4096) {
+            crate::memory::check("sharded_bucket_auto")?;
+        }
+    }
+    if total == 0 {
+        return Ok(Vec::new());
+    }
+
+    let mut sorter = SpillSorter::new();
+    let mut cursor = make()?;
+    let mut seq = 0u64;
+    while let Some(doc) = cursor.next_row()? {
+        let value = eval_expr_vars(&doc, group_by, vars)?;
+        sorter.push(value, seq, doc)?;
+        seq += 1;
+    }
+
+    let groups = (buckets as u64).min(total) as usize;
+    let starts: Vec<u64> = (0..=groups as u64)
+        .map(|index| index.saturating_mul(total) / groups as u64)
+        .collect();
+    let mut mins: Vec<Value> = vec![Value::Null; groups];
+    let mut maxs: Vec<Value> = vec![Value::Null; groups];
+    let mut builder = GroupBuilder::new_with_vars(&group_spec, vars)?;
+    let mut rows = sorter.into_rows()?;
+    let mut rank: u64 = 0;
+    let mut bucket = 0usize;
+    while let Some((value, _seq, doc)) = rows.next()? {
+        while bucket + 1 < groups && rank >= starts[bucket + 1] {
+            bucket += 1;
+        }
+        if mins[bucket].is_null() {
+            mins[bucket] = value.clone();
+        }
+        maxs[bucket] = value.clone();
+        builder.update(with_bucket_key(doc, Value::from(bucket as u64))?)?;
+        rank += 1;
+        if rank.is_multiple_of(4096) {
+            crate::memory::check("sharded_bucket_auto")?;
+        }
+    }
+    // Local `$bucketAuto` uses the first value of the next bucket as the
+    // exclusive `max` of the previous bucket. Adjust interior maxima.
+    for index in 0..groups.saturating_sub(1) {
+        if !mins[index + 1].is_null() {
+            maxs[index] = mins[index + 1].clone();
+        }
+    }
+    let mut out = builder.finish()?;
+    for row in &mut out {
+        let index = row.get("_id").and_then(Value::as_u64).unwrap_or(0) as usize;
+        let id = Value::Object(Map::from_iter([
+            ("min".to_string(), mins[index].clone()),
+            ("max".to_string(), maxs[index].clone()),
+        ]));
+        if let Some(object) = row.as_object_mut() {
+            object.insert("_id".to_string(), id);
+        }
+    }
+    out.sort_by(|left, right| {
+        let value = |doc: &Value| {
+            doc.get("_id")
+                .and_then(|id| id.get("min"))
+                .cloned()
+                .unwrap_or(Value::Null)
+        };
+        compare_value(&value(left), &value(right))
+    });
+    Ok(out)
+}
+
+/// Streams a `$setWindowFields` stage partition by partition.
+///
+/// Input rows are externally sorted by partition key, one partition is
+/// buffered at a time, and the computed rows are re-sorted by their original
+/// sequence number so the output keeps the exact global `_id` order of the
+/// input. A single partition larger than the aggregation budget is an
+/// explicit typed resource decision rather than a silent full scan.
+fn stream_set_window_fields_sink<'a>(
+    make: &mut dyn FnMut() -> Result<Box<dyn RowCursor + 'a>>,
+    spec: &Value,
+    vars: &BTreeMap<String, Value>,
+    max_docs: usize,
+) -> Result<Vec<Value>> {
+    let spec_object = spec
+        .as_object()
+        .ok_or_else(|| Error::Query("$setWindowFields requires an object".into()))?;
+    let partition_by = spec_object.get("partitionBy").cloned();
+
+    let mut sorter = SpillSorter::new();
+    let mut cursor = make()?;
+    let mut seq = 0u64;
+    while let Some(doc) = cursor.next_row()? {
+        let key = match &partition_by {
+            Some(expression) => eval_expr_vars(&doc, expression, vars)?,
+            None => Value::Null,
+        };
+        sorter.push(key, seq, doc)?;
+        seq += 1;
+    }
+
+    let mut rows = sorter.into_rows()?;
+    let mut output_sorter = SpillSorter::new();
+    let mut partition: Vec<(u64, Value)> = Vec::new();
+    let mut current_key: Option<Value> = None;
+    loop {
+        let next = rows.next()?;
+        let starts_new_partition = match (&next, &current_key) {
+            (Some((key, _, _)), Some(current)) => compare_value(key, current) != Ordering::Equal,
+            _ => false,
+        };
+        if (starts_new_partition || next.is_none()) && !partition.is_empty() {
+            flush_window_partition(
+                std::mem::take(&mut partition),
+                spec,
+                vars,
+                max_docs,
+                &mut output_sorter,
+            )?;
+        }
+        let Some((key, row_seq, doc)) = next else {
+            break;
+        };
+        if starts_new_partition || current_key.is_none() {
+            current_key = Some(key);
+        }
+        partition.push((row_seq, doc));
+    }
+
+    let mut merged = output_sorter.into_rows()?;
+    let mut out = Vec::new();
+    while let Some((_, _, doc)) = merged.next()? {
+        out.push(doc);
+    }
+    Ok(out)
+}
+
+fn flush_window_partition(
+    mut partition: Vec<(u64, Value)>,
+    spec: &Value,
+    vars: &BTreeMap<String, Value>,
+    max_docs: usize,
+    output: &mut SpillSorter,
+) -> Result<()> {
+    partition.sort_by_key(|(seq, _)| *seq);
+    let seqs: Vec<u64> = partition.iter().map(|(seq, _)| *seq).collect();
+    let docs: Vec<Value> = partition.into_iter().map(|(_, doc)| doc).collect();
+    if docs.len() > max_docs {
+        let budget = crate::memory::global();
+        return Err(Error::ResourceExhausted(format!(
+            "sharded_setWindowFields_partition: {} documents exceed the {max_docs} document budget (used {}, limit {})",
+            docs.len(),
+            budget.used_bytes().saturating_add(budget.reserved_bytes()),
+            budget.config.hard_limit()
+        )));
+    }
+    crate::memory::check_estimate(
+        "sharded_setWindowFields_partition",
+        (docs.len() as u64).saturating_mul(4096),
+    )?;
+    let computed = set_window_fields(docs, spec, vars)?;
+    for (seq, doc) in seqs.into_iter().zip(computed) {
+        output.push(Value::from(seq), seq, doc)?;
+    }
+    Ok(())
+}
+
+fn prefixed_cursor<'a>(
+    factory: &mut dyn FnMut() -> Result<Box<dyn RowCursor + 'a>>,
+    prefix: &[Value],
+) -> Result<Box<dyn RowCursor + 'a>> {
+    let base = factory()?;
+    let vars = BTreeMap::new();
+    Ok(Box::new(PrefixedRowCursor::new(base, prefix, &vars)))
+}
+
+/// Streaming aggregation driver for the sharded coordinator.
+///
+/// The source is a re-iterable cursor factory so multi-pass stages
+/// (`$facet`, `$bucketAuto`, `$setWindowFields`) never need the full input in
+/// memory. Document-local prefix stages are applied lazily. A stage that has
+/// no bounded streaming plan returns `Ok(None)`; the sharded caller then uses
+/// its measured `aggregate_global` fallback.
+pub(crate) fn run_stream_pipeline<'a>(
+    factory: &mut dyn FnMut() -> Result<Box<dyn RowCursor + 'a>>,
+    pipeline: &[Value],
+    max_docs: usize,
+    host: Option<&dyn AggregateHost>,
+) -> Result<Option<Vec<Value>>> {
+    let mut split = 0usize;
+    while split < pipeline.len() {
+        let (name, _) = parse_stage(&pipeline[split])?;
+        if is_stream_prefix_stage(name) {
+            split += 1;
+        } else {
+            break;
+        }
+    }
+    let prefix = &pipeline[..split];
+    if split == pipeline.len() {
+        let mut cursor = prefixed_cursor(factory, prefix)?;
+        return Ok(Some(collect_cursor(&mut *cursor, max_docs)?));
+    }
+
+    let (name, arg) = parse_stage(&pipeline[split])?;
+    let mut next_index = split + 1;
+    let rows: Vec<Value> = match name {
+        "$group" => {
+            let mut cursor = prefixed_cursor(factory, prefix)?;
+            stream_group_sink(&mut *cursor, arg)?
+        }
+        "$sort" => {
+            let sort = parse_sort(arg)?;
+            let mut index = split + 1;
+            let mut skip = 0usize;
+            if let Some(("$skip", value)) = stage_at(pipeline, index) {
+                skip = as_usize(value, "$skip")?;
+                index += 1;
+            }
+            let mut limit = None;
+            if let Some(("$limit", value)) = stage_at(pipeline, index) {
+                limit = Some(as_usize(value, "$limit")?);
+                index += 1;
+            }
+            next_index = index;
+            let mut cursor = prefixed_cursor(factory, prefix)?;
+            match limit {
+                Some(limit) => stream_sort_top_sink(&mut *cursor, sort, skip, limit)?,
+                None => {
+                    let mut rows = stream_sort_all_sink(&mut *cursor, sort, max_docs)?;
+                    let skip = skip.min(rows.len());
+                    rows.drain(..skip);
+                    rows
+                }
+            }
+        }
+        "$skip" => {
+            let skip = as_usize(arg, "$skip")?;
+            let mut cursor = prefixed_cursor(factory, prefix)?;
+            stream_skip_sink(&mut *cursor, skip, max_docs)?
+        }
+        "$limit" => {
+            let limit = as_usize(arg, "$limit")?;
+            let mut cursor = prefixed_cursor(factory, prefix)?;
+            stream_limit_sink(&mut *cursor, limit)?
+        }
+        "$count" => {
+            let mut cursor = prefixed_cursor(factory, prefix)?;
+            stream_count_sink(&mut *cursor, arg)?
+        }
+        "$sortByCount" => {
+            let mut cursor = prefixed_cursor(factory, prefix)?;
+            stream_sort_by_count_sink(&mut *cursor, arg)?
+        }
+        "$sample" => {
+            let mut cursor = prefixed_cursor(factory, prefix)?;
+            stream_sample_sink(&mut *cursor, arg)?
+        }
+        "$bucket" => {
+            let vars = BTreeMap::new();
+            let mut sink = BucketSink::new(arg, &vars)?;
+            let mut cursor = prefixed_cursor(factory, prefix)?;
+            let mut seen = 0usize;
+            while let Some(doc) = cursor.next_row()? {
+                sink.push(doc)?;
+                seen += 1;
+                if seen.is_multiple_of(4096) {
+                    crate::memory::check("sharded_stream_bucket")?;
+                }
+            }
+            sink.finish()?
+        }
+        "$bucketAuto" => {
+            let vars = BTreeMap::new();
+            let mut make =
+                || -> Result<Box<dyn RowCursor + 'a>> { prefixed_cursor(factory, prefix) };
+            stream_bucket_auto_sink(&mut make, arg, &vars)?
+        }
+        "$setWindowFields" => {
+            let vars = BTreeMap::new();
+            let mut make =
+                || -> Result<Box<dyn RowCursor + 'a>> { prefixed_cursor(factory, prefix) };
+            stream_set_window_fields_sink(&mut make, arg, &vars, max_docs)?
+        }
+        "$marketSession" => {
+            // `$marketSession` only labels each document from its own
+            // timestamp, so it streams in input order. Batches amortise the
+            // session/timezone spec parsing without materializing the input.
+            let vars = BTreeMap::new();
+            let mut cursor = prefixed_cursor(factory, prefix)?;
+            let mut out = Vec::new();
+            let mut batch: Vec<Value> = Vec::new();
+            while let Some(doc) = cursor.next_row()? {
+                batch.push(doc);
+                if batch.len() >= 1024 {
+                    out.extend(market_session(std::mem::take(&mut batch), arg, &vars)?);
+                    crate::memory::check_estimate(
+                        "sharded_market_session",
+                        (out.len() as u64).saturating_mul(256),
+                    )?;
+                }
+            }
+            if !batch.is_empty() {
+                out.extend(market_session(batch, arg, &vars)?);
+            }
+            out
+        }
+        "$facet" => {
+            let Some(facets) = arg.as_object() else {
+                return Err(Error::Query("$facet requires an object".into()));
+            };
+            let mut out = Map::new();
+            for (facet, branch) in facets {
+                let Some(branch_pipeline) = branch.as_array() else {
+                    return Err(Error::Query("$facet pipelines must be arrays".into()));
+                };
+                let mut branch_factory =
+                    || -> Result<Box<dyn RowCursor + 'a>> { prefixed_cursor(factory, prefix) };
+                match run_stream_pipeline(&mut branch_factory, branch_pipeline, max_docs, host)? {
+                    Some(branch_rows) => {
+                        out.insert(facet.clone(), Value::Array(branch_rows));
+                    }
+                    None => return Ok(None),
+                }
+            }
+            vec![Value::Object(out)]
+        }
+        _ => return Ok(None),
+    };
+
+    let remaining = &pipeline[next_index..];
+    if remaining.is_empty() {
+        check_stream_row_count(&rows, max_docs)?;
+        return Ok(Some(rows));
+    }
+    let rows_for_factory = rows.clone();
+    let mut vec_factory = move || -> Result<Box<dyn RowCursor + 'a>> {
+        Ok(Box::new(VecRowCursor::new(rows_for_factory.clone())))
+    };
+    match run_stream_pipeline(&mut vec_factory, remaining, max_docs, host)? {
+        Some(out) => Ok(Some(out)),
+        None => Ok(Some(run_with_host(rows, remaining, max_docs, host)?)),
+    }
+}
+
 /// Host callback used by stages that need access to another collection.
 pub(crate) trait AggregateHost {
     fn lookup(
@@ -619,6 +1657,22 @@ pub(crate) trait AggregateHost {
         spec: &Value,
         vars: &BTreeMap<String, Value>,
     ) -> Result<Vec<Value>>;
+}
+
+/// Read-only stage/limit plan used for local aggregation explains.
+pub fn explain_plan(pipeline: &[Value]) -> Value {
+    let stages: Vec<String> = pipeline
+        .iter()
+        .filter_map(|stage| stage.as_object()?.keys().next().cloned())
+        .collect();
+    serde_json::json!({
+        "kind": "aggregate",
+        "stages": stages,
+        "limits": {
+            "max_docs": max_docs(),
+            "max_find_docs": crate::collection::max_find_docs(),
+        }
+    })
 }
 
 /// Runs a pipeline over already selected documents.
@@ -802,8 +1856,11 @@ pub(crate) fn run_with_host_vars(
                         .and_then(|obj| obj.get("size"))
                         .ok_or_else(|| Error::Query("$sample requires `size`".into()))
                         .and_then(|size| as_usize(size, "$sample"))?;
-                    docs.shuffle(&mut rand::thread_rng());
-                    docs.truncate(size);
+                    let mut sampler = ReservoirSampler::new(size);
+                    for doc in docs {
+                        sampler.push(doc)?;
+                    }
+                    docs = sampler.finish();
                     i += 1;
                 }
                 "$sortByCount" => {
@@ -1227,6 +2284,7 @@ impl GroupBuilder {
                     | "$last"
                     | "$push"
                     | "$addToSet"
+                    | "$addToSetUnordered"
                     | "$count"
                     | "$percentile"
                     | "$median"
@@ -1281,6 +2339,7 @@ impl GroupBuilder {
                     | "$min"
                     | "$max"
                     | "$count"
+                    | "$addToSetUnordered"
                     | "$percentile"
                     | "$median"
                     | "$stdDevPop"
@@ -1290,6 +2349,10 @@ impl GroupBuilder {
     }
 
     pub(crate) fn update(&mut self, doc: Value) -> Result<()> {
+        self.update_with_order(doc, None)
+    }
+
+    pub(crate) fn update_with_order(&mut self, doc: Value, order: Option<Value>) -> Result<()> {
         let id = eval_expr_vars(&doc, &self.id_expr, &self.vars)?;
         let key = serde_json::to_string(&id)?;
         if !self.groups.contains_key(&key) {
@@ -1321,12 +2384,18 @@ impl GroupBuilder {
                 .collect(),
         });
         for ((_, op, arg), state) in self.accumulators.iter().zip(group.values.iter_mut()) {
+            state.set_order(order.as_ref());
             let value = if op == "$count" {
                 Value::Null
             } else if op == "$percentile" || op == "$histogram" {
                 let input = arg
                     .get("input")
                     .ok_or_else(|| Error::Query(format!("{op} requires `input`")))?;
+                eval_expr_vars(&doc, input, &self.vars)?
+            } else if op == "$median" && arg.is_object() {
+                let input = arg
+                    .get("input")
+                    .ok_or_else(|| Error::Query("$median requires `input`".into()))?;
                 eval_expr_vars(&doc, input, &self.vars)?
             } else if op == "$vwap" {
                 let price = arg
@@ -1411,6 +2480,23 @@ impl GroupBuilder {
         Ok(())
     }
 
+    pub(crate) fn into_native_states(self) -> Result<Vec<NativeGroupState>> {
+        let accumulators = self.accumulators;
+        self.groups
+            .into_values()
+            .map(|group| {
+                let mut fields = Vec::with_capacity(accumulators.len());
+                for ((field, _, _), state) in accumulators.iter().zip(group.values) {
+                    fields.push((field.clone(), state.native_state()?));
+                }
+                Ok(NativeGroupState {
+                    id: group.id,
+                    fields,
+                })
+            })
+            .collect()
+    }
+
     pub(crate) fn finish(self) -> Result<Vec<Value>> {
         self.groups
             .into_values()
@@ -1493,43 +2579,71 @@ fn with_bucket_key(mut doc: Value, key: Value) -> Result<Value> {
 }
 
 fn bucket(docs: Vec<Value>, spec: &Value, vars: &BTreeMap<String, Value>) -> Result<Vec<Value>> {
-    let spec = spec
-        .as_object()
-        .ok_or_else(|| Error::Query("$bucket requires an object".into()))?;
-    let group_by = spec
-        .get("groupBy")
-        .ok_or_else(|| Error::Query("$bucket requires `groupBy`".into()))?;
-    let Some(boundaries) = spec.get("boundaries").and_then(Value::as_array) else {
-        return Err(Error::Query("$bucket requires a boundaries array".into()));
-    };
-    if boundaries.len() < 2 {
-        return Err(Error::Query(
-            "$bucket boundaries must contain at least two values".into(),
-        ));
-    }
-    for pair in boundaries.windows(2) {
-        if compare_value(&pair[0], &pair[1]) != Ordering::Less {
-            return Err(Error::Query(
-                "$bucket boundaries must be strictly ascending".into(),
-            ));
-        }
-    }
-    let default = spec.get("default").cloned();
-    if let Some(default) = &default {
-        if compare_value(default, &boundaries[0]) == Ordering::Greater
-            && compare_value(default, boundaries.last().expect("boundaries")) == Ordering::Less
-        {
-            return Err(Error::Query(
-                "$bucket default must fall outside the boundaries".into(),
-            ));
-        }
-    }
-    let group_spec = bucket_output_spec(spec.get("output"))?;
-    let mut builder = GroupBuilder::new_with_vars(&group_spec, vars)?;
+    let mut sink = BucketSink::new(spec, vars)?;
     for doc in docs {
-        let value = eval_expr_vars(&doc, group_by, vars)?;
-        let mut bucket = None;
+        sink.push(doc)?;
+    }
+    sink.finish()
+}
+
+/// Shared `$bucket` accumulator so the local reference and the sharded
+/// streaming sink cannot drift apart.
+pub(crate) struct BucketSink {
+    group_by: Value,
+    boundaries: Vec<Value>,
+    default: Option<Value>,
+    builder: GroupBuilder,
+    vars: BTreeMap<String, Value>,
+}
+
+impl BucketSink {
+    pub(crate) fn new(spec: &Value, vars: &BTreeMap<String, Value>) -> Result<Self> {
+        let spec = spec
+            .as_object()
+            .ok_or_else(|| Error::Query("$bucket requires an object".into()))?;
+        let group_by = spec
+            .get("groupBy")
+            .cloned()
+            .ok_or_else(|| Error::Query("$bucket requires `groupBy`".into()))?;
+        let Some(boundaries) = spec.get("boundaries").and_then(Value::as_array) else {
+            return Err(Error::Query("$bucket requires a boundaries array".into()));
+        };
+        if boundaries.len() < 2 {
+            return Err(Error::Query(
+                "$bucket boundaries must contain at least two values".into(),
+            ));
+        }
         for pair in boundaries.windows(2) {
+            if compare_value(&pair[0], &pair[1]) != Ordering::Less {
+                return Err(Error::Query(
+                    "$bucket boundaries must be strictly ascending".into(),
+                ));
+            }
+        }
+        let default = spec.get("default").cloned();
+        if let Some(default) = &default {
+            if compare_value(default, &boundaries[0]) == Ordering::Greater
+                && compare_value(default, boundaries.last().expect("boundaries")) == Ordering::Less
+            {
+                return Err(Error::Query(
+                    "$bucket default must fall outside the boundaries".into(),
+                ));
+            }
+        }
+        let group_spec = bucket_output_spec(spec.get("output"))?;
+        Ok(Self {
+            group_by,
+            boundaries: boundaries.clone(),
+            default,
+            builder: GroupBuilder::new_with_vars(&group_spec, vars)?,
+            vars: vars.clone(),
+        })
+    }
+
+    pub(crate) fn push(&mut self, doc: Value) -> Result<()> {
+        let value = eval_expr_vars(&doc, &self.group_by, &self.vars)?;
+        let mut bucket = None;
+        for pair in self.boundaries.windows(2) {
             if compare_value(&value, &pair[0]) != Ordering::Less
                 && compare_value(&value, &pair[1]) == Ordering::Less
             {
@@ -1539,7 +2653,7 @@ fn bucket(docs: Vec<Value>, spec: &Value, vars: &BTreeMap<String, Value>) -> Res
         }
         let key = match bucket {
             Some(key) => key,
-            None => match &default {
+            None => match &self.default {
                 Some(default) => default.clone(),
                 None => {
                     return Err(Error::Query(
@@ -1548,21 +2662,25 @@ fn bucket(docs: Vec<Value>, spec: &Value, vars: &BTreeMap<String, Value>) -> Res
                 }
             },
         };
-        builder.update(with_bucket_key(doc, key)?)?;
+        self.builder.update(with_bucket_key(doc, key)?)
     }
-    let mut out = builder.finish()?;
-    out.sort_by(|a, b| {
-        let a = a.get("_id").unwrap_or(&Value::Null);
-        let b = b.get("_id").unwrap_or(&Value::Null);
-        let rank = |value: &Value| {
-            boundaries
-                .iter()
-                .position(|boundary| value == boundary)
-                .unwrap_or(boundaries.len())
-        };
-        rank(a).cmp(&rank(b)).then_with(|| compare_value(a, b))
-    });
-    Ok(out)
+
+    pub(crate) fn finish(self) -> Result<Vec<Value>> {
+        let boundaries = self.boundaries;
+        let mut out = self.builder.finish()?;
+        out.sort_by(|a, b| {
+            let a = a.get("_id").unwrap_or(&Value::Null);
+            let b = b.get("_id").unwrap_or(&Value::Null);
+            let rank = |value: &Value| {
+                boundaries
+                    .iter()
+                    .position(|boundary| value == boundary)
+                    .unwrap_or(boundaries.len())
+            };
+            rank(a).cmp(&rank(b)).then_with(|| compare_value(a, b))
+        });
+        Ok(out)
+    }
 }
 
 fn bucket_auto(
@@ -4947,13 +6065,17 @@ fn fill(mut docs: Vec<Value>, spec: &Value, vars: &BTreeMap<String, Value>) -> R
 }
 
 #[derive(Clone)]
-enum NumericSum {
+pub(crate) enum NumericSum {
     Float(f64),
     Decimal(BigDecimal),
 }
 
 impl NumericSum {
-    fn add(&mut self, value: &Value) {
+    pub(crate) fn zero() -> Self {
+        Self::Float(0.0)
+    }
+
+    pub(crate) fn add(&mut self, value: &Value) {
         if numeric::is_decimal(value) {
             let Some(d) = numeric::as_bigdecimal(value) else {
                 return;
@@ -4981,7 +6103,7 @@ impl NumericSum {
         }
     }
 
-    fn merge(&mut self, other: NumericSum) {
+    pub(crate) fn merge(&mut self, other: NumericSum) {
         match (&mut *self, other) {
             (Self::Float(left), Self::Float(right)) => *left += right,
             (Self::Float(left), Self::Decimal(right)) => {
@@ -4998,7 +6120,7 @@ impl NumericSum {
         }
     }
 
-    fn finish(self) -> Result<Value> {
+    pub(crate) fn finish(self) -> Result<Value> {
         match self {
             Self::Float(n) => Ok(number_value(n)),
             Self::Decimal(n) => numeric::decimal_value(&n),
@@ -5054,6 +6176,81 @@ enum PairMode {
     Regression,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) enum NativeAccState {
+    Sum(f64),
+    Count(u64),
+    Avg {
+        sum: f64,
+        count: u64,
+    },
+    Min(Option<Value>),
+    Max(Option<Value>),
+    First {
+        seen: bool,
+        id: Option<Value>,
+        value: Value,
+    },
+    Last {
+        id: Option<Value>,
+        value: Value,
+    },
+    Percentile {
+        values: Vec<f64>,
+    },
+    Median {
+        values: Vec<f64>,
+    },
+    StdDev {
+        count: u64,
+        mean: f64,
+        m2: f64,
+        sample: bool,
+    },
+    Histogram {
+        counts: Vec<u64>,
+    },
+    CounterAgg {
+        first_value: Option<f64>,
+        first_time: Option<i64>,
+        last_value: Option<f64>,
+        last_time: Option<i64>,
+        start_time: Option<i64>,
+        delta: f64,
+        last_delta: f64,
+        last_interval: f64,
+        resets: u64,
+    },
+    GaugeAgg {
+        first_value: Option<f64>,
+        first_time: Option<i64>,
+        last_value: Option<f64>,
+        last_time: Option<i64>,
+        integral: f64,
+    },
+    Vwap {
+        weighted: f64,
+        volume: f64,
+    },
+    PairStats {
+        mode: u8,
+        count: u64,
+        sum_x: f64,
+        sum_y: f64,
+        sum_xx: f64,
+        sum_yy: f64,
+        sum_xy: f64,
+    },
+    CounterEvents(Vec<(Value, f64, i64)>),
+    GaugeEvents(Vec<(Value, f64, i64)>),
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct NativeGroupState {
+    pub id: Value,
+    pub fields: Vec<(String, NativeAccState)>,
+}
+
 #[derive(Clone)]
 enum Accumulator {
     Sum(NumericSum),
@@ -5065,9 +6262,13 @@ enum Accumulator {
     Max(Option<Value>),
     First {
         seen: bool,
+        id: Option<Value>,
         value: Value,
     },
-    Last(Value),
+    Last {
+        id: Option<Value>,
+        value: Value,
+    },
     Push(Vec<Value>),
     AddToSet {
         seen: HashSet<String>,
@@ -5090,6 +6291,8 @@ enum Accumulator {
         counts: Vec<u64>,
     },
     CounterAgg {
+        first_value: Option<f64>,
+        first_time: Option<i64>,
         last_value: Option<f64>,
         last_time: Option<i64>,
         start_time: Option<i64>,
@@ -5132,11 +6335,15 @@ impl Accumulator {
             "$max" => Self::Max(None),
             "$first" => Self::First {
                 seen: false,
+                id: None,
                 value: Value::Null,
             },
-            "$last" => Self::Last(Value::Null),
+            "$last" => Self::Last {
+                id: None,
+                value: Value::Null,
+            },
             "$push" => Self::Push(Vec::new()),
-            "$addToSet" => Self::AddToSet {
+            "$addToSet" | "$addToSetUnordered" => Self::AddToSet {
                 seen: HashSet::new(),
                 values: Vec::new(),
             },
@@ -5160,6 +6367,8 @@ impl Accumulator {
                 }
             }
             "$counterAgg" => Self::CounterAgg {
+                first_value: None,
+                first_time: None,
                 last_value: None,
                 last_time: None,
                 start_time: None,
@@ -5196,6 +6405,20 @@ impl Accumulator {
         }
     }
 
+    fn set_order(&mut self, id: Option<&Value>) {
+        match self {
+            Self::First {
+                seen, id: current, ..
+            } => {
+                if !*seen {
+                    *current = id.cloned();
+                }
+            }
+            Self::Last { id: current, .. } => *current = id.cloned(),
+            _ => {}
+        }
+    }
+
     fn update(&mut self, op: &str, value: &Value) -> Result<()> {
         match (self, op) {
             (Self::Sum(sum), "$sum") => sum.add(value),
@@ -5228,6 +6451,7 @@ impl Accumulator {
             (
                 Self::First {
                     seen,
+                    id: _,
                     value: current,
                 },
                 "$first",
@@ -5237,9 +6461,15 @@ impl Accumulator {
                     *seen = true;
                 }
             }
-            (Self::Last(current), "$last") => *current = value.clone(),
+            (
+                Self::Last {
+                    id: _,
+                    value: current,
+                },
+                "$last",
+            ) => *current = value.clone(),
             (Self::Push(values), "$push") => values.push(value.clone()),
-            (Self::AddToSet { seen, values }, "$addToSet") => {
+            (Self::AddToSet { seen, values }, "$addToSet" | "$addToSetUnordered") => {
                 let key = serde_json::to_string(value)?;
                 if seen.insert(key) {
                     values.push(value.clone());
@@ -5248,6 +6478,8 @@ impl Accumulator {
             (Self::Count(count), "$count") => *count += 1,
             (
                 Self::CounterAgg {
+                    first_value,
+                    first_time,
                     last_value,
                     last_time,
                     start_time,
@@ -5288,6 +6520,8 @@ impl Accumulator {
                         *last_time = Some(time);
                     }
                 } else {
+                    *first_value = Some(value);
+                    *first_time = Some(time);
                     *last_value = Some(value);
                     *last_time = Some(time);
                     *start_time = Some(time);
@@ -5453,7 +6687,179 @@ impl Accumulator {
                     }
                 }
             }
+            (
+                Self::First {
+                    seen: left_seen,
+                    id: left_id,
+                    value: left_value,
+                },
+                Self::First {
+                    seen: right_seen,
+                    id: right_id,
+                    value: right_value,
+                },
+            ) => {
+                if !*left_seen {
+                    *left_seen = right_seen;
+                    *left_id = right_id;
+                    *left_value = right_value;
+                } else if right_seen {
+                    let take = match (left_id.as_ref(), right_id.as_ref()) {
+                        (Some(left), Some(right)) => compare_value(right, left) == Ordering::Less,
+                        (None, Some(_)) => true,
+                        _ => false,
+                    };
+                    if take {
+                        *left_id = right_id;
+                        *left_value = right_value;
+                    }
+                }
+            }
+            (
+                Self::Last {
+                    id: left_id,
+                    value: left_value,
+                },
+                Self::Last {
+                    id: right_id,
+                    value: right_value,
+                },
+            ) => {
+                let take = match (left_id.as_ref(), right_id.as_ref()) {
+                    (Some(left), Some(right)) => compare_value(right, left) == Ordering::Greater,
+                    (None, Some(_)) => true,
+                    _ => false,
+                };
+                if take {
+                    *left_id = right_id;
+                    *left_value = right_value;
+                }
+            }
+            (
+                Self::CounterAgg {
+                    first_value: left_fv,
+                    first_time: left_ft,
+                    last_value: left_lv,
+                    last_time: left_lt,
+                    start_time: left_st,
+                    delta: left_delta,
+                    last_delta: left_ld,
+                    last_interval: left_li,
+                    resets: left_resets,
+                },
+                Self::CounterAgg {
+                    first_value: right_fv,
+                    first_time: right_ft,
+                    last_value: right_lv,
+                    last_time: right_lt,
+                    start_time: right_st,
+                    delta: right_delta,
+                    last_delta: right_ld,
+                    last_interval: right_li,
+                    resets: right_resets,
+                },
+            ) => {
+                let left_opens_first = match (*left_ft, right_ft) {
+                    (Some(left), Some(right)) => left <= right,
+                    (Some(_), None) => true,
+                    (None, Some(_)) => false,
+                    (None, None) => true,
+                };
+                let left_closes_last = match (*left_lt, right_lt) {
+                    (Some(left), Some(right)) => left >= right,
+                    (Some(_), None) => true,
+                    (None, Some(_)) => false,
+                    (None, None) => true,
+                };
+                *left_fv = if left_opens_first { *left_fv } else { right_fv };
+                *left_ft = if left_opens_first { *left_ft } else { right_ft };
+                *left_st = match (*left_st, right_st) {
+                    (Some(left), Some(right)) => Some(left.min(right)),
+                    (left, right) => left.or(right),
+                };
+                *left_lv = if left_closes_last { *left_lv } else { right_lv };
+                *left_lt = if left_closes_last { *left_lt } else { right_lt };
+                if !left_closes_last {
+                    *left_ld = right_ld;
+                    *left_li = right_li;
+                }
+                if let (Some(left_last), Some(left_time), Some(right_first), Some(right_time)) =
+                    (*left_lv, *left_lt, right_fv, right_ft)
+                {
+                    if right_time > left_time {
+                        let step = if right_first >= left_last {
+                            right_first - left_last
+                        } else {
+                            *left_resets = left_resets.saturating_add(1);
+                            right_first
+                        };
+                        *left_delta += step;
+                    }
+                }
+                *left_delta += right_delta;
+                *left_resets = left_resets.saturating_add(right_resets);
+            }
+            (
+                Self::GaugeAgg {
+                    first_value: left_fv,
+                    first_time: left_ft,
+                    last_value: left_lv,
+                    last_time: left_lt,
+                    integral: left_integral,
+                },
+                Self::GaugeAgg {
+                    first_value: right_fv,
+                    first_time: right_ft,
+                    last_value: right_lv,
+                    last_time: right_lt,
+                    integral: right_integral,
+                },
+            ) => {
+                let left_opens_first = match (*left_ft, right_ft) {
+                    (Some(left), Some(right)) => left <= right,
+                    (Some(_), None) => true,
+                    (None, Some(_)) => false,
+                    (None, None) => true,
+                };
+                let left_closes_last = match (*left_lt, right_lt) {
+                    (Some(left), Some(right)) => left >= right,
+                    (Some(_), None) => true,
+                    (None, Some(_)) => false,
+                    (None, None) => true,
+                };
+                *left_fv = if left_opens_first { *left_fv } else { right_fv };
+                *left_ft = if left_opens_first { *left_ft } else { right_ft };
+                if let (Some(left_last), Some(left_time), Some(right_first), Some(right_time)) =
+                    (*left_lv, *left_lt, right_fv, right_ft)
+                {
+                    if right_time > left_time {
+                        *left_integral +=
+                            (left_last + right_first) * 0.5 * (right_time - left_time) as f64
+                                / 1000.0;
+                    }
+                }
+                *left_lv = if left_closes_last { *left_lv } else { right_lv };
+                *left_lt = if left_closes_last { *left_lt } else { right_lt };
+                *left_integral += right_integral;
+            }
             (Self::Count(left), Self::Count(right)) => *left = left.saturating_add(right),
+            (
+                Self::AddToSet {
+                    seen: left_seen,
+                    values: left_values,
+                },
+                Self::AddToSet {
+                    values: right_values,
+                    ..
+                },
+            ) => {
+                for value in right_values {
+                    let key = serde_json::to_string(&value)?;
+                    if left_seen.insert(key) {
+                        left_values.push(value);
+                    }
+                }
+            }
             (Self::Percentile { values: left, .. }, Self::Percentile { values: right, .. })
             | (Self::Median(left), Self::Median(right)) => left.extend(right),
             (
@@ -5536,6 +6942,210 @@ impl Accumulator {
         Ok(())
     }
 
+    fn native_state(&self) -> Result<NativeAccState> {
+        Ok(match self {
+            Self::Sum(sum) => NativeAccState::Sum(match sum.clone().finish()? {
+                Value::Number(number) => number.as_f64().unwrap_or(0.0),
+                _ => 0.0,
+            }),
+            Self::Count(count) => NativeAccState::Count(*count),
+            Self::Avg { sum, count } => NativeAccState::Avg {
+                sum: match sum.clone().finish()? {
+                    Value::Number(number) => number.as_f64().unwrap_or(0.0),
+                    _ => 0.0,
+                },
+                count: *count,
+            },
+            Self::Min(value) => NativeAccState::Min(value.clone()),
+            Self::Max(value) => NativeAccState::Max(value.clone()),
+            Self::First { seen, id, value } => NativeAccState::First {
+                seen: *seen,
+                id: id.clone(),
+                value: value.clone(),
+            },
+            Self::Last { id, value } => NativeAccState::Last {
+                id: id.clone(),
+                value: value.clone(),
+            },
+            Self::Percentile { values, .. } => NativeAccState::Percentile {
+                values: values.clone(),
+            },
+            Self::Median(values) => NativeAccState::Median {
+                values: values.clone(),
+            },
+            Self::StdDev {
+                count,
+                mean,
+                m2,
+                sample,
+            } => NativeAccState::StdDev {
+                count: *count,
+                mean: *mean,
+                m2: *m2,
+                sample: *sample,
+            },
+            Self::Histogram { counts, .. } => NativeAccState::Histogram {
+                counts: counts.clone(),
+            },
+            Self::CounterAgg {
+                first_value,
+                first_time,
+                last_value,
+                last_time,
+                start_time,
+                delta,
+                last_delta,
+                last_interval,
+                resets,
+            } => NativeAccState::CounterAgg {
+                first_value: *first_value,
+                first_time: *first_time,
+                last_value: *last_value,
+                last_time: *last_time,
+                start_time: *start_time,
+                delta: *delta,
+                last_delta: *last_delta,
+                last_interval: *last_interval,
+                resets: *resets,
+            },
+            Self::GaugeAgg {
+                first_value,
+                first_time,
+                last_value,
+                last_time,
+                integral,
+            } => NativeAccState::GaugeAgg {
+                first_value: *first_value,
+                first_time: *first_time,
+                last_value: *last_value,
+                last_time: *last_time,
+                integral: *integral,
+            },
+            Self::Vwap { weighted, volume } => NativeAccState::Vwap {
+                weighted: *weighted,
+                volume: *volume,
+            },
+            Self::PairStats {
+                mode,
+                count,
+                sum_x,
+                sum_y,
+                sum_xx,
+                sum_yy,
+                sum_xy,
+            } => NativeAccState::PairStats {
+                mode: *mode as u8,
+                count: *count,
+                sum_x: *sum_x,
+                sum_y: *sum_y,
+                sum_xx: *sum_xx,
+                sum_yy: *sum_yy,
+                sum_xy: *sum_xy,
+            },
+            _ => {
+                return Err(Error::Query(
+                    "accumulator has no native sidecar state".into(),
+                ))
+            }
+        })
+    }
+
+    fn from_native_state(_op: &str, arg: &Value, state: NativeAccState) -> Result<Self> {
+        Ok(match state {
+            NativeAccState::Sum(value) => Self::Sum(NumericSum::Float(value)),
+            NativeAccState::Count(count) => Self::Count(count),
+            NativeAccState::Avg { sum, count } => Self::Avg {
+                sum: NumericSum::Float(sum),
+                count,
+            },
+            NativeAccState::Min(value) => Self::Min(value),
+            NativeAccState::Max(value) => Self::Max(value),
+            NativeAccState::First { seen, id, value } => Self::First { seen, id, value },
+            NativeAccState::Last { id, value } => Self::Last { id, value },
+            NativeAccState::Percentile { values } => Self::Percentile {
+                ps: percentile_ps(arg),
+                values,
+            },
+            NativeAccState::Median { values } => Self::Median(values),
+            NativeAccState::StdDev {
+                count,
+                mean,
+                m2,
+                sample,
+            } => Self::StdDev {
+                count,
+                mean,
+                m2,
+                sample,
+            },
+            NativeAccState::Histogram { counts } => Self::Histogram {
+                boundaries: histogram_boundaries(arg),
+                counts,
+            },
+            NativeAccState::CounterAgg {
+                first_value,
+                first_time,
+                last_value,
+                last_time,
+                start_time,
+                delta,
+                last_delta,
+                last_interval,
+                resets,
+            } => Self::CounterAgg {
+                first_value,
+                first_time,
+                last_value,
+                last_time,
+                start_time,
+                delta,
+                last_delta,
+                last_interval,
+                resets,
+            },
+            NativeAccState::GaugeAgg {
+                first_value,
+                first_time,
+                last_value,
+                last_time,
+                integral,
+            } => Self::GaugeAgg {
+                first_value,
+                first_time,
+                last_value,
+                last_time,
+                integral,
+            },
+            NativeAccState::Vwap { weighted, volume } => Self::Vwap { weighted, volume },
+            NativeAccState::CounterEvents(_) | NativeAccState::GaugeEvents(_) => {
+                return Err(Error::Query(
+                    "event state cannot be converted to a summary accumulator".into(),
+                ));
+            }
+            NativeAccState::PairStats {
+                mode,
+                count,
+                sum_x,
+                sum_y,
+                sum_xx,
+                sum_yy,
+                sum_xy,
+            } => Self::PairStats {
+                mode: match mode {
+                    0 => PairMode::Correlation,
+                    1 => PairMode::Covariance,
+                    _ => PairMode::Regression,
+                },
+                count,
+                sum_x,
+                sum_y,
+                sum_xx,
+                sum_yy,
+                sum_xy,
+            },
+        })
+    }
+
     fn finish(self) -> Result<Value> {
         match self {
             Self::Sum(sum) => sum.finish(),
@@ -5552,8 +7162,8 @@ impl Accumulator {
                 }
             }
             Self::Min(value) | Self::Max(value) => Ok(value.unwrap_or(Value::Null)),
-            Self::Last(value) => Ok(value),
-            Self::First { seen, value } => Ok(if seen { value } else { Value::Null }),
+            Self::Last { id: _, value } => Ok(value),
+            Self::First { seen, id: _, value } => Ok(if seen { value } else { Value::Null }),
             Self::Push(values) | Self::AddToSet { values, .. } => Ok(Value::Array(values)),
             Self::Count(count) => Ok(Value::from(count)),
             Self::Percentile { ps, mut values } => {
@@ -5569,6 +7179,8 @@ impl Accumulator {
                 Ok(percentile_value(&values, 0.5))
             }
             Self::CounterAgg {
+                first_value: _,
+                first_time: _,
                 last_value,
                 last_time,
                 start_time,
@@ -5679,6 +7291,63 @@ impl Accumulator {
     }
 }
 
+pub(crate) fn merge_native_states(
+    op: &str,
+    arg: &Value,
+    left: &mut NativeAccState,
+    right: NativeAccState,
+) -> Result<()> {
+    match right {
+        NativeAccState::CounterEvents(mut right) => {
+            let NativeAccState::CounterEvents(left) = left else {
+                return Err(Error::Query("native counter state mismatch".into()));
+            };
+            left.append(&mut right);
+            Ok(())
+        }
+        NativeAccState::GaugeEvents(mut right) => {
+            let NativeAccState::GaugeEvents(left) = left else {
+                return Err(Error::Query("native gauge state mismatch".into()));
+            };
+            left.append(&mut right);
+            Ok(())
+        }
+        right => {
+            let placeholder = NativeAccState::Median { values: Vec::new() };
+            let left_state = std::mem::replace(left, placeholder);
+            let mut accumulator = Accumulator::from_native_state(op, arg, left_state)?;
+            accumulator.merge(Accumulator::from_native_state(op, arg, right)?)?;
+            *left = accumulator.native_state()?;
+            Ok(())
+        }
+    }
+}
+
+pub(crate) fn finish_native_state(op: &str, arg: &Value, state: NativeAccState) -> Result<Value> {
+    let events = match state {
+        NativeAccState::CounterEvents(events) => Some(events),
+        NativeAccState::GaugeEvents(events) => Some(events),
+        other => {
+            return Accumulator::from_native_state(op, arg, other)?.finish();
+        }
+    };
+    let mut events = events.expect("event state");
+    events.sort_by(|left, right| compare_value(&left.0, &right.0));
+    let mut accumulator = Accumulator::new(op, arg);
+    for (_, value, time) in events {
+        accumulator.update(op, &json!({"value": value, "time": time}))?;
+    }
+    accumulator.finish()
+}
+
+pub(crate) fn finish_accumulator(op: &str, arg: &Value, values: Vec<Value>) -> Result<Value> {
+    let mut accumulator = Accumulator::new(op, arg);
+    for value in values {
+        accumulator.update(op, &value)?;
+    }
+    accumulator.finish()
+}
+
 pub(crate) fn number_value(n: f64) -> Value {
     if n.fract() == 0.0 && n >= i64::MIN as f64 && n <= i64::MAX as f64 {
         Value::from(n as i64)
@@ -5688,20 +7357,9 @@ pub(crate) fn number_value(n: f64) -> Value {
 }
 
 pub(crate) fn compare_value(a: &Value, b: &Value) -> Ordering {
-    if let Some(ord) = numeric::cmp_values(a, b) {
-        return ord;
-    }
-    if let Some(ord) = bson_types::cmp_values(a, b) {
-        return ord;
-    }
-    match (a, b) {
-        (Value::String(x), Value::String(y)) => x.cmp(y),
-        (Value::Bool(x), Value::Bool(y)) => x.cmp(y),
-        (Value::Null, Value::Null) => Ordering::Equal,
-        (Value::Null, _) => Ordering::Less,
-        (_, Value::Null) => Ordering::Greater,
-        _ => date::cmp(a, b).unwrap_or(Ordering::Equal),
-    }
+    // Same canonical total order as `collection::compare_docs`; grouping,
+    // accumulators and sharded merges must agree with `find`/`$sort`.
+    bson_types::compare_total(a, b)
 }
 
 fn decimal_arithmetic(op: &str, values: &[Value]) -> Result<Value> {
@@ -7588,6 +9246,70 @@ mod tests {
     }
 
     #[test]
+    fn every_group_accumulator_smoke() {
+        let base = 1_700_000_000_000i64;
+        let date = |ms: i64| json!({"$date": {"$numberLong": ms.to_string()}});
+        let docs = vec![
+            json!({"_id": "1", "g": "a", "v": 1, "v2": 2, "price": 10, "volume": 1,
+                   "counter": 10, "gauge": 10, "ts": date(base), "tag": "x"}),
+            json!({"_id": "2", "g": "a", "v": 2, "v2": 4, "price": 20, "volume": 3,
+                   "counter": 15, "gauge": 20, "ts": date(base + 1000), "tag": "y"}),
+            json!({"_id": "3", "g": "a", "v": 3, "v2": 6, "price": 30, "volume": 2,
+                   "counter": 3, "gauge": 10, "ts": date(base + 2000), "tag": "x"}),
+        ];
+        let pipeline = vec![json!({"$group": {
+            "_id": "$g",
+            "sum": {"$sum": "$v"},
+            "avg": {"$avg": "$v"},
+            "min": {"$min": "$v"},
+            "max": {"$max": "$v"},
+            "first": {"$first": "$v"},
+            "last": {"$last": "$v"},
+            "push": {"$push": "$v"},
+            "add": {"$addToSet": "$tag"},
+            "add_unordered": {"$addToSetUnordered": "$tag"},
+            "count": {"$count": {}},
+            "p50": {"$percentile": {"input": "$v", "p": [0.5]}},
+            "median": {"$median": "$v"},
+            "sd_pop": {"$stdDevPop": "$v"},
+            "sd_samp": {"$stdDevSamp": "$v"},
+            "hist": {"$histogram": {"input": "$v", "boundaries": [0, 2, 4]}},
+            "counter": {"$counterAgg": {"input": "$counter", "time": "$ts"}},
+            "gauge": {"$gaugeAgg": {"input": "$gauge", "time": "$ts"}},
+            "vwap": {"$vwap": {"price": "$price", "volume": "$volume"}},
+            "corr": {"$corr": {"x": "$v", "y": "$v2"}},
+            "cov": {"$covariance": {"x": "$v", "y": "$v2"}},
+            "reg": {"$regression": {"x": "$v", "y": "$v2"}}
+        }})];
+        let out = run(docs, &pipeline, 100).unwrap();
+        assert_eq!(out.len(), 1);
+        let row = &out[0];
+        assert_eq!(row["sum"], json!(6));
+        assert_eq!(row["avg"], json!(2));
+        assert_eq!(row["min"], json!(1));
+        assert_eq!(row["max"], json!(3));
+        assert_eq!(row["first"], json!(1));
+        assert_eq!(row["last"], json!(3));
+        assert_eq!(row["push"], json!([1, 2, 3]));
+        assert_eq!(row["count"], json!(3));
+        assert_eq!(row["median"], json!(2));
+        assert_eq!(row["p50"], json!([2]));
+        assert!(row["add"].as_array().is_some_and(|v| v.len() == 2));
+        assert!(row["add_unordered"]
+            .as_array()
+            .is_some_and(|v| v.len() == 2));
+        assert!(row["sd_pop"].as_f64().is_some());
+        assert!(row["sd_samp"].as_f64().is_some());
+        assert_eq!(row["hist"], json!([1, 2]));
+        assert!(row["counter"]["delta"].as_f64().is_some());
+        assert!(row["gauge"]["integral"].as_f64().is_some());
+        assert!((row["vwap"].as_f64().unwrap() - 130.0 / 6.0).abs() < 1e-12);
+        assert!((row["corr"].as_f64().unwrap() - 1.0).abs() < 1e-12);
+        assert!((row["cov"].as_f64().unwrap() - 2.0).abs() < 1e-12);
+        assert!((row["reg"]["slope"].as_f64().unwrap() - 2.0).abs() < 1e-12);
+    }
+
+    #[test]
     fn project_accepts_extended_json_numeric_inclusions() {
         let docs = vec![json!({
             "_id": "a",
@@ -9159,5 +10881,69 @@ mod tests {
         assert_eq!(out.len(), 3);
         assert!((out[2]["v"].as_f64().unwrap() - 5.0).abs() < 1e-12);
         assert_eq!(out[2]["w"], json!(7));
+    }
+    #[test]
+    fn native_first_last_merge_uses_document_id_order() {
+        let arg = json!("$v");
+        let mut first = Accumulator::new("$first", &arg);
+        first.set_order(Some(&json!("doc-b")));
+        first.update("$first", &json!(2)).unwrap();
+        let mut first_state = first.native_state().unwrap();
+        let mut later = Accumulator::new("$first", &arg);
+        later.set_order(Some(&json!("doc-a")));
+        later.update("$first", &json!(1)).unwrap();
+        merge_native_states(
+            "$first",
+            &arg,
+            &mut first_state,
+            later.native_state().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            finish_native_state("$first", &arg, first_state).unwrap(),
+            json!(1)
+        );
+
+        let mut last = Accumulator::new("$last", &arg);
+        last.set_order(Some(&json!("doc-a")));
+        last.update("$last", &json!(1)).unwrap();
+        let mut last_state = last.native_state().unwrap();
+        let mut later = Accumulator::new("$last", &arg);
+        later.set_order(Some(&json!("doc-b")));
+        later.update("$last", &json!(2)).unwrap();
+        merge_native_states(
+            "$last",
+            &arg,
+            &mut last_state,
+            later.native_state().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            finish_native_state("$last", &arg, last_state).unwrap(),
+            json!(2)
+        );
+    }
+
+    #[test]
+    fn group_builder_ordered_first_state_keeps_smallest_id() {
+        let spec = json!({"_id": "$g", "first": {"$first": "$v"}});
+        let mut builder = GroupBuilder::new(&spec).unwrap();
+        builder
+            .update_with_order(
+                json!({"_id": "doc-a", "g": "g", "v": 1}),
+                Some(json!("doc-a")),
+            )
+            .unwrap();
+        builder
+            .update_with_order(
+                json!({"_id": "doc-b", "g": "g", "v": 2}),
+                Some(json!("doc-b")),
+            )
+            .unwrap();
+        let states = builder.into_native_states().unwrap();
+        match &states[0].fields[0].1 {
+            NativeAccState::First { id, .. } => assert_eq!(id, &Some(json!("doc-a"))),
+            other => panic!("unexpected state {other:?}"),
+        }
     }
 }

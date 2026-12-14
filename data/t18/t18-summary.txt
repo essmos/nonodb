@@ -1,0 +1,3 @@
+TCK single={'pass': 859, 'known_gap': 0, 'unsupported': 15} sharded=NOT_RUN baseline_matches={'total': True, 'counts': True, 'tck_commit': True}
+mongosh/PyMongo wire: {'pass': 21, 'expected_error': 1, 'fail': 0, 'total': 22}
+migration: {'pass': 6, 'fail': 0, 'total': 6}

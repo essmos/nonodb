@@ -1,0 +1,13 @@
+shard: docs/shard-00 (10000001 documents)
+shard: docs/shard-01 (10000006 documents)
+shard: docs/shard-02 (10000004 documents)
+shard: docs/shard-03 (10000004 documents)
+shard: docs/shard-04 (10000006 documents)
+shard: docs/shard-05 (10000006 documents)
+shard: docs/shard-06 (10000005 documents)
+shard: docs/shard-07 (10000005 documents)
+shard: docs/shard-08 (10000004 documents)
+shard: docs/shard-09 (10000004 documents)
+sharded: docs (catalog v1, 10 shards, 100000045 documents)
+backup: 1 succeeded, 0 failed, 100000045 documents -> data/.backup-tree-2442989-1796597884046461894/manifest.json
+archive: data/t12a3-image.zst (20180307801 bytes, 3.18x, backup 620.6s, archive 6547.6s)

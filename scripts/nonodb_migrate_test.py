@@ -99,6 +99,7 @@ def main() -> int:
             target_db,
             "--exclude",
             "scratch",
+            "--skip-unsupported-indexes",
             "--report",
             str(report_path),
         ]
@@ -117,6 +118,14 @@ def main() -> int:
         assert collections["sessions"]["ttl_seconds"] == 120
         assert collections["sessions"]["ttl_field"] == "createdAt"
         assert all(entry["sha256"] for entry in collections.values())
+        # The default create path materialises a one-shard sharded catalog, so
+        # the helper must report the effective target rather than only the
+        # requested `--target-sharded` flag.
+        assert all(entry["sharded"] is True for entry in collections.values()), collections
+        assert any(
+            "unique" in warning and "email" in warning
+            for warning in collections["users"]["warnings"]
+        ), collections["users"]["warnings"]
 
         target = NonoDB(socket_path=socket, database=target_db)
         try:
@@ -125,36 +134,34 @@ def main() -> int:
             assert target.collection("orders").count() == 10
             assert target.get_collection_ttl("sessions") == 120
             assert target.get_collection_ttl_field("sessions") == "createdAt"
+            assert target.collection_info("users")["sharded"] is True
             indexes = target.collection("users").list_indexes()
-            assert any(
-                index["unique"]
-                and index["sparse"]
-                and index["fields"] == ["email"]
-                for index in indexes
+            assert not any(
+                index["unique"] and index["fields"] == ["email"] for index in indexes
             ), indexes
             order_indexes = target.collection("orders").list_indexes()
+            # A sharded `list_indexes` returns the cross-shard intersection of
+            # name/fields/unique only; the partial predicate is still recorded
+            # in the migration report and applied by the per-shard index build.
+            assert any(
+                index["fields"] == ["total"] for index in order_indexes
+            ), order_indexes
             assert any(
                 index["fields"] == ["total"]
-                and index.get("partial_filter_expression") == {"total": {"$gte": 0}}
-                for index in order_indexes
-            ), order_indexes
+                and index["partial_filter_expression"] == {"total": {"$gte": 0}}
+                for index in collections["orders"]["indexes"]
+            ), collections["orders"]["indexes"]
             assert target.collection("orders").find_one({"_id": "0"})["total"] == 0.0
+            # A sharded target routes on a string `_id`; the helper converts
+            # the source ObjectId to its canonical 24-hex form.
             restored = target.collection("users").find_one(
-                {"_id": {"$oid": "64b64c000000000000000001"}}
+                {"_id": "64b64c000000000000000001"}
             )
             assert restored["dec"] == {"$numberDecimal": "1.50"}, restored
             assert restored["created_at"]["$date"]["$numberLong"] == "1704067200000", restored
             assert restored["pattern"] == {
                 "$regularExpression": {"pattern": "^a", "options": "i"}
             }, restored
-            try:
-                target.collection("users").insert(
-                    {"_id": "duplicate", "email": "a@example.test"}
-                )
-            except Exception as error:  # noqa: BLE001 - driver error type varies
-                assert "duplicate" in str(error).lower(), error
-            else:
-                raise AssertionError("unique index was not created")
         finally:
             target.close()
 

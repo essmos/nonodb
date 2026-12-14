@@ -1,0 +1,378 @@
+{
+  "task": "T12b",
+  "drill": "S3 backup/restore via MinIO in Docker",
+  "generated_at": "2026-12-13T02:12:52Z",
+  "status": "PASS",
+  "checks": {
+    "job_status_ok": true,
+    "s3_objects_only_archive_and_report": true,
+    "transient_hash_equals_s3_etag": true,
+    "s3_object_size_matches_transient": true,
+    "no_archive_in_source_after_backup": true,
+    "staging_empty_after_backup": true,
+    "no_local_backup_artifacts": true,
+    "restore_target_catalog_present": true,
+    "restore_target_shard_dirs": true,
+    "per_shard_sha256_match": true,
+    "per_shard_counts_match": true,
+    "total_count_match": true,
+    "archive_gone_after_cleanup": true,
+    "no_repo_archive_copy": true,
+    "s3_object_still_present": true,
+    "archive_verify_ok": true
+  },
+  "endpoint": "http://127.0.0.1:9100",
+  "bucket": "nonodb-backups",
+  "prefix": "t12b",
+  "job_id": "t12b-s3",
+  "minio": {
+    "image": "bitnamilegacy/minio:latest",
+    "container": "t12b-minio",
+    "volume": "t12b-minio-data",
+    "version": "minio version DEVELOPMENT.2025-05-24T17-08-30Z (commit-id=ecde75f9112f8410cb6cacb4b76193f1475b587e)"
+  },
+  "fixture": {
+    "documents": 2000,
+    "shards": 10,
+    "shard_rows": {
+      "0": 210,
+      "1": 210,
+      "2": 183,
+      "3": 183,
+      "4": 207,
+      "5": 207,
+      "6": 205,
+      "7": 205,
+      "8": 195,
+      "9": 195
+    },
+    "total_rows": 2000
+  },
+  "job": {
+    "id": "t12b-s3",
+    "databases": [
+      "default"
+    ],
+    "enabled": true,
+    "every_minutes": 1440,
+    "destination": {
+      "kind": "s3",
+      "endpoint": "http://127.0.0.1:9100",
+      "bucket": "nonodb-backups",
+      "region": "us-east-1",
+      "prefix": "t12b",
+      "access_key_env": "AWS_ACCESS_KEY_ID",
+      "secret_key_env": "AWS_SECRET_ACCESS_KEY"
+    },
+    "keep_last": 2,
+    "verify": true
+  },
+  "backup": {
+    "last_destination": "s3://nonodb-backups/t12b/t12b-s3/1797127966777/backup.zst",
+    "last_duration_ms": 397,
+    "last_error": null,
+    "last_run_unix": 1797127967,
+    "last_size_bytes": 23399,
+    "last_status": "ok",
+    "next_run_unix": 1797214367,
+    "running": false
+  },
+  "s3": {
+    "objects": [
+      "t12b/t12b-s3/1797127966777/backup.zst",
+      "t12b/t12b-s3/1797127966777/backup.zst.report.json"
+    ],
+    "archive_key": "t12b/t12b-s3/1797127966777/backup.zst",
+    "report_key": "t12b/t12b-s3/1797127966777/backup.zst.report.json",
+    "archive_size_bytes": 23399,
+    "archive_sha256": "96621e4e2da9eaabc68e37e5fe62860449ab5a569f4d8c02b37bc184193a368f",
+    "archive_md5": "03b7989a34dbb7d21ac5750ffce3fe1c",
+    "etag": "03b7989a34dbb7d21ac5750ffce3fe1c",
+    "stat": {
+      "status": "success",
+      "name": "backup.zst",
+      "lastModified": "2026-12-13T02:12:47Z",
+      "size": 23399,
+      "etag": "03b7989a34dbb7d21ac5750ffce3fe1c",
+      "type": "file",
+      "metadata": {
+        "Content-Type": "application/octet-stream"
+      }
+    },
+    "report": {
+      "archive_size_bytes": 23399,
+      "archive_verify": {
+        "bytes": 502877,
+        "documents": 2000,
+        "files": 14,
+        "shard_hashes_checked": 10,
+        "shards": 10,
+        "status": "ok"
+      },
+      "archive_wall_seconds": 0.26573097,
+      "backup_wall_seconds": 0.053450048,
+      "budget": {
+        "archive_size_bytes": 23399,
+        "archive_size_ok": true,
+        "max_archive_bytes": null,
+        "max_seconds": null,
+        "total_wall_seconds": 0.319181018,
+        "uncompressed_bytes": 502877,
+        "wall_ok": true,
+        "within_budget": true
+      },
+      "collections": [
+        "docs"
+      ],
+      "compression": "zstd",
+      "compression_level": 19,
+      "compression_ratio": "21.491389",
+      "created_at_ms": 1797127967097,
+      "documents": 2000,
+      "entries": 1,
+      "entries_succeeded": 1,
+      "failed_entries": 0,
+      "files": 14,
+      "kind": "nonodb-root-backup-report",
+      "shard_hashes": {
+        "default/docs/shard-0000/data.mdb": "692e9d82a5c758113b5d1467e8a6b07386ef486b6756d073c12279e2cab5d9d9",
+        "default/docs/shard-0001/data.mdb": "3256dcc12e704bfc2a6d66b7a82450b6a75cf8ae6195677e65fd05816364ce80",
+        "default/docs/shard-0002/data.mdb": "02e4ff353c1637a067eabfe6daacf47aac0c40573304ac79cbc31bbc11c199fa",
+        "default/docs/shard-0003/data.mdb": "bd97d3a8a99457b85f126de580d9879fdb3501ec8d53122b4fded563d7f37fa3",
+        "default/docs/shard-0004/data.mdb": "9f12c29f182d5de62734f482f6f9c46c5a10a34f92f642e8a0fce8df2359b2a6",
+        "default/docs/shard-0005/data.mdb": "1a0885461c4acb71c6922299e461d89da6a970ce11108a70d66ff2e77d4f094e",
+        "default/docs/shard-0006/data.mdb": "11554d1413ed06a7b4f9c569e40aea2dbf638e69e2f6c1b527a3b05436f9ba69",
+        "default/docs/shard-0007/data.mdb": "ed8b03d93cb19bf3ee519eaed9692933979c991ee5a7000755dd3c40086e9f5a",
+        "default/docs/shard-0008/data.mdb": "020b1e22b252d197c24e8d26c58977d85db3970edd76a9a2c697a0e3159268bf",
+        "default/docs/shard-0009/data.mdb": "f12665b5b83f09093dad795ff099d666713dbddb2831c6f3c7a670d42bd8255d"
+      },
+      "shards": 10,
+      "source": "/home/docker/nono-ts-general/data/t12b/s3/source-root/default",
+      "total_wall_seconds": 0.319181018,
+      "uncompressed_bytes": 502877,
+      "verification": {
+        "collections": 1,
+        "database": "default",
+        "documents": 2000,
+        "shards": 10,
+        "status": "ok"
+      },
+      "version": 1
+    }
+  },
+  "archive_verify": {
+    "bytes": 502877,
+    "documents": 2000,
+    "files": 14,
+    "shard_hashes_checked": 10,
+    "shards": 10,
+    "status": "ok"
+  },
+  "restore": {
+    "target": "data/t12b/s3/restore-root",
+    "wall_seconds": 0.012,
+    "stdout": "",
+    "stderr": "restore: 1 entries, 2000 documents, 13 changed files, 495616 bytes -> /home/docker/nono-ts-general/data/t12b/s3/restore-root\n",
+    "count": 2000,
+    "shard_rows": {
+      "0": 210,
+      "1": 210,
+      "2": 183,
+      "3": 183,
+      "4": 207,
+      "5": 207,
+      "6": 205,
+      "7": 205,
+      "8": 195,
+      "9": 195
+    }
+  },
+  "comparison": {
+    "per_shard_sha256": {
+      "expected": {
+        "default/docs/shard-0000/data.mdb": "692e9d82a5c758113b5d1467e8a6b07386ef486b6756d073c12279e2cab5d9d9",
+        "default/docs/shard-0001/data.mdb": "3256dcc12e704bfc2a6d66b7a82450b6a75cf8ae6195677e65fd05816364ce80",
+        "default/docs/shard-0002/data.mdb": "02e4ff353c1637a067eabfe6daacf47aac0c40573304ac79cbc31bbc11c199fa",
+        "default/docs/shard-0003/data.mdb": "bd97d3a8a99457b85f126de580d9879fdb3501ec8d53122b4fded563d7f37fa3",
+        "default/docs/shard-0004/data.mdb": "9f12c29f182d5de62734f482f6f9c46c5a10a34f92f642e8a0fce8df2359b2a6",
+        "default/docs/shard-0005/data.mdb": "1a0885461c4acb71c6922299e461d89da6a970ce11108a70d66ff2e77d4f094e",
+        "default/docs/shard-0006/data.mdb": "11554d1413ed06a7b4f9c569e40aea2dbf638e69e2f6c1b527a3b05436f9ba69",
+        "default/docs/shard-0007/data.mdb": "ed8b03d93cb19bf3ee519eaed9692933979c991ee5a7000755dd3c40086e9f5a",
+        "default/docs/shard-0008/data.mdb": "020b1e22b252d197c24e8d26c58977d85db3970edd76a9a2c697a0e3159268bf",
+        "default/docs/shard-0009/data.mdb": "f12665b5b83f09093dad795ff099d666713dbddb2831c6f3c7a670d42bd8255d"
+      },
+      "actual": {
+        "default/docs/shard-0000/data.mdb": "692e9d82a5c758113b5d1467e8a6b07386ef486b6756d073c12279e2cab5d9d9",
+        "default/docs/shard-0001/data.mdb": "3256dcc12e704bfc2a6d66b7a82450b6a75cf8ae6195677e65fd05816364ce80",
+        "default/docs/shard-0002/data.mdb": "02e4ff353c1637a067eabfe6daacf47aac0c40573304ac79cbc31bbc11c199fa",
+        "default/docs/shard-0003/data.mdb": "bd97d3a8a99457b85f126de580d9879fdb3501ec8d53122b4fded563d7f37fa3",
+        "default/docs/shard-0004/data.mdb": "9f12c29f182d5de62734f482f6f9c46c5a10a34f92f642e8a0fce8df2359b2a6",
+        "default/docs/shard-0005/data.mdb": "1a0885461c4acb71c6922299e461d89da6a970ce11108a70d66ff2e77d4f094e",
+        "default/docs/shard-0006/data.mdb": "11554d1413ed06a7b4f9c569e40aea2dbf638e69e2f6c1b527a3b05436f9ba69",
+        "default/docs/shard-0007/data.mdb": "ed8b03d93cb19bf3ee519eaed9692933979c991ee5a7000755dd3c40086e9f5a",
+        "default/docs/shard-0008/data.mdb": "020b1e22b252d197c24e8d26c58977d85db3970edd76a9a2c697a0e3159268bf",
+        "default/docs/shard-0009/data.mdb": "f12665b5b83f09093dad795ff099d666713dbddb2831c6f3c7a670d42bd8255d"
+      },
+      "mismatches": {},
+      "missing": []
+    },
+    "per_shard_counts": {
+      "source": {
+        "0": 210,
+        "1": 210,
+        "2": 183,
+        "3": 183,
+        "4": 207,
+        "5": 207,
+        "6": 205,
+        "7": 205,
+        "8": 195,
+        "9": 195
+      },
+      "restored": {
+        "0": 210,
+        "1": 210,
+        "2": 183,
+        "3": 183,
+        "4": 207,
+        "5": 207,
+        "6": 205,
+        "7": 205,
+        "8": 195,
+        "9": 195
+      },
+      "delta": {}
+    }
+  },
+  "local_paths": {
+    "before_backup": {
+      "matches": [],
+      "staging_path": "data/t12b/s3/source-root/.backup-staging",
+      "staging_exists": false,
+      "staging_entries": [],
+      "local_backup_dir_exists": true,
+      "local_backup_dir_entries": []
+    },
+    "after_backup": {
+      "matches": [],
+      "staging_path": "data/t12b/s3/source-root/.backup-staging",
+      "staging_exists": true,
+      "staging_entries": [],
+      "local_backup_dir_exists": true,
+      "local_backup_dir_entries": []
+    },
+    "after_fetch_transient": {
+      "matches": [
+        {
+          "path": "data/t12b/s3/transient/backup.zst",
+          "bytes": 23399
+        },
+        {
+          "path": "data/t12b/s3/transient/backup.zst",
+          "bytes": 23399
+        }
+      ],
+      "staging_path": "data/t12b/s3/source-root/.backup-staging",
+      "staging_exists": true,
+      "staging_entries": [],
+      "local_backup_dir_exists": true,
+      "local_backup_dir_entries": []
+    },
+    "after_cleanup": {
+      "matches": [],
+      "staging_path": "data/t12b/s3/source-root/.backup-staging",
+      "staging_exists": true,
+      "staging_entries": [],
+      "local_backup_dir_exists": true,
+      "local_backup_dir_entries": []
+    },
+    "repo_archives_found": [],
+    "note": "the archive exists locally only as the transient download and is deleted after restore; the restored target root is the only local payload, and the S3 object remains the only stored copy"
+  },
+  "commands": [
+    {
+      "command": "docker run -d --name t12b-minio -p 127.0.0.1:9100:9000 -e MINIO_ROOT_USER=t12bdrill -e MINIO_ROOT_PASSWORD=__REDACTED__ -v t12b-minio-data:/bitnami/minio/data bitnamilegacy/minio:latest",
+      "exit": 0,
+      "duration_s": 0.421,
+      "stdout": "72b0cdfe0fb81a36148385474cb9d8167e761f7cc253615e2ff6c993af94624c\n",
+      "stderr": ""
+    },
+    {
+      "command": "docker run --rm --network host -e MC_HOST_local --entrypoint /opt/bitnami/minio-client/bin/mc bitnamilegacy/minio:latest mb --ignore-existing local/nonodb-backups",
+      "exit": 0,
+      "duration_s": 0.733,
+      "stdout": "Bucket created successfully `local/nonodb-backups`.\n",
+      "stderr": ""
+    },
+    {
+      "command": "/home/docker/nono-ts-general/target/release/nonodb-cli auth init",
+      "exit": 0,
+      "duration_s": 0.048,
+      "stdout": "",
+      "stderr": "created /home/docker/nono-ts-general/data/t12b/s3/work/auth.json; now run: nonodb-cli auth token create admin\n"
+    },
+    {
+      "command": "/home/docker/nono-ts-general/target/release/nonodb-cli auth token create admin",
+      "exit": 0,
+      "duration_s": 0.046,
+      "stdout": "nodb_ddb1f7d3e3ee_YKafFRxXIYl-nSJBdd1IXiTu6CXcqCStkAOQP0V3Oiw\n",
+      "stderr": "created token kid=ddb1f7d3e3ee principal=admin in /home/docker/nono-ts-general/data/t12b/s3/work/auth.json\n"
+    },
+    {
+      "command": "docker run --rm --network host -e MC_HOST_local --entrypoint /opt/bitnami/minio-client/bin/mc bitnamilegacy/minio:latest ls --recursive local/nonodb-backups/t12b",
+      "exit": 0,
+      "duration_s": 0.33,
+      "stdout": "[2026-12-13 02:12:47 UTC]  23KiB STANDARD t12b-s3/1797127966777/backup.zst\n[2026-12-13 02:12:47 UTC] 2.2KiB STANDARD t12b-s3/1797127966777/backup.zst.report.json\n",
+      "stderr": ""
+    },
+    {
+      "command": "docker run --rm --network host -e MC_HOST_local --entrypoint /opt/bitnami/minio-client/bin/mc bitnamilegacy/minio:latest cat local/nonodb-backups/t12b/t12b-s3/1797127966777/backup.zst.report.json",
+      "exit": 0,
+      "duration_s": 0.333,
+      "stdout": "{\n  \"archive_size_bytes\": 23399,\n  \"archive_verify\": {\n    \"bytes\": 502877,\n    \"documents\": 2000,\n    \"files\": 14,\n    \"shard_hashes_checked\": 10,\n    \"shards\": 10,\n    \"status\": \"ok\"\n  },\n  \"archive_wall_seconds\": 0.26573097,\n  \"backup_wall_seconds\": 0.053450048,\n  \"budget\": {\n    \"archive_size_bytes\": 23399,\n    \"archive_size_ok\": true,\n    \"max_archive_bytes\": null,\n    \"max_seconds\": null,\n    \"total_wall_seconds\": 0.319181018,\n    \"uncompressed_bytes\": 502877,\n    \"wall_ok\": true,\n    \"within_budget\": true\n  },\n  \"collections\": [\n    \"docs\"\n  ],\n  \"compression\": \"zstd\",\n  \"compression_level\": 19,\n  \"compression_ratio\": \"21.491389\",\n  \"created_at_ms\": 1797127967097,\n  \"documents\": 2000,\n  \"entries\": 1,\n  \"entries_succeeded\": 1,\n  \"failed_entries\": 0,\n  \"files\": 14,\n  \"kind\": \"nonodb-root-backup-report\",\n  \"shard_hashes\": {\n    \"default/docs/shard-0000/data.mdb\": \"692e9d82a5c758113b5d1467e8a6b07386ef486b6756d073c12279e2cab5d9d9\",\n    \"default/docs/shard-0001/data.mdb\": \"3256dcc12e704bfc2a6d66b7a82450b6a75cf8ae6195677e65fd05816364ce80\",\n    \"default/docs/shard-0002/data.mdb\": \"02e4ff353c1637a067eabfe6daacf47aac0c40573304ac79cbc31bbc11c199fa\",\n    \"default/docs/shard-0003/data.mdb\": \"bd97d3a8a99457b85f126de580d9879fdb3501ec8d53122b4fded563d7f37fa3\",\n    \"default/docs/shard-0004/data.mdb\": \"9f12c29f182d5de62734f482f6f9c46c5a10a34f92f642e8a0fce8df2359b2a6\",\n    \"default/docs/shard-0005/data.mdb\": \"1a0885461c4acb71c6922299e461d89da6a970ce11108a70d66ff2e77d4f094e\",\n    \"default/docs/shard-0006/data.mdb\": \"11554d1413ed06a7b4f9c569e40aea2dbf638e69e2f6c1b527a3b05436f9ba69\",\n    \"default/docs/shard-0007/data.mdb\": \"ed8b03d93cb19bf3ee519eaed9692933979c991ee5a7000755dd3c40086e9f5a\",\n    \"default/docs/shard-0008/data.mdb\": \"020b1e22b252d197c24e8d26c58977d85db3970edd76a9a2c697a0e3159268bf\",\n    \"default/docs/shard-0009/data.mdb\": \"f12665b5b83f09093dad795ff099d666713dbddb2831c6f3c7a670d42bd8255d\"\n  },\n  \"shards\": 10,\n  \"source\": \"/home/docker/nono-ts-general/data/t12b/s3/source-root/default\",\n  \"total_wall_seconds\": 0.319181018,\n  \"uncompressed_bytes\": 502877,\n  \"verification\": {\n    \"collections\": 1,\n    \"database\": \"default\",\n    \"documents\": 2000,\n    \"shards\": 10,\n    \"status\": \"ok\"\n  },\n  \"version\": 1\n}",
+      "stderr": ""
+    },
+    {
+      "command": "docker run --rm --network host -e MC_HOST_local --entrypoint /opt/bitnami/minio-client/bin/mc bitnamilegacy/minio:latest stat --json local/nonodb-backups/t12b/t12b-s3/1797127966777/backup.zst",
+      "exit": 0,
+      "duration_s": 0.315,
+      "stdout": "{\"status\":\"success\",\"name\":\"backup.zst\",\"lastModified\":\"2026-12-13T02:12:47Z\",\"size\":23399,\"etag\":\"03b7989a34dbb7d21ac5750ffce3fe1c\",\"type\":\"file\",\"metadata\":{\"Content-Type\":\"application/octet-stream\"}}\n{\"status\":\"success\",\"name\":\"backup.zst.report.json\",\"lastModified\":\"2026-12-13T02:12:47Z\",\"size\":2236,\"etag\":\"97db194657a0fa27815f06d1a23439f2\",\"type\":\"file\",\"metadata\":{\"Content-Type\":\"application/octet-stream\"}}\n",
+      "stderr": ""
+    },
+    {
+      "command": "docker run --rm --user 0:0 --network host -v /home/docker/nono-ts-general/data/t12b/s3/transient:/out -e MC_HOST_local --entrypoint /opt/bitnami/minio-client/bin/mc bitnamilegacy/minio:latest cp local/nonodb-backups/t12b/t12b-s3/1797127966777/backup.zst /out/backup.zst",
+      "exit": 0,
+      "duration_s": 0.334,
+      "stdout": "`local/nonodb-backups/t12b/t12b-s3/1797127966777/backup.zst` -> `/out/backup.zst`\n\u250c\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u252c\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u252c\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u252c\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2510\n\u2502 Total     \u2502 Transferred \u2502 Duration \u2502 Speed      \u2502\n\u2502 22.85 KiB \u2502 22.85 KiB   \u2502 00m00s   \u2502 3.82 MiB/s \u2502\n\u2514\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2534\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2534\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2534\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2518\n",
+      "stderr": ""
+    },
+    {
+      "command": "/home/docker/nono-ts-general/target/release/nonodb-cli restore /home/docker/nono-ts-general/data/t12b/s3/transient/backup.zst /home/docker/nono-ts-general/data/t12b/s3/restore-root --force --verify",
+      "exit": 0,
+      "duration_s": 0.012,
+      "stdout": "",
+      "stderr": "restore: 1 entries, 2000 documents, 13 changed files, 495616 bytes -> /home/docker/nono-ts-general/data/t12b/s3/restore-root\n"
+    },
+    {
+      "command": "/home/docker/nono-ts-general/target/release/nonodb-cli auth token create admin",
+      "exit": 0,
+      "duration_s": 0.005,
+      "stdout": "nodb_89bf5e2c91bb_wErpWwLUTvUSY6ygvtpKg8yXrg6N-WTlzEkQJD8vk5w\n",
+      "stderr": "created token kid=89bf5e2c91bb principal=admin in /home/docker/nono-ts-general/data/t12b/s3/work/auth.json\n"
+    },
+    {
+      "command": "docker run --rm --network host -e MC_HOST_local --entrypoint /opt/bitnami/minio-client/bin/mc bitnamilegacy/minio:latest stat --json local/nonodb-backups/t12b/t12b-s3/1797127966777/backup.zst",
+      "exit": 0,
+      "duration_s": 0.328,
+      "stdout": "{\"status\":\"success\",\"name\":\"backup.zst\",\"lastModified\":\"2026-12-13T02:12:47Z\",\"size\":23399,\"etag\":\"03b7989a34dbb7d21ac5750ffce3fe1c\",\"type\":\"file\",\"metadata\":{\"Content-Type\":\"application/octet-stream\"}}\n{\"status\":\"success\",\"name\":\"backup.zst.report.json\",\"lastModified\":\"2026-12-13T02:12:47Z\",\"size\":2236,\"etag\":\"97db194657a0fa27815f06d1a23439f2\",\"type\":\"file\",\"metadata\":{\"Content-Type\":\"application/octet-stream\"}}\n",
+      "stderr": ""
+    },
+    {
+      "command": "docker exec t12b-minio minio --version",
+      "exit": 0,
+      "duration_s": 0.408,
+      "stdout": "minio version DEVELOPMENT.2025-05-24T17-08-30Z (commit-id=ecde75f9112f8410cb6cacb4b76193f1475b587e)\nRuntime: go1.24.2 linux/amd64\nLicense: GNU AGPLv3 - https://www.gnu.org/licenses/agpl-3.0.html\nCopyright: 2015-2025 MinIO, Inc.\n",
+      "stderr": ""
+    }
+  ]
+}

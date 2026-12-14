@@ -1,0 +1,39 @@
+catalog_lock_blocks_a_second_writer_and_recovery_finishes_building: test
+sharded_add_or_remove_shard_requires_a_new_catalog: test
+sharded_aggregation_merges_groups_across_shards: test
+sharded_catalog_reopens_and_keeps_shards: test
+sharded_catalog_reopens_from_a_nested_root_after_seal: test
+sharded_duplicate_and_multi_writes_are_applied: test
+sharded_empty_shards_do_not_break_scans_or_reopen: test
+sharded_find_and_modify_is_shard_atomic_and_upserts: test
+sharded_find_stream_honours_skip_and_limit: test
+sharded_history_and_get_version_merge_one_timeline: test
+sharded_insert_assigns_ids_like_the_single_collection_path: test
+sharded_insert_many_partial_failure_can_be_retried: test
+sharded_interrupted_batch_can_resume_after_reopen: test
+sharded_limit_is_capped_after_the_merge: test
+sharded_limited_find_stays_bounded_after_deletes: test
+sharded_lookup_enforces_global_64_mib_budget: test
+sharded_lookup_matches_single_on_ten_shards: test
+sharded_one_shard_matches_single_collection_path: test
+sharded_open_reports_missing_corrupt_and_incomplete_catalogs: test
+sharded_point_ops_and_scatter_find: test
+sharded_secondary_index_fanout_and_sorted_find: test
+sharded_shard_key_change_is_rejected_in_place: test
+sharded_skip_and_limit_are_applied_globally: test
+sharded_sorted_limit_does_not_share_bucket_cache_across_shards: test
+sharded_two_shards_route_and_apply_multi_writes: test
+unsharded_standard_collection_stays_default: test
+
+26 tests, 0 benchmarks
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.37s
+warning: the following packages contain code that will be rejected by a future version of Rust: proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+     Running tests/shard.rs (target/debug/build/nonodb-core/95ac6053bd6b67ae/out/shard-95ac6053bd6b67ae)
+
+
+running 26 tests
+.........................test sharded_sorted_limit_does_not_share_bucket_cache_across_shards has been running for over 60 seconds
+.
+test result: ok. 26 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 94.36s
+

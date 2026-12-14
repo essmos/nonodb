@@ -1,0 +1,14 @@
+stats shards=10 rows=1000000 buckets=10 data_bytes=12701644 id_bytes=46000280 open_bytes=0 sealed_bytes=12701644
+count=1000000 ms=1.056
+find_limit_2000 rows=2000 ms=1.663 p50=1.663 min=1.637 max=11.232 runs=5
+point p50=0.004ms p95=0.005ms p99=0.012ms n=2000
+lookup p50=0.005714ms p95=0.005931ms p99=0.006480ms n=1000
+find_sort_skip rows=100 ms=222.159
+find_filter_sort rows=0 ms=142.062
+write_insert_single p50=0.984ms p95=1.552ms n=200
+write_insert_many docs=1800 batches=2 total_ms=17.299 per_batch_ms=8.649
+write_delete_multi docs=4 ms=393.928
+write_update_single p50=0.940ms p95=1.387ms n=200
+write_update_multi docs=21 ms=699.603
+write_index_build ms=1.513
+write_delete_single p50=1.004ms p95=1.552ms n=2000

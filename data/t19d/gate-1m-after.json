@@ -1,0 +1,462 @@
+{
+  "schema": "nono.shard_parity_gate.v1",
+  "generated_at": "2026-12-12T22:15:49.116220+00:00",
+  "started_at": "2026-12-12T22:15:48.002452+00:00",
+  "status": "pass",
+  "config": {
+    "work_root": "/home/docker/nono-ts-general/data/comparable-1m/default",
+    "collection": "docs",
+    "collection_root": "/home/docker/nono-ts-general/data/comparable-1m/default/docs",
+    "ingest_mode": "none",
+    "source": null,
+    "attach_shards": [],
+    "import_shards": 10,
+    "expected_shards": null,
+    "expected_docs": null,
+    "batch": 10000,
+    "sample": 10,
+    "runs": 3,
+    "map_size": "34359738368",
+    "trusted": false,
+    "shard_key": "hash",
+    "shard_filter": "{\"status\":\"active\"}",
+    "timeout": 0.0,
+    "binaries": {
+      "shard_bench": "/home/docker/t19d-wt/bin/shard_bench",
+      "shard_import": "/home/docker/t19d-wt/target/release/examples/shard_import",
+      "shard_attach": "/home/docker/t19d-wt/target/release/examples/shard_attach",
+      "measure_run": "/home/docker/t19d-wt/scripts/measure_run.py"
+    },
+    "use_measure": true,
+    "phase0": [
+      "/home/docker/nono-ts-general/data/perf-baseline/baseline-warm.json"
+    ],
+    "baseline": "/home/docker/nono-ts-general/data/appendix-b/single-1m-baseline.json",
+    "report_json": "/home/docker/t19d-wt/data/t19d/gate-1m-after.json",
+    "report_md": "/home/docker/t19d-wt/data/t19d/gate-1m-after.md",
+    "log_dir": "/home/docker/t19d-wt/data/t19d/logs-1m-after",
+    "thresholds": {
+      "targeted": 1.1,
+      "scatter": 1.25,
+      "fail": 2.0
+    }
+  },
+  "environment": {
+    "python": "3.13.5",
+    "platform": "Linux-7.0.14-29-pve-x86_64-with-glibc2.41",
+    "cwd": "/home/docker/t19d-wt"
+  },
+  "ingest": {
+    "mode": "none",
+    "command": null,
+    "exit_code": 0
+  },
+  "bench": {
+    "runs": [
+      {
+        "run": 1,
+        "exit_code": 0,
+        "timed_out": false,
+        "wall_seconds": 0.455,
+        "log": "/home/docker/t19d-wt/data/t19d/logs-1m-after/bench-run-01.log",
+        "command_text": "/home/docker/t19d-wt/bin/shard_bench /home/docker/nono-ts-general/data/comparable-1m/default docs 10",
+        "metrics": {
+          "count_ms": 0.083,
+          "count_rows": 1000000.0,
+          "find_limit_ms": 0.018,
+          "find_limit_rows": 10.0,
+          "find_filter_sort_ms": 138.253,
+          "find_filter_sort_rows": 100.0,
+          "stats_rows": 1000000.0,
+          "stats_shards": 10.0,
+          "stats_buckets": 10.0,
+          "stats_data_bytes": 12701644.0,
+          "stats_id_bytes": 46000280.0,
+          "stats_open_bytes": 0.0,
+          "stats_sealed_bytes": 12701644.0,
+          "point_p50_ms": 0.005,
+          "point_p95_ms": 0.009,
+          "point_n": 1000.0
+        }
+      },
+      {
+        "run": 2,
+        "exit_code": 0,
+        "timed_out": false,
+        "wall_seconds": 0.327,
+        "log": "/home/docker/t19d-wt/data/t19d/logs-1m-after/bench-run-02.log",
+        "command_text": "/home/docker/t19d-wt/bin/shard_bench /home/docker/nono-ts-general/data/comparable-1m/default docs 10",
+        "metrics": {
+          "count_ms": 0.056,
+          "count_rows": 1000000.0,
+          "find_limit_ms": 0.018,
+          "find_limit_rows": 10.0,
+          "find_filter_sort_ms": 147.355,
+          "find_filter_sort_rows": 100.0,
+          "stats_rows": 1000000.0,
+          "stats_shards": 10.0,
+          "stats_buckets": 10.0,
+          "stats_data_bytes": 12701644.0,
+          "stats_id_bytes": 46000280.0,
+          "stats_open_bytes": 0.0,
+          "stats_sealed_bytes": 12701644.0,
+          "point_p50_ms": 0.005,
+          "point_p95_ms": 0.005,
+          "point_n": 1000.0
+        }
+      },
+      {
+        "run": 3,
+        "exit_code": 0,
+        "timed_out": false,
+        "wall_seconds": 0.327,
+        "log": "/home/docker/t19d-wt/data/t19d/logs-1m-after/bench-run-03.log",
+        "command_text": "/home/docker/t19d-wt/bin/shard_bench /home/docker/nono-ts-general/data/comparable-1m/default docs 10",
+        "metrics": {
+          "count_ms": 0.053,
+          "count_rows": 1000000.0,
+          "find_limit_ms": 0.02,
+          "find_limit_rows": 10.0,
+          "find_filter_sort_ms": 133.473,
+          "find_filter_sort_rows": 100.0,
+          "stats_rows": 1000000.0,
+          "stats_shards": 10.0,
+          "stats_buckets": 10.0,
+          "stats_data_bytes": 12701644.0,
+          "stats_id_bytes": 46000280.0,
+          "stats_open_bytes": 0.0,
+          "stats_sealed_bytes": 12701644.0,
+          "point_p50_ms": 0.005,
+          "point_p95_ms": 0.008,
+          "point_n": 1000.0
+        }
+      }
+    ],
+    "metrics": {
+      "count_ms": {
+        "value": 0.056,
+        "unit": "ms",
+        "class": "scatter",
+        "gated": true,
+        "samples": [
+          0.083,
+          0.056,
+          0.053
+        ]
+      },
+      "count_rows": {
+        "value": 1000000.0,
+        "unit": "rows-or-bytes",
+        "class": null,
+        "gated": false,
+        "samples": [
+          1000000.0,
+          1000000.0,
+          1000000.0
+        ]
+      },
+      "find_limit_ms": {
+        "value": 0.018,
+        "unit": "ms",
+        "class": "scatter",
+        "gated": true,
+        "samples": [
+          0.018,
+          0.018,
+          0.02
+        ]
+      },
+      "find_limit_rows": {
+        "value": 10.0,
+        "unit": "rows-or-bytes",
+        "class": null,
+        "gated": false,
+        "samples": [
+          10.0,
+          10.0,
+          10.0
+        ]
+      },
+      "find_filter_sort_ms": {
+        "value": 138.253,
+        "unit": "ms",
+        "class": "scatter",
+        "gated": true,
+        "samples": [
+          138.253,
+          147.355,
+          133.473
+        ]
+      },
+      "find_filter_sort_rows": {
+        "value": 100.0,
+        "unit": "rows-or-bytes",
+        "class": null,
+        "gated": false,
+        "samples": [
+          100.0,
+          100.0,
+          100.0
+        ]
+      },
+      "stats_rows": {
+        "value": 1000000.0,
+        "unit": "rows-or-bytes",
+        "class": null,
+        "gated": false,
+        "samples": [
+          1000000.0,
+          1000000.0,
+          1000000.0
+        ]
+      },
+      "stats_shards": {
+        "value": 10.0,
+        "unit": "rows-or-bytes",
+        "class": null,
+        "gated": false,
+        "samples": [
+          10.0,
+          10.0,
+          10.0
+        ]
+      },
+      "stats_buckets": {
+        "value": 10.0,
+        "unit": "rows-or-bytes",
+        "class": null,
+        "gated": false,
+        "samples": [
+          10.0,
+          10.0,
+          10.0
+        ]
+      },
+      "stats_data_bytes": {
+        "value": 12701644.0,
+        "unit": "rows-or-bytes",
+        "class": null,
+        "gated": false,
+        "samples": [
+          12701644.0,
+          12701644.0,
+          12701644.0
+        ]
+      },
+      "stats_id_bytes": {
+        "value": 46000280.0,
+        "unit": "rows-or-bytes",
+        "class": null,
+        "gated": false,
+        "samples": [
+          46000280.0,
+          46000280.0,
+          46000280.0
+        ]
+      },
+      "stats_open_bytes": {
+        "value": 0.0,
+        "unit": "rows-or-bytes",
+        "class": null,
+        "gated": false,
+        "samples": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "stats_sealed_bytes": {
+        "value": 12701644.0,
+        "unit": "rows-or-bytes",
+        "class": null,
+        "gated": false,
+        "samples": [
+          12701644.0,
+          12701644.0,
+          12701644.0
+        ]
+      },
+      "point_p50_ms": {
+        "value": 0.005,
+        "unit": "ms",
+        "class": "targeted",
+        "gated": true,
+        "samples": [
+          0.005,
+          0.005,
+          0.005
+        ]
+      },
+      "point_p95_ms": {
+        "value": 0.008,
+        "unit": "ms",
+        "class": "targeted",
+        "gated": true,
+        "samples": [
+          0.009,
+          0.005,
+          0.008
+        ]
+      },
+      "point_n": {
+        "value": 1000.0,
+        "unit": "rows-or-bytes",
+        "class": null,
+        "gated": false,
+        "samples": [
+          1000.0,
+          1000.0,
+          1000.0
+        ]
+      }
+    },
+    "runs_parsed": 3
+  },
+  "phase0": {
+    "inputs": [
+      "/home/docker/nono-ts-general/data/perf-baseline/baseline-warm.json"
+    ],
+    "sources": [
+      {
+        "path": "/home/docker/nono-ts-general/data/perf-baseline/baseline-warm.json",
+        "records": 1,
+        "summary_import_wall_seconds": null
+      }
+    ],
+    "records": [
+      {
+        "label": "shard-100m-baseline-warm",
+        "category": "other",
+        "exit_code": 0,
+        "wall_seconds": 319.033,
+        "runner_wall_seconds": null,
+        "cpu_total_seconds": 476.765,
+        "cpu_percent": 149.44,
+        "peak_rss_mb": 5959.6,
+        "source": "/home/docker/nono-ts-general/data/perf-baseline/baseline-warm.json"
+      }
+    ],
+    "categories": {
+      "other": {
+        "records": 1,
+        "successes": 1,
+        "failures": 0,
+        "measured_wall": 1,
+        "total_wall_seconds": 319.033,
+        "median_wall_seconds": 319.033,
+        "min_wall_seconds": 319.033,
+        "max_wall_seconds": 319.033,
+        "total_cpu_seconds": 476.765,
+        "median_peak_rss_mb": 5959.6,
+        "max_peak_rss_mb": 5959.6
+      }
+    },
+    "duplicates": [],
+    "malformed": []
+  },
+  "baseline": {
+    "path": "/home/docker/nono-ts-general/data/appendix-b/single-1m-baseline.json",
+    "comparisons": [
+      {
+        "metric": "count_ms",
+        "class": "scatter",
+        "current": 0.056,
+        "baseline": 0.054011,
+        "ratio": 1.0368,
+        "status": "pass",
+        "limit": "scatter",
+        "threshold": 1.25,
+        "detail": "ratio=1.037 limit=scatter:1.25 class=scatter"
+      },
+      {
+        "metric": "point_p50_ms",
+        "class": "targeted",
+        "current": 0.005,
+        "baseline": 0.005738,
+        "ratio": 0.8714,
+        "status": "pass",
+        "limit": "median",
+        "threshold": 1.1,
+        "detail": "ratio=0.871 limit=median:1.10 class=targeted"
+      },
+      {
+        "metric": "find_filter_sort_ms",
+        "class": "scatter",
+        "current": 138.253,
+        "baseline": 258.527243,
+        "ratio": 0.5348,
+        "status": "pass",
+        "limit": "scatter",
+        "threshold": 1.25,
+        "detail": "ratio=0.535 limit=scatter:1.25 class=scatter"
+      },
+      {
+        "metric": "find_limit_ms",
+        "class": "scatter",
+        "current": 0.018,
+        "baseline": 0.132506,
+        "ratio": 0.1358,
+        "status": "pass",
+        "limit": "scatter",
+        "threshold": 1.25,
+        "detail": "ratio=0.136 limit=scatter:1.25 class=scatter"
+      },
+      {
+        "metric": "point_p95_ms",
+        "class": "targeted",
+        "current": 0.008,
+        "baseline": 2.706443,
+        "ratio": 0.003,
+        "status": "pass",
+        "limit": "p95",
+        "threshold": 1.5,
+        "detail": "ratio=0.003 limit=p95:1.50 class=targeted"
+      }
+    ]
+  },
+  "checks": [
+    {
+      "id": "ingest.mode",
+      "status": "pass",
+      "detail": "reusing existing catalog"
+    },
+    {
+      "id": "phase0.records",
+      "status": "pass",
+      "detail": "1 record(s) from 1 JSON source(s)"
+    },
+    {
+      "id": "phase0.other.exit",
+      "status": "pass",
+      "detail": "1 other record(s) exited successfully"
+    },
+    {
+      "id": "bench.run.1.exit",
+      "status": "pass",
+      "detail": "exit=0 wall=0.455s log=/home/docker/t19d-wt/data/t19d/logs-1m-after/bench-run-01.log"
+    },
+    {
+      "id": "bench.run.2.exit",
+      "status": "pass",
+      "detail": "exit=0 wall=0.327s log=/home/docker/t19d-wt/data/t19d/logs-1m-after/bench-run-02.log"
+    },
+    {
+      "id": "bench.run.3.exit",
+      "status": "pass",
+      "detail": "exit=0 wall=0.327s log=/home/docker/t19d-wt/data/t19d/logs-1m-after/bench-run-03.log"
+    },
+    {
+      "id": "bench.metrics",
+      "status": "pass",
+      "detail": "parsed 3/3 benchmark run(s)"
+    },
+    {
+      "id": "count.consistency",
+      "status": "pass",
+      "detail": "bench.stats=1000000, bench.count=1000000"
+    }
+  ],
+  "failures": [],
+  "warnings": [],
+  "regressions": []
+}

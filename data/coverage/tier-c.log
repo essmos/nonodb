@@ -1,0 +1,42 @@
+{
+  "fixture_restore": {
+    "status": "pass",
+    "wall_seconds": 2.619,
+    "bytes": 257484423
+  },
+  "backup": {
+    "status": "pass",
+    "wall_seconds": 69.055,
+    "bytes": 14346767
+  },
+  "restore": {
+    "status": "pass",
+    "wall_seconds": 2.468,
+    "bytes": 257484423
+  },
+  "compact": {
+    "status": "pass",
+    "wall_seconds": 0.416,
+    "bytes": 257566343
+  },
+  "verify_data_dir": {
+    "status": "pass",
+    "wall_seconds": 4.7,
+    "bytes": 257566343
+  },
+  "import": {
+    "status": "pass",
+    "wall_seconds": 11.09,
+    "bytes": 181921840
+  },
+  "pitr": {
+    "status": "fail",
+    "wall_seconds": 0.004,
+    "bytes": 0
+  },
+  "branch": {
+    "status": "fail",
+    "wall_seconds": 0.004,
+    "bytes": 0
+  }
+}

@@ -131,13 +131,30 @@ with a read-only query, including graph fixtures (`having executed`), named
 graphs (`the binary-tree-1 graph`), parameters, `MATCH`/`OPTIONAL MATCH`, and
 pattern/path queries. Expected-error scenarios, `Scenario Outline` expansion,
 write queries, custom `test.*` procedures, and unsupported fixture syntax are
-excluded; each excluded scenario and its reason are listed in the committed
-[`tck-report.json`](tck-report.json), not silently skipped.
+excluded; each excluded scenario and its reason are reported by the harness,
+not silently skipped.
 
 Current baseline: **859 / 874 pass (98.28%)**, with **0 known wrong-result
-mismatches** and **15 explicit unsupported cases**. Unsupported syntax returns
-`invalid_query`, never a silent success. Each unsupported scenario and reason is
-listed in `tck-report.json`.
+mismatches** and **15 explicit unsupported cases**, pinned in
+[`tck-baseline.json`](tck-baseline.json). Unsupported syntax returns
+`invalid_query`, never a silent success. The harness report lists each
+unsupported scenario and its reason.
+
+**Sharded and columnar.** Graph on sharded collections is part of the product:
+the TCK fixture binds `nodes` to `edges` with `set_graph` on the merged
+per-shard graph view, so the same read-only scenario set runs on the one-shard
+columnar default (`--profile columnar`) and on a multi-shard topology
+(`--shards N`). CI runs both legs and requires ≥90% with zero known wrong
+results, exactly like the standard leg. The measured sharded run is
+**859 / 874 pass (98.28%)**, identical to the single-store baseline. Evidence:
+`data/t18/sharded-cypher.json` and `data/t18/tck-sharded-10.json` from the
+containerised T18 acceptance run.
+
+The only remaining refusal is a bind that mixes a sharded collection with a
+legacy unsharded (root-store) collection: `unsupported_operation`
+(`reason: sharded_graph_mixed_unsupported`), raised **before** any success is
+reported. New collections are always one-shard columnar catalogs, so a fresh
+bind never hits it.
 
 The remaining unsupported cases are deliberate safety/scope limits and parser
 edge cases: nesting above 16 levels, long chained comparisons, parameterised

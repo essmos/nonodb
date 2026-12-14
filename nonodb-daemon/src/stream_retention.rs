@@ -119,6 +119,19 @@ async fn run_once(databases: &Databases, config: Config) {
             if def.retention.is_empty() {
                 continue;
             }
+            // A sharded stream's retention must walk the merged global order and
+            // stop at one global boundary; that scan is not wired, and the store
+            // refuses `prune_stream_in` for it. Skip it here so the janitor does
+            // not log a refusal every tick.
+            if runtime
+                .store
+                .sharded_catalog(&def.coll)
+                .ok()
+                .flatten()
+                .is_some()
+            {
+                continue;
+            }
             // Drain in batches until the retention limit stops moving.
             loop {
                 match prune(&runtime.write_tx, &def.name, config.batch).await {
@@ -169,10 +182,12 @@ async fn recover(
         .map_err(|_| crate::protocol::ApiError {
             code: "writer_closed".into(),
             message: "writer stopped".into(),
+            details: None,
         })?;
     let out = rx.await.map_err(|_| crate::protocol::ApiError {
         code: "writer_closed".into(),
         message: "writer stopped".into(),
+        details: None,
     })??;
     Ok((
         out.get("recovered")
@@ -203,10 +218,12 @@ async fn prune(
         .map_err(|_| crate::protocol::ApiError {
             code: "writer_closed".into(),
             message: "writer stopped".into(),
+            details: None,
         })?;
     let out = rx.await.map_err(|_| crate::protocol::ApiError {
         code: "writer_closed".into(),
         message: "writer stopped".into(),
+        details: None,
     })??;
     Ok(out
         .get("deleted")

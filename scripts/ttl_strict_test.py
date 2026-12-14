@@ -63,6 +63,15 @@ def main() -> int:
                 "NONODB_MAP_SIZE": "64MiB",
                 "NONODB_TTL_SWEEP_INTERVAL": "3600",
                 "NONODB_MONGO_ADDR": f"127.0.0.1:{mongo_port}",
+                # The aggregate assertion below checks strict TTL filtering,
+                # not the sharded columnar sidecar guard. This script originally
+                # targeted a single-store standard collection where an
+                # unfiltered `$group` scans documents; ordinary collections are
+                # now sharded columnar catalogs, whose documented contract
+                # returns `group_sidecar_not_materialized` for open buckets
+                # unless a general scan is explicitly allowed. Keep the same
+                # end-to-end strict-TTL coverage through the scan path.
+                "NONODB_AGGREGATE_ALLOW_SCAN": "1",
                 "RUST_LOG": "warn",
             }
         )

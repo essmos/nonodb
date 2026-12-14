@@ -29,6 +29,7 @@ fn invalid(message: impl Into<String>) -> ApiError {
     ApiError {
         code: "invalid_query".into(),
         message: message.into(),
+        details: None,
     }
 }
 
@@ -155,6 +156,7 @@ impl Databases {
             return Err(ApiError {
                 code: "not_found".into(),
                 message: format!("database `{name}` does not exist"),
+                details: None,
             });
         }
 
@@ -185,7 +187,8 @@ impl Databases {
                         "too many open databases (limit {}); set NONODB_MAX_OPEN_DATABASES or close idle clients",
                         self.max_open
                     ),
-                });
+                    details: None,
+                    });
             }
             evicted
         };
@@ -337,14 +340,25 @@ impl Databases {
         let _ = fs::remove_dir_all(&staging);
         fs::create_dir_all(&staging)
             .map_err(|e| ApiError::internal(format!("create import staging: {e}")))?;
-        let staging_data = staging.join("data.mdb");
-        fs::copy(source, &staging_data)
-            .map_err(|e| ApiError::internal(format!("copy imported data: {e}")))?;
+        // A verified sharded backup is a directory tree (the database env plus
+        // every nested shard); a legacy single-store backup is one `data.mdb`.
+        if source.is_dir() {
+            copy_database_tree(source, &staging)
+                .map_err(|e| ApiError::internal(format!("copy imported database: {e}")))?;
+        } else {
+            let staging_data = staging.join("data.mdb");
+            fs::copy(source, &staging_data)
+                .map_err(|e| ApiError::internal(format!("copy imported data: {e}")))?;
+        }
         let result = tokio::task::spawn_blocking({
             let staging = staging.clone();
             move || -> Result<(), String> {
                 let store = Store::open(&staging).map_err(|e| e.to_string())?;
+                let sharded = store.sharded_names().unwrap_or_default();
                 for collection in store.collections().map_err(|e| e.to_string())? {
+                    if sharded.iter().any(|name| name == &collection) {
+                        continue;
+                    }
                     store
                         .collection(&collection)
                         .map_err(|e| e.to_string())?
@@ -354,7 +368,7 @@ impl Databases {
                 let env = store.env().clone();
                 drop(store);
                 env.prepare_for_closing().wait();
-                let _ = fs::remove_file(staging.join("lock.mdb"));
+                remove_database_locks(&staging);
                 Ok(())
             }
         })
@@ -398,6 +412,7 @@ impl Databases {
             return Err(ApiError {
                 code: "not_found".into(),
                 message: format!("database `{name}` does not exist"),
+                details: None,
             });
         }
 
@@ -415,6 +430,7 @@ impl Databases {
                         message: format!(
                             "database `{name}` still has active requests; close clients and retry"
                         ),
+                        details: None,
                     });
                 }
                 tokio::time::sleep(Duration::from_millis(50)).await;
@@ -423,6 +439,10 @@ impl Databases {
         }
 
         let path = self.root.join(name);
+        // The daemon caches shard handles by path. Renaming the live directory
+        // away and installing a new tree at the same path must not leave a
+        // reader on the safety snapshot's environments.
+        crate::sharding::close_database_shards(&path, name)?;
         let safety_root = self.root.join("restore-safety");
         fs::create_dir_all(&safety_root)
             .map_err(|error| ApiError::internal(format!("create restore safety root: {error}")))?;
@@ -558,20 +578,38 @@ impl Databases {
                 )));
             }
         }
+        let path = self.root.join(name);
+        // Close cached shard environments before any file is removed. heed
+        // hands out one environment per canonical path for the life of the
+        // process, so an open shard environment would be reused by a database
+        // recreated under the same name and would see its deleted files.
+        let shard_root = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+        if let Err(error) = crate::sharding::close_database_shards(&shard_root, name) {
+            if let Some(runtime) = removed {
+                self.runtimes
+                    .write()
+                    .await
+                    .insert(name.to_string(), runtime);
+            }
+            return Err(error);
+        }
         let was_known = self.known.write().await.remove(name);
         let Some(runtime) = removed else {
             if !was_known {
                 return Ok(false);
             }
-            let path = self.root.join(name);
             if path.exists() {
                 fs::remove_dir_all(&path)
                     .map_err(|e| ApiError::internal(format!("drop database remove: {e}")))?;
             }
             return Ok(true);
         };
+        // Close the root environment explicitly and wait for every reference
+        // to drop, so the recreated database opens a fresh environment instead
+        // of the one bound to the renamed (then deleted) directory.
+        let env = runtime.store.env().clone();
         drop(runtime);
-        let path = self.root.join(name);
+        env.prepare_for_closing().wait();
         let trash = self
             .root
             .join(format!(".dropped-{name}-{}", std::process::id()));
@@ -606,6 +644,17 @@ fn parse_pitr_target(raw: &str) -> Result<u64, String> {
 
 fn start_runtime(root: &Path, name: &str) -> Result<DatabaseRuntime, String> {
     let path = root.join(name);
+    // A whole-root sharded restore leaves its marker at the data root. Refuse
+    // to open any database while routing metadata is still being installed.
+    if let Some(marker) = nonodb_core::sharded_pitr::restore_in_progress(root)
+        .map_err(|e| format!("read data-root PITR marker: {e}"))?
+    {
+        return Err(format!(
+            "data root is mid-sharded-restore to {} ({} shards done); finish or resume it before starting the daemon",
+            marker.target_ms,
+            marker.shards_done.len()
+        ));
+    }
     fs::create_dir_all(&path).map_err(|e| format!("create database `{name}`: {e}"))?;
     if let Err(error) = crate::maintenance::compact_if_requested(&path) {
         tracing::warn!(
@@ -616,6 +665,22 @@ fn start_runtime(root: &Path, name: &str) -> Result<DatabaseRuntime, String> {
         );
     }
     let store = Arc::new(Store::open(&path).map_err(|e| format!("open database `{name}`: {e}"))?);
+    // Offline reshard commands (`nonodb-cli shard-add`/`shard-resume`/
+    // `shard-rollback`) only rewrite `catalog.json`. Reconcile the META_DB
+    // registry copy before serving a single request so no client ever sees the
+    // previous shard count or routing epoch. A registry that disagrees in an
+    // unreconcilable way fails the database open instead.
+    let registry = store
+        .sync_sharded_registry()
+        .map_err(|e| format!("sync sharded registry for `{name}`: {e}"))?;
+    if registry.changed() {
+        tracing::info!(
+            database = name,
+            updated = ?registry.updated,
+            skipped = ?registry.skipped,
+            "reconciled META-DB sharded registry from catalog.json"
+        );
+    }
     if let Some(raw) = std::env::var_os("NONODB_PITR_REPLAY_TO") {
         let raw = raw.to_string_lossy();
         let target = parse_pitr_target(&raw)?;
@@ -630,6 +695,48 @@ fn start_runtime(root: &Path, name: &str) -> Result<DatabaseRuntime, String> {
             "PITR startup replay completed"
         );
     }
+    // T13b: a sharded root replays every shard to one timestamp and never
+    // serves a mixed position. The durable marker is the guard: unless
+    // NONODB_PITR_REPLAY_TO resumes exactly that target, the database refuses
+    // to open instead of answering reads from half-restored shards.
+    let sharded_marker = nonodb_core::sharded_pitr::restore_in_progress(&path)
+        .map_err(|e| format!("read sharded PITR marker for `{name}`: {e}"))?;
+    if let Some(marker) = sharded_marker {
+        let target = match std::env::var_os("NONODB_PITR_REPLAY_TO") {
+            Some(raw) => parse_pitr_target(&raw.to_string_lossy())?,
+            None => {
+                return Err(format!(
+                    "database `{name}` is mid-sharded-restore to {} ({} shards done); \
+                     rerun the restore or set NONODB_PITR_REPLAY_TO={} before serving",
+                    marker.target_ms,
+                    marker.shards_done.len(),
+                    marker.target_ms
+                ))
+            }
+        };
+        if target != marker.target_ms {
+            return Err(format!(
+                "database `{name}` has an unfinished restore to {}; refusing to start a different target {target}",
+                marker.target_ms
+            ));
+        }
+        let options = nonodb_core::sharded_pitr::ShardedRestoreOptions {
+            wal_root: None,
+            allow_snapshot_only: false,
+            segment_bytes: crate::wal::segment_bytes(),
+        };
+        let report = nonodb_core::sharded_pitr::replay_sharded_to(&path, target, &options)
+            .map_err(|e| format!("sharded PITR resume for `{name}`: {e}"))?;
+        tracing::info!(
+            database = name,
+            target,
+            shards = report.shards.len(),
+            applied = report.applied,
+            "sharded PITR startup replay completed"
+        );
+    }
+    nonodb_core::sharded_pitr::assert_serving_safe(&path)
+        .map_err(|e| format!("refusing to serve database `{name}`: {e}"))?;
     let quota =
         Arc::new(Quota::load(name, &path).map_err(|e| format!("load quota for `{name}`: {e}"))?);
     let (write_tx, write_rx) = mpsc::channel::<WriteJob>();
@@ -708,8 +815,13 @@ fn install_restored(
 ) -> Result<DatabaseRuntime, String> {
     let path = root.join(name);
     fs::create_dir_all(&path).map_err(|error| format!("create restored database: {error}"))?;
-    fs::copy(source, path.join("data.mdb"))
-        .map_err(|error| format!("install restored data.mdb: {error}"))?;
+    if source.is_dir() {
+        copy_database_tree(source, &path)
+            .map_err(|error| format!("install restored database tree: {error}"))?;
+    } else {
+        fs::copy(source, path.join("data.mdb"))
+            .map_err(|error| format!("install restored data.mdb: {error}"))?;
+    }
     // Operational settings that live beside data.mdb should survive a restore.
     let quota = safety.join("quota.json");
     if quota.is_file() {
@@ -720,10 +832,14 @@ fn install_restored(
     let rebuild_path = path.clone();
     let store =
         Store::open(&rebuild_path).map_err(|error| format!("open restored data: {error}"))?;
+    let sharded = store.sharded_names().unwrap_or_default();
     for collection in store
         .collections()
         .map_err(|error| format!("list restored collections: {error}"))?
     {
+        if sharded.iter().any(|name| name == &collection) {
+            continue;
+        }
         store
             .collection(&collection)
             .map_err(|error| format!("open restored collection `{collection}`: {error}"))?
@@ -733,9 +849,53 @@ fn install_restored(
     let env = store.env().clone();
     drop(store);
     env.prepare_for_closing().wait();
-    let _ = fs::remove_file(path.join("lock.mdb"));
+    remove_database_locks(&path);
 
     start_runtime(root, name)
+}
+
+/// Copies a whole database directory (env `data.mdb` plus nested sharded
+/// catalogs, shards and sidecars) into `target`, which must be empty or
+/// already exist. LMDB lock files are never copied.
+fn copy_database_tree(source: &Path, target: &Path) -> Result<(), String> {
+    fs::create_dir_all(target).map_err(|error| format!("create {}: {error}", target.display()))?;
+    for entry in
+        fs::read_dir(source).map_err(|error| format!("read {}: {error}", source.display()))?
+    {
+        let entry = entry.map_err(|error| error.to_string())?;
+        let name = entry.file_name();
+        if name == "lock.mdb" || name == "quota.json" {
+            continue;
+        }
+        let from = entry.path();
+        let to = target.join(&name);
+        if entry
+            .file_type()
+            .map_err(|error| error.to_string())?
+            .is_dir()
+        {
+            copy_database_tree(&from, &to)?;
+        } else {
+            fs::copy(&from, &to)
+                .map_err(|error| format!("copy {} -> {}: {error}", from.display(), to.display()))?;
+        }
+    }
+    Ok(())
+}
+
+/// Removes `lock.mdb` at the database root and inside every nested shard so a
+/// restored or imported tree can be opened by this process.
+fn remove_database_locks(root: &Path) {
+    let _ = fs::remove_file(root.join("lock.mdb"));
+    let Ok(entries) = fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            remove_database_locks(&path);
+        }
+    }
 }
 
 fn cleanup_dropped(root: &Path) {
@@ -817,6 +977,106 @@ mod tests {
 
     fn temp_root() -> tempfile::TempDir {
         tempfile::tempdir().expect("temp dir")
+    }
+
+    fn shard_options(shards: usize) -> nonodb_core::shard::ShardOptions {
+        nonodb_core::shard::ShardOptions {
+            shards,
+            map_size: 64 * 1024 * 1024,
+            ..Default::default()
+        }
+    }
+
+    /// Creates a sharded `docs` collection in the default database the way the
+    /// daemon does: shard environments first, then the META_DB registration.
+    fn create_sharded_in_default(dir: &Path) -> Vec<String> {
+        let path = dir.join(DEFAULT_DATABASE);
+        let store = Store::open(&path).unwrap();
+        let ids: Vec<String> = (0..90).map(|index| format!("sync-{index:03}")).collect();
+        {
+            let docs =
+                nonodb_core::shard::ShardedCollection::create(&path, "docs", shard_options(2))
+                    .unwrap();
+            for (index, id) in ids.iter().enumerate() {
+                docs.insert_one(serde_json::json!({"_id": id, "v": index as i64}))
+                    .unwrap();
+            }
+            store.register_sharded("docs", docs.catalog()).unwrap();
+        }
+        ids
+    }
+
+    #[tokio::test]
+    async fn startup_syncs_registry_after_offline_reshard() {
+        let dir = temp_root();
+        let path = dir.path().join(DEFAULT_DATABASE);
+        let ids = create_sharded_in_default(dir.path());
+
+        // Offline `nonodb-cli shard-add`: only catalog.json changes.
+        let report = nonodb_core::shard::add_shard(&path, "docs").unwrap();
+        assert_eq!(report.shards_before, 2);
+        assert_eq!(report.shards_after, 3);
+        {
+            let store = Store::open(&path).unwrap();
+            let stale = store.sharded_registry("docs").unwrap().unwrap();
+            assert_eq!(
+                stale.shards.len(),
+                2,
+                "registry must be stale before startup"
+            );
+        }
+
+        // Daemon startup reconciles the registry from catalog.json.
+        let databases = Databases::open(dir.path()).unwrap();
+        let runtime = databases.default_runtime().await.unwrap();
+        let registry = runtime.store.sharded_registry("docs").unwrap().unwrap();
+        let catalog = runtime.store.sharded_catalog("docs").unwrap().unwrap();
+        assert_eq!(registry.version, catalog.version);
+        assert_eq!(registry.version, report.catalog_version_after);
+        assert_eq!(registry.routing_epoch, report.routing_epoch_after);
+        assert_eq!(registry.shards.len(), 3);
+        let info = runtime.store.sharded_catalog_info("docs").unwrap().unwrap();
+        assert_eq!(info.shard_count, 3);
+        drop(runtime);
+        drop(databases);
+
+        // Restart is a no-op: the registry already matches, data is intact.
+        let databases = Databases::open(dir.path()).unwrap();
+        let runtime = databases.default_runtime().await.unwrap();
+        let sync = runtime.store.sync_sharded_registry().unwrap();
+        assert!(!sync.changed());
+        assert_eq!(sync.unchanged, vec!["docs".to_string()]);
+        let docs = nonodb_core::shard::ShardedCollection::open(&path, "docs").unwrap();
+        assert_eq!(docs.shard_count(), 3);
+        for id in &ids {
+            assert!(docs.find_by_key(id).unwrap().is_some(), "lost {id}");
+        }
+    }
+
+    #[tokio::test]
+    async fn startup_fails_closed_when_registry_is_ahead() {
+        let dir = temp_root();
+        let path = dir.path().join(DEFAULT_DATABASE);
+        create_sharded_in_default(dir.path());
+        {
+            let store = Store::open(&path).unwrap();
+            let disk = nonodb_core::shard::read_catalog(&path.join("docs")).unwrap();
+            let mut ahead = disk.clone();
+            ahead.version = disk.version + 3;
+            store.register_sharded("docs", &ahead).unwrap();
+        }
+
+        // `Databases::open` opens the default database eagerly, so the daemon
+        // refuses to start instead of serving an ambiguous topology.
+        let error = match Databases::open(dir.path()) {
+            Ok(_) => panic!("startup must not serve an ambiguous sharded topology"),
+            Err(error) => error,
+        };
+        assert!(
+            error.contains("registry mismatch"),
+            "unexpected message: {error}"
+        );
+        assert!(error.contains("ahead"), "{error}");
     }
 
     #[tokio::test]

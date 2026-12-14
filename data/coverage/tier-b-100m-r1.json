@@ -1,0 +1,109 @@
+{
+  "artifact": "data/coverage/tier-b.json",
+  "tier": "B",
+  "named_scaling_sensitive": [
+    "insert_1000_total",
+    "update_1000_total",
+    "find_and_modify_200_total",
+    "delete_1000_total",
+    "create_index",
+    "set_collection_ttl"
+  ],
+  "archives": {
+    "1m": "data/fixtures/comparable-1m-root.clean",
+    "100m": "data/fixtures/shard-perf-write.clean.zst"
+  },
+  "sizes": {
+    "100m": {
+      "runs": [
+        {
+          "run": 1,
+          "restore_seconds": 0.0,
+          "documents_before": 100000045,
+          "free_before_gib": 86.01,
+          "ms": {
+            "insert_200_single": 1201.56,
+            "insert_800_batch": 19.063,
+            "insert_1000_total": 1220.623,
+            "update_1000_total": 2140.802,
+            "find_and_modify_200_total": 553.146,
+            "delete_1000_total": 2678.106,
+            "create_index": null,
+            "set_collection_ttl": 12.077
+          },
+          "not_measured": {
+            "create_index": "create_index attempt failed after 30.002s: timeout: request timed out"
+          },
+          "attempted": {
+            "create_index": true
+          }
+        }
+      ],
+      "medians": {
+        "insert_200_single": {
+          "median": 1201.56,
+          "min": 1201.56,
+          "max": 1201.56,
+          "runs": [
+            1201.56
+          ]
+        },
+        "insert_800_batch": {
+          "median": 19.063,
+          "min": 19.063,
+          "max": 19.063,
+          "runs": [
+            19.063
+          ]
+        },
+        "insert_1000_total": {
+          "median": 1220.623,
+          "min": 1220.623,
+          "max": 1220.623,
+          "runs": [
+            1220.623
+          ]
+        },
+        "update_1000_total": {
+          "median": 2140.802,
+          "min": 2140.802,
+          "max": 2140.802,
+          "runs": [
+            2140.802
+          ]
+        },
+        "find_and_modify_200_total": {
+          "median": 553.146,
+          "min": 553.146,
+          "max": 553.146,
+          "runs": [
+            553.146
+          ]
+        },
+        "delete_1000_total": {
+          "median": 2678.106,
+          "min": 2678.106,
+          "max": 2678.106,
+          "runs": [
+            2678.106
+          ]
+        },
+        "create_index": {
+          "median": null,
+          "min": null,
+          "max": null,
+          "runs": []
+        },
+        "set_collection_ttl": {
+          "median": 12.077,
+          "min": 12.077,
+          "max": 12.077,
+          "runs": [
+            12.077
+          ]
+        }
+      },
+      "documents": 100000045
+    }
+  }
+}

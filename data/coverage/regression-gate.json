@@ -1,0 +1,87 @@
+{
+  "artifact": "data/coverage/regression-gate.json",
+  "commit": "9f152d3a59ab19d7be9cda57b98e01085a997a5f",
+  "workspace_test": {
+    "status": "pass",
+    "evidence": {
+      "mode": "measured",
+      "command": "cargo test --workspace --quiet",
+      "suites": 58,
+      "passed": 839,
+      "failed": 0,
+      "detail": "58 suites, 839 passed, 0 failed"
+    }
+  },
+  "fmt_clippy": {
+    "status": "pass",
+    "evidence": {
+      "mode": "measured",
+      "fmt": 0,
+      "clippy": 0,
+      "detail": "clean"
+    }
+  },
+  "test_inventory": {
+    "tests_at_ad8f767": 827,
+    "tests_now": 836,
+    "delta": 9,
+    "deleted_test_files": [],
+    "ignored_now": 0,
+    "ignored_at_ad8f767": 0,
+    "note": "Nine per-shard replication tests and the sharded stream/replication assertions were added; no test was deleted, renamed away or ignored. The gate uses the normal workspace run plus the real shard-named tests, not the NONODB_TEST_SHARDED redirect proxy."
+  },
+  "untouched": {
+    "docs/appendix-b-matrix.json": {
+      "sha256_before": "94caa81c39cecd93fa83fb2f5302f531078486d4472d06f6ba517ded07293db5",
+      "sha256_now": "94caa81c39cecd93fa83fb2f5302f531078486d4472d06f6ba517ded07293db5",
+      "unchanged": true
+    },
+    "docs/sharding-perf-baseline.md": {
+      "changed": false
+    },
+    "thresholds": {
+      "tier_a_budget": "unchanged",
+      "tier_b_budget": "3.00x unchanged",
+      "matrix_denominator": 257,
+      "golden_denominator": 69
+    }
+  },
+  "measurement_build": {
+    "commit": "9f152d3a59ab19d7be9cda57b98e01085a997a5f",
+    "daemon_sha256": "22a9e7491d8a4206318dc9826f64a2479f8c8af108511e9782d000bca116fe18",
+    "new_operations": 143,
+    "new_operations_both_sizes": 143,
+    "tier_a_and_b_prior_build_commit": "9f152d3a59ab19d7be9cda57b98e01085a997a5f",
+    "note": "All timing artifacts in this commit name the same build commit and daemon sha. Tier B 100M remains explicitly not measured because the 60GB restore was OOM-killed.",
+    "rust_diff_from_measurement_to_final": "none; later commits add artifacts only",
+    "drill_evidence": [
+      "data/coverage/replication/drill-1m.json",
+      "data/coverage/replication/drill-100m.json"
+    ]
+  },
+  "golden_amendment": {
+    "denominator": 69,
+    "rows": [
+      "s02-003",
+      "s04-007",
+      "s04-011",
+      "s04-014",
+      "s05-001",
+      "s07-011",
+      "s09-004",
+      "s11-002",
+      "s14-023"
+    ],
+    "verify_golden": "data/coverage/golden-live.verify.json verdict pass, drift []"
+  },
+  "verdict": "pass",
+  "sharded_tests": {
+    "command": "cargo test -p nonodb-core --test shard --quiet",
+    "verdict": "pass",
+    "passed": 26,
+    "failed": 0,
+    "artifact": "data/coverage/cargo-shard-tests.log",
+    "sha256": "659d941986ae610a27f5d18cc7220320343dd73446b2703c5a78e2c6f7fbf781",
+    "note": "The shard integration binary includes 1-shard, 2-shard and 10-shard tests."
+  }
+}

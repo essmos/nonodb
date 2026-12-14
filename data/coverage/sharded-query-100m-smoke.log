@@ -1,0 +1,132 @@
+{
+ "fixture": "data/coverage-work/tier-a-100m",
+ "daemon_sha256": "7e70882eb1361a0145aaa58d6089cdbdb9fef614dd5c5ddd01b1a43c55c10c9a",
+ "documents": 100000045,
+ "sql_targeted_rows": [
+  {
+   "_id": "gh-34495359374-s00",
+   "actor": {
+    "country": "CH",
+    "id": 120176777,
+    "login": "szymon51",
+    "segment": "returning"
+   },
+   "amount": 123456,
+   "event": {
+    "id": "34495359374",
+    "public": true,
+    "source": "github",
+    "ts": "2024-01-01T00:00:00Z",
+    "ts_ms": 1704067200000,
+    "type": "PushEvent"
+   },
+   "flag": false,
+   "flags": {
+    "fraud": true,
+    "gift": false
+   },
+   "geo": {
+    "city": "Zurich",
+    "country": "CH",
+    "currency": "CHF",
+    "lat": 47.3769,
+    "lon": 8.5417,
+    "region": "zurich"
+   },
+   "metrics": {
+    "amount": 1221.29,
+    "discount": 0.1816,
+    "latency_ms": 3576,
+    "qty": 8
+   },
+   "nested": {
+    "a": 129,
+    "b": "txt-129",
+    "campaign": {
+     "channel": "search",
+     "id": "cmp-search"
+    },
+    "device": {
+     "browser": "Firefox",
+     "os": "Linux"
+    }
+   },
+   "payload": {
+    "comment": null,
+    "commits": [
+     {
+      "author": "Szymon51",
+      "message": "Add solution to product-except-self",
+      "sha": "07842f7a8347"
+     }
+    ],
+    "distinct_size": 1,
+    "issue": null,
+    "pull_request": null,
+    "ref": "refs/heads/main",
+    "size": 1
+   },
+   "qty": 8,
+   "region": "apac",
+   "repo": {
+    "fork": false,
+    "id": 734701920,
+    "language": "PHP",
+    "name": "szymon51/neetcode-150-problems",
+    "owner": "szymon51",
+    "stars": 129928
+   },
+   "status": "paid",
+   "symbol": "PHP",
+   "tags": [
+    "push",
+    "frontend",
+    "infra",
+    "cli"
+   ],
+   "tenant": "szymon51",
+   "text": "Add solution to product-except-self",
+   "ts": 1704067200000
+  }
+ ],
+ "sql_read_ms": 6.907,
+ "explain_ms": 1.583,
+ "explain": {
+  "estimates": {
+   "basis": "requested_ids",
+   "documents": 1
+  },
+  "filter": {
+   "_id": "gh-34495359374-s00"
+  },
+  "join": null,
+  "kind": "find",
+  "limit": null,
+  "limits": {
+   "max_docs": 38486958,
+   "max_find_docs": 100000
+  },
+  "merge": "single-shard",
+  "plan": "targeted",
+  "pushdown": [
+   {
+    "$match": {
+     "_id": "gh-34495359374-s00"
+    }
+   }
+  ],
+  "shard_key": "suffix",
+  "sharded": true,
+  "shards": 10,
+  "skip": 0,
+  "sort": [],
+  "stages": [
+   "$match"
+  ],
+  "targeted_shards": [
+   0
+  ]
+ },
+ "status": "restricted",
+ "reason": "100M smoke only; single targeted _id row; not a cross-shard scan or ratio measurement"
+}

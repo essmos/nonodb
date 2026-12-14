@@ -1,0 +1,1374 @@
+# HELP nonodb_requests_total HTTP data and watch requests.
+# TYPE nonodb_requests_total counter
+nonodb_requests_total 96
+# HELP nonodb_errors_total Error responses.
+# TYPE nonodb_errors_total counter
+nonodb_errors_total 0
+# HELP nonodb_read_ops_total Read operations handled.
+# TYPE nonodb_read_ops_total counter
+nonodb_read_ops_total 1
+# HELP nonodb_cache_hits_total Read-cache hits.
+# TYPE nonodb_cache_hits_total counter
+nonodb_cache_hits_total 0
+# HELP nonodb_cache_misses_total Read-cache misses.
+# TYPE nonodb_cache_misses_total counter
+nonodb_cache_misses_total 1
+# HELP nonodb_auto_index_created_total Automatic indexes created.
+# TYPE nonodb_auto_index_created_total counter
+nonodb_auto_index_created_total 0
+# HELP nonodb_auto_index_dropped_total Automatic indexes dropped.
+# TYPE nonodb_auto_index_dropped_total counter
+nonodb_auto_index_dropped_total 0
+# HELP nonodb_auto_index_build_ns_total Time spent building automatic indexes.
+# TYPE nonodb_auto_index_build_ns_total counter
+nonodb_auto_index_build_ns_total 0
+# HELP nonodb_auto_index_build_errors_total Failed automatic index builds.
+# TYPE nonodb_auto_index_build_errors_total counter
+nonodb_auto_index_build_errors_total 0
+# HELP nonodb_watch_streams_total Watch streams opened.
+# TYPE nonodb_watch_streams_total counter
+nonodb_watch_streams_total 0
+# HELP nonodb_watch_events_total Events delivered by watch.
+# TYPE nonodb_watch_events_total counter
+nonodb_watch_events_total 0
+# HELP nonodb_watch_timeouts_total Watch long-polls that timed out.
+# TYPE nonodb_watch_timeouts_total counter
+nonodb_watch_timeouts_total 0
+# HELP nonodb_watch_truncated_total Watch requests with an expired cursor.
+# TYPE nonodb_watch_truncated_total counter
+nonodb_watch_truncated_total 0
+# HELP nonodb_stream_claims_total Consumer-group batches claimed.
+# TYPE nonodb_stream_claims_total counter
+nonodb_stream_claims_total 0
+# HELP nonodb_stream_nacks_total Consumer-group batches released with nack.
+# TYPE nonodb_stream_nacks_total counter
+nonodb_stream_nacks_total 0
+# HELP nonodb_stream_dead_letters_total Consumer-group batches dead-lettered.
+# TYPE nonodb_stream_dead_letters_total counter
+nonodb_stream_dead_letters_total 0
+# HELP nonodb_stream_pruned_events_total Stream events dropped by offset retention.
+# TYPE nonodb_stream_pruned_events_total counter
+nonodb_stream_pruned_events_total 0
+# HELP nonodb_stream_lease_recoveries_total Expired stream leases requeued or dead-lettered by the janitor.
+# TYPE nonodb_stream_lease_recoveries_total counter
+nonodb_stream_lease_recoveries_total 0
+# HELP nonodb_watch_heartbeats_total Watch keepalive frames.
+# TYPE nonodb_watch_heartbeats_total counter
+nonodb_watch_heartbeats_total 0
+# HELP nonodb_watch_threshold_emitted_total Threshold events emitted.
+# TYPE nonodb_watch_threshold_emitted_total counter
+nonodb_watch_threshold_emitted_total 0
+# HELP nonodb_watch_threshold_suppressed_total Threshold events suppressed.
+# TYPE nonodb_watch_threshold_suppressed_total counter
+nonodb_watch_threshold_suppressed_total 0
+# HELP nonodb_collection_events_emitted_total Automatic collection events written.
+# TYPE nonodb_collection_events_emitted_total counter
+nonodb_collection_events_emitted_total 0
+# HELP nonodb_collection_events_suppressed_total Automatic collection events suppressed.
+# TYPE nonodb_collection_events_suppressed_total counter
+nonodb_collection_events_suppressed_total 0
+# HELP nonodb_sql_select_total SQL SELECT statements.
+# TYPE nonodb_sql_select_total counter
+nonodb_sql_select_total 0
+# HELP nonodb_sql_insert_total SQL INSERT statements.
+# TYPE nonodb_sql_insert_total counter
+nonodb_sql_insert_total 0
+# HELP nonodb_sql_update_total SQL UPDATE statements.
+# TYPE nonodb_sql_update_total counter
+nonodb_sql_update_total 0
+# HELP nonodb_sql_delete_total SQL DELETE statements.
+# TYPE nonodb_sql_delete_total counter
+nonodb_sql_delete_total 0
+# HELP nonodb_sql_errors_total SQL errors.
+# TYPE nonodb_sql_errors_total counter
+nonodb_sql_errors_total 0
+# HELP nonodb_sql_duration_ns_total Total SQL execution time.
+# TYPE nonodb_sql_duration_ns_total counter
+nonodb_sql_duration_ns_total 0
+# HELP nonodb_lookup_requests_total Ordered point lookup requests.
+# TYPE nonodb_lookup_requests_total counter
+nonodb_lookup_requests_total 0
+# HELP nonodb_lookup_explains_total Lookup plan explanations.
+# TYPE nonodb_lookup_explains_total counter
+nonodb_lookup_explains_total 0
+# HELP nonodb_lookup_keys_total Requested lookup keys including duplicates.
+# TYPE nonodb_lookup_keys_total counter
+nonodb_lookup_keys_total 0
+# HELP nonodb_lookup_unique_keys_total Distinct lookup keys after deduplication.
+# TYPE nonodb_lookup_unique_keys_total counter
+nonodb_lookup_unique_keys_total 0
+# HELP nonodb_lookup_found_total Lookup results that found a document.
+# TYPE nonodb_lookup_found_total counter
+nonodb_lookup_found_total 0
+# HELP nonodb_lookup_missing_total Lookup results with no document.
+# TYPE nonodb_lookup_missing_total counter
+nonodb_lookup_missing_total 0
+# HELP nonodb_lookup_documents_read_total Documents read from the main collection during lookups.
+# TYPE nonodb_lookup_documents_read_total counter
+nonodb_lookup_documents_read_total 0
+# HELP nonodb_lookup_index_entries_read_total Index entries examined during lookups.
+# TYPE nonodb_lookup_index_entries_read_total counter
+nonodb_lookup_index_entries_read_total 0
+# HELP nonodb_lookup_bytes_read_total Stored document and index bytes read during lookups.
+# TYPE nonodb_lookup_bytes_read_total counter
+nonodb_lookup_bytes_read_total 0
+# HELP nonodb_lookup_bytes_returned_total Stored result bytes returned by lookups.
+# TYPE nonodb_lookup_bytes_returned_total counter
+nonodb_lookup_bytes_returned_total 0
+# HELP nonodb_lookup_errors_total Failed lookup requests.
+# TYPE nonodb_lookup_errors_total counter
+nonodb_lookup_errors_total 0
+# HELP nonodb_lookup_duration_ns_total Total lookup execution time.
+# TYPE nonodb_lookup_duration_ns_total counter
+nonodb_lookup_duration_ns_total 0
+# HELP nonodb_batch_ops_total Operations inside read batches.
+# TYPE nonodb_batch_ops_total counter
+nonodb_batch_ops_total 0
+# HELP nonodb_write_ops_total Write operations executed.
+# TYPE nonodb_write_ops_total counter
+nonodb_write_ops_total 3
+# HELP nonodb_write_batches_total Write transactions committed.
+# TYPE nonodb_write_batches_total counter
+nonodb_write_batches_total 4
+# HELP nonodb_writer_idle_windows_total Adaptive writer idle windows.
+# TYPE nonodb_writer_idle_windows_total counter
+nonodb_writer_idle_windows_total 4
+# HELP nonodb_writer_base_windows_total Adaptive writer base windows.
+# TYPE nonodb_writer_base_windows_total counter
+nonodb_writer_base_windows_total 0
+# HELP nonodb_writer_pressure_windows_total Adaptive writer pressure windows.
+# TYPE nonodb_writer_pressure_windows_total counter
+nonodb_writer_pressure_windows_total 0
+# HELP nonodb_writer_max_windows_total Adaptive writer maximum windows.
+# TYPE nonodb_writer_max_windows_total counter
+nonodb_writer_max_windows_total 0
+# HELP nonodb_auth_failures_total Failed authentication attempts.
+# TYPE nonodb_auth_failures_total counter
+nonodb_auth_failures_total 0
+# HELP nonodb_auth_blocks_total IP lockouts started.
+# TYPE nonodb_auth_blocks_total counter
+nonodb_auth_blocks_total 0
+# HELP nonodb_auth_blocked_requests_total Requests rejected by IP lockout.
+# TYPE nonodb_auth_blocked_requests_total counter
+nonodb_auth_blocked_requests_total 0
+# HELP nonodb_collection_metrics_overflow_total Collection metric series rejected by the cap.
+# TYPE nonodb_collection_metrics_overflow_total counter
+nonodb_collection_metrics_overflow_total 0
+# HELP nonodb_latency_series_overflow_total Latency operation series rejected by the cap.
+# TYPE nonodb_latency_series_overflow_total counter
+nonodb_latency_series_overflow_total 0
+# HELP nonodb_commit_ns_total Total commit time including fsync.
+# TYPE nonodb_commit_ns_total counter
+nonodb_commit_ns_total 1967725
+# HELP nonodb_ttl_sweeps_total TTL sweeps performed.
+# TYPE nonodb_ttl_sweeps_total counter
+nonodb_ttl_sweeps_total 2
+# HELP nonodb_ts_retention_runs_total Automatic time-series retention passes.
+# TYPE nonodb_ts_retention_runs_total counter
+nonodb_ts_retention_runs_total 0
+# HELP nonodb_ts_retention_dropped_buckets_total Whole time-series buckets dropped by retention.
+# TYPE nonodb_ts_retention_dropped_buckets_total counter
+nonodb_ts_retention_dropped_buckets_total 0
+# HELP nonodb_ts_retention_boundary_buckets_total Time-series boundary buckets marked by retention.
+# TYPE nonodb_ts_retention_boundary_buckets_total counter
+nonodb_ts_retention_boundary_buckets_total 0
+# HELP nonodb_ts_retention_errors_total Failed time-series retention passes.
+# TYPE nonodb_ts_retention_errors_total counter
+nonodb_ts_retention_errors_total 0
+# HELP nonodb_ts_compaction_requests_total Offline time-series compaction requests written.
+# TYPE nonodb_ts_compaction_requests_total counter
+nonodb_ts_compaction_requests_total 0
+# HELP nonodb_ts_compactions_total Time-series compactions completed at startup.
+# TYPE nonodb_ts_compactions_total counter
+nonodb_ts_compactions_total 0
+# HELP nonodb_ts_compacted_bytes_total Bytes reclaimed by time-series compaction.
+# TYPE nonodb_ts_compacted_bytes_total counter
+nonodb_ts_compacted_bytes_total 0
+# HELP nonodb_ttl_expired_total Documents deleted by TTL.
+# TYPE nonodb_ttl_expired_total counter
+nonodb_ttl_expired_total 0
+# HELP nonodb_ttl_sweep_errors_total Failed TTL sweeps.
+# TYPE nonodb_ttl_sweep_errors_total counter
+nonodb_ttl_sweep_errors_total 1
+# HELP nonodb_auto_index_candidates Automatic-index candidates above threshold.
+# TYPE nonodb_auto_index_candidates gauge
+nonodb_auto_index_candidates 0
+# HELP nonodb_auto_index_active Automatic indexes currently tracked.
+# TYPE nonodb_auto_index_active gauge
+nonodb_auto_index_active 0
+# HELP nonodb_watch_active Currently open watch streams.
+# TYPE nonodb_watch_active gauge
+nonodb_watch_active 0
+# HELP nonodb_queue_len Writer queue length.
+# TYPE nonodb_queue_len gauge
+nonodb_queue_len 0
+# HELP nonodb_queue_peak Peak writer queue length since start.
+# TYPE nonodb_queue_peak gauge
+nonodb_queue_peak 1
+# HELP nonodb_writer_busy 1 while the writer is executing a batch.
+# TYPE nonodb_writer_busy gauge
+nonodb_writer_busy 0
+# HELP nonodb_writer_window_us Current adaptive writer window.
+# TYPE nonodb_writer_window_us gauge
+nonodb_writer_window_us 100
+# HELP nonodb_writer_avg_window_us Average adaptive writer window.
+# TYPE nonodb_writer_avg_window_us gauge
+nonodb_writer_avg_window_us 100
+# HELP nonodb_writer_last_batch_size Last writer batch size.
+# TYPE nonodb_writer_last_batch_size gauge
+nonodb_writer_last_batch_size 1
+# HELP nonodb_writer_fast_path_ratio Share of idle fast-path windows.
+# TYPE nonodb_writer_fast_path_ratio gauge
+nonodb_writer_fast_path_ratio 1
+# HELP nonodb_auth_blocked_clients Currently blocked client IPs.
+# TYPE nonodb_auth_blocked_clients gauge
+nonodb_auth_blocked_clients 0
+# HELP nonodb_replication_transport_errors_total Replication pull transport or decode errors.
+# TYPE nonodb_replication_transport_errors_total gauge
+nonodb_replication_transport_errors_total 0
+# HELP nonodb_replication_apply_errors_total Replication apply errors.
+# TYPE nonodb_replication_apply_errors_total gauge
+nonodb_replication_apply_errors_total 0
+# HELP nonodb_replication_applied_total Replication transactions applied successfully.
+# TYPE nonodb_replication_applied_total gauge
+nonodb_replication_applied_total 0
+# HELP nonodb_replication_last_success_unix Unix time of the last successful replication pull.
+# TYPE nonodb_replication_last_success_unix gauge
+nonodb_replication_last_success_unix 0
+# HELP nonodb_replication_retention_runs_total Automatic retention passes with at least one replica ack.
+# TYPE nonodb_replication_retention_runs_total gauge
+nonodb_replication_retention_runs_total 0
+# HELP nonodb_replication_pruned_total Replication log entries removed by automatic retention.
+# TYPE nonodb_replication_pruned_total gauge
+nonodb_replication_pruned_total 0
+# HELP nonodb_tls_revocation_refresh_total CRL refresh passes.
+# TYPE nonodb_tls_revocation_refresh_total gauge
+nonodb_tls_revocation_refresh_total 0
+# HELP nonodb_tls_revocation_refresh_errors_total CRL refresh passes with at least one failed source.
+# TYPE nonodb_tls_revocation_refresh_errors_total gauge
+nonodb_tls_revocation_refresh_errors_total 0
+# HELP nonodb_tls_revocation_revoked_total Client certificates rejected as revoked.
+# TYPE nonodb_tls_revocation_revoked_total gauge
+nonodb_tls_revocation_revoked_total 0
+# HELP nonodb_tls_revocation_unavailable_total Client connections whose revocation status could not be determined.
+# TYPE nonodb_tls_revocation_unavailable_total gauge
+nonodb_tls_revocation_unavailable_total 0
+# HELP nonodb_ttl_backlog Due TTL entries observed by the last sweep.
+# TYPE nonodb_ttl_backlog gauge
+nonodb_ttl_backlog 0
+# HELP nonodb_ts_collections Time-series collections observed by the last sweep.
+# TYPE nonodb_ts_collections gauge
+nonodb_ts_collections 0
+# HELP nonodb_ts_rows Live rows across time-series collections.
+# TYPE nonodb_ts_rows gauge
+nonodb_ts_rows 0
+# HELP nonodb_ts_deleted_rows Deleted time-series rows still occupying bucket payloads.
+# TYPE nonodb_ts_deleted_rows gauge
+nonodb_ts_deleted_rows 0
+# HELP nonodb_ts_buckets Time-series buckets across all collections.
+# TYPE nonodb_ts_buckets gauge
+nonodb_ts_buckets 0
+# HELP nonodb_ts_encoded_bytes Encoded time-series bucket bytes.
+# TYPE nonodb_ts_encoded_bytes gauge
+nonodb_ts_encoded_bytes 0
+# HELP nonodb_ts_raw_bytes Raw JSON bytes represented by time-series buckets.
+# TYPE nonodb_ts_raw_bytes gauge
+nonodb_ts_raw_bytes 0
+# HELP nonodb_avg_batch_size Write ops per committed write transaction.
+# TYPE nonodb_avg_batch_size gauge
+nonodb_avg_batch_size 0.75
+# HELP nonodb_avg_commit_us Average commit time in microseconds.
+# TYPE nonodb_avg_commit_us gauge
+nonodb_avg_commit_us 491.93125
+# HELP nonodb_memory_pressure Memory pressure level: 0 normal, 1 soft, 2 hard.
+# TYPE nonodb_memory_pressure gauge
+nonodb_memory_pressure 0
+# HELP nonodb_memory_used_bytes Anonymous RSS attributed to the process memory budget.
+# TYPE nonodb_memory_used_bytes gauge
+nonodb_memory_used_bytes 0
+# HELP nonodb_memory_reserved_bytes Bytes reserved by in-flight operations.
+# TYPE nonodb_memory_reserved_bytes gauge
+nonodb_memory_reserved_bytes 0
+# HELP nonodb_memory_limit_bytes Configured memory budget.
+# TYPE nonodb_memory_limit_bytes gauge
+nonodb_memory_limit_bytes 0
+# HELP nonodb_request_duration_seconds End-to-end request latency by operation.
+# TYPE nonodb_request_duration_seconds histogram
+nonodb_request_duration_seconds_bucket{op="create_collection",le="0.0001"} 0
+nonodb_request_duration_seconds_bucket{op="create_collection",le="0.0005"} 0
+nonodb_request_duration_seconds_bucket{op="create_collection",le="0.001"} 0
+nonodb_request_duration_seconds_bucket{op="create_collection",le="0.0025"} 0
+nonodb_request_duration_seconds_bucket{op="create_collection",le="0.005"} 0
+nonodb_request_duration_seconds_bucket{op="create_collection",le="0.01"} 0
+nonodb_request_duration_seconds_bucket{op="create_collection",le="0.025"} 1
+nonodb_request_duration_seconds_bucket{op="create_collection",le="0.05"} 3
+nonodb_request_duration_seconds_bucket{op="create_collection",le="0.1"} 4
+nonodb_request_duration_seconds_bucket{op="create_collection",le="0.25"} 4
+nonodb_request_duration_seconds_bucket{op="create_collection",le="0.5"} 4
+nonodb_request_duration_seconds_bucket{op="create_collection",le="1"} 4
+nonodb_request_duration_seconds_bucket{op="create_collection",le="2.5"} 4
+nonodb_request_duration_seconds_bucket{op="create_collection",le="5"} 4
+nonodb_request_duration_seconds_bucket{op="create_collection",le="10"} 4
+nonodb_request_duration_seconds_bucket{op="create_collection",le="30"} 4
+nonodb_request_duration_seconds_bucket{op="create_collection",le="60"} 4
+nonodb_request_duration_seconds_bucket{op="create_collection",le="+Inf"} 4
+nonodb_request_duration_seconds_sum{op="create_collection"} 0.148629261
+nonodb_request_duration_seconds_count{op="create_collection"} 4
+nonodb_request_duration_seconds_bucket{op="insert_many",le="0.0001"} 0
+nonodb_request_duration_seconds_bucket{op="insert_many",le="0.0005"} 0
+nonodb_request_duration_seconds_bucket{op="insert_many",le="0.001"} 0
+nonodb_request_duration_seconds_bucket{op="insert_many",le="0.0025"} 0
+nonodb_request_duration_seconds_bucket{op="insert_many",le="0.005"} 0
+nonodb_request_duration_seconds_bucket{op="insert_many",le="0.01"} 2
+nonodb_request_duration_seconds_bucket{op="insert_many",le="0.025"} 90
+nonodb_request_duration_seconds_bucket{op="insert_many",le="0.05"} 90
+nonodb_request_duration_seconds_bucket{op="insert_many",le="0.1"} 91
+nonodb_request_duration_seconds_bucket{op="insert_many",le="0.25"} 91
+nonodb_request_duration_seconds_bucket{op="insert_many",le="0.5"} 91
+nonodb_request_duration_seconds_bucket{op="insert_many",le="1"} 91
+nonodb_request_duration_seconds_bucket{op="insert_many",le="2.5"} 91
+nonodb_request_duration_seconds_bucket{op="insert_many",le="5"} 91
+nonodb_request_duration_seconds_bucket{op="insert_many",le="10"} 91
+nonodb_request_duration_seconds_bucket{op="insert_many",le="30"} 91
+nonodb_request_duration_seconds_bucket{op="insert_many",le="60"} 91
+nonodb_request_duration_seconds_bucket{op="insert_many",le="+Inf"} 91
+nonodb_request_duration_seconds_sum{op="insert_many"} 1.624486113
+nonodb_request_duration_seconds_count{op="insert_many"} 91
+nonodb_request_duration_seconds_bucket{op="list_collections",le="0.0001"} 0
+nonodb_request_duration_seconds_bucket{op="list_collections",le="0.0005"} 0
+nonodb_request_duration_seconds_bucket{op="list_collections",le="0.001"} 0
+nonodb_request_duration_seconds_bucket{op="list_collections",le="0.0025"} 0
+nonodb_request_duration_seconds_bucket{op="list_collections",le="0.005"} 1
+nonodb_request_duration_seconds_bucket{op="list_collections",le="0.01"} 1
+nonodb_request_duration_seconds_bucket{op="list_collections",le="0.025"} 1
+nonodb_request_duration_seconds_bucket{op="list_collections",le="0.05"} 1
+nonodb_request_duration_seconds_bucket{op="list_collections",le="0.1"} 1
+nonodb_request_duration_seconds_bucket{op="list_collections",le="0.25"} 1
+nonodb_request_duration_seconds_bucket{op="list_collections",le="0.5"} 1
+nonodb_request_duration_seconds_bucket{op="list_collections",le="1"} 1
+nonodb_request_duration_seconds_bucket{op="list_collections",le="2.5"} 1
+nonodb_request_duration_seconds_bucket{op="list_collections",le="5"} 1
+nonodb_request_duration_seconds_bucket{op="list_collections",le="10"} 1
+nonodb_request_duration_seconds_bucket{op="list_collections",le="30"} 1
+nonodb_request_duration_seconds_bucket{op="list_collections",le="60"} 1
+nonodb_request_duration_seconds_bucket{op="list_collections",le="+Inf"} 1
+nonodb_request_duration_seconds_sum{op="list_collections"} 0.00447589
+nonodb_request_duration_seconds_count{op="list_collections"} 1
+# HELP nonodb_lookup_duration_seconds Lookup latency by operation.
+# TYPE nonodb_lookup_duration_seconds histogram
+# HELP nonodb_collection_requests_total Requests that touched a collection.
+# TYPE nonodb_collection_requests_total counter
+nonodb_collection_requests_total{database="default",collection="epochdocs"} 2
+nonodb_collection_requests_total{database="default",collection="mapfull"} 89
+nonodb_collection_requests_total{database="default",collection="skewdocs"} 2
+nonodb_collection_requests_total{database="default",collection="writedocs"} 2
+# HELP nonodb_collection_read_ops_total Successful read requests for a collection.
+# TYPE nonodb_collection_read_ops_total counter
+nonodb_collection_read_ops_total{database="default",collection="epochdocs"} 0
+nonodb_collection_read_ops_total{database="default",collection="mapfull"} 0
+nonodb_collection_read_ops_total{database="default",collection="skewdocs"} 0
+nonodb_collection_read_ops_total{database="default",collection="writedocs"} 0
+# HELP nonodb_collection_write_requests_total Successful write requests for a collection.
+# TYPE nonodb_collection_write_requests_total counter
+nonodb_collection_write_requests_total{database="default",collection="epochdocs"} 2
+nonodb_collection_write_requests_total{database="default",collection="mapfull"} 89
+nonodb_collection_write_requests_total{database="default",collection="skewdocs"} 2
+nonodb_collection_write_requests_total{database="default",collection="writedocs"} 2
+# HELP nonodb_collection_cache_hits_total Read-cache hits for a collection.
+# TYPE nonodb_collection_cache_hits_total counter
+nonodb_collection_cache_hits_total{database="default",collection="epochdocs"} 0
+nonodb_collection_cache_hits_total{database="default",collection="mapfull"} 0
+nonodb_collection_cache_hits_total{database="default",collection="skewdocs"} 0
+nonodb_collection_cache_hits_total{database="default",collection="writedocs"} 0
+# HELP nonodb_collection_cache_misses_total Read-cache misses for a collection.
+# TYPE nonodb_collection_cache_misses_total counter
+nonodb_collection_cache_misses_total{database="default",collection="epochdocs"} 0
+nonodb_collection_cache_misses_total{database="default",collection="mapfull"} 0
+nonodb_collection_cache_misses_total{database="default",collection="skewdocs"} 0
+nonodb_collection_cache_misses_total{database="default",collection="writedocs"} 0
+# HELP nonodb_collection_errors_total Failed requests for a collection.
+# TYPE nonodb_collection_errors_total counter
+nonodb_collection_errors_total{database="default",collection="epochdocs"} 0
+nonodb_collection_errors_total{database="default",collection="mapfull"} 0
+nonodb_collection_errors_total{database="default",collection="skewdocs"} 0
+nonodb_collection_errors_total{database="default",collection="writedocs"} 0
+# HELP nonodb_collection_request_ns_total Total request time for a collection.
+# TYPE nonodb_collection_request_ns_total counter
+nonodb_collection_request_ns_total{database="default",collection="epochdocs"} 47381158
+nonodb_collection_request_ns_total{database="default",collection="mapfull"} 1607475284
+nonodb_collection_request_ns_total{database="default",collection="skewdocs"} 67471712
+nonodb_collection_request_ns_total{database="default",collection="writedocs"} 48544512
+# HELP nonodb_collection_last_request_us Last request duration for a collection.
+# TYPE nonodb_collection_last_request_us gauge
+nonodb_collection_last_request_us{database="default",collection="epochdocs"} 11518.399
+nonodb_collection_last_request_us{database="default",collection="mapfull"} 16276.728
+nonodb_collection_last_request_us{database="default",collection="skewdocs"} 8648.799
+nonodb_collection_last_request_us{database="default",collection="writedocs"} 5701.424
+# HELP nonodb_collection_avg_request_us Average request duration for a collection.
+# TYPE nonodb_collection_avg_request_us gauge
+nonodb_collection_avg_request_us{database="default",collection="epochdocs"} 23690.579
+nonodb_collection_avg_request_us{database="default",collection="mapfull"} 18061.52004494382
+nonodb_collection_avg_request_us{database="default",collection="skewdocs"} 33735.856
+nonodb_collection_avg_request_us{database="default",collection="writedocs"} 24272.256
+# HELP nonodb_collection_requests_last_minute Requests in the rolling last minute.
+# TYPE nonodb_collection_requests_last_minute gauge
+nonodb_collection_requests_last_minute{database="default",collection="epochdocs"} 2
+nonodb_collection_requests_last_minute{database="default",collection="mapfull"} 89
+nonodb_collection_requests_last_minute{database="default",collection="skewdocs"} 2
+nonodb_collection_requests_last_minute{database="default",collection="writedocs"} 2
+# HELP nonodb_collection_avg_requests_per_second Average requests per second over the last minute.
+# TYPE nonodb_collection_avg_requests_per_second gauge
+nonodb_collection_avg_requests_per_second{database="default",collection="epochdocs"} 0.03333333333333333
+nonodb_collection_avg_requests_per_second{database="default",collection="mapfull"} 1.4833333333333334
+nonodb_collection_avg_requests_per_second{database="default",collection="skewdocs"} 0.03333333333333333
+nonodb_collection_avg_requests_per_second{database="default",collection="writedocs"} 0.03333333333333333
+# HELP nonodb_index_build_active 1 while an index backfill is active.
+# TYPE nonodb_index_build_active gauge
+# HELP nonodb_index_build_processed Documents processed by an index backfill.
+# TYPE nonodb_index_build_processed gauge
+# HELP nonodb_index_build_total Documents planned for an index backfill.
+# TYPE nonodb_index_build_total gauge
+# HELP nonodb_index_build_elapsed_ms Elapsed index backfill time.
+# TYPE nonodb_index_build_elapsed_ms gauge
+# HELP nonodb_disk_total_bytes Filesystem capacity.
+# TYPE nonodb_disk_total_bytes gauge
+nonodb_disk_total_bytes{mount="data"} 332859965440
+# HELP nonodb_disk_free_bytes Filesystem free space.
+# TYPE nonodb_disk_free_bytes gauge
+nonodb_disk_free_bytes{mount="data"} 46442872832
+# HELP nonodb_disk_used_bytes Filesystem used space.
+# TYPE nonodb_disk_used_bytes gauge
+nonodb_disk_used_bytes{mount="data"} 286417092608
+# HELP nonodb_disk_used_ratio Filesystem used ratio.
+# TYPE nonodb_disk_used_ratio gauge
+nonodb_disk_used_ratio{mount="data"} 0.8604732390372983
+# HELP nonodb_wal_bytes Bytes used by retained PITR WAL segments.
+# TYPE nonodb_wal_bytes gauge
+# HELP nonodb_wal_oldest_age_seconds Age of the oldest retained WAL segment.
+# TYPE nonodb_wal_oldest_age_seconds gauge
+# HELP nonodb_wal_last_sequence Highest sequence archived in the WAL.
+# TYPE nonodb_wal_last_sequence gauge
+# HELP nonodb_wal_full 1 when the WAL hard limit blocks writes.
+# TYPE nonodb_wal_full gauge
+# HELP nonodb_pitr_available 1 when a snapshot plus WAL can serve a PITR restore.
+# TYPE nonodb_pitr_available gauge
+# HELP nonodb_wal_pruned_bytes_total WAL bytes removed by snapshot-covered retention.
+# TYPE nonodb_wal_pruned_bytes_total counter
+# HELP nonodb_snapshot_success_total Successful snapshots.
+# TYPE nonodb_snapshot_success_total counter
+# HELP nonodb_snapshot_failures_total Failed snapshots.
+# TYPE nonodb_snapshot_failures_total counter
+# HELP nonodb_snapshot_last_success_timestamp_seconds Unix time of the last successful snapshot.
+# TYPE nonodb_snapshot_last_success_timestamp_seconds gauge
+# HELP nonodb_snapshot_last_failure_timestamp_seconds Unix time of the last failed snapshot.
+# TYPE nonodb_snapshot_last_failure_timestamp_seconds gauge
+# HELP nonodb_snapshot_age_seconds Age of the last successful snapshot.
+# TYPE nonodb_snapshot_age_seconds gauge
+# HELP nonodb_snapshot_last_duration_ms Duration of the last successful snapshot.
+# TYPE nonodb_snapshot_last_duration_ms gauge
+# HELP nonodb_shard_catalog_version Published shard catalog version.
+# TYPE nonodb_shard_catalog_version gauge
+nonodb_shard_catalog_version{database="default",collection="docs",shard="0"} 1
+nonodb_shard_catalog_version{database="default",collection="docs",shard="1"} 1
+nonodb_shard_catalog_version{database="default",collection="docs",shard="2"} 1
+nonodb_shard_catalog_version{database="default",collection="docs",shard="3"} 1
+nonodb_shard_catalog_version{database="default",collection="docs",shard="4"} 1
+nonodb_shard_catalog_version{database="default",collection="docs",shard="5"} 1
+nonodb_shard_catalog_version{database="default",collection="docs",shard="6"} 1
+nonodb_shard_catalog_version{database="default",collection="docs",shard="7"} 1
+nonodb_shard_catalog_version{database="default",collection="docs",shard="8"} 1
+nonodb_shard_catalog_version{database="default",collection="docs",shard="9"} 1
+nonodb_shard_catalog_version{database="default",collection="epochdocs",shard="0"} 1
+nonodb_shard_catalog_version{database="default",collection="epochdocs",shard="1"} 1
+nonodb_shard_catalog_version{database="default",collection="epochdocs",shard="2"} 1
+nonodb_shard_catalog_version{database="default",collection="epochdocs",shard="3"} 1
+nonodb_shard_catalog_version{database="default",collection="epochdocs",shard="4"} 1
+nonodb_shard_catalog_version{database="default",collection="epochdocs",shard="5"} 1
+nonodb_shard_catalog_version{database="default",collection="epochdocs",shard="6"} 1
+nonodb_shard_catalog_version{database="default",collection="epochdocs",shard="7"} 1
+nonodb_shard_catalog_version{database="default",collection="epochdocs",shard="8"} 1
+nonodb_shard_catalog_version{database="default",collection="epochdocs",shard="9"} 1
+nonodb_shard_catalog_version{database="default",collection="mapfull",shard="0"} 1
+nonodb_shard_catalog_version{database="default",collection="mapfull",shard="1"} 1
+nonodb_shard_catalog_version{database="default",collection="skewdocs",shard="0"} 1
+nonodb_shard_catalog_version{database="default",collection="skewdocs",shard="1"} 1
+nonodb_shard_catalog_version{database="default",collection="skewdocs",shard="2"} 1
+nonodb_shard_catalog_version{database="default",collection="skewdocs",shard="3"} 1
+nonodb_shard_catalog_version{database="default",collection="skewdocs",shard="4"} 1
+nonodb_shard_catalog_version{database="default",collection="skewdocs",shard="5"} 1
+nonodb_shard_catalog_version{database="default",collection="skewdocs",shard="6"} 1
+nonodb_shard_catalog_version{database="default",collection="skewdocs",shard="7"} 1
+nonodb_shard_catalog_version{database="default",collection="skewdocs",shard="8"} 1
+nonodb_shard_catalog_version{database="default",collection="skewdocs",shard="9"} 1
+nonodb_shard_catalog_version{database="default",collection="writedocs",shard="0"} 1
+nonodb_shard_catalog_version{database="default",collection="writedocs",shard="1"} 1
+nonodb_shard_catalog_version{database="default",collection="writedocs",shard="2"} 1
+nonodb_shard_catalog_version{database="default",collection="writedocs",shard="3"} 1
+nonodb_shard_catalog_version{database="default",collection="writedocs",shard="4"} 1
+nonodb_shard_catalog_version{database="default",collection="writedocs",shard="5"} 1
+nonodb_shard_catalog_version{database="default",collection="writedocs",shard="6"} 1
+nonodb_shard_catalog_version{database="default",collection="writedocs",shard="7"} 1
+nonodb_shard_catalog_version{database="default",collection="writedocs",shard="8"} 1
+nonodb_shard_catalog_version{database="default",collection="writedocs",shard="9"} 1
+# HELP nonodb_shard_routing_epoch Catalog routing epoch used for this shard's routing map.
+# TYPE nonodb_shard_routing_epoch gauge
+nonodb_shard_routing_epoch{database="default",collection="docs",shard="0"} 1
+nonodb_shard_routing_epoch{database="default",collection="docs",shard="1"} 1
+nonodb_shard_routing_epoch{database="default",collection="docs",shard="2"} 1
+nonodb_shard_routing_epoch{database="default",collection="docs",shard="3"} 1
+nonodb_shard_routing_epoch{database="default",collection="docs",shard="4"} 1
+nonodb_shard_routing_epoch{database="default",collection="docs",shard="5"} 1
+nonodb_shard_routing_epoch{database="default",collection="docs",shard="6"} 1
+nonodb_shard_routing_epoch{database="default",collection="docs",shard="7"} 1
+nonodb_shard_routing_epoch{database="default",collection="docs",shard="8"} 1
+nonodb_shard_routing_epoch{database="default",collection="docs",shard="9"} 1
+nonodb_shard_routing_epoch{database="default",collection="epochdocs",shard="0"} 1
+nonodb_shard_routing_epoch{database="default",collection="epochdocs",shard="1"} 1
+nonodb_shard_routing_epoch{database="default",collection="epochdocs",shard="2"} 1
+nonodb_shard_routing_epoch{database="default",collection="epochdocs",shard="3"} 1
+nonodb_shard_routing_epoch{database="default",collection="epochdocs",shard="4"} 1
+nonodb_shard_routing_epoch{database="default",collection="epochdocs",shard="5"} 1
+nonodb_shard_routing_epoch{database="default",collection="epochdocs",shard="6"} 1
+nonodb_shard_routing_epoch{database="default",collection="epochdocs",shard="7"} 1
+nonodb_shard_routing_epoch{database="default",collection="epochdocs",shard="8"} 1
+nonodb_shard_routing_epoch{database="default",collection="epochdocs",shard="9"} 1
+nonodb_shard_routing_epoch{database="default",collection="mapfull",shard="0"} 1
+nonodb_shard_routing_epoch{database="default",collection="mapfull",shard="1"} 1
+nonodb_shard_routing_epoch{database="default",collection="skewdocs",shard="0"} 1
+nonodb_shard_routing_epoch{database="default",collection="skewdocs",shard="1"} 1
+nonodb_shard_routing_epoch{database="default",collection="skewdocs",shard="2"} 1
+nonodb_shard_routing_epoch{database="default",collection="skewdocs",shard="3"} 1
+nonodb_shard_routing_epoch{database="default",collection="skewdocs",shard="4"} 1
+nonodb_shard_routing_epoch{database="default",collection="skewdocs",shard="5"} 1
+nonodb_shard_routing_epoch{database="default",collection="skewdocs",shard="6"} 1
+nonodb_shard_routing_epoch{database="default",collection="skewdocs",shard="7"} 1
+nonodb_shard_routing_epoch{database="default",collection="skewdocs",shard="8"} 1
+nonodb_shard_routing_epoch{database="default",collection="skewdocs",shard="9"} 1
+nonodb_shard_routing_epoch{database="default",collection="writedocs",shard="0"} 1
+nonodb_shard_routing_epoch{database="default",collection="writedocs",shard="1"} 1
+nonodb_shard_routing_epoch{database="default",collection="writedocs",shard="2"} 1
+nonodb_shard_routing_epoch{database="default",collection="writedocs",shard="3"} 1
+nonodb_shard_routing_epoch{database="default",collection="writedocs",shard="4"} 1
+nonodb_shard_routing_epoch{database="default",collection="writedocs",shard="5"} 1
+nonodb_shard_routing_epoch{database="default",collection="writedocs",shard="6"} 1
+nonodb_shard_routing_epoch{database="default",collection="writedocs",shard="7"} 1
+nonodb_shard_routing_epoch{database="default",collection="writedocs",shard="8"} 1
+nonodb_shard_routing_epoch{database="default",collection="writedocs",shard="9"} 1
+# HELP nonodb_shard_map_size_bytes Live LMDB map size of one physical shard environment.
+# TYPE nonodb_shard_map_size_bytes gauge
+nonodb_shard_map_size_bytes{database="default",collection="docs",shard="0"} 33554432
+nonodb_shard_map_size_bytes{database="default",collection="docs",shard="1"} 33554432
+nonodb_shard_map_size_bytes{database="default",collection="docs",shard="2"} 33554432
+nonodb_shard_map_size_bytes{database="default",collection="docs",shard="3"} 33554432
+nonodb_shard_map_size_bytes{database="default",collection="docs",shard="4"} 33554432
+nonodb_shard_map_size_bytes{database="default",collection="docs",shard="5"} 33554432
+nonodb_shard_map_size_bytes{database="default",collection="docs",shard="6"} 33554432
+nonodb_shard_map_size_bytes{database="default",collection="docs",shard="7"} 33554432
+nonodb_shard_map_size_bytes{database="default",collection="docs",shard="8"} 33554432
+nonodb_shard_map_size_bytes{database="default",collection="docs",shard="9"} 33554432
+nonodb_shard_map_size_bytes{database="default",collection="epochdocs",shard="0"} 33554432
+nonodb_shard_map_size_bytes{database="default",collection="epochdocs",shard="1"} 33554432
+nonodb_shard_map_size_bytes{database="default",collection="epochdocs",shard="2"} 33554432
+nonodb_shard_map_size_bytes{database="default",collection="epochdocs",shard="3"} 33554432
+nonodb_shard_map_size_bytes{database="default",collection="epochdocs",shard="4"} 33554432
+nonodb_shard_map_size_bytes{database="default",collection="epochdocs",shard="5"} 33554432
+nonodb_shard_map_size_bytes{database="default",collection="epochdocs",shard="6"} 33554432
+nonodb_shard_map_size_bytes{database="default",collection="epochdocs",shard="7"} 33554432
+nonodb_shard_map_size_bytes{database="default",collection="epochdocs",shard="8"} 33554432
+nonodb_shard_map_size_bytes{database="default",collection="epochdocs",shard="9"} 33554432
+nonodb_shard_map_size_bytes{database="default",collection="mapfull",shard="0"} 8388608
+nonodb_shard_map_size_bytes{database="default",collection="mapfull",shard="1"} 8388608
+nonodb_shard_map_size_bytes{database="default",collection="skewdocs",shard="0"} 33554432
+nonodb_shard_map_size_bytes{database="default",collection="skewdocs",shard="1"} 33554432
+nonodb_shard_map_size_bytes{database="default",collection="skewdocs",shard="2"} 33554432
+nonodb_shard_map_size_bytes{database="default",collection="skewdocs",shard="3"} 33554432
+nonodb_shard_map_size_bytes{database="default",collection="skewdocs",shard="4"} 33554432
+nonodb_shard_map_size_bytes{database="default",collection="skewdocs",shard="5"} 33554432
+nonodb_shard_map_size_bytes{database="default",collection="skewdocs",shard="6"} 33554432
+nonodb_shard_map_size_bytes{database="default",collection="skewdocs",shard="7"} 33554432
+nonodb_shard_map_size_bytes{database="default",collection="skewdocs",shard="8"} 33554432
+nonodb_shard_map_size_bytes{database="default",collection="skewdocs",shard="9"} 33554432
+nonodb_shard_map_size_bytes{database="default",collection="writedocs",shard="0"} 33554432
+nonodb_shard_map_size_bytes{database="default",collection="writedocs",shard="1"} 33554432
+nonodb_shard_map_size_bytes{database="default",collection="writedocs",shard="2"} 33554432
+nonodb_shard_map_size_bytes{database="default",collection="writedocs",shard="3"} 33554432
+nonodb_shard_map_size_bytes{database="default",collection="writedocs",shard="4"} 33554432
+nonodb_shard_map_size_bytes{database="default",collection="writedocs",shard="5"} 33554432
+nonodb_shard_map_size_bytes{database="default",collection="writedocs",shard="6"} 33554432
+nonodb_shard_map_size_bytes{database="default",collection="writedocs",shard="7"} 33554432
+nonodb_shard_map_size_bytes{database="default",collection="writedocs",shard="8"} 33554432
+nonodb_shard_map_size_bytes{database="default",collection="writedocs",shard="9"} 33554432
+# HELP nonodb_shard_map_used_ratio LMDB high-water bytes divided by this shard's own map size.
+# TYPE nonodb_shard_map_used_ratio gauge
+nonodb_shard_map_used_ratio{database="default",collection="docs",shard="0"} 0.0013427734375
+nonodb_shard_map_used_ratio{database="default",collection="docs",shard="1"} 0.0013427734375
+nonodb_shard_map_used_ratio{database="default",collection="docs",shard="2"} 0.0013427734375
+nonodb_shard_map_used_ratio{database="default",collection="docs",shard="3"} 0.0013427734375
+nonodb_shard_map_used_ratio{database="default",collection="docs",shard="4"} 0.0013427734375
+nonodb_shard_map_used_ratio{database="default",collection="docs",shard="5"} 0.0013427734375
+nonodb_shard_map_used_ratio{database="default",collection="docs",shard="6"} 0.0013427734375
+nonodb_shard_map_used_ratio{database="default",collection="docs",shard="7"} 0.0013427734375
+nonodb_shard_map_used_ratio{database="default",collection="docs",shard="8"} 0.0013427734375
+nonodb_shard_map_used_ratio{database="default",collection="docs",shard="9"} 0.0013427734375
+nonodb_shard_map_used_ratio{database="default",collection="epochdocs",shard="0"} 0.0013427734375
+nonodb_shard_map_used_ratio{database="default",collection="epochdocs",shard="1"} 0.0013427734375
+nonodb_shard_map_used_ratio{database="default",collection="epochdocs",shard="2"} 0.0013427734375
+nonodb_shard_map_used_ratio{database="default",collection="epochdocs",shard="3"} 0.0013427734375
+nonodb_shard_map_used_ratio{database="default",collection="epochdocs",shard="4"} 0.0013427734375
+nonodb_shard_map_used_ratio{database="default",collection="epochdocs",shard="5"} 0.0013427734375
+nonodb_shard_map_used_ratio{database="default",collection="epochdocs",shard="6"} 0.0013427734375
+nonodb_shard_map_used_ratio{database="default",collection="epochdocs",shard="7"} 0.0013427734375
+nonodb_shard_map_used_ratio{database="default",collection="epochdocs",shard="8"} 0.0013427734375
+nonodb_shard_map_used_ratio{database="default",collection="epochdocs",shard="9"} 0.0013427734375
+nonodb_shard_map_used_ratio{database="default",collection="mapfull",shard="0"} 0.87109375
+nonodb_shard_map_used_ratio{database="default",collection="mapfull",shard="1"} 0.87109375
+nonodb_shard_map_used_ratio{database="default",collection="skewdocs",shard="0"} 0.0015869140625
+nonodb_shard_map_used_ratio{database="default",collection="skewdocs",shard="1"} 0.0013427734375
+nonodb_shard_map_used_ratio{database="default",collection="skewdocs",shard="2"} 0.0013427734375
+nonodb_shard_map_used_ratio{database="default",collection="skewdocs",shard="3"} 0.0013427734375
+nonodb_shard_map_used_ratio{database="default",collection="skewdocs",shard="4"} 0.0013427734375
+nonodb_shard_map_used_ratio{database="default",collection="skewdocs",shard="5"} 0.0013427734375
+nonodb_shard_map_used_ratio{database="default",collection="skewdocs",shard="6"} 0.0013427734375
+nonodb_shard_map_used_ratio{database="default",collection="skewdocs",shard="7"} 0.0013427734375
+nonodb_shard_map_used_ratio{database="default",collection="skewdocs",shard="8"} 0.0013427734375
+nonodb_shard_map_used_ratio{database="default",collection="skewdocs",shard="9"} 0.0013427734375
+nonodb_shard_map_used_ratio{database="default",collection="writedocs",shard="0"} 0.0013427734375
+nonodb_shard_map_used_ratio{database="default",collection="writedocs",shard="1"} 0.0013427734375
+nonodb_shard_map_used_ratio{database="default",collection="writedocs",shard="2"} 0.0013427734375
+nonodb_shard_map_used_ratio{database="default",collection="writedocs",shard="3"} 0.0013427734375
+nonodb_shard_map_used_ratio{database="default",collection="writedocs",shard="4"} 0.0013427734375
+nonodb_shard_map_used_ratio{database="default",collection="writedocs",shard="5"} 0.0013427734375
+nonodb_shard_map_used_ratio{database="default",collection="writedocs",shard="6"} 0.0013427734375
+nonodb_shard_map_used_ratio{database="default",collection="writedocs",shard="7"} 0.0013427734375
+nonodb_shard_map_used_ratio{database="default",collection="writedocs",shard="8"} 0.0013427734375
+nonodb_shard_map_used_ratio{database="default",collection="writedocs",shard="9"} 0.0013427734375
+# HELP nonodb_shard_map_headroom_warning 1 when one physical shard is above the documented map headroom ratio.
+# TYPE nonodb_shard_map_headroom_warning gauge
+nonodb_shard_map_headroom_warning{database="default",collection="docs",shard="0"} 0
+nonodb_shard_map_headroom_warning{database="default",collection="docs",shard="1"} 0
+nonodb_shard_map_headroom_warning{database="default",collection="docs",shard="2"} 0
+nonodb_shard_map_headroom_warning{database="default",collection="docs",shard="3"} 0
+nonodb_shard_map_headroom_warning{database="default",collection="docs",shard="4"} 0
+nonodb_shard_map_headroom_warning{database="default",collection="docs",shard="5"} 0
+nonodb_shard_map_headroom_warning{database="default",collection="docs",shard="6"} 0
+nonodb_shard_map_headroom_warning{database="default",collection="docs",shard="7"} 0
+nonodb_shard_map_headroom_warning{database="default",collection="docs",shard="8"} 0
+nonodb_shard_map_headroom_warning{database="default",collection="docs",shard="9"} 0
+nonodb_shard_map_headroom_warning{database="default",collection="epochdocs",shard="0"} 0
+nonodb_shard_map_headroom_warning{database="default",collection="epochdocs",shard="1"} 0
+nonodb_shard_map_headroom_warning{database="default",collection="epochdocs",shard="2"} 0
+nonodb_shard_map_headroom_warning{database="default",collection="epochdocs",shard="3"} 0
+nonodb_shard_map_headroom_warning{database="default",collection="epochdocs",shard="4"} 0
+nonodb_shard_map_headroom_warning{database="default",collection="epochdocs",shard="5"} 0
+nonodb_shard_map_headroom_warning{database="default",collection="epochdocs",shard="6"} 0
+nonodb_shard_map_headroom_warning{database="default",collection="epochdocs",shard="7"} 0
+nonodb_shard_map_headroom_warning{database="default",collection="epochdocs",shard="8"} 0
+nonodb_shard_map_headroom_warning{database="default",collection="epochdocs",shard="9"} 0
+nonodb_shard_map_headroom_warning{database="default",collection="mapfull",shard="0"} 1
+nonodb_shard_map_headroom_warning{database="default",collection="mapfull",shard="1"} 1
+nonodb_shard_map_headroom_warning{database="default",collection="skewdocs",shard="0"} 0
+nonodb_shard_map_headroom_warning{database="default",collection="skewdocs",shard="1"} 0
+nonodb_shard_map_headroom_warning{database="default",collection="skewdocs",shard="2"} 0
+nonodb_shard_map_headroom_warning{database="default",collection="skewdocs",shard="3"} 0
+nonodb_shard_map_headroom_warning{database="default",collection="skewdocs",shard="4"} 0
+nonodb_shard_map_headroom_warning{database="default",collection="skewdocs",shard="5"} 0
+nonodb_shard_map_headroom_warning{database="default",collection="skewdocs",shard="6"} 0
+nonodb_shard_map_headroom_warning{database="default",collection="skewdocs",shard="7"} 0
+nonodb_shard_map_headroom_warning{database="default",collection="skewdocs",shard="8"} 0
+nonodb_shard_map_headroom_warning{database="default",collection="skewdocs",shard="9"} 0
+nonodb_shard_map_headroom_warning{database="default",collection="writedocs",shard="0"} 0
+nonodb_shard_map_headroom_warning{database="default",collection="writedocs",shard="1"} 0
+nonodb_shard_map_headroom_warning{database="default",collection="writedocs",shard="2"} 0
+nonodb_shard_map_headroom_warning{database="default",collection="writedocs",shard="3"} 0
+nonodb_shard_map_headroom_warning{database="default",collection="writedocs",shard="4"} 0
+nonodb_shard_map_headroom_warning{database="default",collection="writedocs",shard="5"} 0
+nonodb_shard_map_headroom_warning{database="default",collection="writedocs",shard="6"} 0
+nonodb_shard_map_headroom_warning{database="default",collection="writedocs",shard="7"} 0
+nonodb_shard_map_headroom_warning{database="default",collection="writedocs",shard="8"} 0
+nonodb_shard_map_headroom_warning{database="default",collection="writedocs",shard="9"} 0
+# HELP nonodb_shard_disk_used_ratio Filesystem used ratio of the data volume carrying the shard.
+# TYPE nonodb_shard_disk_used_ratio gauge
+nonodb_shard_disk_used_ratio{database="default",collection="docs",shard="0"} 0.8604732390372983
+nonodb_shard_disk_used_ratio{database="default",collection="docs",shard="1"} 0.8604732390372983
+nonodb_shard_disk_used_ratio{database="default",collection="docs",shard="2"} 0.8604732390372983
+nonodb_shard_disk_used_ratio{database="default",collection="docs",shard="3"} 0.8604732390372983
+nonodb_shard_disk_used_ratio{database="default",collection="docs",shard="4"} 0.8604732390372983
+nonodb_shard_disk_used_ratio{database="default",collection="docs",shard="5"} 0.8604732390372983
+nonodb_shard_disk_used_ratio{database="default",collection="docs",shard="6"} 0.8604732390372983
+nonodb_shard_disk_used_ratio{database="default",collection="docs",shard="7"} 0.8604732390372983
+nonodb_shard_disk_used_ratio{database="default",collection="docs",shard="8"} 0.8604732390372983
+nonodb_shard_disk_used_ratio{database="default",collection="docs",shard="9"} 0.8604732390372983
+nonodb_shard_disk_used_ratio{database="default",collection="epochdocs",shard="0"} 0.8604732390372983
+nonodb_shard_disk_used_ratio{database="default",collection="epochdocs",shard="1"} 0.8604732390372983
+nonodb_shard_disk_used_ratio{database="default",collection="epochdocs",shard="2"} 0.8604732390372983
+nonodb_shard_disk_used_ratio{database="default",collection="epochdocs",shard="3"} 0.8604732390372983
+nonodb_shard_disk_used_ratio{database="default",collection="epochdocs",shard="4"} 0.8604732390372983
+nonodb_shard_disk_used_ratio{database="default",collection="epochdocs",shard="5"} 0.8604732390372983
+nonodb_shard_disk_used_ratio{database="default",collection="epochdocs",shard="6"} 0.8604732390372983
+nonodb_shard_disk_used_ratio{database="default",collection="epochdocs",shard="7"} 0.8604732390372983
+nonodb_shard_disk_used_ratio{database="default",collection="epochdocs",shard="8"} 0.8604732390372983
+nonodb_shard_disk_used_ratio{database="default",collection="epochdocs",shard="9"} 0.8604732390372983
+nonodb_shard_disk_used_ratio{database="default",collection="mapfull",shard="0"} 0.8604732390372983
+nonodb_shard_disk_used_ratio{database="default",collection="mapfull",shard="1"} 0.8604732390372983
+nonodb_shard_disk_used_ratio{database="default",collection="skewdocs",shard="0"} 0.8604732390372983
+nonodb_shard_disk_used_ratio{database="default",collection="skewdocs",shard="1"} 0.8604732390372983
+nonodb_shard_disk_used_ratio{database="default",collection="skewdocs",shard="2"} 0.8604732390372983
+nonodb_shard_disk_used_ratio{database="default",collection="skewdocs",shard="3"} 0.8604732390372983
+nonodb_shard_disk_used_ratio{database="default",collection="skewdocs",shard="4"} 0.8604732390372983
+nonodb_shard_disk_used_ratio{database="default",collection="skewdocs",shard="5"} 0.8604732390372983
+nonodb_shard_disk_used_ratio{database="default",collection="skewdocs",shard="6"} 0.8604732390372983
+nonodb_shard_disk_used_ratio{database="default",collection="skewdocs",shard="7"} 0.8604732390372983
+nonodb_shard_disk_used_ratio{database="default",collection="skewdocs",shard="8"} 0.8604732390372983
+nonodb_shard_disk_used_ratio{database="default",collection="skewdocs",shard="9"} 0.8604732390372983
+nonodb_shard_disk_used_ratio{database="default",collection="writedocs",shard="0"} 0.8604732390372983
+nonodb_shard_disk_used_ratio{database="default",collection="writedocs",shard="1"} 0.8604732390372983
+nonodb_shard_disk_used_ratio{database="default",collection="writedocs",shard="2"} 0.8604732390372983
+nonodb_shard_disk_used_ratio{database="default",collection="writedocs",shard="3"} 0.8604732390372983
+nonodb_shard_disk_used_ratio{database="default",collection="writedocs",shard="4"} 0.8604732390372983
+nonodb_shard_disk_used_ratio{database="default",collection="writedocs",shard="5"} 0.8604732390372983
+nonodb_shard_disk_used_ratio{database="default",collection="writedocs",shard="6"} 0.8604732390372983
+nonodb_shard_disk_used_ratio{database="default",collection="writedocs",shard="7"} 0.8604732390372983
+nonodb_shard_disk_used_ratio{database="default",collection="writedocs",shard="8"} 0.8604732390372983
+nonodb_shard_disk_used_ratio{database="default",collection="writedocs",shard="9"} 0.8604732390372983
+# HELP nonodb_shard_stale 1 when the cached routing map is older than catalog.json.
+# TYPE nonodb_shard_stale gauge
+nonodb_shard_stale{database="default",collection="docs",shard="0"} 0
+nonodb_shard_stale{database="default",collection="docs",shard="1"} 0
+nonodb_shard_stale{database="default",collection="docs",shard="2"} 0
+nonodb_shard_stale{database="default",collection="docs",shard="3"} 0
+nonodb_shard_stale{database="default",collection="docs",shard="4"} 0
+nonodb_shard_stale{database="default",collection="docs",shard="5"} 0
+nonodb_shard_stale{database="default",collection="docs",shard="6"} 0
+nonodb_shard_stale{database="default",collection="docs",shard="7"} 0
+nonodb_shard_stale{database="default",collection="docs",shard="8"} 0
+nonodb_shard_stale{database="default",collection="docs",shard="9"} 0
+nonodb_shard_stale{database="default",collection="epochdocs",shard="0"} 1
+nonodb_shard_stale{database="default",collection="epochdocs",shard="1"} 1
+nonodb_shard_stale{database="default",collection="epochdocs",shard="2"} 1
+nonodb_shard_stale{database="default",collection="epochdocs",shard="3"} 1
+nonodb_shard_stale{database="default",collection="epochdocs",shard="4"} 1
+nonodb_shard_stale{database="default",collection="epochdocs",shard="5"} 1
+nonodb_shard_stale{database="default",collection="epochdocs",shard="6"} 1
+nonodb_shard_stale{database="default",collection="epochdocs",shard="7"} 1
+nonodb_shard_stale{database="default",collection="epochdocs",shard="8"} 1
+nonodb_shard_stale{database="default",collection="epochdocs",shard="9"} 1
+nonodb_shard_stale{database="default",collection="mapfull",shard="0"} 0
+nonodb_shard_stale{database="default",collection="mapfull",shard="1"} 0
+nonodb_shard_stale{database="default",collection="skewdocs",shard="0"} 0
+nonodb_shard_stale{database="default",collection="skewdocs",shard="1"} 0
+nonodb_shard_stale{database="default",collection="skewdocs",shard="2"} 0
+nonodb_shard_stale{database="default",collection="skewdocs",shard="3"} 0
+nonodb_shard_stale{database="default",collection="skewdocs",shard="4"} 0
+nonodb_shard_stale{database="default",collection="skewdocs",shard="5"} 0
+nonodb_shard_stale{database="default",collection="skewdocs",shard="6"} 0
+nonodb_shard_stale{database="default",collection="skewdocs",shard="7"} 0
+nonodb_shard_stale{database="default",collection="skewdocs",shard="8"} 0
+nonodb_shard_stale{database="default",collection="skewdocs",shard="9"} 0
+nonodb_shard_stale{database="default",collection="writedocs",shard="0"} 0
+nonodb_shard_stale{database="default",collection="writedocs",shard="1"} 0
+nonodb_shard_stale{database="default",collection="writedocs",shard="2"} 0
+nonodb_shard_stale{database="default",collection="writedocs",shard="3"} 0
+nonodb_shard_stale{database="default",collection="writedocs",shard="4"} 0
+nonodb_shard_stale{database="default",collection="writedocs",shard="5"} 0
+nonodb_shard_stale{database="default",collection="writedocs",shard="6"} 0
+nonodb_shard_stale{database="default",collection="writedocs",shard="7"} 0
+nonodb_shard_stale{database="default",collection="writedocs",shard="8"} 0
+nonodb_shard_stale{database="default",collection="writedocs",shard="9"} 0
+# HELP nonodb_shard_rows Rows stored in one physical shard.
+# TYPE nonodb_shard_rows gauge
+nonodb_shard_rows{database="default",collection="docs",shard="0"} 1
+nonodb_shard_rows{database="default",collection="docs",shard="1"} 1
+nonodb_shard_rows{database="default",collection="docs",shard="2"} 1
+nonodb_shard_rows{database="default",collection="docs",shard="3"} 1
+nonodb_shard_rows{database="default",collection="docs",shard="4"} 1
+nonodb_shard_rows{database="default",collection="docs",shard="5"} 1
+nonodb_shard_rows{database="default",collection="docs",shard="6"} 1
+nonodb_shard_rows{database="default",collection="docs",shard="7"} 1
+nonodb_shard_rows{database="default",collection="docs",shard="8"} 1
+nonodb_shard_rows{database="default",collection="docs",shard="9"} 1
+nonodb_shard_rows{database="default",collection="epochdocs",shard="0"} 1
+nonodb_shard_rows{database="default",collection="epochdocs",shard="1"} 1
+nonodb_shard_rows{database="default",collection="epochdocs",shard="2"} 1
+nonodb_shard_rows{database="default",collection="epochdocs",shard="3"} 1
+nonodb_shard_rows{database="default",collection="epochdocs",shard="4"} 1
+nonodb_shard_rows{database="default",collection="epochdocs",shard="5"} 1
+nonodb_shard_rows{database="default",collection="epochdocs",shard="6"} 1
+nonodb_shard_rows{database="default",collection="epochdocs",shard="7"} 1
+nonodb_shard_rows{database="default",collection="epochdocs",shard="8"} 1
+nonodb_shard_rows{database="default",collection="epochdocs",shard="9"} 1
+nonodb_shard_rows{database="default",collection="mapfull",shard="0"} 880
+nonodb_shard_rows{database="default",collection="mapfull",shard="1"} 880
+nonodb_shard_rows{database="default",collection="skewdocs",shard="0"} 100
+nonodb_shard_rows{database="default",collection="skewdocs",shard="1"} 1
+nonodb_shard_rows{database="default",collection="skewdocs",shard="2"} 1
+nonodb_shard_rows{database="default",collection="skewdocs",shard="3"} 1
+nonodb_shard_rows{database="default",collection="skewdocs",shard="4"} 1
+nonodb_shard_rows{database="default",collection="skewdocs",shard="5"} 1
+nonodb_shard_rows{database="default",collection="skewdocs",shard="6"} 1
+nonodb_shard_rows{database="default",collection="skewdocs",shard="7"} 1
+nonodb_shard_rows{database="default",collection="skewdocs",shard="8"} 1
+nonodb_shard_rows{database="default",collection="skewdocs",shard="9"} 1
+nonodb_shard_rows{database="default",collection="writedocs",shard="0"} 1
+nonodb_shard_rows{database="default",collection="writedocs",shard="1"} 1
+nonodb_shard_rows{database="default",collection="writedocs",shard="2"} 1
+nonodb_shard_rows{database="default",collection="writedocs",shard="3"} 1
+nonodb_shard_rows{database="default",collection="writedocs",shard="4"} 1
+nonodb_shard_rows{database="default",collection="writedocs",shard="5"} 1
+nonodb_shard_rows{database="default",collection="writedocs",shard="6"} 1
+nonodb_shard_rows{database="default",collection="writedocs",shard="7"} 1
+nonodb_shard_rows{database="default",collection="writedocs",shard="8"} 1
+nonodb_shard_rows{database="default",collection="writedocs",shard="9"} 1
+# HELP nonodb_shard_buckets Columnar buckets in one physical shard.
+# TYPE nonodb_shard_buckets gauge
+nonodb_shard_buckets{database="default",collection="docs",shard="0"} 1
+nonodb_shard_buckets{database="default",collection="docs",shard="1"} 1
+nonodb_shard_buckets{database="default",collection="docs",shard="2"} 1
+nonodb_shard_buckets{database="default",collection="docs",shard="3"} 1
+nonodb_shard_buckets{database="default",collection="docs",shard="4"} 1
+nonodb_shard_buckets{database="default",collection="docs",shard="5"} 1
+nonodb_shard_buckets{database="default",collection="docs",shard="6"} 1
+nonodb_shard_buckets{database="default",collection="docs",shard="7"} 1
+nonodb_shard_buckets{database="default",collection="docs",shard="8"} 1
+nonodb_shard_buckets{database="default",collection="docs",shard="9"} 1
+nonodb_shard_buckets{database="default",collection="epochdocs",shard="0"} 1
+nonodb_shard_buckets{database="default",collection="epochdocs",shard="1"} 1
+nonodb_shard_buckets{database="default",collection="epochdocs",shard="2"} 1
+nonodb_shard_buckets{database="default",collection="epochdocs",shard="3"} 1
+nonodb_shard_buckets{database="default",collection="epochdocs",shard="4"} 1
+nonodb_shard_buckets{database="default",collection="epochdocs",shard="5"} 1
+nonodb_shard_buckets{database="default",collection="epochdocs",shard="6"} 1
+nonodb_shard_buckets{database="default",collection="epochdocs",shard="7"} 1
+nonodb_shard_buckets{database="default",collection="epochdocs",shard="8"} 1
+nonodb_shard_buckets{database="default",collection="epochdocs",shard="9"} 1
+nonodb_shard_buckets{database="default",collection="mapfull",shard="0"} 1
+nonodb_shard_buckets{database="default",collection="mapfull",shard="1"} 1
+nonodb_shard_buckets{database="default",collection="skewdocs",shard="0"} 1
+nonodb_shard_buckets{database="default",collection="skewdocs",shard="1"} 1
+nonodb_shard_buckets{database="default",collection="skewdocs",shard="2"} 1
+nonodb_shard_buckets{database="default",collection="skewdocs",shard="3"} 1
+nonodb_shard_buckets{database="default",collection="skewdocs",shard="4"} 1
+nonodb_shard_buckets{database="default",collection="skewdocs",shard="5"} 1
+nonodb_shard_buckets{database="default",collection="skewdocs",shard="6"} 1
+nonodb_shard_buckets{database="default",collection="skewdocs",shard="7"} 1
+nonodb_shard_buckets{database="default",collection="skewdocs",shard="8"} 1
+nonodb_shard_buckets{database="default",collection="skewdocs",shard="9"} 1
+nonodb_shard_buckets{database="default",collection="writedocs",shard="0"} 1
+nonodb_shard_buckets{database="default",collection="writedocs",shard="1"} 1
+nonodb_shard_buckets{database="default",collection="writedocs",shard="2"} 1
+nonodb_shard_buckets{database="default",collection="writedocs",shard="3"} 1
+nonodb_shard_buckets{database="default",collection="writedocs",shard="4"} 1
+nonodb_shard_buckets{database="default",collection="writedocs",shard="5"} 1
+nonodb_shard_buckets{database="default",collection="writedocs",shard="6"} 1
+nonodb_shard_buckets{database="default",collection="writedocs",shard="7"} 1
+nonodb_shard_buckets{database="default",collection="writedocs",shard="8"} 1
+nonodb_shard_buckets{database="default",collection="writedocs",shard="9"} 1
+# HELP nonodb_shard_data_bytes Data bytes in one physical shard.
+# TYPE nonodb_shard_data_bytes gauge
+nonodb_shard_data_bytes{database="default",collection="docs",shard="0"} 78
+nonodb_shard_data_bytes{database="default",collection="docs",shard="1"} 78
+nonodb_shard_data_bytes{database="default",collection="docs",shard="2"} 78
+nonodb_shard_data_bytes{database="default",collection="docs",shard="3"} 78
+nonodb_shard_data_bytes{database="default",collection="docs",shard="4"} 78
+nonodb_shard_data_bytes{database="default",collection="docs",shard="5"} 78
+nonodb_shard_data_bytes{database="default",collection="docs",shard="6"} 78
+nonodb_shard_data_bytes{database="default",collection="docs",shard="7"} 78
+nonodb_shard_data_bytes{database="default",collection="docs",shard="8"} 78
+nonodb_shard_data_bytes{database="default",collection="docs",shard="9"} 78
+nonodb_shard_data_bytes{database="default",collection="epochdocs",shard="0"} 35
+nonodb_shard_data_bytes{database="default",collection="epochdocs",shard="1"} 35
+nonodb_shard_data_bytes{database="default",collection="epochdocs",shard="2"} 35
+nonodb_shard_data_bytes{database="default",collection="epochdocs",shard="3"} 35
+nonodb_shard_data_bytes{database="default",collection="epochdocs",shard="4"} 35
+nonodb_shard_data_bytes{database="default",collection="epochdocs",shard="5"} 35
+nonodb_shard_data_bytes{database="default",collection="epochdocs",shard="6"} 35
+nonodb_shard_data_bytes{database="default",collection="epochdocs",shard="7"} 35
+nonodb_shard_data_bytes{database="default",collection="epochdocs",shard="8"} 35
+nonodb_shard_data_bytes{database="default",collection="epochdocs",shard="9"} 35
+nonodb_shard_data_bytes{database="default",collection="mapfull",shard="0"} 3631760
+nonodb_shard_data_bytes{database="default",collection="mapfull",shard="1"} 3631760
+nonodb_shard_data_bytes{database="default",collection="skewdocs",shard="0"} 3290
+nonodb_shard_data_bytes{database="default",collection="skewdocs",shard="1"} 31
+nonodb_shard_data_bytes{database="default",collection="skewdocs",shard="2"} 31
+nonodb_shard_data_bytes{database="default",collection="skewdocs",shard="3"} 31
+nonodb_shard_data_bytes{database="default",collection="skewdocs",shard="4"} 31
+nonodb_shard_data_bytes{database="default",collection="skewdocs",shard="5"} 31
+nonodb_shard_data_bytes{database="default",collection="skewdocs",shard="6"} 31
+nonodb_shard_data_bytes{database="default",collection="skewdocs",shard="7"} 31
+nonodb_shard_data_bytes{database="default",collection="skewdocs",shard="8"} 31
+nonodb_shard_data_bytes{database="default",collection="skewdocs",shard="9"} 31
+nonodb_shard_data_bytes{database="default",collection="writedocs",shard="0"} 35
+nonodb_shard_data_bytes{database="default",collection="writedocs",shard="1"} 35
+nonodb_shard_data_bytes{database="default",collection="writedocs",shard="2"} 35
+nonodb_shard_data_bytes{database="default",collection="writedocs",shard="3"} 35
+nonodb_shard_data_bytes{database="default",collection="writedocs",shard="4"} 35
+nonodb_shard_data_bytes{database="default",collection="writedocs",shard="5"} 35
+nonodb_shard_data_bytes{database="default",collection="writedocs",shard="6"} 35
+nonodb_shard_data_bytes{database="default",collection="writedocs",shard="7"} 35
+nonodb_shard_data_bytes{database="default",collection="writedocs",shard="8"} 35
+nonodb_shard_data_bytes{database="default",collection="writedocs",shard="9"} 35
+# HELP nonodb_shard_id_bytes Primary-key bytes in one physical shard.
+# TYPE nonodb_shard_id_bytes gauge
+nonodb_shard_id_bytes{database="default",collection="docs",shard="0"} 40
+nonodb_shard_id_bytes{database="default",collection="docs",shard="1"} 40
+nonodb_shard_id_bytes{database="default",collection="docs",shard="2"} 40
+nonodb_shard_id_bytes{database="default",collection="docs",shard="3"} 40
+nonodb_shard_id_bytes{database="default",collection="docs",shard="4"} 40
+nonodb_shard_id_bytes{database="default",collection="docs",shard="5"} 40
+nonodb_shard_id_bytes{database="default",collection="docs",shard="6"} 40
+nonodb_shard_id_bytes{database="default",collection="docs",shard="7"} 40
+nonodb_shard_id_bytes{database="default",collection="docs",shard="8"} 40
+nonodb_shard_id_bytes{database="default",collection="docs",shard="9"} 40
+nonodb_shard_id_bytes{database="default",collection="epochdocs",shard="0"} 40
+nonodb_shard_id_bytes{database="default",collection="epochdocs",shard="1"} 40
+nonodb_shard_id_bytes{database="default",collection="epochdocs",shard="2"} 40
+nonodb_shard_id_bytes{database="default",collection="epochdocs",shard="3"} 40
+nonodb_shard_id_bytes{database="default",collection="epochdocs",shard="4"} 40
+nonodb_shard_id_bytes{database="default",collection="epochdocs",shard="5"} 40
+nonodb_shard_id_bytes{database="default",collection="epochdocs",shard="6"} 40
+nonodb_shard_id_bytes{database="default",collection="epochdocs",shard="7"} 40
+nonodb_shard_id_bytes{database="default",collection="epochdocs",shard="8"} 40
+nonodb_shard_id_bytes{database="default",collection="epochdocs",shard="9"} 40
+nonodb_shard_id_bytes{database="default",collection="mapfull",shard="0"} 10588
+nonodb_shard_id_bytes{database="default",collection="mapfull",shard="1"} 10588
+nonodb_shard_id_bytes{database="default",collection="skewdocs",shard="0"} 1228
+nonodb_shard_id_bytes{database="default",collection="skewdocs",shard="1"} 40
+nonodb_shard_id_bytes{database="default",collection="skewdocs",shard="2"} 40
+nonodb_shard_id_bytes{database="default",collection="skewdocs",shard="3"} 40
+nonodb_shard_id_bytes{database="default",collection="skewdocs",shard="4"} 40
+nonodb_shard_id_bytes{database="default",collection="skewdocs",shard="5"} 40
+nonodb_shard_id_bytes{database="default",collection="skewdocs",shard="6"} 40
+nonodb_shard_id_bytes{database="default",collection="skewdocs",shard="7"} 40
+nonodb_shard_id_bytes{database="default",collection="skewdocs",shard="8"} 40
+nonodb_shard_id_bytes{database="default",collection="skewdocs",shard="9"} 40
+nonodb_shard_id_bytes{database="default",collection="writedocs",shard="0"} 40
+nonodb_shard_id_bytes{database="default",collection="writedocs",shard="1"} 40
+nonodb_shard_id_bytes{database="default",collection="writedocs",shard="2"} 40
+nonodb_shard_id_bytes{database="default",collection="writedocs",shard="3"} 40
+nonodb_shard_id_bytes{database="default",collection="writedocs",shard="4"} 40
+nonodb_shard_id_bytes{database="default",collection="writedocs",shard="5"} 40
+nonodb_shard_id_bytes{database="default",collection="writedocs",shard="6"} 40
+nonodb_shard_id_bytes{database="default",collection="writedocs",shard="7"} 40
+nonodb_shard_id_bytes{database="default",collection="writedocs",shard="8"} 40
+nonodb_shard_id_bytes{database="default",collection="writedocs",shard="9"} 40
+# HELP nonodb_shard_open_bytes Open segment bytes in one physical shard.
+# TYPE nonodb_shard_open_bytes gauge
+nonodb_shard_open_bytes{database="default",collection="docs",shard="0"} 78
+nonodb_shard_open_bytes{database="default",collection="docs",shard="1"} 78
+nonodb_shard_open_bytes{database="default",collection="docs",shard="2"} 78
+nonodb_shard_open_bytes{database="default",collection="docs",shard="3"} 78
+nonodb_shard_open_bytes{database="default",collection="docs",shard="4"} 78
+nonodb_shard_open_bytes{database="default",collection="docs",shard="5"} 78
+nonodb_shard_open_bytes{database="default",collection="docs",shard="6"} 78
+nonodb_shard_open_bytes{database="default",collection="docs",shard="7"} 78
+nonodb_shard_open_bytes{database="default",collection="docs",shard="8"} 78
+nonodb_shard_open_bytes{database="default",collection="docs",shard="9"} 78
+nonodb_shard_open_bytes{database="default",collection="epochdocs",shard="0"} 35
+nonodb_shard_open_bytes{database="default",collection="epochdocs",shard="1"} 35
+nonodb_shard_open_bytes{database="default",collection="epochdocs",shard="2"} 35
+nonodb_shard_open_bytes{database="default",collection="epochdocs",shard="3"} 35
+nonodb_shard_open_bytes{database="default",collection="epochdocs",shard="4"} 35
+nonodb_shard_open_bytes{database="default",collection="epochdocs",shard="5"} 35
+nonodb_shard_open_bytes{database="default",collection="epochdocs",shard="6"} 35
+nonodb_shard_open_bytes{database="default",collection="epochdocs",shard="7"} 35
+nonodb_shard_open_bytes{database="default",collection="epochdocs",shard="8"} 35
+nonodb_shard_open_bytes{database="default",collection="epochdocs",shard="9"} 35
+nonodb_shard_open_bytes{database="default",collection="mapfull",shard="0"} 3631760
+nonodb_shard_open_bytes{database="default",collection="mapfull",shard="1"} 3631760
+nonodb_shard_open_bytes{database="default",collection="skewdocs",shard="0"} 3290
+nonodb_shard_open_bytes{database="default",collection="skewdocs",shard="1"} 31
+nonodb_shard_open_bytes{database="default",collection="skewdocs",shard="2"} 31
+nonodb_shard_open_bytes{database="default",collection="skewdocs",shard="3"} 31
+nonodb_shard_open_bytes{database="default",collection="skewdocs",shard="4"} 31
+nonodb_shard_open_bytes{database="default",collection="skewdocs",shard="5"} 31
+nonodb_shard_open_bytes{database="default",collection="skewdocs",shard="6"} 31
+nonodb_shard_open_bytes{database="default",collection="skewdocs",shard="7"} 31
+nonodb_shard_open_bytes{database="default",collection="skewdocs",shard="8"} 31
+nonodb_shard_open_bytes{database="default",collection="skewdocs",shard="9"} 31
+nonodb_shard_open_bytes{database="default",collection="writedocs",shard="0"} 35
+nonodb_shard_open_bytes{database="default",collection="writedocs",shard="1"} 35
+nonodb_shard_open_bytes{database="default",collection="writedocs",shard="2"} 35
+nonodb_shard_open_bytes{database="default",collection="writedocs",shard="3"} 35
+nonodb_shard_open_bytes{database="default",collection="writedocs",shard="4"} 35
+nonodb_shard_open_bytes{database="default",collection="writedocs",shard="5"} 35
+nonodb_shard_open_bytes{database="default",collection="writedocs",shard="6"} 35
+nonodb_shard_open_bytes{database="default",collection="writedocs",shard="7"} 35
+nonodb_shard_open_bytes{database="default",collection="writedocs",shard="8"} 35
+nonodb_shard_open_bytes{database="default",collection="writedocs",shard="9"} 35
+# HELP nonodb_shard_sealed_bytes Sealed segment bytes in one physical shard.
+# TYPE nonodb_shard_sealed_bytes gauge
+nonodb_shard_sealed_bytes{database="default",collection="docs",shard="0"} 0
+nonodb_shard_sealed_bytes{database="default",collection="docs",shard="1"} 0
+nonodb_shard_sealed_bytes{database="default",collection="docs",shard="2"} 0
+nonodb_shard_sealed_bytes{database="default",collection="docs",shard="3"} 0
+nonodb_shard_sealed_bytes{database="default",collection="docs",shard="4"} 0
+nonodb_shard_sealed_bytes{database="default",collection="docs",shard="5"} 0
+nonodb_shard_sealed_bytes{database="default",collection="docs",shard="6"} 0
+nonodb_shard_sealed_bytes{database="default",collection="docs",shard="7"} 0
+nonodb_shard_sealed_bytes{database="default",collection="docs",shard="8"} 0
+nonodb_shard_sealed_bytes{database="default",collection="docs",shard="9"} 0
+nonodb_shard_sealed_bytes{database="default",collection="epochdocs",shard="0"} 0
+nonodb_shard_sealed_bytes{database="default",collection="epochdocs",shard="1"} 0
+nonodb_shard_sealed_bytes{database="default",collection="epochdocs",shard="2"} 0
+nonodb_shard_sealed_bytes{database="default",collection="epochdocs",shard="3"} 0
+nonodb_shard_sealed_bytes{database="default",collection="epochdocs",shard="4"} 0
+nonodb_shard_sealed_bytes{database="default",collection="epochdocs",shard="5"} 0
+nonodb_shard_sealed_bytes{database="default",collection="epochdocs",shard="6"} 0
+nonodb_shard_sealed_bytes{database="default",collection="epochdocs",shard="7"} 0
+nonodb_shard_sealed_bytes{database="default",collection="epochdocs",shard="8"} 0
+nonodb_shard_sealed_bytes{database="default",collection="epochdocs",shard="9"} 0
+nonodb_shard_sealed_bytes{database="default",collection="mapfull",shard="0"} 0
+nonodb_shard_sealed_bytes{database="default",collection="mapfull",shard="1"} 0
+nonodb_shard_sealed_bytes{database="default",collection="skewdocs",shard="0"} 0
+nonodb_shard_sealed_bytes{database="default",collection="skewdocs",shard="1"} 0
+nonodb_shard_sealed_bytes{database="default",collection="skewdocs",shard="2"} 0
+nonodb_shard_sealed_bytes{database="default",collection="skewdocs",shard="3"} 0
+nonodb_shard_sealed_bytes{database="default",collection="skewdocs",shard="4"} 0
+nonodb_shard_sealed_bytes{database="default",collection="skewdocs",shard="5"} 0
+nonodb_shard_sealed_bytes{database="default",collection="skewdocs",shard="6"} 0
+nonodb_shard_sealed_bytes{database="default",collection="skewdocs",shard="7"} 0
+nonodb_shard_sealed_bytes{database="default",collection="skewdocs",shard="8"} 0
+nonodb_shard_sealed_bytes{database="default",collection="skewdocs",shard="9"} 0
+nonodb_shard_sealed_bytes{database="default",collection="writedocs",shard="0"} 0
+nonodb_shard_sealed_bytes{database="default",collection="writedocs",shard="1"} 0
+nonodb_shard_sealed_bytes{database="default",collection="writedocs",shard="2"} 0
+nonodb_shard_sealed_bytes{database="default",collection="writedocs",shard="3"} 0
+nonodb_shard_sealed_bytes{database="default",collection="writedocs",shard="4"} 0
+nonodb_shard_sealed_bytes{database="default",collection="writedocs",shard="5"} 0
+nonodb_shard_sealed_bytes{database="default",collection="writedocs",shard="6"} 0
+nonodb_shard_sealed_bytes{database="default",collection="writedocs",shard="7"} 0
+nonodb_shard_sealed_bytes{database="default",collection="writedocs",shard="8"} 0
+nonodb_shard_sealed_bytes{database="default",collection="writedocs",shard="9"} 0
+# HELP nonodb_shard_indexes Indexes recorded on one physical shard.
+# TYPE nonodb_shard_indexes gauge
+nonodb_shard_indexes{database="default",collection="docs",shard="0"} 0
+nonodb_shard_indexes{database="default",collection="docs",shard="1"} 0
+nonodb_shard_indexes{database="default",collection="docs",shard="2"} 0
+nonodb_shard_indexes{database="default",collection="docs",shard="3"} 0
+nonodb_shard_indexes{database="default",collection="docs",shard="4"} 0
+nonodb_shard_indexes{database="default",collection="docs",shard="5"} 0
+nonodb_shard_indexes{database="default",collection="docs",shard="6"} 0
+nonodb_shard_indexes{database="default",collection="docs",shard="7"} 0
+nonodb_shard_indexes{database="default",collection="docs",shard="8"} 0
+nonodb_shard_indexes{database="default",collection="docs",shard="9"} 0
+nonodb_shard_indexes{database="default",collection="epochdocs",shard="0"} 0
+nonodb_shard_indexes{database="default",collection="epochdocs",shard="1"} 0
+nonodb_shard_indexes{database="default",collection="epochdocs",shard="2"} 0
+nonodb_shard_indexes{database="default",collection="epochdocs",shard="3"} 0
+nonodb_shard_indexes{database="default",collection="epochdocs",shard="4"} 0
+nonodb_shard_indexes{database="default",collection="epochdocs",shard="5"} 0
+nonodb_shard_indexes{database="default",collection="epochdocs",shard="6"} 0
+nonodb_shard_indexes{database="default",collection="epochdocs",shard="7"} 0
+nonodb_shard_indexes{database="default",collection="epochdocs",shard="8"} 0
+nonodb_shard_indexes{database="default",collection="epochdocs",shard="9"} 0
+nonodb_shard_indexes{database="default",collection="mapfull",shard="0"} 0
+nonodb_shard_indexes{database="default",collection="mapfull",shard="1"} 0
+nonodb_shard_indexes{database="default",collection="skewdocs",shard="0"} 0
+nonodb_shard_indexes{database="default",collection="skewdocs",shard="1"} 0
+nonodb_shard_indexes{database="default",collection="skewdocs",shard="2"} 0
+nonodb_shard_indexes{database="default",collection="skewdocs",shard="3"} 0
+nonodb_shard_indexes{database="default",collection="skewdocs",shard="4"} 0
+nonodb_shard_indexes{database="default",collection="skewdocs",shard="5"} 0
+nonodb_shard_indexes{database="default",collection="skewdocs",shard="6"} 0
+nonodb_shard_indexes{database="default",collection="skewdocs",shard="7"} 0
+nonodb_shard_indexes{database="default",collection="skewdocs",shard="8"} 0
+nonodb_shard_indexes{database="default",collection="skewdocs",shard="9"} 0
+nonodb_shard_indexes{database="default",collection="writedocs",shard="0"} 0
+nonodb_shard_indexes{database="default",collection="writedocs",shard="1"} 0
+nonodb_shard_indexes{database="default",collection="writedocs",shard="2"} 0
+nonodb_shard_indexes{database="default",collection="writedocs",shard="3"} 0
+nonodb_shard_indexes{database="default",collection="writedocs",shard="4"} 0
+nonodb_shard_indexes{database="default",collection="writedocs",shard="5"} 0
+nonodb_shard_indexes{database="default",collection="writedocs",shard="6"} 0
+nonodb_shard_indexes{database="default",collection="writedocs",shard="7"} 0
+nonodb_shard_indexes{database="default",collection="writedocs",shard="8"} 0
+nonodb_shard_indexes{database="default",collection="writedocs",shard="9"} 0
+# HELP nonodb_shard_requests_total Routed requests executed on one shard.
+# TYPE nonodb_shard_requests_total counter
+nonodb_shard_requests_total{database="default",collection="docs",shard="0"} 0
+nonodb_shard_requests_total{database="default",collection="docs",shard="1"} 0
+nonodb_shard_requests_total{database="default",collection="docs",shard="2"} 0
+nonodb_shard_requests_total{database="default",collection="docs",shard="3"} 0
+nonodb_shard_requests_total{database="default",collection="docs",shard="4"} 0
+nonodb_shard_requests_total{database="default",collection="docs",shard="5"} 0
+nonodb_shard_requests_total{database="default",collection="docs",shard="6"} 0
+nonodb_shard_requests_total{database="default",collection="docs",shard="7"} 0
+nonodb_shard_requests_total{database="default",collection="docs",shard="8"} 0
+nonodb_shard_requests_total{database="default",collection="docs",shard="9"} 0
+nonodb_shard_requests_total{database="default",collection="epochdocs",shard="0"} 1
+nonodb_shard_requests_total{database="default",collection="epochdocs",shard="1"} 1
+nonodb_shard_requests_total{database="default",collection="epochdocs",shard="2"} 1
+nonodb_shard_requests_total{database="default",collection="epochdocs",shard="3"} 1
+nonodb_shard_requests_total{database="default",collection="epochdocs",shard="4"} 1
+nonodb_shard_requests_total{database="default",collection="epochdocs",shard="5"} 1
+nonodb_shard_requests_total{database="default",collection="epochdocs",shard="6"} 1
+nonodb_shard_requests_total{database="default",collection="epochdocs",shard="7"} 1
+nonodb_shard_requests_total{database="default",collection="epochdocs",shard="8"} 1
+nonodb_shard_requests_total{database="default",collection="epochdocs",shard="9"} 1
+nonodb_shard_requests_total{database="default",collection="mapfull",shard="0"} 88
+nonodb_shard_requests_total{database="default",collection="mapfull",shard="1"} 88
+nonodb_shard_requests_total{database="default",collection="skewdocs",shard="0"} 1
+nonodb_shard_requests_total{database="default",collection="skewdocs",shard="1"} 1
+nonodb_shard_requests_total{database="default",collection="skewdocs",shard="2"} 1
+nonodb_shard_requests_total{database="default",collection="skewdocs",shard="3"} 1
+nonodb_shard_requests_total{database="default",collection="skewdocs",shard="4"} 1
+nonodb_shard_requests_total{database="default",collection="skewdocs",shard="5"} 1
+nonodb_shard_requests_total{database="default",collection="skewdocs",shard="6"} 1
+nonodb_shard_requests_total{database="default",collection="skewdocs",shard="7"} 1
+nonodb_shard_requests_total{database="default",collection="skewdocs",shard="8"} 1
+nonodb_shard_requests_total{database="default",collection="skewdocs",shard="9"} 1
+nonodb_shard_requests_total{database="default",collection="writedocs",shard="0"} 1
+nonodb_shard_requests_total{database="default",collection="writedocs",shard="1"} 1
+nonodb_shard_requests_total{database="default",collection="writedocs",shard="2"} 1
+nonodb_shard_requests_total{database="default",collection="writedocs",shard="3"} 1
+nonodb_shard_requests_total{database="default",collection="writedocs",shard="4"} 1
+nonodb_shard_requests_total{database="default",collection="writedocs",shard="5"} 1
+nonodb_shard_requests_total{database="default",collection="writedocs",shard="6"} 1
+nonodb_shard_requests_total{database="default",collection="writedocs",shard="7"} 1
+nonodb_shard_requests_total{database="default",collection="writedocs",shard="8"} 1
+nonodb_shard_requests_total{database="default",collection="writedocs",shard="9"} 1
+# HELP nonodb_shard_errors_total Failed routed requests on one shard.
+# TYPE nonodb_shard_errors_total counter
+nonodb_shard_errors_total{database="default",collection="docs",shard="0"} 0
+nonodb_shard_errors_total{database="default",collection="docs",shard="1"} 0
+nonodb_shard_errors_total{database="default",collection="docs",shard="2"} 0
+nonodb_shard_errors_total{database="default",collection="docs",shard="3"} 0
+nonodb_shard_errors_total{database="default",collection="docs",shard="4"} 0
+nonodb_shard_errors_total{database="default",collection="docs",shard="5"} 0
+nonodb_shard_errors_total{database="default",collection="docs",shard="6"} 0
+nonodb_shard_errors_total{database="default",collection="docs",shard="7"} 0
+nonodb_shard_errors_total{database="default",collection="docs",shard="8"} 0
+nonodb_shard_errors_total{database="default",collection="docs",shard="9"} 0
+nonodb_shard_errors_total{database="default",collection="epochdocs",shard="0"} 0
+nonodb_shard_errors_total{database="default",collection="epochdocs",shard="1"} 0
+nonodb_shard_errors_total{database="default",collection="epochdocs",shard="2"} 0
+nonodb_shard_errors_total{database="default",collection="epochdocs",shard="3"} 0
+nonodb_shard_errors_total{database="default",collection="epochdocs",shard="4"} 0
+nonodb_shard_errors_total{database="default",collection="epochdocs",shard="5"} 0
+nonodb_shard_errors_total{database="default",collection="epochdocs",shard="6"} 0
+nonodb_shard_errors_total{database="default",collection="epochdocs",shard="7"} 0
+nonodb_shard_errors_total{database="default",collection="epochdocs",shard="8"} 0
+nonodb_shard_errors_total{database="default",collection="epochdocs",shard="9"} 0
+nonodb_shard_errors_total{database="default",collection="mapfull",shard="0"} 0
+nonodb_shard_errors_total{database="default",collection="mapfull",shard="1"} 0
+nonodb_shard_errors_total{database="default",collection="skewdocs",shard="0"} 0
+nonodb_shard_errors_total{database="default",collection="skewdocs",shard="1"} 0
+nonodb_shard_errors_total{database="default",collection="skewdocs",shard="2"} 0
+nonodb_shard_errors_total{database="default",collection="skewdocs",shard="3"} 0
+nonodb_shard_errors_total{database="default",collection="skewdocs",shard="4"} 0
+nonodb_shard_errors_total{database="default",collection="skewdocs",shard="5"} 0
+nonodb_shard_errors_total{database="default",collection="skewdocs",shard="6"} 0
+nonodb_shard_errors_total{database="default",collection="skewdocs",shard="7"} 0
+nonodb_shard_errors_total{database="default",collection="skewdocs",shard="8"} 0
+nonodb_shard_errors_total{database="default",collection="skewdocs",shard="9"} 0
+nonodb_shard_errors_total{database="default",collection="writedocs",shard="0"} 0
+nonodb_shard_errors_total{database="default",collection="writedocs",shard="1"} 0
+nonodb_shard_errors_total{database="default",collection="writedocs",shard="2"} 0
+nonodb_shard_errors_total{database="default",collection="writedocs",shard="3"} 0
+nonodb_shard_errors_total{database="default",collection="writedocs",shard="4"} 0
+nonodb_shard_errors_total{database="default",collection="writedocs",shard="5"} 0
+nonodb_shard_errors_total{database="default",collection="writedocs",shard="6"} 0
+nonodb_shard_errors_total{database="default",collection="writedocs",shard="7"} 0
+nonodb_shard_errors_total{database="default",collection="writedocs",shard="8"} 0
+nonodb_shard_errors_total{database="default",collection="writedocs",shard="9"} 0
+# HELP nonodb_shard_slow_queries_total Routed requests above the slow threshold.
+# TYPE nonodb_shard_slow_queries_total counter
+nonodb_shard_slow_queries_total{database="default",collection="docs",shard="0"} 0
+nonodb_shard_slow_queries_total{database="default",collection="docs",shard="1"} 0
+nonodb_shard_slow_queries_total{database="default",collection="docs",shard="2"} 0
+nonodb_shard_slow_queries_total{database="default",collection="docs",shard="3"} 0
+nonodb_shard_slow_queries_total{database="default",collection="docs",shard="4"} 0
+nonodb_shard_slow_queries_total{database="default",collection="docs",shard="5"} 0
+nonodb_shard_slow_queries_total{database="default",collection="docs",shard="6"} 0
+nonodb_shard_slow_queries_total{database="default",collection="docs",shard="7"} 0
+nonodb_shard_slow_queries_total{database="default",collection="docs",shard="8"} 0
+nonodb_shard_slow_queries_total{database="default",collection="docs",shard="9"} 0
+nonodb_shard_slow_queries_total{database="default",collection="epochdocs",shard="0"} 0
+nonodb_shard_slow_queries_total{database="default",collection="epochdocs",shard="1"} 0
+nonodb_shard_slow_queries_total{database="default",collection="epochdocs",shard="2"} 0
+nonodb_shard_slow_queries_total{database="default",collection="epochdocs",shard="3"} 0
+nonodb_shard_slow_queries_total{database="default",collection="epochdocs",shard="4"} 0
+nonodb_shard_slow_queries_total{database="default",collection="epochdocs",shard="5"} 0
+nonodb_shard_slow_queries_total{database="default",collection="epochdocs",shard="6"} 0
+nonodb_shard_slow_queries_total{database="default",collection="epochdocs",shard="7"} 0
+nonodb_shard_slow_queries_total{database="default",collection="epochdocs",shard="8"} 0
+nonodb_shard_slow_queries_total{database="default",collection="epochdocs",shard="9"} 0
+nonodb_shard_slow_queries_total{database="default",collection="mapfull",shard="0"} 0
+nonodb_shard_slow_queries_total{database="default",collection="mapfull",shard="1"} 0
+nonodb_shard_slow_queries_total{database="default",collection="skewdocs",shard="0"} 0
+nonodb_shard_slow_queries_total{database="default",collection="skewdocs",shard="1"} 0
+nonodb_shard_slow_queries_total{database="default",collection="skewdocs",shard="2"} 0
+nonodb_shard_slow_queries_total{database="default",collection="skewdocs",shard="3"} 0
+nonodb_shard_slow_queries_total{database="default",collection="skewdocs",shard="4"} 0
+nonodb_shard_slow_queries_total{database="default",collection="skewdocs",shard="5"} 0
+nonodb_shard_slow_queries_total{database="default",collection="skewdocs",shard="6"} 0
+nonodb_shard_slow_queries_total{database="default",collection="skewdocs",shard="7"} 0
+nonodb_shard_slow_queries_total{database="default",collection="skewdocs",shard="8"} 0
+nonodb_shard_slow_queries_total{database="default",collection="skewdocs",shard="9"} 0
+nonodb_shard_slow_queries_total{database="default",collection="writedocs",shard="0"} 0
+nonodb_shard_slow_queries_total{database="default",collection="writedocs",shard="1"} 0
+nonodb_shard_slow_queries_total{database="default",collection="writedocs",shard="2"} 0
+nonodb_shard_slow_queries_total{database="default",collection="writedocs",shard="3"} 0
+nonodb_shard_slow_queries_total{database="default",collection="writedocs",shard="4"} 0
+nonodb_shard_slow_queries_total{database="default",collection="writedocs",shard="5"} 0
+nonodb_shard_slow_queries_total{database="default",collection="writedocs",shard="6"} 0
+nonodb_shard_slow_queries_total{database="default",collection="writedocs",shard="7"} 0
+nonodb_shard_slow_queries_total{database="default",collection="writedocs",shard="8"} 0
+nonodb_shard_slow_queries_total{database="default",collection="writedocs",shard="9"} 0
+# HELP nonodb_shard_duration_ns_total Total routed request time on one shard.
+# TYPE nonodb_shard_duration_ns_total counter
+nonodb_shard_duration_ns_total{database="default",collection="docs",shard="0"} 0
+nonodb_shard_duration_ns_total{database="default",collection="docs",shard="1"} 0
+nonodb_shard_duration_ns_total{database="default",collection="docs",shard="2"} 0
+nonodb_shard_duration_ns_total{database="default",collection="docs",shard="3"} 0
+nonodb_shard_duration_ns_total{database="default",collection="docs",shard="4"} 0
+nonodb_shard_duration_ns_total{database="default",collection="docs",shard="5"} 0
+nonodb_shard_duration_ns_total{database="default",collection="docs",shard="6"} 0
+nonodb_shard_duration_ns_total{database="default",collection="docs",shard="7"} 0
+nonodb_shard_duration_ns_total{database="default",collection="docs",shard="8"} 0
+nonodb_shard_duration_ns_total{database="default",collection="docs",shard="9"} 0
+nonodb_shard_duration_ns_total{database="default",collection="epochdocs",shard="0"} 4388205
+nonodb_shard_duration_ns_total{database="default",collection="epochdocs",shard="1"} 4383884
+nonodb_shard_duration_ns_total{database="default",collection="epochdocs",shard="2"} 4383681
+nonodb_shard_duration_ns_total{database="default",collection="epochdocs",shard="3"} 4117346
+nonodb_shard_duration_ns_total{database="default",collection="epochdocs",shard="4"} 4384622
+nonodb_shard_duration_ns_total{database="default",collection="epochdocs",shard="5"} 4368519
+nonodb_shard_duration_ns_total{database="default",collection="epochdocs",shard="6"} 4117348
+nonodb_shard_duration_ns_total{database="default",collection="epochdocs",shard="7"} 4298319
+nonodb_shard_duration_ns_total{database="default",collection="epochdocs",shard="8"} 4209464
+nonodb_shard_duration_ns_total{database="default",collection="epochdocs",shard="9"} 4131271
+nonodb_shard_duration_ns_total{database="default",collection="mapfull",shard="0"} 815181846
+nonodb_shard_duration_ns_total{database="default",collection="mapfull",shard="1"} 817417141
+nonodb_shard_duration_ns_total{database="default",collection="skewdocs",shard="0"} 4296227
+nonodb_shard_duration_ns_total{database="default",collection="skewdocs",shard="1"} 1975752
+nonodb_shard_duration_ns_total{database="default",collection="skewdocs",shard="2"} 1885026
+nonodb_shard_duration_ns_total{database="default",collection="skewdocs",shard="3"} 1863520
+nonodb_shard_duration_ns_total{database="default",collection="skewdocs",shard="4"} 1897146
+nonodb_shard_duration_ns_total{database="default",collection="skewdocs",shard="5"} 1863104
+nonodb_shard_duration_ns_total{database="default",collection="skewdocs",shard="6"} 1837537
+nonodb_shard_duration_ns_total{database="default",collection="skewdocs",shard="7"} 2205101
+nonodb_shard_duration_ns_total{database="default",collection="skewdocs",shard="8"} 1810458
+nonodb_shard_duration_ns_total{database="default",collection="skewdocs",shard="9"} 1824701
+nonodb_shard_duration_ns_total{database="default",collection="writedocs",shard="0"} 1966031
+nonodb_shard_duration_ns_total{database="default",collection="writedocs",shard="1"} 1949150
+nonodb_shard_duration_ns_total{database="default",collection="writedocs",shard="2"} 1919232
+nonodb_shard_duration_ns_total{database="default",collection="writedocs",shard="3"} 1538030
+nonodb_shard_duration_ns_total{database="default",collection="writedocs",shard="4"} 1854993
+nonodb_shard_duration_ns_total{database="default",collection="writedocs",shard="5"} 1843603
+nonodb_shard_duration_ns_total{database="default",collection="writedocs",shard="6"} 1798109
+nonodb_shard_duration_ns_total{database="default",collection="writedocs",shard="7"} 1782824
+nonodb_shard_duration_ns_total{database="default",collection="writedocs",shard="8"} 2019860
+nonodb_shard_duration_ns_total{database="default",collection="writedocs",shard="9"} 1987813
+# HELP nonodb_shard_ready 1 when the shard opens a real read transaction.
+# TYPE nonodb_shard_ready gauge
+nonodb_shard_ready{database="default",collection="docs",shard="0"} 1
+nonodb_shard_ready{database="default",collection="docs",shard="1"} 0
+nonodb_shard_ready{database="default",collection="docs",shard="2"} 1
+nonodb_shard_ready{database="default",collection="docs",shard="3"} 1
+nonodb_shard_ready{database="default",collection="docs",shard="4"} 1
+nonodb_shard_ready{database="default",collection="docs",shard="5"} 1
+nonodb_shard_ready{database="default",collection="docs",shard="6"} 1
+nonodb_shard_ready{database="default",collection="docs",shard="7"} 1
+nonodb_shard_ready{database="default",collection="docs",shard="8"} 1
+nonodb_shard_ready{database="default",collection="docs",shard="9"} 1
+nonodb_shard_ready{database="default",collection="epochdocs",shard="0"} 1
+nonodb_shard_ready{database="default",collection="epochdocs",shard="1"} 1
+nonodb_shard_ready{database="default",collection="epochdocs",shard="2"} 1
+nonodb_shard_ready{database="default",collection="epochdocs",shard="3"} 1
+nonodb_shard_ready{database="default",collection="epochdocs",shard="4"} 1
+nonodb_shard_ready{database="default",collection="epochdocs",shard="5"} 1
+nonodb_shard_ready{database="default",collection="epochdocs",shard="6"} 1
+nonodb_shard_ready{database="default",collection="epochdocs",shard="7"} 1
+nonodb_shard_ready{database="default",collection="epochdocs",shard="8"} 1
+nonodb_shard_ready{database="default",collection="epochdocs",shard="9"} 1
+nonodb_shard_ready{database="default",collection="mapfull",shard="0"} 1
+nonodb_shard_ready{database="default",collection="mapfull",shard="1"} 1
+nonodb_shard_ready{database="default",collection="skewdocs",shard="0"} 1
+nonodb_shard_ready{database="default",collection="skewdocs",shard="1"} 1
+nonodb_shard_ready{database="default",collection="skewdocs",shard="2"} 1
+nonodb_shard_ready{database="default",collection="skewdocs",shard="3"} 1
+nonodb_shard_ready{database="default",collection="skewdocs",shard="4"} 1
+nonodb_shard_ready{database="default",collection="skewdocs",shard="5"} 1
+nonodb_shard_ready{database="default",collection="skewdocs",shard="6"} 1
+nonodb_shard_ready{database="default",collection="skewdocs",shard="7"} 1
+nonodb_shard_ready{database="default",collection="skewdocs",shard="8"} 1
+nonodb_shard_ready{database="default",collection="skewdocs",shard="9"} 1
+nonodb_shard_ready{database="default",collection="writedocs",shard="0"} 1
+nonodb_shard_ready{database="default",collection="writedocs",shard="1"} 1
+nonodb_shard_ready{database="default",collection="writedocs",shard="2"} 1
+nonodb_shard_ready{database="default",collection="writedocs",shard="3"} 1
+nonodb_shard_ready{database="default",collection="writedocs",shard="4"} 1
+nonodb_shard_ready{database="default",collection="writedocs",shard="5"} 1
+nonodb_shard_ready{database="default",collection="writedocs",shard="6"} 1
+nonodb_shard_ready{database="default",collection="writedocs",shard="7"} 1
+nonodb_shard_ready{database="default",collection="writedocs",shard="8"} 1
+nonodb_shard_ready{database="default",collection="writedocs",shard="9"} 1
+# HELP nonodb_shard_row_skew_ratio Max shard rows divided by average shard rows.
+# TYPE nonodb_shard_row_skew_ratio gauge
+nonodb_shard_row_skew_ratio{database="default",collection="docs"} 1
+nonodb_shard_row_skew_ratio{database="default",collection="epochdocs"} 1
+nonodb_shard_row_skew_ratio{database="default",collection="mapfull"} 1
+nonodb_shard_row_skew_ratio{database="default",collection="skewdocs"} 9.174311926605505
+nonodb_shard_row_skew_ratio{database="default",collection="writedocs"} 1
+# HELP nonodb_shard_row_max Largest per-shard document count.
+# TYPE nonodb_shard_row_max gauge
+nonodb_shard_row_max{database="default",collection="docs"} 1
+nonodb_shard_row_max{database="default",collection="epochdocs"} 1
+nonodb_shard_row_max{database="default",collection="mapfull"} 880
+nonodb_shard_row_max{database="default",collection="skewdocs"} 100
+nonodb_shard_row_max{database="default",collection="writedocs"} 1
+# HELP nonodb_shard_row_avg Average per-shard document count.
+# TYPE nonodb_shard_row_avg gauge
+nonodb_shard_row_avg{database="default",collection="docs"} 1
+nonodb_shard_row_avg{database="default",collection="epochdocs"} 1
+nonodb_shard_row_avg{database="default",collection="mapfull"} 880
+nonodb_shard_row_avg{database="default",collection="skewdocs"} 10.9
+nonodb_shard_row_avg{database="default",collection="writedocs"} 1
+# HELP nonodb_collection_routing_epoch Published routing epoch of the logical collection.
+# TYPE nonodb_collection_routing_epoch gauge
+nonodb_collection_routing_epoch{database="default",collection="docs"} 1
+nonodb_collection_routing_epoch{database="default",collection="epochdocs"} 2
+nonodb_collection_routing_epoch{database="default",collection="mapfull"} 1
+nonodb_collection_routing_epoch{database="default",collection="skewdocs"} 1
+nonodb_collection_routing_epoch{database="default",collection="writedocs"} 1
+# HELP nonodb_stream_head_seq Highest offset written to a stream.
+# TYPE nonodb_stream_head_seq gauge
+# HELP nonodb_stream_committed_seq Committed offset of a consumer group.
+# TYPE nonodb_stream_committed_seq gauge
+# HELP nonodb_stream_lag_events Events between a group offset and the stream head.
+# TYPE nonodb_stream_lag_events gauge
+# HELP nonodb_stream_inflight_events Events leased to members but not yet committed.
+# TYPE nonodb_stream_inflight_events gauge
+# HELP nonodb_stream_dead_events Dead-lettered events of a consumer group.
+# TYPE nonodb_stream_dead_events gauge
+# HELP nonodb_stream_redeliveries_total Consumer-group ranges redelivered after an expiry or nack.
+# TYPE nonodb_stream_redeliveries_total counter
+# HELP nonodb_stream_truncated_total Retention passes that crossed this consumer group.
+# TYPE nonodb_stream_truncated_total counter
+# HELP nonodb_stream_commit_failures_total Stream commits rejected (stale lease or out-of-order offset).
+# TYPE nonodb_stream_commit_failures_total counter
+# HELP nonodb_replication_enabled Whether durable replication-log capture is enabled.
+# TYPE nonodb_replication_enabled gauge
+nonodb_replication_enabled 0
+# HELP nonodb_replication_role Configured node replication role.
+# TYPE nonodb_replication_role gauge
+nonodb_replication_role{role="primary"} 1
+# HELP nonodb_replication_epoch Current persisted replication role epoch.
+# TYPE nonodb_replication_epoch gauge
+nonodb_replication_epoch 0
+# HELP nonodb_replication_head Highest replication sequence allocated in the database.
+# TYPE nonodb_replication_head gauge
+nonodb_replication_head{database="default"} 0
+# HELP nonodb_replication_applied Highest source sequence applied on this replica.
+# TYPE nonodb_replication_applied gauge
+# HELP nonodb_replication_applied_epoch Highest source role epoch applied on this replica.
+# TYPE nonodb_replication_applied_epoch gauge
+# HELP nonodb_replication_lag Source log head minus the applied sequence.
+# TYPE nonodb_replication_lag gauge
+# HELP nonodb_replication_min_ack Minimum acknowledged source sequence across replicas.
+# TYPE nonodb_replication_min_ack gauge
+# HELP nonodb_replication_ack_nodes Number of replicas that acknowledged the source.
+# TYPE nonodb_replication_ack_nodes gauge
+# HELP nonodb_replication_ack_seq Applied sequence acknowledged by each replica.
+# TYPE nonodb_replication_ack_seq gauge
+# HELP nonodb_replication_ack_age_seconds Age of the last acknowledgement from each replica.
+# TYPE nonodb_replication_ack_age_seconds gauge

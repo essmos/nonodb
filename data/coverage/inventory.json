@@ -1,0 +1,2304 @@
+{
+  "artifact": "data/coverage/inventory.json",
+  "source": "data/coverage/after.json",
+  "source_sha256": "1c064011d487a5b8bc3a30fab7ce80d4d45dd03321f1533f4f74b2e367e1ffc5",
+  "before": "data/coverage/before.json",
+  "before_sha256": "30d1b5cbb911942a8c2e02b6c26a2acbb27c25eb86ec1b747f733ea0f867e80c",
+  "total": 257,
+  "counts": {
+    "not-run": 36,
+    "pass": 66,
+    "unsupported-by-design": 155
+  },
+  "unaccounted": 0,
+  "non_pass_total": 191,
+  "non_pass_by_class": {
+    "not-run": 36,
+    "unsupported-by-design": 155
+  },
+  "non_pass_by_owner": {
+    "T10": 40,
+    "T11": 40,
+    "T19d": 5,
+    "T33": 31,
+    "T5": 56,
+    "T7": 3,
+    "T8": 16
+  },
+  "operation_owners": [
+    "T5",
+    "T7",
+    "T8",
+    "T10",
+    "T11"
+  ],
+  "instrument_owners": {
+    "T33": "regression/performance suites",
+    "T19d": "gate thresholds"
+  },
+  "groups": [
+    {
+      "group": "not-run:T19d:gate",
+      "class": "not-run",
+      "owner": "T19d",
+      "surface": "gate",
+      "rows": 5,
+      "reason": "Regression/performance suite or gate threshold, not a single operation; it is executed by the measurement instrument.",
+      "ids": [
+        "gate-001",
+        "gate-002",
+        "gate-003",
+        "gate-004",
+        "gate-005"
+      ]
+    },
+    {
+      "group": "not-run:T33:performance",
+      "class": "not-run",
+      "owner": "T33",
+      "surface": "performance",
+      "rows": 13,
+      "reason": "Regression/performance suite or gate threshold, not a single operation; it is executed by the measurement instrument.",
+      "ids": [
+        "s17-001",
+        "s17-002",
+        "s17-003",
+        "s17-004",
+        "s17-005",
+        "s17-006",
+        "s17-007",
+        "s17-008",
+        "s17-009",
+        "s17-010",
+        "s17-011",
+        "s17-012",
+        "s17-013"
+      ]
+    },
+    {
+      "group": "not-run:T33:regression",
+      "class": "not-run",
+      "owner": "T33",
+      "surface": "regression",
+      "rows": 18,
+      "reason": "Regression/performance suite or gate threshold, not a single operation; it is executed by the measurement instrument.",
+      "ids": [
+        "s15-001",
+        "s15-002",
+        "s15-003",
+        "s15-004",
+        "s15-005",
+        "s15-006",
+        "s15-007",
+        "s15-008",
+        "s16-001",
+        "s16-002",
+        "s16-003",
+        "s16-004",
+        "s16-005",
+        "s16-006",
+        "s16-007",
+        "s16-008",
+        "s16-009",
+        "s16-010"
+      ]
+    },
+    {
+      "group": "unsupported-by-design:T10:api",
+      "class": "unsupported-by-design",
+      "owner": "T10",
+      "surface": "api",
+      "rows": 29,
+      "reason": "sharded: watch not supported (no_global_sequence)",
+      "ids": [
+        "s02-008",
+        "s07-010",
+        "s07-011",
+        "s08-001",
+        "s08-002",
+        "s08-003",
+        "s08-004",
+        "s08-005",
+        "s08-006",
+        "s08-007",
+        "s08-008",
+        "s08-009",
+        "s08-010",
+        "s08-011",
+        "s08-012",
+        "s08-013",
+        "s08-014",
+        "s08-015",
+        "s08-016",
+        "s09-001",
+        "s09-002",
+        "s09-003",
+        "s09-004",
+        "s09-005",
+        "s09-006",
+        "s09-007",
+        "s09-008",
+        "s09-009",
+        "s09-010"
+      ]
+    },
+    {
+      "group": "unsupported-by-design:T10:http",
+      "class": "unsupported-by-design",
+      "owner": "T10",
+      "surface": "http",
+      "rows": 3,
+      "reason": "sharded: get_collection_events not supported (no_global_sequence)",
+      "ids": [
+        "s14-010",
+        "s14-011",
+        "s14-021"
+      ]
+    },
+    {
+      "group": "unsupported-by-design:T10:wire",
+      "class": "unsupported-by-design",
+      "owner": "T10",
+      "surface": "wire",
+      "rows": 8,
+      "reason": "sharded: listCollections not supported, full error: {'ok': 0.0, 'errmsg': 'sharded: listCollections not supported', 'code': 1, 'codeName': 'InternalError'}",
+      "ids": [
+        "s13-001",
+        "s13-002",
+        "s13-003",
+        "s13-004",
+        "s13-005",
+        "s13-006",
+        "s13-008",
+        "s13-009"
+      ]
+    },
+    {
+      "group": "unsupported-by-design:T11:api",
+      "class": "unsupported-by-design",
+      "owner": "T11",
+      "surface": "api",
+      "rows": 19,
+      "reason": "sharded: get_graph not supported (cross_shard_traversal)",
+      "ids": [
+        "s05-001",
+        "s05-002",
+        "s05-003",
+        "s05-004",
+        "s05-005",
+        "s05-006",
+        "s05-007",
+        "s05-008",
+        "s05-009",
+        "s05-010",
+        "s05-011",
+        "s05-012",
+        "s05-013",
+        "s05-014",
+        "s05-015",
+        "s05-016",
+        "s05-017",
+        "s05-018",
+        "s05-019"
+      ]
+    },
+    {
+      "group": "unsupported-by-design:T11:cypher",
+      "class": "unsupported-by-design",
+      "owner": "T11",
+      "surface": "cypher",
+      "rows": 20,
+      "reason": "sharded: cypher not supported (cross_shard_traversal)",
+      "ids": [
+        "x-cypher-allshortestpaths",
+        "x-cypher-call",
+        "x-cypher-distinct",
+        "x-cypher-gds-connectedcomponents-stream",
+        "x-cypher-gds-degree-stream",
+        "x-cypher-gds-degreedistribution-stream",
+        "x-cypher-gds-kcore-stream",
+        "x-cypher-gds-labelpropagation-stream",
+        "x-cypher-gds-nodesimilarity-stream",
+        "x-cypher-gds-pagerank-stream",
+        "x-cypher-limit",
+        "x-cypher-match",
+        "x-cypher-optional-match",
+        "x-cypher-order-by",
+        "x-cypher-return",
+        "x-cypher-shortestpath",
+        "x-cypher-skip",
+        "x-cypher-unwind",
+        "x-cypher-where",
+        "x-cypher-with"
+      ]
+    },
+    {
+      "group": "unsupported-by-design:T11:http",
+      "class": "unsupported-by-design",
+      "owner": "T11",
+      "surface": "http",
+      "rows": 1,
+      "reason": "sharded: get_graph not supported (cross_shard_traversal)",
+      "ids": [
+        "s14-012"
+      ]
+    },
+    {
+      "group": "unsupported-by-design:T5:api",
+      "class": "unsupported-by-design",
+      "owner": "T5",
+      "surface": "api",
+      "rows": 33,
+      "reason": "sharded: batch not supported (single_read_txn_cannot_span_shards)",
+      "ids": [
+        "s01-009",
+        "s02-003",
+        "s02-005",
+        "s03-002",
+        "s03-003",
+        "s03-005",
+        "s06-005",
+        "s10-002",
+        "s10-003",
+        "s10-004",
+        "s10-010",
+        "s10-011",
+        "s10-012",
+        "s11-007",
+        "s11-008",
+        "s11-009",
+        "s11-010",
+        "s11-011",
+        "s11-012",
+        "s11-013",
+        "s11-014",
+        "s12-001",
+        "s12-002",
+        "s12-003",
+        "s12-004",
+        "s12-005",
+        "s12-006",
+        "s12-007",
+        "s12-008",
+        "s12-009",
+        "s12-010",
+        "s12-011",
+        "s12-012"
+      ]
+    },
+    {
+      "group": "unsupported-by-design:T5:http",
+      "class": "unsupported-by-design",
+      "owner": "T5",
+      "surface": "http",
+      "rows": 11,
+      "reason": "sharded: database_stats not supported (database contains sharded collections)",
+      "ids": [
+        "s14-002",
+        "s14-003",
+        "s14-004",
+        "s14-006",
+        "s14-007",
+        "s14-008",
+        "s14-009",
+        "s14-013",
+        "s14-014",
+        "s14-029",
+        "s14-030"
+      ]
+    },
+    {
+      "group": "unsupported-by-design:T5:sql",
+      "class": "unsupported-by-design",
+      "owner": "T5",
+      "surface": "sql",
+      "rows": 5,
+      "reason": "sharded: sql not supported (sql_without_shard_key)",
+      "ids": [
+        "x-sql-delete",
+        "x-sql-explain",
+        "x-sql-insert",
+        "x-sql-select",
+        "x-sql-update"
+      ]
+    },
+    {
+      "group": "unsupported-by-design:T5:vault",
+      "class": "unsupported-by-design",
+      "owner": "T5",
+      "surface": "vault",
+      "rows": 7,
+      "reason": "vault profile is out of scope for the sharded path (Decision log 2026-12-06); owned by T5",
+      "ids": [
+        "x-vault-create-collection",
+        "x-vault-delete",
+        "x-vault-find",
+        "x-vault-history",
+        "x-vault-insert",
+        "x-vault-ttl",
+        "x-vault-update"
+      ]
+    },
+    {
+      "group": "unsupported-by-design:T7:api",
+      "class": "unsupported-by-design",
+      "owner": "T7",
+      "surface": "api",
+      "rows": 3,
+      "reason": "sharded: write_batch not supported (cross_shard_atomicity_not_wired)",
+      "ids": [
+        "s01-010",
+        "s03-004",
+        "s04-021"
+      ]
+    },
+    {
+      "group": "unsupported-by-design:T8:api",
+      "class": "unsupported-by-design",
+      "owner": "T8",
+      "surface": "api",
+      "rows": 15,
+      "reason": "sharded: create_text_index not supported (merge_or_recall_semantics_undefined)",
+      "ids": [
+        "s04-005",
+        "s04-006",
+        "s04-007",
+        "s04-009",
+        "s04-010",
+        "s04-011",
+        "s04-012",
+        "s04-013",
+        "s04-014",
+        "s04-015",
+        "s04-016",
+        "s04-017",
+        "s04-018",
+        "s04-019",
+        "s04-020"
+      ]
+    },
+    {
+      "group": "unsupported-by-design:T8:http",
+      "class": "unsupported-by-design",
+      "owner": "T8",
+      "surface": "http",
+      "rows": 1,
+      "reason": "sharded: search not supported (merge_or_recall_semantics_undefined)",
+      "ids": [
+        "s14-022"
+      ]
+    }
+  ],
+  "rows": [
+    {
+      "id": "gate-001",
+      "name": "targeted single-shard: median <= 1.10x single-store baseline,",
+      "kind": "threshold",
+      "class": "not-run",
+      "surface": "gate",
+      "group": "not-run:T19d:gate",
+      "owner": "T19d",
+      "reason": "Regression/performance suite or gate threshold, not a single operation; it is executed by the measurement instrument."
+    },
+    {
+      "id": "gate-002",
+      "name": "scatter/merge: <= 1.25x the sum of the shard baselines,",
+      "kind": "threshold",
+      "class": "not-run",
+      "surface": "gate",
+      "group": "not-run:T19d:gate",
+      "owner": "T19d",
+      "reason": "Regression/performance suite or gate threshold, not a single operation; it is executed by the measurement instrument."
+    },
+    {
+      "id": "gate-003",
+      "name": "p95 > 1.50x or median > 1.25x = regression to explain,",
+      "kind": "threshold",
+      "class": "not-run",
+      "surface": "gate",
+      "group": "not-run:T19d:gate",
+      "owner": "T19d",
+      "reason": "Regression/performance suite or gate threshold, not a single operation; it is executed by the measurement instrument."
+    },
+    {
+      "id": "gate-004",
+      "name": "> 2.00x = fail, unless an environment band is explicitly accepted,",
+      "kind": "threshold",
+      "class": "not-run",
+      "surface": "gate",
+      "group": "not-run:T19d:gate",
+      "owner": "T19d",
+      "reason": "Regression/performance suite or gate threshold, not a single operation; it is executed by the measurement instrument."
+    },
+    {
+      "id": "gate-005",
+      "name": "any OOM, timeout, wrong result or silent partial commit = fail",
+      "kind": "threshold",
+      "class": "not-run",
+      "surface": "gate",
+      "group": "not-run:T19d:gate",
+      "owner": "T19d",
+      "reason": "Regression/performance suite or gate threshold, not a single operation; it is executed by the measurement instrument."
+    },
+    {
+      "id": "s01-009",
+      "name": "batch",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T5:api",
+      "owner": "T5",
+      "reason": "sharded: batch not supported (single_read_txn_cannot_span_shards)"
+    },
+    {
+      "id": "s01-010",
+      "name": "write_batch",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T7:api",
+      "owner": "T7",
+      "reason": "sharded: write_batch not supported (cross_shard_atomicity_not_wired)"
+    },
+    {
+      "id": "s02-003",
+      "name": "explain",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T5:api",
+      "owner": "T5",
+      "reason": "sharded: explain not supported (no_global_plan)"
+    },
+    {
+      "id": "s02-005",
+      "name": "cursor_aggregate",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T5:api",
+      "owner": "T5",
+      "reason": "sharded: cursor_aggregate not supported (aggregate_cursor_needs_catalog_resume_token)"
+    },
+    {
+      "id": "s02-008",
+      "name": "watch",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T10:api",
+      "owner": "T10",
+      "reason": "sharded: watch not supported (no_global_sequence)"
+    },
+    {
+      "id": "s03-002",
+      "name": "sql",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T5:api",
+      "owner": "T5",
+      "reason": "sharded: sql not supported (sql_without_shard_key)"
+    },
+    {
+      "id": "s03-003",
+      "name": "explain_sql",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T5:api",
+      "owner": "T5",
+      "reason": "sharded: explain_sql not supported (sql_without_shard_key)"
+    },
+    {
+      "id": "s03-004",
+      "name": "Cross-shard $lookup",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T7:api",
+      "owner": "T7",
+      "reason": "sharded: $lookup not supported (stage is not mergeable across shards)"
+    },
+    {
+      "id": "s03-005",
+      "name": "timeseries rollups",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T5:api",
+      "owner": "T5",
+      "reason": "sharded: create_collection not supported (profile `timeseries` cannot be sharded in P0; use `columnar`)"
+    },
+    {
+      "id": "s04-005",
+      "name": "create_text_index",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T8:api",
+      "owner": "T8",
+      "reason": "sharded: create_text_index not supported (merge_or_recall_semantics_undefined)"
+    },
+    {
+      "id": "s04-006",
+      "name": "drop_text_index",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T8:api",
+      "owner": "T8",
+      "reason": "sharded: drop_text_index not supported (merge_or_recall_semantics_undefined)"
+    },
+    {
+      "id": "s04-007",
+      "name": "list_text_indexes",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T8:api",
+      "owner": "T8",
+      "reason": "sharded: list_text_indexes not supported (merge_or_recall_semantics_undefined)"
+    },
+    {
+      "id": "s04-009",
+      "name": "create_fuzzy_index",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T8:api",
+      "owner": "T8",
+      "reason": "sharded: create_fuzzy_index not supported (merge_or_recall_semantics_undefined)"
+    },
+    {
+      "id": "s04-010",
+      "name": "drop_fuzzy_index",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T8:api",
+      "owner": "T8",
+      "reason": "sharded: drop_fuzzy_index not supported (merge_or_recall_semantics_undefined)"
+    },
+    {
+      "id": "s04-011",
+      "name": "list_fuzzy_indexes",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T8:api",
+      "owner": "T8",
+      "reason": "sharded: list_fuzzy_indexes not supported (merge_or_recall_semantics_undefined)"
+    },
+    {
+      "id": "s04-012",
+      "name": "create_vector_index",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T8:api",
+      "owner": "T8",
+      "reason": "sharded: create_vector_index not supported (merge_or_recall_semantics_undefined)"
+    },
+    {
+      "id": "s04-013",
+      "name": "drop_vector_index",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T8:api",
+      "owner": "T8",
+      "reason": "sharded: drop_vector_index not supported (merge_or_recall_semantics_undefined)"
+    },
+    {
+      "id": "s04-014",
+      "name": "list_vector_indexes",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T8:api",
+      "owner": "T8",
+      "reason": "sharded: list_vector_indexes not supported (merge_or_recall_semantics_undefined)"
+    },
+    {
+      "id": "s04-015",
+      "name": "vector_search",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T8:api",
+      "owner": "T8",
+      "reason": "sharded: vector_search not supported (merge_or_recall_semantics_undefined)"
+    },
+    {
+      "id": "s04-016",
+      "name": "search",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T8:api",
+      "owner": "T8",
+      "reason": "sharded: search not supported (merge_or_recall_semantics_undefined)"
+    },
+    {
+      "id": "s04-017",
+      "name": "search_all",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T8:api",
+      "owner": "T8",
+      "reason": "sharded: search_all not supported (merge_or_recall_semantics_undefined)"
+    },
+    {
+      "id": "s04-018",
+      "name": "fuzzy",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T8:api",
+      "owner": "T8",
+      "reason": "sharded: fuzzy not supported (merge_or_recall_semantics_undefined)"
+    },
+    {
+      "id": "s04-019",
+      "name": "hybrid_search",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T8:api",
+      "owner": "T8",
+      "reason": "sharded: hybrid_search not supported (merge_or_recall_semantics_undefined)"
+    },
+    {
+      "id": "s04-020",
+      "name": "reindex",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T8:api",
+      "owner": "T8",
+      "reason": "sharded: reindex not supported (merge_or_recall_semantics_undefined)"
+    },
+    {
+      "id": "s04-021",
+      "name": "unique index",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T7:api",
+      "owner": "T7",
+      "reason": "sharded: create_index not supported (unique index would be local per shard)"
+    },
+    {
+      "id": "s05-001",
+      "name": "get_graph",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T11:api",
+      "owner": "T11",
+      "reason": "sharded: get_graph not supported (cross_shard_traversal)"
+    },
+    {
+      "id": "s05-002",
+      "name": "traverse",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T11:api",
+      "owner": "T11",
+      "reason": "sharded: traverse not supported (cross_shard_traversal)"
+    },
+    {
+      "id": "s05-003",
+      "name": "shortest_path",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T11:api",
+      "owner": "T11",
+      "reason": "sharded: shortest_path not supported (cross_shard_traversal)"
+    },
+    {
+      "id": "s05-004",
+      "name": "cypher",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T11:api",
+      "owner": "T11",
+      "reason": "sharded: cypher not supported (cross_shard_traversal)"
+    },
+    {
+      "id": "s05-005",
+      "name": "all_shortest_paths",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T11:api",
+      "owner": "T11",
+      "reason": "sharded: all_shortest_paths not supported (cross_shard_traversal)"
+    },
+    {
+      "id": "s05-006",
+      "name": "graph_match",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T11:api",
+      "owner": "T11",
+      "reason": "sharded: graph_match not supported (cross_shard_traversal)"
+    },
+    {
+      "id": "s05-007",
+      "name": "graph_algorithm",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T11:api",
+      "owner": "T11",
+      "reason": "sharded: graph_algorithm not supported (cross_shard_traversal)"
+    },
+    {
+      "id": "s05-008",
+      "name": "start_graph_job",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T11:api",
+      "owner": "T11",
+      "reason": "sharded: start_graph_job not supported (cross_shard_traversal)"
+    },
+    {
+      "id": "s05-009",
+      "name": "graph_job_status",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T11:api",
+      "owner": "T11",
+      "reason": "sharded: graph_job_status not supported (cross_shard_traversal)"
+    },
+    {
+      "id": "s05-010",
+      "name": "graph_job_result",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T11:api",
+      "owner": "T11",
+      "reason": "sharded: graph_job_result not supported (cross_shard_traversal)"
+    },
+    {
+      "id": "s05-011",
+      "name": "cancel_graph_job",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T11:api",
+      "owner": "T11",
+      "reason": "sharded: cancel_graph_job not supported (cross_shard_traversal)"
+    },
+    {
+      "id": "s05-012",
+      "name": "export_graph_job",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T11:api",
+      "owner": "T11",
+      "reason": "sharded: export_graph_job not supported (cross_shard_traversal)"
+    },
+    {
+      "id": "s05-013",
+      "name": "neighbors",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T11:api",
+      "owner": "T11",
+      "reason": "sharded: neighbors not supported (cross_shard_traversal)"
+    },
+    {
+      "id": "s05-014",
+      "name": "set_graph",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T11:api",
+      "owner": "T11",
+      "reason": "sharded: set_graph not supported (cross_shard_traversal)"
+    },
+    {
+      "id": "s05-015",
+      "name": "drop_graph",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T11:api",
+      "owner": "T11",
+      "reason": "sharded: drop_graph not supported (cross_shard_traversal)"
+    },
+    {
+      "id": "s05-016",
+      "name": "reindex_graph",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T11:api",
+      "owner": "T11",
+      "reason": "sharded: reindex_graph not supported (cross_shard_traversal)"
+    },
+    {
+      "id": "s05-017",
+      "name": "graph_rebuild_status",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T11:api",
+      "owner": "T11",
+      "reason": "sharded: graph_rebuild_status not supported (cross_shard_traversal)"
+    },
+    {
+      "id": "s05-018",
+      "name": "cancel_graph_rebuild",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T11:api",
+      "owner": "T11",
+      "reason": "sharded: cancel_graph_rebuild not supported (cross_shard_traversal)"
+    },
+    {
+      "id": "s05-019",
+      "name": "Decision: cross-shard graph supported or explicitly disabled",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T11:api",
+      "owner": "T11",
+      "reason": "sharded: cypher not supported (cross_shard_traversal)"
+    },
+    {
+      "id": "s06-005",
+      "name": "History after a metaField/time change in timeseries",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T5:api",
+      "owner": "T5",
+      "reason": "sharded: create_collection not supported (profile `timeseries` cannot be sharded in P0; use `columnar`)"
+    },
+    {
+      "id": "s07-010",
+      "name": "set_collection_events",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T10:api",
+      "owner": "T10",
+      "reason": "sharded: set_collection_events not supported (no_global_sequence)"
+    },
+    {
+      "id": "s07-011",
+      "name": "get_collection_events",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T10:api",
+      "owner": "T10",
+      "reason": "sharded: get_collection_events not supported (no_global_sequence)"
+    },
+    {
+      "id": "s08-001",
+      "name": "create_stream",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T10:api",
+      "owner": "T10",
+      "reason": "sharded: create_stream not supported (no_global_sequence)"
+    },
+    {
+      "id": "s08-002",
+      "name": "drop_stream",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T10:api",
+      "owner": "T10",
+      "reason": "sharded: drop_stream not supported (no_global_sequence)"
+    },
+    {
+      "id": "s08-003",
+      "name": "get_stream",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T10:api",
+      "owner": "T10",
+      "reason": "sharded: get_stream not supported (no_global_sequence)"
+    },
+    {
+      "id": "s08-004",
+      "name": "list_streams",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T10:api",
+      "owner": "T10",
+      "reason": "sharded: list_streams not supported (no_global_sequence)"
+    },
+    {
+      "id": "s08-005",
+      "name": "create_stream_group",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T10:api",
+      "owner": "T10",
+      "reason": "sharded: create_stream_group not supported (no_global_sequence)"
+    },
+    {
+      "id": "s08-006",
+      "name": "reset_stream_group",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T10:api",
+      "owner": "T10",
+      "reason": "sharded: reset_stream_group not supported (no_global_sequence)"
+    },
+    {
+      "id": "s08-007",
+      "name": "delete_stream_group",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T10:api",
+      "owner": "T10",
+      "reason": "sharded: delete_stream_group not supported (no_global_sequence)"
+    },
+    {
+      "id": "s08-008",
+      "name": "stream_stats",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T10:api",
+      "owner": "T10",
+      "reason": "sharded: stream_stats not supported (no_global_sequence)"
+    },
+    {
+      "id": "s08-009",
+      "name": "commit_stream_group",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T10:api",
+      "owner": "T10",
+      "reason": "sharded: commit_stream_group not supported (no_global_sequence)"
+    },
+    {
+      "id": "s08-010",
+      "name": "claim_stream_group",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T10:api",
+      "owner": "T10",
+      "reason": "sharded: claim_stream_group not supported (no_global_sequence)"
+    },
+    {
+      "id": "s08-011",
+      "name": "nack_stream_group",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T10:api",
+      "owner": "T10",
+      "reason": "sharded: nack_stream_group not supported (no_global_sequence)"
+    },
+    {
+      "id": "s08-012",
+      "name": "stream_dead",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T10:api",
+      "owner": "T10",
+      "reason": "sharded: stream_dead not supported (no_global_sequence)"
+    },
+    {
+      "id": "s08-013",
+      "name": "retry_stream_dead",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T10:api",
+      "owner": "T10",
+      "reason": "sharded: retry_stream_dead not supported (no_global_sequence)"
+    },
+    {
+      "id": "s08-014",
+      "name": "prune_stream",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T10:api",
+      "owner": "T10",
+      "reason": "sharded: prune_stream not supported (no_global_sequence)"
+    },
+    {
+      "id": "s08-015",
+      "name": "drop_stream_dead",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T10:api",
+      "owner": "T10",
+      "reason": "sharded: drop_stream_dead not supported (no_global_sequence)"
+    },
+    {
+      "id": "s08-016",
+      "name": "Decision: streams on a sharded collection supported or disabled",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T10:api",
+      "owner": "T10",
+      "reason": "sharded: drop_stream not supported (no_global_sequence)"
+    },
+    {
+      "id": "s09-001",
+      "name": "create_subscription",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T10:api",
+      "owner": "T10",
+      "reason": "sharded: create_subscription not supported (no_global_sequence)"
+    },
+    {
+      "id": "s09-002",
+      "name": "renew_subscription",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T10:api",
+      "owner": "T10",
+      "reason": "sharded: renew_subscription not supported (no_global_sequence)"
+    },
+    {
+      "id": "s09-003",
+      "name": "delete_subscription",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T10:api",
+      "owner": "T10",
+      "reason": "sharded: delete_subscription not supported (no_global_sequence)"
+    },
+    {
+      "id": "s09-004",
+      "name": "list_subscriptions",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T10:api",
+      "owner": "T10",
+      "reason": "sharded: list_subscriptions not supported (no_global_sequence)"
+    },
+    {
+      "id": "s09-005",
+      "name": "create_webhook",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T10:api",
+      "owner": "T10",
+      "reason": "sharded: create_webhook not supported (no_global_sequence)"
+    },
+    {
+      "id": "s09-006",
+      "name": "delete_webhook",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T10:api",
+      "owner": "T10",
+      "reason": "sharded: delete_webhook not supported (no_global_sequence)"
+    },
+    {
+      "id": "s09-007",
+      "name": "list_webhooks",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T10:api",
+      "owner": "T10",
+      "reason": "sharded: list_webhooks not supported (no_global_sequence)"
+    },
+    {
+      "id": "s09-008",
+      "name": "list_webhook_deliveries",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T10:api",
+      "owner": "T10",
+      "reason": "sharded: list_webhook_deliveries not supported (no_global_sequence)"
+    },
+    {
+      "id": "s09-009",
+      "name": "retry_webhook_delivery",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T10:api",
+      "owner": "T10",
+      "reason": "sharded: retry_webhook_delivery not supported (no_global_sequence)"
+    },
+    {
+      "id": "s09-010",
+      "name": "Decision: events from many shards",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T10:api",
+      "owner": "T10",
+      "reason": "sharded: create_subscription not supported (no_global_sequence)"
+    },
+    {
+      "id": "s10-002",
+      "name": "database_stats",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T5:api",
+      "owner": "T5",
+      "reason": "sharded: database_stats not supported (database contains sharded collections)"
+    },
+    {
+      "id": "s10-003",
+      "name": "get_quota",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T5:api",
+      "owner": "T5",
+      "reason": "sharded: get_quota not supported (database contains sharded collections)"
+    },
+    {
+      "id": "s10-004",
+      "name": "set_quota",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T5:api",
+      "owner": "T5",
+      "reason": "sharded: set_quota not supported (database contains sharded collections)"
+    },
+    {
+      "id": "s10-010",
+      "name": "sync",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T5:api",
+      "owner": "T5",
+      "reason": "sharded: sync not supported (database contains sharded collections)"
+    },
+    {
+      "id": "s10-011",
+      "name": "map_info",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T5:api",
+      "owner": "T5",
+      "reason": "sharded: map_info not supported (database contains sharded collections)"
+    },
+    {
+      "id": "s10-012",
+      "name": "resize_map",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T5:api",
+      "owner": "T5",
+      "reason": "sharded: resize_map not supported (database contains sharded collections)"
+    },
+    {
+      "id": "s11-007",
+      "name": "/v1/backups",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T5:api",
+      "owner": "T5",
+      "reason": "sharded: backup not supported (database contains sharded collections)"
+    },
+    {
+      "id": "s11-008",
+      "name": "/v1/backups/jobs",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T5:api",
+      "owner": "T5",
+      "reason": "sharded: backup not supported (database contains sharded collections)"
+    },
+    {
+      "id": "s11-009",
+      "name": "/v1/backups/jobs/:id/run",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T5:api",
+      "owner": "T5",
+      "reason": "sharded: backup not supported (database contains sharded collections)"
+    },
+    {
+      "id": "s11-010",
+      "name": "/v1/backups/keygen, /secret",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T5:api",
+      "owner": "T5",
+      "reason": "sharded: backup not supported (database contains sharded collections)"
+    },
+    {
+      "id": "s11-011",
+      "name": "/v1/import",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T5:api",
+      "owner": "T5",
+      "reason": "sharded: import not supported (database contains sharded collections)"
+    },
+    {
+      "id": "s11-012",
+      "name": "/v1/import/browse, /run, /status",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T5:api",
+      "owner": "T5",
+      "reason": "sharded: import not supported (database contains sharded collections)"
+    },
+    {
+      "id": "s11-013",
+      "name": "/v1/restore/preflight, /v1/restore",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T5:api",
+      "owner": "T5",
+      "reason": "sharded: restore not supported (database contains sharded collections)"
+    },
+    {
+      "id": "s11-014",
+      "name": "Backup/restore verification: count, checksum, catalog, missing shards",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T5:api",
+      "owner": "T5",
+      "reason": "sharded: restore not supported (database contains sharded collections)"
+    },
+    {
+      "id": "s12-001",
+      "name": "/v1/replication/status",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T5:api",
+      "owner": "T5",
+      "reason": "sharded: replication not supported (database contains sharded collections)"
+    },
+    {
+      "id": "s12-002",
+      "name": "/v1/replication/changes",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T5:api",
+      "owner": "T5",
+      "reason": "sharded: replication not supported (database contains sharded collections)"
+    },
+    {
+      "id": "s12-003",
+      "name": "/v1/replication/snapshot",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T5:api",
+      "owner": "T5",
+      "reason": "sharded: replication not supported (database contains sharded collections)"
+    },
+    {
+      "id": "s12-004",
+      "name": "/v1/replication/snapshot-sidecar",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T5:api",
+      "owner": "T5",
+      "reason": "sharded: replication not supported (database contains sharded collections)"
+    },
+    {
+      "id": "s12-005",
+      "name": "/v1/replication/prune",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T5:api",
+      "owner": "T5",
+      "reason": "sharded: replication not supported (database contains sharded collections)"
+    },
+    {
+      "id": "s12-006",
+      "name": "/v1/replication/ack, /acks",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T5:api",
+      "owner": "T5",
+      "reason": "sharded: replication not supported (database contains sharded collections)"
+    },
+    {
+      "id": "s12-007",
+      "name": "/v1/replication/primary, /vote, /lease",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T5:api",
+      "owner": "T5",
+      "reason": "sharded: replication not supported (database contains sharded collections)"
+    },
+    {
+      "id": "s12-008",
+      "name": "/v1/replication/pause, /resume, /promote, /demote",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T5:api",
+      "owner": "T5",
+      "reason": "sharded: replication not supported (database contains sharded collections)"
+    },
+    {
+      "id": "s12-009",
+      "name": "/v1/replication/pair, /join, /disconnect, /source",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T5:api",
+      "owner": "T5",
+      "reason": "sharded: replication not supported (database contains sharded collections)"
+    },
+    {
+      "id": "s12-010",
+      "name": "/gui/cluster/status",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T5:api",
+      "owner": "T5",
+      "reason": "sharded: replication not supported (database contains sharded collections)"
+    },
+    {
+      "id": "s12-011",
+      "name": "Single-shard failover",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T5:api",
+      "owner": "T5",
+      "reason": "sharded: replication not supported (database contains sharded collections)"
+    },
+    {
+      "id": "s12-012",
+      "name": "Split-brain, lag, read-your-writes",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "api",
+      "group": "unsupported-by-design:T5:api",
+      "owner": "T5",
+      "reason": "sharded: replication not supported (database contains sharded collections)"
+    },
+    {
+      "id": "s13-001",
+      "name": "listCollections",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "wire",
+      "group": "unsupported-by-design:T10:wire",
+      "owner": "T10",
+      "reason": "sharded: listCollections not supported, full error: {'ok': 0.0, 'errmsg': 'sharded: listCollections not supported', 'code': 1, 'codeName': 'InternalError'}"
+    },
+    {
+      "id": "s13-002",
+      "name": "create, drop",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "wire",
+      "group": "unsupported-by-design:T10:wire",
+      "owner": "T10",
+      "reason": "sharded: create not supported, full error: {'ok': 0.0, 'errmsg': 'sharded: create not supported', 'code': 1, 'codeName': 'InternalError'}"
+    },
+    {
+      "id": "s13-003",
+      "name": "find, getMore, killCursors",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "wire",
+      "group": "unsupported-by-design:T10:wire",
+      "owner": "T10",
+      "reason": "sharded: find not supported, full error: {'ok': 0.0, 'errmsg': 'sharded: find not supported', 'code': 1, 'codeName': 'InternalError'}"
+    },
+    {
+      "id": "s13-004",
+      "name": "insert, update, delete, findAndModify",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "wire",
+      "group": "unsupported-by-design:T10:wire",
+      "owner": "T10",
+      "reason": "sharded: insert not supported, full error: {'ok': 0.0, 'errmsg': 'sharded: insert not supported', 'code': 1, 'codeName': 'InternalError'}"
+    },
+    {
+      "id": "s13-005",
+      "name": "count, distinct, aggregate",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "wire",
+      "group": "unsupported-by-design:T10:wire",
+      "owner": "T10",
+      "reason": "sharded: aggregate not supported, full error: {'ok': 0.0, 'errmsg': 'sharded: aggregate not supported', 'code': 1, 'codeName': 'InternalError'}"
+    },
+    {
+      "id": "s13-006",
+      "name": "createIndexes, listIndexes, dropIndexes",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "wire",
+      "group": "unsupported-by-design:T10:wire",
+      "owner": "T10",
+      "reason": "sharded: createIndexes not supported, full error: {'ok': 0.0, 'errmsg': 'sharded: createIndexes not supported', 'code': 1, 'codeName': 'InternalError'}"
+    },
+    {
+      "id": "s13-008",
+      "name": "listDatabases, dbStats, collStats",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "wire",
+      "group": "unsupported-by-design:T10:wire",
+      "owner": "T10",
+      "reason": "sharded: listDatabases not supported, full error: {'ok': 0.0, 'errmsg': 'sharded: listDatabases not supported', 'code': 1, 'codeName': 'InternalError'}"
+    },
+    {
+      "id": "s13-009",
+      "name": "Cross-shard transactions",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "wire",
+      "group": "unsupported-by-design:T10:wire",
+      "owner": "T10",
+      "reason": "sharded: commitTransaction not supported, full error: {'ok': 0.0, 'errmsg': 'sharded: commitTransaction not supported', 'code': 1, 'codeName': 'InternalError'}"
+    },
+    {
+      "id": "s14-002",
+      "name": "Dashboard",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "http",
+      "group": "unsupported-by-design:T5:http",
+      "owner": "T5",
+      "reason": "sharded: database_stats not supported (database contains sharded collections)"
+    },
+    {
+      "id": "s14-003",
+      "name": "Storage",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "http",
+      "group": "unsupported-by-design:T5:http",
+      "owner": "T5",
+      "reason": "sharded: database_stats not supported (database contains sharded collections)"
+    },
+    {
+      "id": "s14-004",
+      "name": "Playground SQL",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "http",
+      "group": "unsupported-by-design:T5:http",
+      "owner": "T5",
+      "reason": "sharded: sql not supported (sql_without_shard_key)"
+    },
+    {
+      "id": "s14-006",
+      "name": "Database settings",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "http",
+      "group": "unsupported-by-design:T5:http",
+      "owner": "T5",
+      "reason": "sharded: map_info not supported (database contains sharded collections)"
+    },
+    {
+      "id": "s14-007",
+      "name": "Database export/import",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "http",
+      "group": "unsupported-by-design:T5:http",
+      "owner": "T5",
+      "reason": "sharded: import not supported (database contains sharded collections)"
+    },
+    {
+      "id": "s14-008",
+      "name": "Backups",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "http",
+      "group": "unsupported-by-design:T5:http",
+      "owner": "T5",
+      "reason": "sharded: backup not supported (database contains sharded collections)"
+    },
+    {
+      "id": "s14-009",
+      "name": "Import",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "http",
+      "group": "unsupported-by-design:T5:http",
+      "owner": "T5",
+      "reason": "sharded: import not supported (database contains sharded collections)"
+    },
+    {
+      "id": "s14-010",
+      "name": "Eventing",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "http",
+      "group": "unsupported-by-design:T10:http",
+      "owner": "T10",
+      "reason": "sharded: get_collection_events not supported (no_global_sequence)"
+    },
+    {
+      "id": "s14-011",
+      "name": "Streams",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "http",
+      "group": "unsupported-by-design:T10:http",
+      "owner": "T10",
+      "reason": "sharded: list_streams not supported (no_global_sequence)"
+    },
+    {
+      "id": "s14-012",
+      "name": "Graph",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "http",
+      "group": "unsupported-by-design:T11:http",
+      "owner": "T11",
+      "reason": "sharded: get_graph not supported (cross_shard_traversal)"
+    },
+    {
+      "id": "s14-013",
+      "name": "Replication",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "http",
+      "group": "unsupported-by-design:T5:http",
+      "owner": "T5",
+      "reason": "sharded: replication not supported (database contains sharded collections)"
+    },
+    {
+      "id": "s14-014",
+      "name": "Cluster",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "http",
+      "group": "unsupported-by-design:T5:http",
+      "owner": "T5",
+      "reason": "sharded: replication not supported (database contains sharded collections)"
+    },
+    {
+      "id": "s14-021",
+      "name": "Collection Changes",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "http",
+      "group": "unsupported-by-design:T10:http",
+      "owner": "T10",
+      "reason": "sharded: get_collection_events not supported (no_global_sequence)"
+    },
+    {
+      "id": "s14-022",
+      "name": "Collection Search",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "http",
+      "group": "unsupported-by-design:T8:http",
+      "owner": "T8",
+      "reason": "sharded: search not supported (merge_or_recall_semantics_undefined)"
+    },
+    {
+      "id": "s14-029",
+      "name": "Collection Import JSON/NDJSON/CSV",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "http",
+      "group": "unsupported-by-design:T5:http",
+      "owner": "T5",
+      "reason": "sharded: import not supported (database contains sharded collections)"
+    },
+    {
+      "id": "s14-030",
+      "name": "Bulk delete / bulk set field",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "http",
+      "group": "unsupported-by-design:T5:http",
+      "owner": "T5",
+      "reason": "sharded: update not supported (without exact `_id` touches multiple shards (multi=true))"
+    },
+    {
+      "id": "s15-001",
+      "name": "api_matrix_bench",
+      "kind": "suite",
+      "class": "not-run",
+      "surface": "regression",
+      "group": "not-run:T33:regression",
+      "owner": "T33",
+      "reason": "Regression/performance suite or gate threshold, not a single operation; it is executed by the measurement instrument."
+    },
+    {
+      "id": "s15-002",
+      "name": "parity_ops_bench",
+      "kind": "suite",
+      "class": "not-run",
+      "surface": "regression",
+      "group": "not-run:T33:regression",
+      "owner": "T33",
+      "reason": "Regression/performance suite or gate threshold, not a single operation; it is executed by the measurement instrument."
+    },
+    {
+      "id": "s15-003",
+      "name": "mutation_matrix",
+      "kind": "suite",
+      "class": "not-run",
+      "surface": "regression",
+      "group": "not-run:T33:regression",
+      "owner": "T33",
+      "reason": "Regression/performance suite or gate threshold, not a single operation; it is executed by the measurement instrument."
+    },
+    {
+      "id": "s15-004",
+      "name": "point_mutation_bench",
+      "kind": "suite",
+      "class": "not-run",
+      "surface": "regression",
+      "group": "not-run:T33:regression",
+      "owner": "T33",
+      "reason": "Regression/performance suite or gate threshold, not a single operation; it is executed by the measurement instrument."
+    },
+    {
+      "id": "s15-005",
+      "name": "find_filter_probe",
+      "kind": "suite",
+      "class": "not-run",
+      "surface": "regression",
+      "group": "not-run:T33:regression",
+      "owner": "T33",
+      "reason": "Regression/performance suite or gate threshold, not a single operation; it is executed by the measurement instrument."
+    },
+    {
+      "id": "s15-006",
+      "name": "parity_gate.py",
+      "kind": "suite",
+      "class": "not-run",
+      "surface": "regression",
+      "group": "not-run:T33:regression",
+      "owner": "T33",
+      "reason": "Regression/performance suite or gate threshold, not a single operation; it is executed by the measurement instrument."
+    },
+    {
+      "id": "s15-007",
+      "name": "646 lib and integration tests",
+      "kind": "suite",
+      "class": "not-run",
+      "surface": "regression",
+      "group": "not-run:T33:regression",
+      "owner": "T33",
+      "reason": "Regression/performance suite or gate threshold, not a single operation; it is executed by the measurement instrument."
+    },
+    {
+      "id": "s15-008",
+      "name": "Clippy -D warnings, cargo fmt --check",
+      "kind": "suite",
+      "class": "not-run",
+      "surface": "regression",
+      "group": "not-run:T33:regression",
+      "owner": "T33",
+      "reason": "Regression/performance suite or gate threshold, not a single operation; it is executed by the measurement instrument."
+    },
+    {
+      "id": "s16-001",
+      "name": "1 shard: everything like single",
+      "kind": "suite",
+      "class": "not-run",
+      "surface": "regression",
+      "group": "not-run:T33:regression",
+      "owner": "T33",
+      "reason": "Regression/performance suite or gate threshold, not a single operation; it is executed by the measurement instrument."
+    },
+    {
+      "id": "s16-002",
+      "name": "2 shards: routing, duplicate, cross-shard reject",
+      "kind": "suite",
+      "class": "not-run",
+      "surface": "regression",
+      "group": "not-run:T33:regression",
+      "owner": "T33",
+      "reason": "Regression/performance suite or gate threshold, not a single operation; it is executed by the measurement instrument."
+    },
+    {
+      "id": "s16-003",
+      "name": "10 shards: scatter, sort, limit, skip, cursor",
+      "kind": "suite",
+      "class": "not-run",
+      "surface": "regression",
+      "group": "not-run:T33:regression",
+      "owner": "T33",
+      "reason": "Regression/performance suite or gate threshold, not a single operation; it is executed by the measurement instrument."
+    },
+    {
+      "id": "s16-004",
+      "name": "Empty shards",
+      "kind": "suite",
+      "class": "not-run",
+      "surface": "regression",
+      "group": "not-run:T33:regression",
+      "owner": "T33",
+      "reason": "Regression/performance suite or gate threshold, not a single operation; it is executed by the measurement instrument."
+    },
+    {
+      "id": "s16-005",
+      "name": "One shard unavailable",
+      "kind": "suite",
+      "class": "not-run",
+      "surface": "regression",
+      "group": "not-run:T33:regression",
+      "owner": "T33",
+      "reason": "Regression/performance suite or gate threshold, not a single operation; it is executed by the measurement instrument."
+    },
+    {
+      "id": "s16-006",
+      "name": "Restart and catalog reopen",
+      "kind": "suite",
+      "class": "not-run",
+      "surface": "regression",
+      "group": "not-run:T33:regression",
+      "owner": "T33",
+      "reason": "Regression/performance suite or gate threshold, not a single operation; it is executed by the measurement instrument."
+    },
+    {
+      "id": "s16-007",
+      "name": "Interrupted and resumed import",
+      "kind": "suite",
+      "class": "not-run",
+      "surface": "regression",
+      "group": "not-run:T33:regression",
+      "owner": "T33",
+      "reason": "Regression/performance suite or gate threshold, not a single operation; it is executed by the measurement instrument."
+    },
+    {
+      "id": "s16-008",
+      "name": "Partial commit of insert_many and retry",
+      "kind": "suite",
+      "class": "not-run",
+      "surface": "regression",
+      "group": "not-run:T33:regression",
+      "owner": "T33",
+      "reason": "Regression/performance suite or gate threshold, not a single operation; it is executed by the measurement instrument."
+    },
+    {
+      "id": "s16-009",
+      "name": "Shard key change",
+      "kind": "suite",
+      "class": "not-run",
+      "surface": "regression",
+      "group": "not-run:T33:regression",
+      "owner": "T33",
+      "reason": "Regression/performance suite or gate threshold, not a single operation; it is executed by the measurement instrument."
+    },
+    {
+      "id": "s16-010",
+      "name": "Shard add/remove",
+      "kind": "suite",
+      "class": "not-run",
+      "surface": "regression",
+      "group": "not-run:T33:regression",
+      "owner": "T33",
+      "reason": "Regression/performance suite or gate threshold, not a single operation; it is executed by the measurement instrument."
+    },
+    {
+      "id": "s17-001",
+      "name": "point read p50/p95/p99",
+      "kind": "suite",
+      "class": "not-run",
+      "surface": "performance",
+      "group": "not-run:T33:performance",
+      "owner": "T33",
+      "reason": "Regression/performance suite or gate threshold, not a single operation; it is executed by the measurement instrument."
+    },
+    {
+      "id": "s17-002",
+      "name": "find with limit, sort and skip",
+      "kind": "suite",
+      "class": "not-run",
+      "surface": "performance",
+      "group": "not-run:T33:performance",
+      "owner": "T33",
+      "reason": "Regression/performance suite or gate threshold, not a single operation; it is executed by the measurement instrument."
+    },
+    {
+      "id": "s17-003",
+      "name": "cursor further pages",
+      "kind": "suite",
+      "class": "not-run",
+      "surface": "performance",
+      "group": "not-run:T33:performance",
+      "owner": "T33",
+      "reason": "Regression/performance suite or gate threshold, not a single operation; it is executed by the measurement instrument."
+    },
+    {
+      "id": "s17-004",
+      "name": "count and aggregate",
+      "kind": "suite",
+      "class": "not-run",
+      "surface": "performance",
+      "group": "not-run:T33:performance",
+      "owner": "T33",
+      "reason": "Regression/performance suite or gate threshold, not a single operation; it is executed by the measurement instrument."
+    },
+    {
+      "id": "s17-005",
+      "name": "insert and insert_many throughput",
+      "kind": "suite",
+      "class": "not-run",
+      "surface": "performance",
+      "group": "not-run:T33:performance",
+      "owner": "T33",
+      "reason": "Regression/performance suite or gate threshold, not a single operation; it is executed by the measurement instrument."
+    },
+    {
+      "id": "s17-006",
+      "name": "update/delete per _id and multi",
+      "kind": "suite",
+      "class": "not-run",
+      "surface": "performance",
+      "group": "not-run:T33:performance",
+      "owner": "T33",
+      "reason": "Regression/performance suite or gate threshold, not a single operation; it is executed by the measurement instrument."
+    },
+    {
+      "id": "s17-007",
+      "name": "index build time",
+      "kind": "suite",
+      "class": "not-run",
+      "surface": "performance",
+      "group": "not-run:T33:performance",
+      "owner": "T33",
+      "reason": "Regression/performance suite or gate threshold, not a single operation; it is executed by the measurement instrument."
+    },
+    {
+      "id": "s17-008",
+      "name": "search/fuzzy/vector TopK",
+      "kind": "suite",
+      "class": "not-run",
+      "surface": "performance",
+      "group": "not-run:T33:performance",
+      "owner": "T33",
+      "reason": "Regression/performance suite or gate threshold, not a single operation; it is executed by the measurement instrument."
+    },
+    {
+      "id": "s17-009",
+      "name": "backup/restore time and size",
+      "kind": "suite",
+      "class": "not-run",
+      "surface": "performance",
+      "group": "not-run:T33:performance",
+      "owner": "T33",
+      "reason": "Regression/performance suite or gate threshold, not a single operation; it is executed by the measurement instrument."
+    },
+    {
+      "id": "s17-010",
+      "name": "replication lag",
+      "kind": "suite",
+      "class": "not-run",
+      "surface": "performance",
+      "group": "not-run:T33:performance",
+      "owner": "T33",
+      "reason": "Regression/performance suite or gate threshold, not a single operation; it is executed by the measurement instrument."
+    },
+    {
+      "id": "s17-011",
+      "name": "CPU, peak RSS, I/O, disk",
+      "kind": "suite",
+      "class": "not-run",
+      "surface": "performance",
+      "group": "not-run:T33:performance",
+      "owner": "T33",
+      "reason": "Regression/performance suite or gate threshold, not a single operation; it is executed by the measurement instrument."
+    },
+    {
+      "id": "s17-012",
+      "name": "no OOM or timeouts",
+      "kind": "suite",
+      "class": "not-run",
+      "surface": "performance",
+      "group": "not-run:T33:performance",
+      "owner": "T33",
+      "reason": "Regression/performance suite or gate threshold, not a single operation; it is executed by the measurement instrument."
+    },
+    {
+      "id": "s17-013",
+      "name": "comparison with 10M single and 10x10M shard baseline",
+      "kind": "suite",
+      "class": "not-run",
+      "surface": "performance",
+      "group": "not-run:T33:performance",
+      "owner": "T33",
+      "reason": "Regression/performance suite or gate threshold, not a single operation; it is executed by the measurement instrument."
+    },
+    {
+      "id": "x-cypher-allshortestpaths",
+      "name": "cypher:allShortestPaths",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "cypher",
+      "group": "unsupported-by-design:T11:cypher",
+      "owner": "T11",
+      "reason": "sharded: cypher not supported (cross_shard_traversal)"
+    },
+    {
+      "id": "x-cypher-call",
+      "name": "cypher:CALL",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "cypher",
+      "group": "unsupported-by-design:T11:cypher",
+      "owner": "T11",
+      "reason": "sharded: cypher not supported (cross_shard_traversal)"
+    },
+    {
+      "id": "x-cypher-distinct",
+      "name": "cypher:DISTINCT",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "cypher",
+      "group": "unsupported-by-design:T11:cypher",
+      "owner": "T11",
+      "reason": "sharded: cypher not supported (cross_shard_traversal)"
+    },
+    {
+      "id": "x-cypher-gds-connectedcomponents-stream",
+      "name": "cypher:gds.connectedComponents.stream()",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "cypher",
+      "group": "unsupported-by-design:T11:cypher",
+      "owner": "T11",
+      "reason": "sharded: cypher not supported (cross_shard_traversal)"
+    },
+    {
+      "id": "x-cypher-gds-degree-stream",
+      "name": "cypher:gds.degree.stream()",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "cypher",
+      "group": "unsupported-by-design:T11:cypher",
+      "owner": "T11",
+      "reason": "sharded: cypher not supported (cross_shard_traversal)"
+    },
+    {
+      "id": "x-cypher-gds-degreedistribution-stream",
+      "name": "cypher:gds.degreeDistribution.stream()",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "cypher",
+      "group": "unsupported-by-design:T11:cypher",
+      "owner": "T11",
+      "reason": "sharded: cypher not supported (cross_shard_traversal)"
+    },
+    {
+      "id": "x-cypher-gds-kcore-stream",
+      "name": "cypher:gds.kCore.stream()",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "cypher",
+      "group": "unsupported-by-design:T11:cypher",
+      "owner": "T11",
+      "reason": "sharded: cypher not supported (cross_shard_traversal)"
+    },
+    {
+      "id": "x-cypher-gds-labelpropagation-stream",
+      "name": "cypher:gds.labelPropagation.stream()",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "cypher",
+      "group": "unsupported-by-design:T11:cypher",
+      "owner": "T11",
+      "reason": "sharded: cypher not supported (cross_shard_traversal)"
+    },
+    {
+      "id": "x-cypher-gds-nodesimilarity-stream",
+      "name": "cypher:gds.nodeSimilarity.stream()",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "cypher",
+      "group": "unsupported-by-design:T11:cypher",
+      "owner": "T11",
+      "reason": "sharded: cypher not supported (cross_shard_traversal)"
+    },
+    {
+      "id": "x-cypher-gds-pagerank-stream",
+      "name": "cypher:gds.pagerank.stream()",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "cypher",
+      "group": "unsupported-by-design:T11:cypher",
+      "owner": "T11",
+      "reason": "sharded: cypher not supported (cross_shard_traversal)"
+    },
+    {
+      "id": "x-cypher-limit",
+      "name": "cypher:LIMIT",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "cypher",
+      "group": "unsupported-by-design:T11:cypher",
+      "owner": "T11",
+      "reason": "sharded: cypher not supported (cross_shard_traversal)"
+    },
+    {
+      "id": "x-cypher-match",
+      "name": "cypher:MATCH",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "cypher",
+      "group": "unsupported-by-design:T11:cypher",
+      "owner": "T11",
+      "reason": "sharded: cypher not supported (cross_shard_traversal)"
+    },
+    {
+      "id": "x-cypher-optional-match",
+      "name": "cypher:OPTIONAL MATCH",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "cypher",
+      "group": "unsupported-by-design:T11:cypher",
+      "owner": "T11",
+      "reason": "sharded: cypher not supported (cross_shard_traversal)"
+    },
+    {
+      "id": "x-cypher-order-by",
+      "name": "cypher:ORDER BY",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "cypher",
+      "group": "unsupported-by-design:T11:cypher",
+      "owner": "T11",
+      "reason": "sharded: cypher not supported (cross_shard_traversal)"
+    },
+    {
+      "id": "x-cypher-return",
+      "name": "cypher:RETURN",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "cypher",
+      "group": "unsupported-by-design:T11:cypher",
+      "owner": "T11",
+      "reason": "sharded: cypher not supported (cross_shard_traversal)"
+    },
+    {
+      "id": "x-cypher-shortestpath",
+      "name": "cypher:shortestPath",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "cypher",
+      "group": "unsupported-by-design:T11:cypher",
+      "owner": "T11",
+      "reason": "sharded: cypher not supported (cross_shard_traversal)"
+    },
+    {
+      "id": "x-cypher-skip",
+      "name": "cypher:SKIP",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "cypher",
+      "group": "unsupported-by-design:T11:cypher",
+      "owner": "T11",
+      "reason": "sharded: cypher not supported (cross_shard_traversal)"
+    },
+    {
+      "id": "x-cypher-unwind",
+      "name": "cypher:UNWIND",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "cypher",
+      "group": "unsupported-by-design:T11:cypher",
+      "owner": "T11",
+      "reason": "sharded: cypher not supported (cross_shard_traversal)"
+    },
+    {
+      "id": "x-cypher-where",
+      "name": "cypher:WHERE",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "cypher",
+      "group": "unsupported-by-design:T11:cypher",
+      "owner": "T11",
+      "reason": "sharded: cypher not supported (cross_shard_traversal)"
+    },
+    {
+      "id": "x-cypher-with",
+      "name": "cypher:WITH",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "cypher",
+      "group": "unsupported-by-design:T11:cypher",
+      "owner": "T11",
+      "reason": "sharded: cypher not supported (cross_shard_traversal)"
+    },
+    {
+      "id": "x-sql-delete",
+      "name": "sql:DELETE",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "sql",
+      "group": "unsupported-by-design:T5:sql",
+      "owner": "T5",
+      "reason": "sharded: sql not supported (sql_without_shard_key)"
+    },
+    {
+      "id": "x-sql-explain",
+      "name": "sql:EXPLAIN",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "sql",
+      "group": "unsupported-by-design:T5:sql",
+      "owner": "T5",
+      "reason": "sharded: sql not supported (sql_without_shard_key)"
+    },
+    {
+      "id": "x-sql-insert",
+      "name": "sql:INSERT",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "sql",
+      "group": "unsupported-by-design:T5:sql",
+      "owner": "T5",
+      "reason": "sharded: sql not supported (sql_without_shard_key)"
+    },
+    {
+      "id": "x-sql-select",
+      "name": "sql:SELECT",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "sql",
+      "group": "unsupported-by-design:T5:sql",
+      "owner": "T5",
+      "reason": "sharded: sql not supported (sql_without_shard_key)"
+    },
+    {
+      "id": "x-sql-update",
+      "name": "sql:UPDATE",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "sql",
+      "group": "unsupported-by-design:T5:sql",
+      "owner": "T5",
+      "reason": "sharded: sql not supported (sql_without_shard_key)"
+    },
+    {
+      "id": "x-vault-create-collection",
+      "name": "vault:create_collection",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "vault",
+      "group": "unsupported-by-design:T5:vault",
+      "owner": "T5",
+      "reason": "vault profile is out of scope for the sharded path (Decision log 2026-12-06); owned by T5"
+    },
+    {
+      "id": "x-vault-delete",
+      "name": "vault:delete",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "vault",
+      "group": "unsupported-by-design:T5:vault",
+      "owner": "T5",
+      "reason": "vault profile is out of scope for the sharded path (Decision log 2026-12-06); owned by T5"
+    },
+    {
+      "id": "x-vault-find",
+      "name": "vault:find",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "vault",
+      "group": "unsupported-by-design:T5:vault",
+      "owner": "T5",
+      "reason": "vault profile is out of scope for the sharded path (Decision log 2026-12-06); owned by T5"
+    },
+    {
+      "id": "x-vault-history",
+      "name": "vault:history",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "vault",
+      "group": "unsupported-by-design:T5:vault",
+      "owner": "T5",
+      "reason": "vault profile is out of scope for the sharded path (Decision log 2026-12-06); owned by T5"
+    },
+    {
+      "id": "x-vault-insert",
+      "name": "vault:insert",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "vault",
+      "group": "unsupported-by-design:T5:vault",
+      "owner": "T5",
+      "reason": "vault profile is out of scope for the sharded path (Decision log 2026-12-06); owned by T5"
+    },
+    {
+      "id": "x-vault-ttl",
+      "name": "vault:ttl",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "vault",
+      "group": "unsupported-by-design:T5:vault",
+      "owner": "T5",
+      "reason": "vault profile is out of scope for the sharded path (Decision log 2026-12-06); owned by T5"
+    },
+    {
+      "id": "x-vault-update",
+      "name": "vault:update",
+      "kind": "operation",
+      "class": "unsupported-by-design",
+      "surface": "vault",
+      "group": "unsupported-by-design:T5:vault",
+      "owner": "T5",
+      "reason": "vault profile is out of scope for the sharded path (Decision log 2026-12-06); owned by T5"
+    }
+  ]
+}

@@ -5,17 +5,24 @@ NonoDB does not run user code inside the daemon and does not emit events from
 written in the same transaction as the data change, then an external consumer
 polls or streams the event collection and runs application handlers.
 
-There are two producers:
+There are two daemon-side producers, plus the external subscription worker:
 
 - an application can write data and an event atomically with `write_batch`;
 - or a collection can enable **automatic change events** in the writer. The
-  daemon then appends `insert`/`update`/`delete` events for that collection.
+  daemon then appends `insert`/`update`/`delete` events for that collection;
+- the external subscription worker consumes those `_events` documents and
+  appends `subscription.*` events back to `_events` through a normal insert.
 
 Automatic events are also ordinary outbox documents in `_events`, so existing
 consumers and `watch` filters work unchanged. This keeps the single-writer LMDB
-model and authorization boundaries unchanged. For persistent conditions over collection data, see
-[Conditional subscriptions](subscriptions.md). For HTTP delivery with retries,
-HMAC signing, and simple aggregate thresholds, see
+model and authorization boundaries unchanged.
+
+Persistent conditional subscriptions use this same outbox. `create_subscription`
+stores only a logical rule and enables the collection's change events; a
+separate worker process consumes `_events` and evaluates `filter`, `count` and
+`aggregate` with the normal read API. The writer never evaluates a subscription.
+See [Conditional subscriptions](subscriptions.md). For HTTP delivery with
+retries, HMAC signing, and simple aggregate thresholds, see
 [Asynchronous webhooks](webhooks.md).
 
 For durable retrying work, see
@@ -128,6 +135,52 @@ Enable events for one collection:
 - `insert`, `insert_many`, `update`, `delete`, `find_and_modify`, TTL expiry,
   and SQL `INSERT`/`UPDATE`/`DELETE` emit events.
 - No global daemon switch is required.
+
+### Sharded collections
+
+Automatic events work on a logical sharded collection with the same setting
+and the same event document shape:
+
+```json
+{"op":"set_collection_events","coll":"orders","enabled":true,"fields":["status"]}
+{"op":"get_collection_events","coll":"orders"}
+```
+
+- The setting is stored once in the sharded catalog, applied to every shard,
+  and kept across reopen, backup/restore and an automatic shard grow. A `get`
+  returns `"sharded": true`.
+- Each routed write emits the event **inside the same shard LMDB transaction as
+  the document**. Data and event are atomic per shard. There is still no
+  cross-shard transaction, so a multi-shard fan-out can emit events per shard
+  exactly like it commits documents per shard (`partial_commit` applies).
+- The event is committed to the database's logical `_events` collection by a
+  drain step. The model is **at-least-once with an idempotent event `_id`**:
+  the daemon copies staged events, commits them to `_events`, and only then
+  removes the shard-local copies. A crash between the two is healed on the next
+  drain because an `_id` already in `_events` is skipped. This is not a claim
+  of a global atomic data+event commit.
+- Event `payload.coll` and `type` always name the **logical** collection, and
+  `ops`, `fields`, `filter`, `projection`, `include_before` and
+  `include_after` are evaluated per shard against that logical name.
+- A normal `_events` poll by `_id` sees sharded events. When the collection's
+  event setting is enabled, `watch` on the sharded data collection is served
+  from those events with the event `_id` as its resume token. When events are
+  disabled, non-live `watch` keeps the single-store document-watch contract and
+  polls the collection's own documents in `_id` order.
+- A one-shard catalog keeps the atomic multi-operation `write_batch`; a batch
+  that would span shards or collections is refused with
+  `cross_shard_atomicity_not_wired`, never silently split.
+- Retried idempotent inserts (`request_id` or `insert_many` with one) do not
+  duplicate staged events: the retry returns the recorded ids without emitting.
+- Vault collections do not emit automatic events (sharded or not).
+- Staged events live in each shard environment's own `_events` collection until
+  the drain acknowledges them. That internal staging outbox is not a second
+  user-facing stream; consumers read the logical `_events`.
+
+Event ordering across shards is the drain-time order of the sortable event
+`_id` values; ids are generated per shard write and preserved through the
+drain. `_id` cursor resume, `watch` truncation detection and consumer groups
+over `_events` keep their existing contract.
 
 Event shape:
 

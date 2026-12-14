@@ -83,8 +83,68 @@ python3 -m nonodb_worker \
   --create-indexes
 ```
 
-Creating an index rebuilds it, so do not run `--create-indexes` on every worker
-start in a large deployment.
+`create_indexes` is idempotent: an index whose stored definition is identical is
+reported under `unchanged` and its postings are **not** rebuilt. The daemon still
+serializes writers per environment, so N workers starting at once produce
+**one build per environment** and N-1 no-ops — `--create-indexes` is safe on
+every start. A deliberate rebuild is `reindex`, which drops the index first.
+
+The worker logs the split:
+
+```
+ensured job indexes: created=[] unchanged=['status+due_at', 'status+lease_until']
+```
+
+## Sharded databases: `_jobs` is pinned
+
+A job queue is not application data, and it is never sharded. The queue
+collection — `_jobs` by default, and the webhook delivery table
+`_webhook_deliveries` — lives in the **database root store**, the same LMDB
+environment that holds the stream metadata and leases. This is a contract, not a
+tuning option:
+
+| Reason | What sharding would break |
+|---|---|
+| Claim cost | The claim is one index range `["status", "due_at"]` with `due_at <= now`. Sharded by `_id`, an idle poll walks one range per shard, so the idle cost is O(shards) while the job cost is O(1). |
+| One clock | `due_at <= now` is compared against one clock. Ten shards mean a job can be due on shard 3 and not yet on shard 7 inside one tick. |
+| Fencing | The lease (`lease_id` + `lease_until`) must name exactly one owner. Ten writable environments can claim the same job under two leases; the fence no longer spans the claim. |
+| Index builds | One build per environment, elected by the single-writer transaction. Ten shards times N workers is a rebuild storm. |
+| Permissions | Scopes are per collection, never per shard (T14 non-goal), so a sharded queue buys no isolation, only fan-out. |
+
+Enforcement:
+
+* `create_collection` with `sharded` on `_jobs` or `_webhook_deliveries` is
+  refused with `unsupported_operation`, `reason: pinned_queue_collection`,
+  `pinned_to: root_store`.
+* `JobQueue.check_layout()` (and the worker CLI at start-up) rejects a **custom**
+  queue name that was created sharded with `JobQueueLayoutError`, so the mistake
+  is reported instead of silently costing a fan-out per poll.
+* An already-sharded queue catalog is refused on every request with the same
+  typed reason; there is no migration — recreate the queue without `sharded`.
+
+Because the queue is pinned, claim and fencing are unchanged from the single-store
+description above: one `now` per poll, one index range, one lease owner. Jobs on a
+database whose **application** collections are sharded are claimed exactly like
+single-store jobs; the shard that holds a job's payload is irrelevant to the
+claim. Each worker should still use point reads/writes (`_id`) for sharded
+payload collections, as sharded `update`/`aggregate` fan-out is restricted.
+
+### Not wired: atomic enqueue with sharded application data
+
+`write_batch` that writes the application document and the job document in one
+atomic batch requires cross-shard atomicity (outbox/2PC), which is **not**
+implemented for sharded collections (T10 slice). On a sharded database:
+
+* enqueue the job as a separate `insert` into the pinned `_jobs` with a stable
+  `job_id` (for example `sync_order:o1`), then let the handler be idempotent;
+* a crash between the application write and the enqueue leaves a job missing —
+  that gap is exactly what the deferred outbox/2PC work closes, and it is
+  reported as `unsupported_operation` (`cross_shard_atomicity_not_wired`) rather
+  than silently claimed to be atomic.
+
+Events from workers are described in [Outbox events](events.md); the same
+deferral applies to automatic sharded `_events` (see
+[Sharded streams](sharded-streams-seq.md)).
 
 ## Python worker helper
 
@@ -272,6 +332,13 @@ event worker CLI, and systemd), see [Outbox events](events.md). Events are
 separate from jobs: use events for change notification and jobs for durable,
 retryable work.
 
+Persistent conditional subscriptions use a dedicated external worker:
+`python3 -m nonodb_worker.subscriptions_worker`. It consumes the normal
+`_events` outbox, evaluates logical `filter`/`count`/`aggregate` rules with the
+ordinary client API, and appends `subscription.*` events. The daemon never
+evaluates them in the writer. See
+[Conditional subscriptions](subscriptions.md).
+
 ## Validation
 
 ```bash
@@ -282,3 +349,15 @@ PYTHONPATH=client:workers/python NONODB_SOCK=/tmp/nonodb.sock \
 
 The smoke test covers enqueue, idempotent enqueue, successful completion, failed
 handler retry, and final failure state.
+
+Sharded-layout checks:
+
+```bash
+# Model of the pinned layout: 10 workers, 10 data shards, 1,000 jobs,
+# exactly-once, lease reclaim, dead-letter, idempotent enqueue, one index build.
+python3 -m unittest workers.python.tests.test_jobs_sharded -v
+
+# The same contract against a real daemon with ten shards.
+cargo build -p nonodb-daemon
+python3 scripts/sharded_jobs_test.py
+```

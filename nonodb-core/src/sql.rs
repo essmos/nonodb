@@ -15,6 +15,7 @@ use crate::collection::{Collection, FindQuery};
 use crate::error::{Error, Result};
 use crate::heed::{RoTxn, RwTxn};
 use crate::query::path;
+use crate::shard::ShardedCollection;
 
 /// SQL statement category used by authorization and metrics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,9 +102,9 @@ impl PreparedSql {
         params: &[Value],
     ) -> Result<Value> {
         match &self.parsed {
-            ParsedStatement::Insert(insert) => insert.execute(c, wtxn, params),
-            ParsedStatement::Update(update) => update.execute(c, wtxn, params),
-            ParsedStatement::Delete(delete) => delete.execute(c, wtxn, params),
+            ParsedStatement::Insert(insert) => insert.execute(c, wtxn, c.name(), params),
+            ParsedStatement::Update(update) => update.execute(c, wtxn, c.name(), params),
+            ParsedStatement::Delete(delete) => delete.execute(c, wtxn, c.name(), params),
             ParsedStatement::Select(_) => Err(Error::Sql("statement is not a write".into())),
         }
     }
@@ -137,6 +138,154 @@ impl PreparedSql {
     }
 }
 
+impl PreparedSql {
+    /// Execute a `SELECT` against a sharded logical collection. The sharded
+    /// collection already performs the global merge for find/aggregate, so
+    /// SQL does not create a second merge path.
+    pub fn execute_sharded(&self, c: &ShardedCollection, params: &[Value]) -> Result<Vec<Value>> {
+        let ParsedStatement::Select(parsed) = &self.parsed else {
+            return Err(Error::Sql("statement is not a SELECT".into()));
+        };
+        self.ensure_sharded_join(c)?;
+        if let Some(query) = parsed.fast_find(params)? {
+            c.find(&query)
+        } else {
+            c.aggregate(&parsed.pipeline(params)?)
+        }
+    }
+
+    /// Explain a SELECT over a sharded collection. The plan names the shard
+    /// count and the merge strategy rather than pretending there is one LMDB
+    /// environment.
+    pub fn explain_sharded(&self, c: &ShardedCollection, params: &[Value]) -> Result<Value> {
+        let ParsedStatement::Select(parsed) = &self.parsed else {
+            return Err(Error::Sql("only SELECT statements can be explained".into()));
+        };
+        self.ensure_sharded_join(c)?;
+        let mut plan = if let Some(query) = parsed.fast_find(params)? {
+            // A simple field-only SELECT is served by `find`, so explain the
+            // real find plan (routing, index use, scan shape) instead of
+            // synthesising an aggregate plan that reports `aggregation`.
+            let mut plan = c.explain_find(&query)?;
+            if let Some(object) = plan.as_object_mut() {
+                object.insert("kind".into(), Value::String("find".into()));
+                object.insert("filter".into(), query.filter);
+                object.insert("sort".into(), json!(query.sort));
+                object.insert("skip".into(), json!(query.skip));
+                object.insert("limit".into(), json!(query.limit));
+            }
+            plan
+        } else {
+            let pipeline = parsed.pipeline(params)?;
+            let mut plan = c.explain_aggregate(&pipeline)?;
+            if let Some(object) = plan.as_object_mut() {
+                object.insert("kind".into(), Value::String("aggregate".into()));
+            }
+            plan
+        };
+        if let Some(object) = plan.as_object_mut() {
+            // The sharded explain wraps an aggregate plan, which does not carry
+            // the SQL client contract's `access_path` or the clause flags.
+            // Keep the same shape as the single-store SQL explain so clients can
+            // display a plan and detect GROUP BY/HAVING/DISTINCT.
+            let access_path = if parsed.join.is_some() {
+                "aggregation_join"
+            } else if parsed.grouped() {
+                "aggregation_group"
+            } else if parsed.effective_distinct() {
+                "aggregation_distinct"
+            } else {
+                "aggregation"
+            };
+            object
+                .entry("access_path")
+                .or_insert_with(|| Value::String(access_path.into()));
+            object
+                .entry("collection")
+                .or_insert_with(|| Value::String(c.catalog().name.clone()));
+            let sql_pipeline = parsed.pipeline(params)?;
+            object.insert("distinct".into(), json!(parsed.effective_distinct()));
+            object.insert("grouped".into(), json!(parsed.grouped()));
+            object.insert("has_having".into(), json!(parsed.having.is_some()));
+            object.entry("has_filter").or_insert_with(|| {
+                json!(sql_pipeline
+                    .first()
+                    .and_then(|stage| stage.get("$match"))
+                    .is_some())
+            });
+            object
+                .entry("pipeline")
+                .or_insert_with(|| json!(sql_pipeline));
+            object.insert("sharded".into(), Value::Bool(true));
+            object.insert("shards".into(), json!(c.shard_count()));
+            let targeted = object.get("plan").and_then(Value::as_str) == Some("targeted");
+            object.insert(
+                "routing".into(),
+                json!({
+                    "mode": if targeted { "shard-key" } else { "scatter" },
+                    "reason": if targeted {
+                        "the WHERE clause pins the shard key `_id`, so only the owning shard(s) are read"
+                    } else {
+                        "the WHERE clause does not pin the shard key `_id`, so every shard is read and the coordinator merges the result"
+                    },
+                }),
+            );
+            object
+                .entry("pushdown_reason")
+                .or_insert_with(|| Value::String(if targeted {
+                    "routing predicate only; ordering/limit stay in the coordinator".into()
+                } else {
+                    "document-local stages push to every shard; global order/limit/group merge in the coordinator".into()
+                }));
+            if let Some(join) = &parsed.join {
+                object.insert(
+                    "join_clause".into(),
+                    json!({
+                        "kind": join.kind.as_str(),
+                        "from": join.collection,
+                        "local_field": join.local_field,
+                        "foreign_field": join.foreign_field,
+                        "as": join.as_field,
+                        "build_side": "foreign",
+                        "mode": "equality",
+                    }),
+                );
+            }
+        }
+        Ok(plan)
+    }
+
+    /// Execute INSERT/UPDATE/DELETE against shards. INSERT routes each row by
+    /// its `_id`; UPDATE/DELETE route exact-id predicates and fan out otherwise.
+    pub fn execute_write_sharded(&self, c: &ShardedCollection, params: &[Value]) -> Result<Value> {
+        match &self.parsed {
+            ParsedStatement::Insert(insert) => insert.execute_sharded(c, params),
+            ParsedStatement::Update(update) => update.execute_sharded(c, params),
+            ParsedStatement::Delete(delete) => delete.execute_sharded(c, params),
+            ParsedStatement::Select(_) => Err(Error::Sql("statement is not a write".into())),
+        }
+    }
+
+    fn ensure_sharded_join(&self, c: &ShardedCollection) -> Result<()> {
+        let ParsedStatement::Select(parsed) = &self.parsed else {
+            return Ok(());
+        };
+        let Some(join) = &parsed.join else {
+            return Ok(());
+        };
+        if !c.sharded_exists(&join.collection) {
+            return Err(Error::ShardedUnsupported {
+                operation: "SQL JOIN".into(),
+                reason: format!(
+                    "foreign collection `{}` is not sharded; mixed local/sharded joins are not supported",
+                    join.collection
+                ),
+            });
+        }
+        Ok(())
+    }
+}
+
 /// Parse the collection name out of a SQL statement without needing parameter
 /// values. This is used for authorization and auditing before execution.
 pub fn collection_name(query: &str) -> Result<String> {
@@ -157,6 +306,22 @@ pub fn statement_kind(query: &str) -> Result<SqlKind> {
 /// Return whether a SQL statement only reads.
 pub fn is_read_only(query: &str) -> Result<bool> {
     Ok(parse(query)?.is_read_only())
+}
+
+/// Collections this statement reads or writes, in first-reference order.
+/// A JOIN adds its foreign collection so authorization and shard detection see
+/// every environment the statement touches, not only the `FROM` table.
+pub fn referenced_collections(query: &str) -> Result<Vec<String>> {
+    let parsed = parse(query)?;
+    let mut out = vec![parsed.collection().to_string()];
+    if let ParsedStatement::Select(select) = &parsed {
+        if let Some(join) = &select.join {
+            if !out.contains(&join.collection) {
+                out.push(join.collection.clone());
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// Execute a read-only SELECT statement against one collection.
@@ -189,6 +354,7 @@ pub fn explain_in(
     PreparedSql::parse(query)?.explain_in(c, rtxn, params)
 }
 
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone)]
 enum ParsedStatement {
     Select(ParsedSql),
@@ -230,7 +396,13 @@ struct InsertSql {
 }
 
 impl InsertSql {
-    fn execute(&self, c: &Collection<'_>, wtxn: &mut RwTxn<'_>, params: &[Value]) -> Result<Value> {
+    fn execute(
+        &self,
+        c: &Collection<'_>,
+        wtxn: &mut RwTxn<'_>,
+        event_coll: &str,
+        params: &[Value],
+    ) -> Result<Value> {
         let mut inserted_ids = Vec::with_capacity(self.rows.len());
         let mut returned = Vec::new();
         for row in &self.rows {
@@ -240,7 +412,7 @@ impl InsertSql {
             }
             let id = c.insert_one_txn(wtxn, doc)?;
             if let Some(after) = c.find_one_in(&*wtxn, &json!({ "_id": id }), None)? {
-                c.append_change_event(wtxn, "insert", &id, None, Some(&after))?;
+                c.append_change_event_as(wtxn, event_coll, "insert", &id, None, Some(&after))?;
                 if let Some(items) = &self.returning {
                     returned.push(returning_row(items, &after, params)?);
                 }
@@ -267,7 +439,13 @@ struct UpdateSql {
 }
 
 impl UpdateSql {
-    fn execute(&self, c: &Collection<'_>, wtxn: &mut RwTxn<'_>, params: &[Value]) -> Result<Value> {
+    fn execute(
+        &self,
+        c: &Collection<'_>,
+        wtxn: &mut RwTxn<'_>,
+        event_coll: &str,
+        params: &[Value],
+    ) -> Result<Value> {
         let filter = match &self.filter {
             Some(expr) => expr.to_filter(params)?,
             None => json!({}),
@@ -319,7 +497,14 @@ impl UpdateSql {
                         .ok_or(Error::InvalidId)?;
                     let after = c.find_one_in(&*wtxn, &json!({ "_id": id }), None)?;
                     if events_enabled {
-                        c.append_change_event(wtxn, "update", id, Some(before), after.as_ref())?;
+                        c.append_change_event_as(
+                            wtxn,
+                            event_coll,
+                            "update",
+                            id,
+                            Some(before),
+                            after.as_ref(),
+                        )?;
                     }
                     if let (Some(items), Some(after)) = (&self.returning, after.as_ref()) {
                         returned.push(returning_row(items, after, params)?);
@@ -375,7 +560,14 @@ impl UpdateSql {
                 None
             };
             if out.modified > 0 {
-                c.append_change_event(wtxn, "update", &id, Some(doc), after.as_ref())?;
+                c.append_change_event_as(
+                    wtxn,
+                    event_coll,
+                    "update",
+                    &id,
+                    Some(doc),
+                    after.as_ref(),
+                )?;
             }
             if let (Some(items), Some(after)) = (&self.returning, after.as_ref()) {
                 returned.push(returning_row(items, after, params)?);
@@ -401,7 +593,13 @@ struct DeleteSql {
 }
 
 impl DeleteSql {
-    fn execute(&self, c: &Collection<'_>, wtxn: &mut RwTxn<'_>, params: &[Value]) -> Result<Value> {
+    fn execute(
+        &self,
+        c: &Collection<'_>,
+        wtxn: &mut RwTxn<'_>,
+        event_coll: &str,
+        params: &[Value],
+    ) -> Result<Value> {
         let filter = match &self.filter {
             Some(expr) => expr.to_filter(params)?,
             None => json!({}),
@@ -435,7 +633,7 @@ impl DeleteSql {
                     .and_then(Value::as_str)
                     .ok_or(Error::InvalidId)?;
                 if events_enabled {
-                    c.append_change_event(wtxn, "delete", id, Some(before), None)?;
+                    c.append_change_event_as(wtxn, event_coll, "delete", id, Some(before), None)?;
                 }
                 if let Some(items) = &self.returning {
                     returned.push(returning_row(items, before, params)?);
@@ -448,6 +646,132 @@ impl DeleteSql {
         }
         Ok(result)
     }
+}
+
+impl InsertSql {
+    fn execute_sharded(&self, c: &ShardedCollection, params: &[Value]) -> Result<Value> {
+        let mut inserted_ids = Vec::with_capacity(self.rows.len());
+        let mut returned = Vec::new();
+        for row in &self.rows {
+            let mut doc = json!({});
+            for (column, value) in self.columns.iter().zip(row) {
+                path::set(&mut doc, column, value.resolve(params)?)?;
+            }
+            if doc.get("_id").is_none() {
+                doc.as_object_mut()
+                    .ok_or_else(|| Error::Query("document must be an object".into()))?
+                    .insert(
+                        "_id".into(),
+                        Value::String(uuid::Uuid::new_v4().to_string()),
+                    );
+            }
+            let id = crate::id::key_from_document(&doc).ok_or(Error::InvalidId)?;
+            let shard = c.route_shard(&id);
+            let collection = c.collection(shard)?;
+            let mut subset = self.clone();
+            subset.rows = vec![row.clone()];
+            let mut wtxn = collection.env().write_txn()?;
+            let result = subset.execute(collection, &mut wtxn, c.name(), params)?;
+            wtxn.commit()?;
+            inserted_ids.extend(
+                result
+                    .get("inserted_ids")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default(),
+            );
+            if let Some(items) = result.get("returned").and_then(Value::as_array) {
+                returned.extend(items.iter().cloned());
+            }
+        }
+        let mut result = json!({
+            "inserted": inserted_ids.len(),
+            "inserted_ids": inserted_ids,
+        });
+        if self.returning.is_some() {
+            result["returned"] = Value::Array(returned);
+        }
+        Ok(result)
+    }
+}
+
+impl UpdateSql {
+    fn execute_sharded(&self, c: &ShardedCollection, params: &[Value]) -> Result<Value> {
+        let filter = match &self.filter {
+            Some(expr) => expr.to_filter(params)?,
+            None => json!({}),
+        };
+        let shards = shards_for_filter(c, &filter);
+        let mut matched = 0usize;
+        let mut modified = 0usize;
+        let mut returned = Vec::new();
+        for shard in shards {
+            let collection = c.collection(shard)?;
+            let mut wtxn = collection.env().write_txn()?;
+            let result = self.execute(collection, &mut wtxn, c.name(), params)?;
+            wtxn.commit()?;
+            matched += result.get("matched").and_then(Value::as_u64).unwrap_or(0) as usize;
+            modified += result.get("modified").and_then(Value::as_u64).unwrap_or(0) as usize;
+            if let Some(items) = result.get("returned").and_then(Value::as_array) {
+                returned.extend(items.iter().cloned());
+            }
+        }
+        let mut result = json!({"matched": matched, "modified": modified});
+        if self.returning.is_some() {
+            result["returned"] = Value::Array(returned);
+        }
+        Ok(result)
+    }
+}
+
+impl DeleteSql {
+    fn execute_sharded(&self, c: &ShardedCollection, params: &[Value]) -> Result<Value> {
+        let filter = match &self.filter {
+            Some(expr) => expr.to_filter(params)?,
+            None => json!({}),
+        };
+        let shards = shards_for_filter(c, &filter);
+        let mut deleted = 0usize;
+        let mut returned = Vec::new();
+        for shard in shards {
+            let collection = c.collection(shard)?;
+            let mut wtxn = collection.env().write_txn()?;
+            let result = self.execute(collection, &mut wtxn, c.name(), params)?;
+            wtxn.commit()?;
+            deleted += result.get("deleted").and_then(Value::as_u64).unwrap_or(0) as usize;
+            if let Some(items) = result.get("returned").and_then(Value::as_array) {
+                returned.extend(items.iter().cloned());
+            }
+        }
+        let mut result = json!({"deleted": deleted});
+        if self.returning.is_some() {
+            result["returned"] = Value::Array(returned);
+        }
+        Ok(result)
+    }
+}
+
+fn shards_for_filter(c: &ShardedCollection, filter: &Value) -> Vec<usize> {
+    if let Some(id) = filter.get("_id").and_then(Value::as_str) {
+        return vec![c.route_shard(id)];
+    }
+    if let Some(ids) = filter
+        .get("_id")
+        .and_then(|value| value.get("$in"))
+        .and_then(Value::as_array)
+    {
+        let mut shards: Vec<usize> = ids
+            .iter()
+            .filter_map(Value::as_str)
+            .map(|id| c.route_shard(id))
+            .collect();
+        shards.sort_unstable();
+        shards.dedup();
+        if !shards.is_empty() {
+            return shards;
+        }
+    }
+    (0..c.shard_count()).collect()
 }
 
 fn returning_row(items: &[SelectItem], doc: &Value, params: &[Value]) -> Result<Value> {
@@ -503,6 +827,7 @@ fn strip_returning(items: &mut [SelectItem], alias: &str) {
 #[derive(Debug, Clone)]
 struct ParsedSql {
     collection: String,
+    join: Option<JoinSpec>,
     distinct: bool,
     select: Vec<SelectItem>,
     filter: Option<WhereExpr>,
@@ -549,6 +874,47 @@ enum AggregateKind {
 struct OrderBy {
     field: String,
     descending: bool,
+}
+
+/// Equality join between the statement's collection and one foreign
+/// collection. The join is evaluated as `$lookup` + `$unwind`, so it works on
+/// both a local collection and a sharded logical collection (the sharded
+/// coordinator owns the build side).
+#[derive(Debug, Clone)]
+struct JoinSpec {
+    collection: String,
+    alias: String,
+    kind: JoinKind,
+    local_field: String,
+    foreign_field: String,
+    /// Internal document field that holds the joined rows. Qualified
+    /// references to the joined table are rewritten to this prefix.
+    as_field: String,
+}
+
+impl JoinSpec {
+    fn as_field_prefix(&self) -> String {
+        format!("{}.{}", self.as_field, "")
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum JoinKind {
+    Inner,
+    Left,
+}
+
+impl JoinKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Inner => "inner",
+            Self::Left => "left",
+        }
+    }
+
+    fn preserve_unmatched(self) -> bool {
+        matches!(self, Self::Left)
+    }
 }
 
 /// Scalar SQL expression used by computed columns, CASE, functions, and
@@ -698,6 +1064,90 @@ impl ParsedSql {
         !self.group_by.is_empty() || self.has_aggregate()
     }
 
+    /// Output column name for a field reference. Joined fields are stored
+    /// under an internal prefix; the user-visible name is the unqualified
+    /// field path unless an alias was given.
+    fn field_output_name(&self, field: &str) -> String {
+        if let Some(join) = &self.join {
+            if let Some(rest) = field.strip_prefix(&join.as_field_prefix()) {
+                return rest.to_string();
+            }
+        }
+        field.to_string()
+    }
+
+    fn joined_filter_parts(&self, params: &[Value]) -> Result<(Option<Value>, Option<Value>)> {
+        let Some(expr) = &self.filter else {
+            return Ok((None, None));
+        };
+        let Some(join) = &self.join else {
+            let filter = expr.to_filter(params)?;
+            return Ok((Some(filter), None));
+        };
+        let prefix = join.as_field_prefix();
+        let mut terms = Vec::new();
+        where_and_terms(expr, &mut terms);
+        let mut local: Vec<&WhereExpr> = Vec::new();
+        let mut joined: Vec<&WhereExpr> = Vec::new();
+        for term in terms {
+            if where_references_prefix(term, &prefix) {
+                joined.push(term);
+            } else {
+                local.push(term);
+            }
+        }
+        let combine = |terms: Vec<&WhereExpr>| -> Result<Option<Value>> {
+            match terms.as_slice() {
+                [] => Ok(None),
+                [one] => Ok(Some(one.to_filter(params)?)),
+                many => {
+                    let parts: Result<Vec<Value>> =
+                        many.iter().map(|term| term.to_filter(params)).collect();
+                    Ok(Some(json!({ "$and": parts? })))
+                }
+            }
+        };
+        Ok((combine(local)?, combine(joined)?))
+    }
+
+    fn rewrite_join_refs(&mut self) {
+        let Some(join) = self.join.clone() else {
+            return;
+        };
+        let from = format!("{}.{}", join.alias, "");
+        let to = join.as_field_prefix();
+        for item in &mut self.select {
+            match item {
+                SelectItem::Field { field, .. } => {
+                    if let Some(rest) = field.strip_prefix(&from) {
+                        *field = format!("{to}{rest}");
+                    }
+                }
+                SelectItem::Expr { expr, .. } => rewrite_scalar_prefix(expr, &from, &to),
+                SelectItem::Aggregate { field: Some(f), .. } => {
+                    if let Some(rest) = f.strip_prefix(&from) {
+                        *f = format!("{to}{rest}");
+                    }
+                }
+                SelectItem::Star | SelectItem::Aggregate { field: None, .. } => {}
+            }
+        }
+        rewrite_where_prefix(&mut self.filter, &from, &to);
+        for field in &mut self.group_by {
+            if let Some(rest) = field.strip_prefix(&from) {
+                *field = format!("{to}{rest}");
+            }
+        }
+        if let Some(having) = &mut self.having {
+            rewrite_scalar_prefix(having, &from, &to);
+        }
+        for order in &mut self.order_by {
+            if let Some(rest) = order.field.strip_prefix(&from) {
+                order.field = format!("{to}{rest}");
+            }
+        }
+    }
+
     fn validate(&self) -> Result<()> {
         if self
             .select
@@ -707,6 +1157,16 @@ impl ParsedSql {
         {
             return Err(Error::Sql(
                 "SELECT * must be the only item in the select list".into(),
+            ));
+        }
+        if self
+            .select
+            .iter()
+            .any(|item| matches!(item, SelectItem::Star))
+            && self.join.is_some()
+        {
+            return Err(Error::Sql(
+                "SELECT * is not supported with JOIN; list the columns explicitly".into(),
             ));
         }
         if self
@@ -763,6 +1223,9 @@ impl ParsedSql {
     /// DISTINCT, HAVING, or a computed expression.
     fn fast_find(&self, params: &[Value]) -> Result<Option<FindQuery>> {
         self.validate()?;
+        if self.join.is_some() {
+            return Ok(None);
+        }
         let needs_alias_projection = self.select.iter().any(|item| match item {
             SelectItem::Field { field, alias } => alias.as_deref().is_some_and(|a| a != field),
             _ => false,
@@ -804,8 +1267,7 @@ impl ParsedSql {
 
     fn pipeline(&self, params: &[Value]) -> Result<Vec<Value>> {
         self.validate()?;
-        let filter = self.filter_value(params)?;
-        let filter_empty = matches!(&filter, Value::Object(map) if map.is_empty());
+        let (local_filter, joined_filter) = self.joined_filter_parts(params)?;
         let grouped = self.grouped();
         let distinct = self.effective_distinct();
         let has_expr = self
@@ -814,7 +1276,35 @@ impl ParsedSql {
             .any(|item| matches!(item, SelectItem::Expr { .. }));
 
         let mut stages = Vec::new();
-        if !filter_empty {
+        if let Some(join) = &self.join {
+            // Predicates that only touch the main collection stay in front of
+            // the join so a sharded plan can still route on `_id`. Predicates
+            // on the joined table must run after `$unwind`.
+            if let Some(filter) = local_filter {
+                stages.push(json!({ "$match": filter }));
+            }
+            stages.push(json!({
+                "$lookup": {
+                    "from": join.collection,
+                    "localField": join.local_field,
+                    "foreignField": join.foreign_field,
+                    "as": join.as_field,
+                }
+            }));
+            if join.kind.preserve_unmatched() {
+                stages.push(json!({
+                    "$unwind": {
+                        "path": format!("${}", join.as_field),
+                        "preserveNullAndEmptyArrays": true,
+                    }
+                }));
+            } else {
+                stages.push(json!({ "$unwind": format!("${}", join.as_field) }));
+            }
+            if let Some(filter) = joined_filter {
+                stages.push(json!({ "$match": filter }));
+            }
+        } else if let Some(filter) = local_filter {
             stages.push(json!({ "$match": filter }));
         }
 
@@ -897,10 +1387,16 @@ impl ParsedSql {
 
     fn explain_pipeline(&self, params: &[Value]) -> Result<Value> {
         self.validate()?;
-        let filtered = matches!(self.pipeline(params)?, ref stages if stages.first().and_then(|s| s.get("$match")).is_some());
-        Ok(json!({
+        let pipeline = self.pipeline(params)?;
+        let filtered = pipeline
+            .first()
+            .and_then(|stage| stage.get("$match"))
+            .is_some();
+        let mut plan = json!({
             "collection": self.collection,
-            "access_path": if self.grouped() {
+            "access_path": if self.join.is_some() {
+                "aggregation_join"
+            } else if self.grouped() {
                 "aggregation_group"
             } else if self.effective_distinct() {
                 "aggregation_distinct"
@@ -911,8 +1407,22 @@ impl ParsedSql {
             "grouped": self.grouped(),
             "has_having": self.having.is_some(),
             "has_filter": filtered,
-            "pipeline": self.pipeline(params)?,
-        }))
+            "pipeline": pipeline,
+        });
+        if let Some(join) = &self.join {
+            plan["join"] = json!({
+                "type": "lookup",
+                "mode": "equality",
+                "kind": join.kind.as_str(),
+                "from": join.collection,
+                "local_field": join.local_field,
+                "foreign_field": join.foreign_field,
+                "as": join.as_field,
+                "build_side": "foreign",
+                "max_documents": crate::aggregate::max_docs(),
+            });
+        }
+        Ok(plan)
     }
 
     fn output_names(&self) -> Result<Vec<String>> {
@@ -921,9 +1431,9 @@ impl ParsedSql {
         for (idx, item) in self.select.iter().enumerate() {
             let base = match item {
                 SelectItem::Star => continue,
-                SelectItem::Field { field, alias } => {
-                    alias.clone().unwrap_or_else(|| field.clone())
-                }
+                SelectItem::Field { field, alias } => alias
+                    .clone()
+                    .unwrap_or_else(|| self.field_output_name(field)),
                 SelectItem::Expr { alias, .. } => {
                     alias.clone().unwrap_or_else(|| format!("expr{}", idx + 1))
                 }
@@ -1732,6 +2242,66 @@ fn strip_scalar(expr: &mut ScalarExpr, alias: &str) {
     }
 }
 
+fn rewrite_where_prefix(expr: &mut Option<WhereExpr>, from: &str, to: &str) {
+    fn go(expr: &mut WhereExpr, from: &str, to: &str) {
+        let rewrite = |s: &mut String| {
+            if let Some(rest) = s.strip_prefix(from) {
+                *s = format!("{to}{rest}");
+            }
+        };
+        match expr {
+            WhereExpr::And(a, b) | WhereExpr::Or(a, b) => {
+                go(a, from, to);
+                go(b, from, to);
+            }
+            WhereExpr::Not(a) => go(a, from, to),
+            WhereExpr::Compare { field, .. }
+            | WhereExpr::In { field, .. }
+            | WhereExpr::Between { field, .. }
+            | WhereExpr::IsNull { field, .. }
+            | WhereExpr::Like { field, .. } => rewrite(field),
+        }
+    }
+    if let Some(expr) = expr {
+        go(expr, from, to);
+    }
+}
+
+fn rewrite_scalar_prefix(expr: &mut ScalarExpr, from: &str, to: &str) {
+    fn rewrite(s: &mut String, from: &str, to: &str) {
+        if let Some(rest) = s.strip_prefix(from) {
+            *s = format!("{to}{rest}");
+        }
+    }
+    match expr {
+        ScalarExpr::Field(field) => rewrite(field, from, to),
+        ScalarExpr::Aggregate(_, Some(field)) => rewrite(field, from, to),
+        ScalarExpr::Unary { expr, .. } => rewrite_scalar_prefix(expr, from, to),
+        ScalarExpr::Binary { left, right, .. } => {
+            rewrite_scalar_prefix(left, from, to);
+            rewrite_scalar_prefix(right, from, to);
+        }
+        ScalarExpr::Call { args, .. } => {
+            for arg in args {
+                rewrite_scalar_prefix(arg, from, to);
+            }
+        }
+        ScalarExpr::Case {
+            when_then,
+            else_expr,
+        } => {
+            for (when, then) in when_then {
+                rewrite_scalar_prefix(when, from, to);
+                rewrite_scalar_prefix(then, from, to);
+            }
+            if let Some(expr) = else_expr {
+                rewrite_scalar_prefix(expr, from, to);
+            }
+        }
+        ScalarExpr::Literal(_) | ScalarExpr::Aggregate(_, None) => {}
+    }
+}
+
 fn aggregate_projection(kind: AggregateKind, key: &str) -> Value {
     let values = json!({ "$setDifference": [ format!("${key}"), [null] ] });
     match kind {
@@ -1759,7 +2329,7 @@ fn aggregate_spec(kind: AggregateKind, field: Option<&str>) -> Result<Value> {
         | AggregateKind::MaxDistinct => {
             let f = field
                 .ok_or_else(|| Error::Sql("DISTINCT aggregate functions require a field".into()))?;
-            Ok(json!({ "$addToSet": format!("${f}") }))
+            Ok(json!({ "$addToSetUnordered": format!("${f}") }))
         }
         AggregateKind::Sum | AggregateKind::Avg | AggregateKind::Min | AggregateKind::Max => {
             let f =
@@ -1860,6 +2430,33 @@ impl WhereExpr {
                 }
             }
         })
+    }
+}
+
+fn where_and_terms<'a>(expr: &'a WhereExpr, out: &mut Vec<&'a WhereExpr>) {
+    match expr {
+        WhereExpr::And(left, right) => {
+            where_and_terms(left, out);
+            where_and_terms(right, out);
+        }
+        other => out.push(other),
+    }
+}
+
+/// True when a predicate references the joined table. Only those predicates
+/// must run after `$lookup`/`$unwind`; the rest stay a leading `$match` so the
+/// shard planner can still route on `_id`.
+fn where_references_prefix(expr: &WhereExpr, prefix: &str) -> bool {
+    match expr {
+        WhereExpr::And(a, b) | WhereExpr::Or(a, b) => {
+            where_references_prefix(a, prefix) || where_references_prefix(b, prefix)
+        }
+        WhereExpr::Not(a) => where_references_prefix(a, prefix),
+        WhereExpr::Compare { field, .. }
+        | WhereExpr::In { field, .. }
+        | WhereExpr::Between { field, .. }
+        | WhereExpr::IsNull { field, .. }
+        | WhereExpr::Like { field, .. } => field.starts_with(prefix),
     }
 }
 
@@ -2176,6 +2773,12 @@ impl Parser {
     }
 
     fn parse(mut self) -> Result<ParsedStatement> {
+        if self.eat_kw("WITH") {
+            return Err(Error::Sql(
+                "WITH (common table expressions) is not supported yet; use a subquery-free SELECT"
+                    .into(),
+            ));
+        }
         if self.eat_kw("INSERT") {
             return Ok(ParsedStatement::Insert(self.parse_insert()?));
         }
@@ -2215,6 +2818,7 @@ impl Parser {
 
         let mut parsed = ParsedSql {
             collection,
+            join: None,
             distinct,
             select,
             filter: None,
@@ -2224,6 +2828,16 @@ impl Parser {
             limit: None,
             offset: 0,
         };
+
+        parsed.join = self.parse_join(parsed.collection.as_str(), table_alias.as_deref())?;
+        if let Some(join) = &parsed.join {
+            if table_alias.as_deref() == Some(join.alias.as_str()) {
+                return Err(Error::Sql(format!(
+                    "table alias `{}` is used by both sides of the JOIN",
+                    join.alias
+                )));
+            }
+        }
 
         if self.eat_kw("WHERE") {
             parsed.filter = Some(self.parse_or()?);
@@ -2272,11 +2886,115 @@ impl Parser {
         if self.eat_kw("OFFSET") {
             parsed.offset = self.parse_usize("OFFSET")?;
         }
+        if self.eat_kw("UNION") {
+            return Err(Error::Sql(
+                "UNION/UNION ALL is not supported yet; run the statements separately".into(),
+            ));
+        }
+        if self.eat_kw("INTERSECT") || self.eat_kw("EXCEPT") {
+            return Err(Error::Sql(
+                "INTERSECT/EXCEPT is not supported; use WHERE ... IN (...)".into(),
+            ));
+        }
+        parsed.rewrite_join_refs();
         if let Some(alias) = table_alias.as_deref() {
             parsed.apply_table_alias(alias);
         }
         self.finish_statement()?;
         Ok(parsed)
+    }
+
+    fn parse_join(
+        &mut self,
+        main_collection: &str,
+        main_alias: Option<&str>,
+    ) -> Result<Option<JoinSpec>> {
+        let kind = if self.eat_kw("JOIN") {
+            JoinKind::Inner
+        } else if self.eat_kw("INNER") {
+            self.expect_kw("JOIN")?;
+            JoinKind::Inner
+        } else if self.eat_kw("LEFT") {
+            self.eat_kw("OUTER");
+            self.expect_kw("JOIN")?;
+            JoinKind::Left
+        } else if self.eat_kw("RIGHT") || self.eat_kw("FULL") || self.eat_kw("CROSS") {
+            return Err(Error::Sql(
+                "RIGHT/FULL/CROSS JOIN is not supported; use INNER or LEFT JOIN".into(),
+            ));
+        } else {
+            return Ok(None);
+        };
+        let collection = self.parse_ident()?;
+        let mut alias = None;
+        if self.eat_kw("AS") {
+            alias = Some(self.parse_ident()?);
+        } else if let Some(Tok::Ident(s) | Tok::QuotedIdent(s)) = self.peek_tok() {
+            if !is_reserved_keyword(s) {
+                alias = Some(self.parse_ident()?);
+            }
+        }
+        let alias = alias.unwrap_or_else(|| collection.clone());
+        if main_alias == Some(alias.as_str()) || (main_alias.is_none() && main_collection == alias)
+        {
+            return Err(Error::Sql(format!(
+                "JOIN alias `{alias}` must differ from the main table alias"
+            )));
+        }
+        self.expect_kw("ON")?;
+        let left = self.parse_field()?;
+        self.expect_tok(&Tok::Eq)?;
+        let right = self.parse_field()?;
+        let join_prefix = format!("{alias}.");
+        let (local, foreign) = match (
+            left.strip_prefix(&join_prefix),
+            right.strip_prefix(&join_prefix),
+        ) {
+            (Some(foreign), None) => (right.clone(), foreign.to_string()),
+            (None, Some(foreign)) => (left.clone(), foreign.to_string()),
+            (Some(_), Some(_)) => {
+                return Err(Error::Sql(
+                    "JOIN ON must compare the joined table with the main table".into(),
+                ))
+            }
+            (None, None) => {
+                return Err(Error::Sql(format!(
+                    "JOIN ON must qualify a column with `{alias}.`"
+                )))
+            }
+        };
+        let local = match main_alias {
+            Some(alias) => local
+                .strip_prefix(&format!("{alias}."))
+                .unwrap_or(&local)
+                .to_string(),
+            None => local,
+        };
+        if local.starts_with(&join_prefix) || foreign.is_empty() {
+            return Err(Error::Sql(
+                "JOIN ON must compare one main-table column with one joined-table column".into(),
+            ));
+        }
+        if self.eat_kw("JOIN")
+            || self.eat_kw("INNER")
+            || self.eat_kw("LEFT")
+            || self.eat_kw("RIGHT")
+            || self.eat_kw("FULL")
+            || self.eat_kw("CROSS")
+        {
+            return Err(Error::Sql(
+                "multiple JOIN clauses are not supported yet".into(),
+            ));
+        }
+        let as_field = format!("__sql_join_{alias}");
+        Ok(Some(JoinSpec {
+            collection,
+            alias,
+            kind,
+            local_field: local,
+            foreign_field: foreign,
+            as_field,
+        }))
     }
 
     fn parse_insert(&mut self) -> Result<InsertSql> {
@@ -2343,6 +3061,11 @@ impl Parser {
                 table_alias = Some(self.parse_ident()?);
             }
         }
+        if self.peek_join_keyword() {
+            return Err(Error::Sql(
+                "JOIN is not supported in UPDATE; update one collection at a time".into(),
+            ));
+        }
         self.expect_kw("SET")?;
         let mut assignments = Vec::new();
         let mut seen = HashSet::new();
@@ -2399,6 +3122,11 @@ impl Parser {
             if !is_reserved_keyword(s) {
                 table_alias = Some(self.parse_ident()?);
             }
+        }
+        if self.peek_join_keyword() {
+            return Err(Error::Sql(
+                "JOIN is not supported in DELETE; delete from one collection at a time".into(),
+            ));
         }
         let mut filter = None;
         if self.eat_kw("WHERE") {
@@ -2925,6 +3653,17 @@ impl Parser {
 
     fn peek_tok(&self) -> Option<&Tok> {
         self.tokens.get(self.pos).map(|t| &t.tok)
+    }
+
+    fn peek_join_keyword(&self) -> bool {
+        matches!(
+            self.peek_tok(),
+            Some(Tok::Ident(s))
+                if matches!(
+                    s.to_ascii_uppercase().as_str(),
+                    "JOIN" | "INNER" | "LEFT" | "RIGHT" | "FULL" | "CROSS"
+                )
+        )
     }
 
     fn peek_n(&self, n: usize) -> Option<&Tok> {

@@ -517,6 +517,29 @@ h3 {
   background: transparent;
   padding: 0.45rem 0.55rem;
   color: var(--muted);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+}
+
+.collection-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.health-pill {
+  font-size: 0.72rem;
+  letter-spacing: 0.02em;
+}
+
+.health-pill.ok {
+  color: var(--ok);
+}
+
+.health-pill.bad {
+  color: var(--danger);
 }
 
 .collection-list button.active {
@@ -868,6 +891,55 @@ h3 {
   background: #1f6feb33;
   color: var(--accent);
   font-size: 0.68rem;
+}
+
+.badge-shard {
+  margin-left: 0.4rem;
+  background: #d2992222;
+  border: 1px solid #d2992255;
+  color: #e3b341;
+  white-space: nowrap;
+}
+
+.warning-box {
+  border-radius: 8px;
+  padding: 0.65rem 0.8rem;
+  font-size: 0.85rem;
+  line-height: 1.45;
+  color: #f0d48a;
+  background: #2b210b;
+  border: 1px solid #d2992255;
+  overflow-wrap: anywhere;
+}
+
+.warning-box code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
+  font-size: 0.8em;
+}
+
+.shard-panel .stat-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.shard-indexes {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.shard-table-details summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.shard-table td {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 900px) {
+  .shard-panel .stat-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .danger-zone {

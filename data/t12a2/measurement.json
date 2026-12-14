@@ -1,0 +1,28 @@
+{
+  "fixture_1m": {
+    "source": "data/perf-1m",
+    "documents": 1000000,
+    "entries": 1,
+    "shards": 10,
+    "restored_files": 12,
+    "restored_bytes": 387106437,
+    "restore_wall_s": 2.500987,
+    "throughput_mib_s": 147.611
+  },
+  "fixture_100m": {
+    "source": "data/shard-perf-write via data/t12a2/source-100m",
+    "documents": 100000045,
+    "entries": 1,
+    "shards": 10,
+    "restored_files": 882,
+    "restored_bytes": 64154878475,
+    "restore_wall_s": 421.769978,
+    "throughput_mib_s": 145.062
+  },
+  "ratios": {
+    "wall_100m_over_1m": 168.641,
+    "bytes_100m_over_1m": 165.729,
+    "throughput_100m_over_1m": 0.983
+  },
+  "notes": "Wall time covers manifest validation, target comparison, staging copy, and swap. 100M image was hardlink-backed from the fixture to fit the shared disk; manifest hashes validated every byte before copy."
+}

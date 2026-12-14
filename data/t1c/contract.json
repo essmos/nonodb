@@ -1,0 +1,117 @@
+{
+  "fixtures": {
+    "1m": "fresh restore of data/fixtures/t1c-lookup-1m.clean.zst before each read/write run (3 shards, 1,000,000 docs, sha256 de307cd01180dffde0879a70b3b4fe37822d2950c06d9d942ffba9b84751eaad)",
+    "100m": "three clean restores of data/fixtures/shard-perf-write.clean.zst, every write log starts at rows=100000045 (10 shards, 100,000,045 docs, sha256 b5d14b4232b2874f9aa03a9951a9d461f47d44cae7131e4afe64ed0459c025e6)"
+  },
+  "runs": 3,
+  "rows": [
+    {
+      "op": "point_p50",
+      "1m_ms": 0.005,
+      "100m_ms": 0.016,
+      "ratio": 3.2,
+      "budget": 1.5,
+      "verdict": "FAIL",
+      "1m_samples": [
+        0.005,
+        0.005,
+        0.005
+      ],
+      "100m_samples": [
+        0.017,
+        0.016,
+        0.015
+      ]
+    },
+    {
+      "op": "point_p95",
+      "1m_ms": 0.006,
+      "100m_ms": 0.02,
+      "ratio": 3.3333333333333335,
+      "budget": 1.5,
+      "verdict": "FAIL",
+      "1m_samples": [
+        0.006,
+        0.008,
+        0.006
+      ],
+      "100m_samples": [
+        0.028,
+        0.02,
+        0.017
+      ]
+    },
+    {
+      "op": "find_limit",
+      "1m_ms": 3.099,
+      "100m_ms": 83.757,
+      "ratio": 27.027105517909003,
+      "budget": 3.0,
+      "verdict": "FAIL",
+      "1m_samples": [
+        3.048,
+        3.861,
+        3.099
+      ],
+      "100m_samples": [
+        83.757,
+        87.514,
+        78.181
+      ]
+    },
+    {
+      "op": "find_filter_sort",
+      "1m_ms": 5.251,
+      "100m_ms": 76.403,
+      "ratio": 14.550180917920397,
+      "budget": 3.0,
+      "verdict": "FAIL",
+      "1m_samples": [
+        10.925,
+        5.251,
+        5.166
+      ],
+      "100m_samples": [
+        97.279,
+        76.403,
+        62.354
+      ]
+    },
+    {
+      "op": "count",
+      "1m_ms": 0.063,
+      "100m_ms": 0.102,
+      "ratio": 1.6190476190476188,
+      "budget": 3.0,
+      "verdict": "PASS",
+      "1m_samples": [
+        0.063,
+        0.097,
+        0.062
+      ],
+      "100m_samples": [
+        0.098,
+        0.102,
+        0.104
+      ]
+    },
+    {
+      "op": "write_1k",
+      "1m_ms": 189.15,
+      "100m_ms": 256.61,
+      "ratio": 1.35664816283373,
+      "budget": 3.0,
+      "verdict": "PASS",
+      "1m_samples": [
+        188.09400000000002,
+        190.82399999999998,
+        189.15
+      ],
+      "100m_samples": [
+        256.61,
+        1979.3639999999998,
+        232.17600000000002
+      ]
+    }
+  ]
+}

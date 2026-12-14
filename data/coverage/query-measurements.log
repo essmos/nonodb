@@ -1,0 +1,9 @@
+{
+  "rows": 12,
+  "out": "/home/docker/nono-ts-general/data/coverage/sharded-query-measurements.json",
+  "build_ms": {
+    "contract-gap-query-foreign": 3.308,
+    "contract-gap-query-union": 3.66,
+    "contract-gap-query-edges": 3.482
+  }
+}

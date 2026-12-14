@@ -62,7 +62,7 @@ and [HTTP API](api.md).
 ├── client/                    # Python client and tests
 │   ├── node/                  # zero-dependency Node.js client
 │   └── go/                    # context-aware Go client
-├── workers/python/            # external background-job helper and examples
+├── workers/python/            # external background-job and subscription workers, examples, tests
 ├── scripts/                   # benchmarks, migration, concurrency/crash/search tests
 ├── deploy/                    # systemd units
 ├── docs/                      # documentation
@@ -164,7 +164,7 @@ Start a daemon on a test database first, then run:
 ```bash
 export NONODB_SOCK=/tmp/nonodb.sock
 
-python3 -m unittest discover -s workers/python/tests -v  # job helper units
+python3 -m unittest discover -s workers/python/tests -v  # job helper + subscription worker units
 python3 client/smoke_test.py                 # CRUD, concurrent $inc, errors
 python3 client/cache_test.py                 # TTL, invalidation, copies
 python3 scripts/batch_test.py                # read batch + get_many + cache
@@ -492,6 +492,26 @@ Intel, macOS Apple Silicon, and Windows x86_64, attaches checksums, and
 publishes the GitHub Release. Linux and macOS use `.tar.gz`; Windows uses
 `.zip`. Tags such as `v0.24.0-beta.1` and `v0.24.0-rc.1` are marked as
 pre-releases automatically.
+
+### Columnar parity benchmark (manual only)
+
+The standard-vs-columnar parity gate was **retired on 2026-12-14** by owner
+decision: the standard profile is being phased out, so a standard comparison is
+no longer a release criterion. The CI job was removed and the gate result must
+not be read as a PASS of the old thresholds; see
+`docs/roadmap.md` ("Parity gate retired").
+
+`scripts/parity_gate.py` remains as a manual tool for reproducing an old
+baseline. It generates fresh standard and columnar fixtures, compacts the
+columnar store, then repeats the API, advanced index and SQL matrices. Run it
+by hand when a historical comparison is needed:
+
+```bash
+python3 scripts/parity_gate.py --docs 1000000 --index-docs 100000 --runs 3
+```
+
+macOS and Windows continue to run the cross-platform build and functional
+columnar suites; the release binaries are built for both platforms.
 
 ### Manual release
 

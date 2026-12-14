@@ -1,0 +1,2 @@
+before: rows=10000000 data=1857484449 id=240000000 buckets=10000 open_buckets=0 open_bytes=1857484449
+after: compacted=10000000 in 247.552345437s rows=10000000 data=216525067 id=490000000 buckets=19532

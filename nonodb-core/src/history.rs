@@ -161,6 +161,73 @@ pub(crate) fn list(
     Ok(out)
 }
 
+/// Returns the newest live document revision without decoding older ones.
+pub(crate) fn latest_live_doc(
+    history: &Database<Bytes, Bytes>,
+    rtxn: &RoTxn<'_>,
+    coll: &str,
+    id: &str,
+) -> Result<Option<Value>> {
+    let mut newest: Option<Vec<u8>> = None;
+    for item in history.prefix_iter(rtxn, &prefix(coll, id))? {
+        let (_key, raw) = item?;
+        newest = Some(raw.to_vec());
+    }
+    let Some(raw) = newest else {
+        return Ok(None);
+    };
+    let entry: HistoryEntry = serde_json::from_slice(&raw)?;
+    if entry.deleted {
+        Ok(None)
+    } else {
+        Ok(entry.doc)
+    }
+}
+
+/// Lists every document id that has at least one stored revision.
+pub(crate) fn ids(
+    history: &Database<Bytes, Bytes>,
+    rtxn: &RoTxn<'_>,
+    coll: &str,
+) -> Result<Vec<String>> {
+    let mut prefix = Vec::with_capacity(2 + coll.len());
+    prefix.extend_from_slice(&(coll.len() as u16).to_be_bytes());
+    prefix.extend_from_slice(coll.as_bytes());
+    let mut out = std::collections::HashSet::new();
+    for item in history.prefix_iter(rtxn, &prefix)? {
+        let (key, _) = item?;
+        if let Some((entry_coll, id, _)) = parse_key(key) {
+            if entry_coll == coll {
+                out.insert(id.to_string());
+            }
+        }
+    }
+    let mut out: Vec<String> = out.into_iter().collect();
+    out.sort();
+    Ok(out)
+}
+
+/// Reads every stored revision for one document, newest first.
+pub(crate) fn all(
+    history: &Database<Bytes, Bytes>,
+    rtxn: &RoTxn<'_>,
+    coll: &str,
+    id: &str,
+    include_docs: bool,
+) -> Result<Vec<HistoryEntry>> {
+    let mut out = Vec::new();
+    for item in history.prefix_iter(rtxn, &prefix(coll, id))? {
+        let (_key, raw) = item?;
+        let mut entry: HistoryEntry = serde_json::from_slice(raw)?;
+        if !include_docs {
+            entry.doc = None;
+        }
+        out.push(entry);
+    }
+    out.reverse();
+    Ok(out)
+}
+
 /// Reads one exact revision.
 pub(crate) fn get(
     history: &Database<Bytes, Bytes>,

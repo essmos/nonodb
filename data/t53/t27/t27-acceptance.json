@@ -1,0 +1,103 @@
+{
+ "task": "T27",
+ "generated_at": "2026-12-13T02:34:56Z",
+ "branch": "wip/t35-typed-partials",
+ "commit": "eeb5fabaaa790c030cce2a88f69fc46bd3229dd6",
+ "daemon": "/home/docker/nono-ts-general/target/debug/nonodb-daemon",
+ "temp": "/tmp/nonodb-t27-0v4yu8im",
+ "counts": {
+  "PASS": 9,
+  "EXPECTED_ERROR": 1,
+  "NOT_RUN": 2
+ },
+ "rows": [
+  {
+   "id": "PY-01",
+   "surface": "python",
+   "status": "PASS",
+   "evidence": "scripts/t27_client_sharded.py",
+   "detail": "python T27 sharded smoke: ok (py_t27_1797129282928)"
+  },
+  {
+   "id": "NODE-01",
+   "surface": "node",
+   "status": "PASS",
+   "evidence": "client/node/sharded_smoke.js",
+   "detail": "node T27 sharded smoke: ok (node_sharded_1797129283320)"
+  },
+  {
+   "id": "GO-01",
+   "surface": "go",
+   "status": "PASS",
+   "evidence": "client/go/cmd/sharded-smoke",
+   "detail": "go T27 sharded smoke: ok (go_sharded_1797129283901781900)"
+  },
+  {
+   "id": "RUST-01",
+   "surface": "rust",
+   "status": "PASS",
+   "evidence": "cargo run -p nonodb-client --example sharded_smoke",
+   "detail": "rust T27 sharded smoke: ok (rust_sharded_1797129295900)"
+  },
+  {
+   "id": "PAR-01",
+   "surface": "parity",
+   "status": "PASS",
+   "evidence": "single.json == sharded.json (find, cursor, lookup, aggregate)",
+   "detail": "data/t27/behaviour/diff.txt"
+  },
+  {
+   "id": "WRITE-1000",
+   "surface": "routing",
+   "status": "PASS",
+   "evidence": "10 shards, 1000 inserts, 1000/1000 read back in caller order; per-shard rows sum to 1000, every shard non-empty",
+   "detail": "per-shard rows [104, 104, 103, 103, 91, 91, 104, 104, 98, 98]; 0 missing, 0 duplicates"
+  },
+  {
+   "id": "META-01",
+   "surface": "metadata",
+   "status": "PASS",
+   "evidence": "collection_info: sharded/shard_count/shard_key/catalog_version",
+   "detail": "{\"sharded\": true, \"shard_count\": 10, \"shard_key\": \"hash\", \"catalog_version\": 1}"
+  },
+  {
+   "id": "DUR-01",
+   "surface": "durability",
+   "status": "EXPECTED_ERROR",
+   "evidence": "insert(full) visible after ack; multi-shard write_batch refused, count unchanged",
+   "detail": "unsupported_operation: sharded: write_batch not supported (cross_shard_atomicity_not_wired)"
+  },
+  {
+   "id": "ERR-01",
+   "surface": "errors",
+   "status": "PASS",
+   "evidence": "unsupported_operation in Python/Node/Go/Rust smokes (see language rows)",
+   "detail": "same code and message as HTTP"
+  },
+  {
+   "id": "TCK-01",
+   "surface": "TCK",
+   "status": "NOT_RUN",
+   "evidence": "docs/tck-baseline.json; no live MongoDB, driver or mongosh on this host",
+   "detail": "sharded tck-report.json not exercised"
+  },
+  {
+   "id": "WIRE-01",
+   "surface": "mongodb-wire",
+   "status": "NOT_RUN",
+   "evidence": "no live MongoDB driver/mongosh",
+   "detail": "sharded typed-error parity on the wire path not exercised; HTTP parity is ERR-01"
+  },
+  {
+   "id": "COV-01",
+   "surface": "coverage",
+   "status": "PASS",
+   "evidence": "docs/clients.md sharded column: every supported entry maps to a language row",
+   "detail": "no supported entry without a test"
+  }
+ ],
+ "notes": [
+  "Live MongoDB TCK / real mongosh / driver: not present on this host; the sharded TCK comparison and MongoDB-wire typed-error parity are NOT_RUN.",
+  "Browser or GUI E2E is out of scope for T27 (T17 row)."
+ ]
+}

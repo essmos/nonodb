@@ -1,0 +1,1928 @@
+{
+  "rows": 1000000,
+  "results": {
+    "s01-003": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "payload": {
+          "op": "find",
+          "filter": {
+            "v": {
+              "$gte": 100
+            }
+          },
+          "sort": [
+            [
+              "v",
+              1
+            ]
+          ],
+          "limit": 5000
+        }
+      }
+    },
+    "s01-004": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "payload": {
+          "op": "find_one",
+          "filter": {
+            "_id": "d0000100"
+          }
+        }
+      }
+    },
+    "s01-008": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "payload": {
+          "op": "count",
+          "filter": {
+            "status": "paid"
+          }
+        }
+      }
+    },
+    "s01-001": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "payload": {
+          "op": "find",
+          "filter": {
+            "_id": "mut-insert"
+          }
+        }
+      }
+    },
+    "s01-002": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "payload": {
+          "op": "find",
+          "filter": {
+            "_id": {
+              "$in": [
+                "mut-many-1",
+                "mut-many-2"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "s01-005": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "payload": {
+          "op": "find",
+          "filter": {
+            "_id": "d0000200"
+          }
+        }
+      }
+    },
+    "s01-007": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "payload": {
+          "op": "find",
+          "filter": {
+            "_id": "d0000201"
+          }
+        }
+      }
+    },
+    "s02-004": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "pages": 5000
+      }
+    },
+    "s02-006": {
+      "status": "pass",
+      "evidence": {
+        "mode": "cursor_drain",
+        "rows": 5000
+      }
+    },
+    "s02-007": {
+      "status": "pass",
+      "evidence": {
+        "mode": "cursor_drain",
+        "rows": 5000
+      }
+    },
+    "s03-001": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "payload": {
+          "op": "aggregate",
+          "pipeline": [
+            {
+              "$match": {}
+            },
+            {
+              "$group": {
+                "_id": "$g",
+                "n": {
+                  "$sum": 1
+                },
+                "total": {
+                  "$sum": "$v"
+                }
+              }
+            },
+            {
+              "$sort": {
+                "_id": 1
+              }
+            }
+          ]
+        }
+      }
+    },
+    "s04-004": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "payload": {
+          "op": "list_indexes"
+        }
+      }
+    },
+    "s04-001": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "payload": {
+          "op": "list_indexes"
+        }
+      }
+    },
+    "s04-002": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "payload": {
+          "op": "list_indexes"
+        }
+      }
+    },
+    "s04-021": {
+      "status": "pass",
+      "evidence": {
+        "mode": "documented_local_unique",
+        "warning": "sharded: unique index is local per shard"
+      }
+    },
+    "s04-003": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "payload": {
+          "op": "list_indexes"
+        }
+      }
+    },
+    "s10-001": {
+      "status": "pass",
+      "evidence": {
+        "mode": "metadata",
+        "sharded": {
+          "catalog_version": 1,
+          "columnar": {
+            "bucket_max_bytes": 65536,
+            "bucket_max_docs": 64,
+            "compression": "balanced",
+            "storage": "segment"
+          },
+          "health": {
+            "active_catalog_version": 1,
+            "repair_required": false,
+            "shards_failed": 0,
+            "shards_missing": 0,
+            "shards_open": 3,
+            "shards_total": 3,
+            "state": "ok"
+          },
+          "name": "sharded",
+          "profile": "columnar",
+          "shard_count": 3,
+          "shard_key": "hash",
+          "sharded": true
+        }
+      }
+    },
+    "s10-002": {
+      "status": "pass",
+      "evidence": {
+        "mode": "shape",
+        "keys": [
+          "collection_bytes",
+          "collections",
+          "database",
+          "free_bytes",
+          "map_size",
+          "page_size",
+          "quota",
+          "total_records",
+          "used_bytes"
+        ]
+      }
+    },
+    "s10-003": {
+      "status": "pass",
+      "evidence": {
+        "mode": "api"
+      }
+    },
+    "s10-004": {
+      "status": "pass",
+      "evidence": {
+        "mode": "api"
+      }
+    },
+    "s10-005": {
+      "status": "pass",
+      "evidence": {
+        "mode": "create_standard_sharded"
+      }
+    },
+    "s10-006": {
+      "status": "pass",
+      "evidence": {
+        "mode": "drop_catalog_and_shards"
+      }
+    },
+    "s10-007": {
+      "status": "pass",
+      "evidence": {
+        "mode": "list_databases"
+      }
+    },
+    "s10-008": {
+      "status": "pass",
+      "evidence": {
+        "mode": "create_database"
+      }
+    },
+    "s10-009": {
+      "status": "pass",
+      "evidence": {
+        "mode": "drop_database"
+      }
+    },
+    "s10-010": {
+      "status": "pass",
+      "evidence": {
+        "mode": "api"
+      }
+    },
+    "s10-011": {
+      "status": "pass",
+      "evidence": {
+        "mode": "shape",
+        "keys": [
+          "free_bytes",
+          "map_size",
+          "page_size",
+          "used_bytes"
+        ]
+      }
+    },
+    "s10-012": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "code": "unsupported_operation",
+        "message": "sharded: resize_map not supported (database contains sharded collections)"
+      }
+    },
+    "s03-004": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "code": "unsupported_operation",
+        "message": "sharded: $lookup not supported (stage is not mergeable across shards)"
+      }
+    },
+    "s03-005": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "code": "invalid_collection_profile",
+        "message": "profile `timeseries` cannot be sharded in P0; use `columnar`"
+      }
+    },
+    "s11-001": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http",
+        "paths": [
+          "/healthz",
+          "/readyz",
+          "/readyz/write"
+        ]
+      }
+    },
+    "s11-002": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http",
+        "paths": [
+          "/metrics",
+          "/metrics/prometheus"
+        ]
+      }
+    },
+    "s11-003": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http",
+        "paths": [
+          "/v1/capabilities"
+        ]
+      }
+    },
+    "s11-004": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http",
+        "paths": [
+          "/v1/server"
+        ]
+      }
+    },
+    "s11-005": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http",
+        "paths": [
+          "/v1/network"
+        ]
+      }
+    },
+    "s11-006": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http_explicit_auth_disabled",
+        "path": "/v1/auth"
+      }
+    },
+    "s11-007": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http_expected_error",
+        "path": "/v1/backups",
+        "body": {
+          "error": {
+            "code": "unsupported_operation",
+            "message": "sharded: backup not supported (database contains sharded collections)"
+          },
+          "ok": false
+        }
+      }
+    },
+    "s11-008": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http_expected_error",
+        "path": "/v1/backups/jobs",
+        "body": {
+          "error": {
+            "code": "unsupported_operation",
+            "message": "sharded: backup not supported (database contains sharded collections)"
+          },
+          "ok": false
+        }
+      }
+    },
+    "s11-009": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http_expected_error",
+        "path": "/v1/backups/jobs/:id/run",
+        "body": {
+          "error": {
+            "code": "unsupported_operation",
+            "message": "sharded: backup not supported (database contains sharded collections)"
+          },
+          "ok": false
+        }
+      }
+    },
+    "s11-010": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http_expected_error",
+        "path": "/v1/backups/keygen",
+        "body": {
+          "error": {
+            "code": "unsupported_operation",
+            "message": "sharded: backup not supported (database contains sharded collections)"
+          },
+          "ok": false
+        }
+      }
+    },
+    "s11-011": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http_expected_error",
+        "path": "/v1/import",
+        "body": {
+          "error": {
+            "code": "unsupported_operation",
+            "message": "sharded: import not supported (database contains sharded collections)"
+          },
+          "ok": false
+        }
+      }
+    },
+    "s11-012": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http_expected_error",
+        "path": "/v1/import/run",
+        "body": {
+          "error": {
+            "code": "unsupported_operation",
+            "message": "sharded: import not supported (database contains sharded collections)"
+          },
+          "ok": false
+        }
+      }
+    },
+    "s11-013": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http_expected_error",
+        "path": "/v1/restore/preflight",
+        "body": {
+          "error": {
+            "code": "unsupported_operation",
+            "message": "sharded: restore not supported (database contains sharded collections)"
+          },
+          "ok": false
+        }
+      }
+    },
+    "s11-014": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http_expected_error",
+        "path": "/v1/restore",
+        "body": {
+          "error": {
+            "code": "unsupported_operation",
+            "message": "sharded: restore not supported (database contains sharded collections)"
+          },
+          "ok": false
+        }
+      }
+    },
+    "s12-001": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http_expected_error",
+        "path": "/v1/replication/status"
+      }
+    },
+    "s12-002": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http_expected_error",
+        "path": "/v1/replication/changes"
+      }
+    },
+    "s12-003": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http_expected_error",
+        "path": "/v1/replication/snapshot"
+      }
+    },
+    "s12-004": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http_expected_error",
+        "path": "/v1/replication/snapshot-sidecar"
+      }
+    },
+    "s12-005": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http_expected_error",
+        "path": "/v1/replication/prune"
+      }
+    },
+    "s12-006": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http_expected_error",
+        "path": "/v1/replication/acks"
+      }
+    },
+    "s12-007": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http_expected_error",
+        "path": "/v1/replication/primary"
+      }
+    },
+    "s12-008": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http_expected_error",
+        "path": "/v1/replication/pause"
+      }
+    },
+    "s12-009": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http_expected_error",
+        "path": "/v1/replication/pair"
+      }
+    },
+    "s12-010": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http_expected_error",
+        "path": "/v1/replication/status"
+      }
+    },
+    "s12-011": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http_expected_error",
+        "path": "/v1/replication/status"
+      }
+    },
+    "s12-012": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http_expected_error",
+        "path": "/v1/replication/status"
+      }
+    },
+    "s13-001": {
+      "status": "pass",
+      "evidence": {
+        "mode": "mongo_expected_error",
+        "command": "listCollections"
+      }
+    },
+    "s13-002": {
+      "status": "pass",
+      "evidence": {
+        "mode": "mongo_expected_error",
+        "commands": [
+          "create",
+          "drop"
+        ]
+      }
+    },
+    "s13-003": {
+      "status": "pass",
+      "evidence": {
+        "mode": "mongo_expected_error",
+        "command": "find"
+      }
+    },
+    "s13-004": {
+      "status": "pass",
+      "evidence": {
+        "mode": "mongo_expected_error",
+        "commands": [
+          "insert",
+          "update",
+          "delete",
+          "findAndModify"
+        ]
+      }
+    },
+    "s13-005": {
+      "status": "pass",
+      "evidence": {
+        "mode": "mongo_expected_error",
+        "commands": [
+          "count",
+          "distinct",
+          "aggregate"
+        ]
+      }
+    },
+    "s13-006": {
+      "status": "pass",
+      "evidence": {
+        "mode": "mongo_expected_error",
+        "commands": [
+          "createIndexes",
+          "listIndexes",
+          "dropIndexes"
+        ]
+      }
+    },
+    "s13-007": {
+      "status": "pass",
+      "evidence": {
+        "mode": "mongo",
+        "commands": [
+          "hello",
+          "buildInfo",
+          "getParameter"
+        ]
+      }
+    },
+    "s13-008": {
+      "status": "pass",
+      "evidence": {
+        "mode": "mongo_expected_error",
+        "commands": [
+          "listDatabases",
+          "dbStats",
+          "collStats"
+        ]
+      }
+    },
+    "s13-009": {
+      "status": "pass",
+      "evidence": {
+        "mode": "mongo_expected_error",
+        "command": "commitTransaction"
+      }
+    },
+    "s14-001": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http",
+        "path": "/v1/server"
+      }
+    },
+    "s14-002": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http+exec"
+      }
+    },
+    "s14-003": {
+      "status": "pass",
+      "evidence": {
+        "mode": "exec",
+        "sharded": {
+          "catalog_version": 1,
+          "columnar": {
+            "bucket_max_bytes": 65536,
+            "bucket_max_docs": 64,
+            "compression": "balanced",
+            "storage": "segment"
+          },
+          "health": {
+            "active_catalog_version": 1,
+            "repair_required": false,
+            "shards_failed": 0,
+            "shards_missing": 0,
+            "shards_open": 3,
+            "shards_total": 3,
+            "state": "ok"
+          },
+          "name": "sharded",
+          "profile": "columnar",
+          "shard_count": 3,
+          "shard_key": "hash",
+          "sharded": true
+        }
+      }
+    },
+    "s14-004": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http_api_expected_error",
+        "op": "sql"
+      }
+    },
+    "s14-005": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "payload": {
+          "op": "find",
+          "filter": {
+            "_id": "d0000001"
+          }
+        }
+      }
+    },
+    "s14-006": {
+      "status": "pass",
+      "evidence": {
+        "mode": "exec",
+        "op": "map_info"
+      }
+    },
+    "s14-007": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "payload": {
+          "op": "find",
+          "filter": {
+            "_id": "d0000002"
+          }
+        }
+      }
+    },
+    "s14-008": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http_expected_error",
+        "path": "/v1/backups"
+      }
+    },
+    "s14-009": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http_expected_error",
+        "path": "/v1/import"
+      }
+    },
+    "s14-010": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http_api_expected_error",
+        "op": "get_collection_events"
+      }
+    },
+    "s14-011": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http_api_expected_error",
+        "op": "list_streams"
+      }
+    },
+    "s14-012": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http_api_expected_error",
+        "op": "get_graph"
+      }
+    },
+    "s14-013": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http_expected_error",
+        "path": "/v1/replication/status"
+      }
+    },
+    "s14-014": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http_expected_error",
+        "path": "/v1/replication/status"
+      }
+    },
+    "s14-015": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http",
+        "path": "/v1/network"
+      }
+    },
+    "s14-016": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http_explicit_auth_disabled",
+        "path": "/v1/auth"
+      }
+    },
+    "s14-017": {
+      "status": "pass",
+      "evidence": {
+        "mode": "exec",
+        "op": "list_collections"
+      }
+    },
+    "s14-018": {
+      "status": "pass",
+      "evidence": {
+        "mode": "exec",
+        "create": "sharded",
+        "drop": true
+      }
+    },
+    "s14-019": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "payload": {
+          "op": "find",
+          "filter": {
+            "_id": "d0000003"
+          }
+        }
+      }
+    },
+    "s14-020": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "payload": {
+          "op": "list_indexes"
+        }
+      }
+    },
+    "s14-021": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http_api_expected_error",
+        "op": "get_collection_events"
+      }
+    },
+    "s14-022": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http_api_expected_error",
+        "op": "search"
+      }
+    },
+    "s14-023": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "payload": {
+          "op": "aggregate",
+          "pipeline": [
+            {
+              "$group": {
+                "_id": "$g",
+                "n": {
+                  "$sum": 1
+                }
+              }
+            },
+            {
+              "$sort": {
+                "_id": 1
+              }
+            }
+          ]
+        }
+      }
+    },
+    "s14-024": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "payload": {
+          "op": "find",
+          "limit": 20,
+          "sort": [
+            [
+              "_id",
+              1
+            ]
+          ]
+        }
+      }
+    },
+    "s14-025": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http_api_expected_error",
+        "op": "get_collection_metrics"
+      }
+    },
+    "s14-026": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http_api_expected_error",
+        "op": "get_collection_columnar"
+      }
+    },
+    "s14-027": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http_api_expected_error",
+        "op": "get_collection_history"
+      }
+    },
+    "s14-028": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "payload": {
+          "op": "find",
+          "filter": {
+            "g": "g01"
+          },
+          "sort": [
+            [
+              "_id",
+              1
+            ]
+          ],
+          "limit": 5000
+        }
+      }
+    },
+    "s14-029": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http_expected_error",
+        "path": "/v1/import"
+      }
+    },
+    "s14-030": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "code": "cross_shard",
+        "message": "cross-shard operation unsupported: update without exact `_id` touches multiple shards (multi=true)"
+      }
+    },
+    "s01-006": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "code": "unsupported_operation",
+        "message": "sharded: find_and_modify not supported (sharded_point_reader_not_wired)"
+      }
+    },
+    "s01-009": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "code": "unsupported_operation",
+        "message": "sharded: batch not supported (single_read_txn_cannot_span_shards)"
+      }
+    },
+    "s01-010": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "code": "unsupported_operation",
+        "message": "sharded: write_batch not supported (sharded_point_reader_not_wired)"
+      }
+    },
+    "s02-001": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "lookup",
+        "code": "unsupported_operation",
+        "message": "sharded: lookup not supported (sharded_point_reader_not_wired)"
+      }
+    },
+    "s02-002": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "explain_lookup",
+        "code": "unsupported_operation",
+        "message": "sharded: explain_lookup not supported (sharded_point_reader_not_wired)"
+      }
+    },
+    "s02-003": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "explain",
+        "code": "unsupported_operation",
+        "message": "sharded: explain not supported (no_global_plan)"
+      }
+    },
+    "s02-005": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "cursor_aggregate",
+        "code": "unsupported_operation",
+        "message": "sharded: cursor_aggregate not supported (aggregate_cursor_needs_catalog_resume_token)"
+      }
+    },
+    "s02-008": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "watch",
+        "code": "unsupported_operation",
+        "message": "sharded: watch not supported (no_global_sequence)"
+      }
+    },
+    "s03-002": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "sql",
+        "code": "unsupported_operation",
+        "message": "sharded: sql not supported (sql_without_shard_key)"
+      }
+    },
+    "s03-003": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "explain_sql",
+        "code": "unsupported_operation",
+        "message": "sharded: explain_sql not supported (sql_without_shard_key)"
+      }
+    },
+    "s04-005": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "create_text_index",
+        "code": "unsupported_operation",
+        "message": "sharded: create_text_index not supported (merge_or_recall_semantics_undefined)"
+      }
+    },
+    "s04-006": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "drop_text_index",
+        "code": "unsupported_operation",
+        "message": "sharded: drop_text_index not supported (merge_or_recall_semantics_undefined)"
+      }
+    },
+    "s04-007": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "list_text_indexes",
+        "code": "unsupported_operation",
+        "message": "sharded: list_text_indexes not supported (merge_or_recall_semantics_undefined)"
+      }
+    },
+    "s04-008": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "index_status",
+        "code": "unsupported_operation",
+        "message": "sharded: index_status not supported (shard_index_progress_not_wired)"
+      }
+    },
+    "s04-009": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "create_fuzzy_index",
+        "code": "unsupported_operation",
+        "message": "sharded: create_fuzzy_index not supported (merge_or_recall_semantics_undefined)"
+      }
+    },
+    "s04-010": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "drop_fuzzy_index",
+        "code": "unsupported_operation",
+        "message": "sharded: drop_fuzzy_index not supported (merge_or_recall_semantics_undefined)"
+      }
+    },
+    "s04-011": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "list_fuzzy_indexes",
+        "code": "unsupported_operation",
+        "message": "sharded: list_fuzzy_indexes not supported (merge_or_recall_semantics_undefined)"
+      }
+    },
+    "s04-012": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "create_vector_index",
+        "code": "unsupported_operation",
+        "message": "sharded: create_vector_index not supported (merge_or_recall_semantics_undefined)"
+      }
+    },
+    "s04-013": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "drop_vector_index",
+        "code": "unsupported_operation",
+        "message": "sharded: drop_vector_index not supported (merge_or_recall_semantics_undefined)"
+      }
+    },
+    "s04-014": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "list_vector_indexes",
+        "code": "unsupported_operation",
+        "message": "sharded: list_vector_indexes not supported (merge_or_recall_semantics_undefined)"
+      }
+    },
+    "s04-015": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "vector_search",
+        "code": "unsupported_operation",
+        "message": "sharded: vector_search not supported (merge_or_recall_semantics_undefined)"
+      }
+    },
+    "s04-016": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "search",
+        "code": "unsupported_operation",
+        "message": "sharded: search not supported (merge_or_recall_semantics_undefined)"
+      }
+    },
+    "s04-017": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "search_all",
+        "code": "unsupported_operation",
+        "message": "sharded: search_all not supported (merge_or_recall_semantics_undefined)"
+      }
+    },
+    "s04-018": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "fuzzy",
+        "code": "unsupported_operation",
+        "message": "sharded: fuzzy not supported (merge_or_recall_semantics_undefined)"
+      }
+    },
+    "s04-019": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "hybrid_search",
+        "code": "unsupported_operation",
+        "message": "sharded: hybrid_search not supported (merge_or_recall_semantics_undefined)"
+      }
+    },
+    "s04-020": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "reindex",
+        "code": "unsupported_operation",
+        "message": "sharded: reindex not supported (merge_or_recall_semantics_undefined)"
+      }
+    },
+    "s05-001": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "get_graph",
+        "code": "unsupported_operation",
+        "message": "sharded: get_graph not supported (cross_shard_traversal)"
+      }
+    },
+    "s05-002": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "traverse",
+        "code": "unsupported_operation",
+        "message": "sharded: traverse not supported (cross_shard_traversal)"
+      }
+    },
+    "s05-003": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "shortest_path",
+        "code": "unsupported_operation",
+        "message": "sharded: shortest_path not supported (cross_shard_traversal)"
+      }
+    },
+    "s05-004": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "cypher",
+        "code": "unsupported_operation",
+        "message": "sharded: cypher not supported (cross_shard_traversal)"
+      }
+    },
+    "s05-005": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "all_shortest_paths",
+        "code": "unsupported_operation",
+        "message": "sharded: all_shortest_paths not supported (cross_shard_traversal)"
+      }
+    },
+    "s05-006": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "graph_match",
+        "code": "unsupported_operation",
+        "message": "sharded: graph_match not supported (cross_shard_traversal)"
+      }
+    },
+    "s05-007": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "graph_algorithm",
+        "code": "unsupported_operation",
+        "message": "sharded: graph_algorithm not supported (cross_shard_traversal)"
+      }
+    },
+    "s05-008": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "start_graph_job",
+        "code": "unsupported_operation",
+        "message": "sharded: start_graph_job not supported (cross_shard_traversal)"
+      }
+    },
+    "s05-009": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "graph_job_status",
+        "code": "unsupported_operation",
+        "message": "sharded: graph_job_status not supported (cross_shard_traversal)"
+      }
+    },
+    "s05-010": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "graph_job_result",
+        "code": "unsupported_operation",
+        "message": "sharded: graph_job_result not supported (cross_shard_traversal)"
+      }
+    },
+    "s05-011": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "cancel_graph_job",
+        "code": "unsupported_operation",
+        "message": "sharded: cancel_graph_job not supported (cross_shard_traversal)"
+      }
+    },
+    "s05-012": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "export_graph_job",
+        "code": "unsupported_operation",
+        "message": "sharded: export_graph_job not supported (cross_shard_traversal)"
+      }
+    },
+    "s05-013": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "neighbors",
+        "code": "unsupported_operation",
+        "message": "sharded: neighbors not supported (cross_shard_traversal)"
+      }
+    },
+    "s05-014": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "set_graph",
+        "code": "unsupported_operation",
+        "message": "sharded: set_graph not supported (cross_shard_traversal)"
+      }
+    },
+    "s05-015": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "drop_graph",
+        "code": "unsupported_operation",
+        "message": "sharded: drop_graph not supported (cross_shard_traversal)"
+      }
+    },
+    "s05-016": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "reindex_graph",
+        "code": "unsupported_operation",
+        "message": "sharded: reindex_graph not supported (cross_shard_traversal)"
+      }
+    },
+    "s05-017": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "graph_rebuild_status",
+        "code": "unsupported_operation",
+        "message": "sharded: graph_rebuild_status not supported (cross_shard_traversal)"
+      }
+    },
+    "s05-018": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "cancel_graph_rebuild",
+        "code": "unsupported_operation",
+        "message": "sharded: cancel_graph_rebuild not supported (cross_shard_traversal)"
+      }
+    },
+    "s05-019": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "cypher",
+        "code": "unsupported_operation",
+        "message": "sharded: cypher not supported (cross_shard_traversal)"
+      }
+    },
+    "s06-001": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "history",
+        "code": "unsupported_operation",
+        "message": "sharded: history not supported (sharded_point_reader_not_wired)"
+      }
+    },
+    "s06-002": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "get_version",
+        "code": "unsupported_operation",
+        "message": "sharded: get_version not supported (sharded_point_reader_not_wired)"
+      }
+    },
+    "s06-003": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "set_collection_history",
+        "code": "unsupported_operation",
+        "message": "sharded: set_collection_history not supported (catalog_history_not_wired)"
+      }
+    },
+    "s06-004": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "get_collection_history",
+        "code": "unsupported_operation",
+        "message": "sharded: get_collection_history not supported (catalog_history_not_wired)"
+      }
+    },
+    "s06-005": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "history",
+        "code": "unsupported_operation",
+        "message": "sharded: history not supported (sharded_point_reader_not_wired)"
+      }
+    },
+    "s07-001": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "get_collection_timeseries",
+        "code": "unsupported_operation",
+        "message": "sharded: get_collection_timeseries not supported (shard_metadata_not_wired)"
+      }
+    },
+    "s07-002": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "get_collection_columnar",
+        "code": "unsupported_operation",
+        "message": "sharded: get_collection_columnar not supported (shard_metadata_not_wired)"
+      }
+    },
+    "s07-003": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "set_collection_columnar",
+        "code": "unsupported_operation",
+        "message": "sharded: set_collection_columnar not supported (shard_metadata_not_wired)"
+      }
+    },
+    "s07-004": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "set_collection_timeseries",
+        "code": "unsupported_operation",
+        "message": "sharded: set_collection_timeseries not supported (shard_metadata_not_wired)"
+      }
+    },
+    "s07-005": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "set_collection_ttl",
+        "code": "unsupported_operation",
+        "message": "sharded: set_collection_ttl not supported (catalog_ttl_not_wired)"
+      }
+    },
+    "s07-006": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "set_collection_ttl_after",
+        "code": "unsupported_operation",
+        "message": "sharded: set_collection_ttl_after not supported (catalog_ttl_not_wired)"
+      }
+    },
+    "s07-007": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "retain_timeseries",
+        "code": "unsupported_operation",
+        "message": "sharded: retain_timeseries not supported (catalog_ttl_not_wired)"
+      }
+    },
+    "s07-008": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "backfill_collection_ttl",
+        "code": "unsupported_operation",
+        "message": "sharded: backfill_collection_ttl not supported (catalog_ttl_not_wired)"
+      }
+    },
+    "s07-009": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "get_collection_ttl",
+        "code": "unsupported_operation",
+        "message": "sharded: get_collection_ttl not supported (catalog_ttl_not_wired)"
+      }
+    },
+    "s07-010": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "set_collection_events",
+        "code": "unsupported_operation",
+        "message": "sharded: set_collection_events not supported (no_global_sequence)"
+      }
+    },
+    "s07-011": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "get_collection_events",
+        "code": "unsupported_operation",
+        "message": "sharded: get_collection_events not supported (no_global_sequence)"
+      }
+    },
+    "s07-012": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "get_collection_metrics",
+        "code": "unsupported_operation",
+        "message": "sharded: get_collection_metrics not supported (shard_metadata_not_wired)"
+      }
+    },
+    "s08-001": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "create_stream",
+        "code": "unsupported_operation",
+        "message": "sharded: create_stream not supported (no_global_sequence)"
+      }
+    },
+    "s08-002": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "drop_stream",
+        "code": "unsupported_operation",
+        "message": "sharded: drop_stream not supported (no_global_sequence)"
+      }
+    },
+    "s08-003": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "get_stream",
+        "code": "unsupported_operation",
+        "message": "sharded: get_stream not supported (no_global_sequence)"
+      }
+    },
+    "s08-004": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "list_streams",
+        "code": "unsupported_operation",
+        "message": "sharded: list_streams not supported (no_global_sequence)"
+      }
+    },
+    "s08-005": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "create_stream_group",
+        "code": "unsupported_operation",
+        "message": "sharded: create_stream_group not supported (no_global_sequence)"
+      }
+    },
+    "s08-006": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "reset_stream_group",
+        "code": "unsupported_operation",
+        "message": "sharded: reset_stream_group not supported (no_global_sequence)"
+      }
+    },
+    "s08-007": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "delete_stream_group",
+        "code": "unsupported_operation",
+        "message": "sharded: delete_stream_group not supported (no_global_sequence)"
+      }
+    },
+    "s08-008": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "stream_stats",
+        "code": "unsupported_operation",
+        "message": "sharded: stream_stats not supported (no_global_sequence)"
+      }
+    },
+    "s08-009": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "commit_stream_group",
+        "code": "unsupported_operation",
+        "message": "sharded: commit_stream_group not supported (no_global_sequence)"
+      }
+    },
+    "s08-010": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "claim_stream_group",
+        "code": "unsupported_operation",
+        "message": "sharded: claim_stream_group not supported (no_global_sequence)"
+      }
+    },
+    "s08-011": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "nack_stream_group",
+        "code": "unsupported_operation",
+        "message": "sharded: nack_stream_group not supported (no_global_sequence)"
+      }
+    },
+    "s08-012": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "stream_dead",
+        "code": "unsupported_operation",
+        "message": "sharded: stream_dead not supported (no_global_sequence)"
+      }
+    },
+    "s08-013": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "retry_stream_dead",
+        "code": "unsupported_operation",
+        "message": "sharded: retry_stream_dead not supported (no_global_sequence)"
+      }
+    },
+    "s08-014": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "prune_stream",
+        "code": "unsupported_operation",
+        "message": "sharded: prune_stream not supported (no_global_sequence)"
+      }
+    },
+    "s08-015": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "drop_stream_dead",
+        "code": "unsupported_operation",
+        "message": "sharded: drop_stream_dead not supported (no_global_sequence)"
+      }
+    },
+    "s08-016": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "drop_stream",
+        "code": "unsupported_operation",
+        "message": "sharded: drop_stream not supported (no_global_sequence)"
+      }
+    },
+    "s09-001": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "create_subscription",
+        "code": "unsupported_operation",
+        "message": "sharded: create_subscription not supported (no_global_sequence)"
+      }
+    },
+    "s09-002": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "renew_subscription",
+        "code": "unsupported_operation",
+        "message": "sharded: renew_subscription not supported (no_global_sequence)"
+      }
+    },
+    "s09-003": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "delete_subscription",
+        "code": "unsupported_operation",
+        "message": "sharded: delete_subscription not supported (no_global_sequence)"
+      }
+    },
+    "s09-004": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "list_subscriptions",
+        "code": "unsupported_operation",
+        "message": "sharded: list_subscriptions not supported (no_global_sequence)"
+      }
+    },
+    "s09-005": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "create_webhook",
+        "code": "unsupported_operation",
+        "message": "sharded: create_webhook not supported (no_global_sequence)"
+      }
+    },
+    "s09-006": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "delete_webhook",
+        "code": "unsupported_operation",
+        "message": "sharded: delete_webhook not supported (no_global_sequence)"
+      }
+    },
+    "s09-007": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "list_webhooks",
+        "code": "unsupported_operation",
+        "message": "sharded: list_webhooks not supported (no_global_sequence)"
+      }
+    },
+    "s09-008": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "list_webhook_deliveries",
+        "code": "unsupported_operation",
+        "message": "sharded: list_webhook_deliveries not supported (no_global_sequence)"
+      }
+    },
+    "s09-009": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "retry_webhook_delivery",
+        "code": "unsupported_operation",
+        "message": "sharded: retry_webhook_delivery not supported (no_global_sequence)"
+      }
+    },
+    "s09-010": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "create_subscription",
+        "code": "unsupported_operation",
+        "message": "sharded: create_subscription not supported (no_global_sequence)"
+      }
+    },
+    "s15-001": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s15-002": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s15-003": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s15-004": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s15-005": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s15-006": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s15-007": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s15-008": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s16-001": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s16-002": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s16-003": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s16-004": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s16-005": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s16-006": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s16-007": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s16-008": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s16-009": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s16-010": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s17-001": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s17-002": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s17-003": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s17-004": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s17-005": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s17-006": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s17-007": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s17-008": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s17-009": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s17-010": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s17-011": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s17-012": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s17-013": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    }
+  }
+}

@@ -1,0 +1,194 @@
+{
+  "artifact": "data/coverage/accumulator-scale-classification.json",
+  "goal": "sharded accumulator scale closure",
+  "counts": {
+    "supported": 18,
+    "lane_d_declined": 3,
+    "total": 21
+  },
+  "evidence": {
+    "measurements": "data/coverage/sharded-new-rows-measurements.json",
+    "before_after": "data/coverage/native-vs-sidecar-before-after.json"
+  },
+  "rows": [
+    {
+      "operator": "$sum",
+      "classification": "supported",
+      "owner": "T7",
+      "decision": "keep_and_test",
+      "reason": "mergeable scalar state; 1M measured",
+      "path": "stream_mergeable"
+    },
+    {
+      "operator": "$count",
+      "classification": "supported",
+      "owner": "T7",
+      "decision": "keep_and_test",
+      "reason": "mergeable scalar state; 1M measured",
+      "path": "stream_mergeable"
+    },
+    {
+      "operator": "$avg",
+      "classification": "supported",
+      "owner": "T7",
+      "decision": "keep_and_test",
+      "reason": "mergeable scalar state; 1M measured",
+      "path": "stream_mergeable"
+    },
+    {
+      "operator": "$min",
+      "classification": "supported",
+      "owner": "T7",
+      "decision": "keep_and_test",
+      "reason": "mergeable scalar state; 1M measured",
+      "path": "stream_mergeable"
+    },
+    {
+      "operator": "$max",
+      "classification": "supported",
+      "owner": "T7",
+      "decision": "keep_and_test",
+      "reason": "mergeable scalar state; 1M measured",
+      "path": "stream_mergeable"
+    },
+    {
+      "operator": "$first",
+      "classification": "supported",
+      "owner": "T7",
+      "decision": "sidecar_native_state",
+      "reason": "serialized Accumulator state in sharded sidecar; merged on read; 1M measured with sidecar row count",
+      "path": "native_sidecar_state"
+    },
+    {
+      "operator": "$last",
+      "classification": "supported",
+      "owner": "T7",
+      "decision": "sidecar_native_state",
+      "reason": "serialized Accumulator state in sharded sidecar; merged on read; 1M measured with sidecar row count",
+      "path": "native_sidecar_state"
+    },
+    {
+      "operator": "$percentile",
+      "classification": "supported",
+      "owner": "T7",
+      "decision": "sidecar_native_state",
+      "reason": "serialized Accumulator state in sharded sidecar; merged on read; 1M measured with sidecar row count",
+      "path": "native_sidecar_state"
+    },
+    {
+      "operator": "$median",
+      "classification": "supported",
+      "owner": "T7",
+      "decision": "sidecar_native_state",
+      "reason": "serialized Accumulator state in sharded sidecar; merged on read; 1M measured with sidecar row count",
+      "path": "native_sidecar_state"
+    },
+    {
+      "operator": "$stdDevPop",
+      "classification": "supported",
+      "owner": "T7",
+      "decision": "sidecar_native_state",
+      "reason": "serialized Accumulator state in sharded sidecar; merged on read; 1M measured with sidecar row count",
+      "path": "native_sidecar_state"
+    },
+    {
+      "operator": "$stdDevSamp",
+      "classification": "supported",
+      "owner": "T7",
+      "decision": "sidecar_native_state",
+      "reason": "serialized Accumulator state in sharded sidecar; merged on read; 1M measured with sidecar row count",
+      "path": "native_sidecar_state"
+    },
+    {
+      "operator": "$histogram",
+      "classification": "supported",
+      "owner": "T7",
+      "decision": "sidecar_native_state",
+      "reason": "serialized Accumulator state in sharded sidecar; merged on read; 1M measured with sidecar row count",
+      "path": "native_sidecar_state"
+    },
+    {
+      "operator": "$counterAgg",
+      "classification": "supported",
+      "owner": "T7",
+      "decision": "sidecar_native_state",
+      "reason": "serialized Accumulator state in sharded sidecar; merged on read; 1M measured with sidecar row count",
+      "path": "native_sidecar_state"
+    },
+    {
+      "operator": "$gaugeAgg",
+      "classification": "supported",
+      "owner": "T7",
+      "decision": "sidecar_native_state",
+      "reason": "serialized Accumulator state in sharded sidecar; merged on read; 1M measured with sidecar row count",
+      "path": "native_sidecar_state"
+    },
+    {
+      "operator": "$vwap",
+      "classification": "supported",
+      "owner": "T7",
+      "decision": "sidecar_native_state",
+      "reason": "serialized Accumulator state in sharded sidecar; merged on read; 1M measured with sidecar row count",
+      "path": "native_sidecar_state"
+    },
+    {
+      "operator": "$corr",
+      "classification": "supported",
+      "owner": "T7",
+      "decision": "sidecar_native_state",
+      "reason": "serialized Accumulator state in sharded sidecar; merged on read; 1M measured with sidecar row count",
+      "path": "native_sidecar_state"
+    },
+    {
+      "operator": "$covariance",
+      "classification": "supported",
+      "owner": "T7",
+      "decision": "sidecar_native_state",
+      "reason": "serialized Accumulator state in sharded sidecar; merged on read; 1M measured with sidecar row count",
+      "path": "native_sidecar_state"
+    },
+    {
+      "operator": "$regression",
+      "classification": "supported",
+      "owner": "T7",
+      "decision": "sidecar_native_state",
+      "reason": "serialized Accumulator state in sharded sidecar; merged on read; 1M measured with sidecar row count",
+      "path": "native_sidecar_state"
+    },
+    {
+      "operator": "$push",
+      "classification": "lane_d_declined",
+      "owner": "T19d",
+      "decision": "decline",
+      "reason": "exact result cardinality is O(number of input values); bounded-memory exact merge is impossible",
+      "path": "lane_d_typed_error"
+    },
+    {
+      "operator": "$addToSet",
+      "classification": "lane_d_declined",
+      "owner": "T19d",
+      "decision": "decline",
+      "reason": "exact result cardinality is O(number of input values); bounded-memory exact merge is impossible",
+      "path": "lane_d_typed_error"
+    },
+    {
+      "operator": "$addToSetUnordered",
+      "classification": "lane_d_declined",
+      "owner": "T19d",
+      "decision": "decline",
+      "reason": "exact result cardinality is O(number of input values); bounded-memory exact merge is impossible",
+      "path": "lane_d_typed_error"
+    }
+  ],
+  "lane_d": {
+    "expected_error": "sharded_unsupported",
+    "reason": "unbounded exact result",
+    "routed_single_shard": "may remain supported but is not global sharded support"
+  },
+  "architecture": {
+    "primary": "group sidecar stores serialized NativeGroupState per shard/group; read merges group state rows, not documents",
+    "merge_complexity": "O(groups) state traversal; percentile/median O(values) and counter/gauge O(events) for exactness, owner T7",
+    "fallback": "native _id-ordered streaming only for filtered $group/open buckets with named scan budget",
+    "lane_d": "typed sharded_unsupported"
+  }
+}

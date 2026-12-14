@@ -1,0 +1,4 @@
+fixture: reused /home/docker/nono-ts-general/data/t1/appendix-1m rows=1000000 single=1000000 sharded=1000000 inserts=0
+fixture: reused inserts=0
+functional: 183/214 pass; pending/fail=31
+evidence: data/appendix-b/functional-results-1m.json

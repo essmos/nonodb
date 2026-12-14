@@ -134,6 +134,59 @@ GET /v1/replication/changes?after=0&limit=100
   that has not applied the last observed source head.
 - Deep-verify snapshots before installing them.
 
+## Sharded collections
+
+A sharded collection stores its data in one LMDB environment per shard, so it
+replicates through one ordered log per shard instead of the single database log.
+The standard database log still carries the catalog registration, collection
+creation, and control-plane changes.
+
+The replica pull uses these additive endpoints (the `:database` form is the
+usual per-database route):
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /v1/replication/shards` | Catalog identity per logical collection plus per-shard `head`, `applied`, `lag`, `present`, `state`, `catalog_version`, `routing_epoch`, and index count. |
+| `GET /v1/replication/shards/catalog?path=<collection_root>` | Raw `catalog.json` for one collection. |
+| `GET /v1/replication/shards/changes?path=<shard>&after=<seq>&limit=<n>` | Ordered transactions for one shard log. |
+| `GET /v1/replication/shards/snapshot?path=<shard>` | Consistent LMDB copy of one shard environment for bootstrap. |
+| `GET /v1/replication/shards/sidecars?path=<shard>` | Data files belonging to the shard (segments, indexes, sidecars). |
+| `GET /v1/replication/shards/sidecar?path=<shard>&file=<relative>` | One sidecar file. |
+
+The replica applies in this order:
+
+1. install the source catalog (`catalog_version`, `routing_epoch`, shard map,
+   per-shard index metadata) for every logical collection;
+2. bootstrap missing shard environments from the snapshot and sidecar
+   endpoints, or resume each existing shard from its persisted
+   `replication:applied:<origin>` cursor. A bootstrap writes a
+   `.bootstrap-incomplete` marker plus a file-level
+   `.bootstrap-progress` journal. If the transfer is interrupted and the source
+   head is unchanged, the next attempt keeps completed files and downloads only
+   the missing ones; if the head moved, the shard restarts so the snapshot and
+   cursor cannot diverge;
+3. apply contiguous transactions idempotently; replaying a transaction at or
+   below the cursor is a no-op;
+4. persist the observed source head and epoch for each shard.
+
+Failures are typed, never a silent success:
+
+- `catalog_ahead`: the replica catalog version is newer than the source;
+- `catalog_mismatch`: same catalog version but a different routing epoch,
+  shard count, or shard key;
+- `replication_gap`: a shard has no contiguous next sequence;
+- `replica_ahead`: a replica shard applied past the source head;
+- `partial_apply`: the sync failed after some shards or transactions were
+  applied; the error carries the partial report.
+
+Pruning adds its own typed failures: `no_replica_acks` (a shard has no ACK and
+the request requires them) and `prune_partial` (some shard logs were pruned
+before another shard failed).
+
+`replication_gap`, `catalog_mismatch`, and `partial_apply` require operator
+action. A hard resync removes every replica shard directory and copies the
+source again; it never fabricates an empty shard.
+
 ## Bootstrap and resync
 
 1. Create a consistent snapshot with `copy_to_file`.
@@ -283,6 +336,18 @@ sequence. Replicas refresh their acknowledgement while idle, so
 `no_replica_acks`. Set `NONODB_REPLICATION_NODE_ID` on every replica so acks are
 distinguishable.
 
+For a sharded database the endpoint also prunes every shard log. Each shard has
+its own sequence, so replicas ACK each shard position separately
+(`POST /v1/replication/ack` with a `shard` field) and those ACKs are stored in
+the shard environment. With `require_acks`, every shard needs at least one ACK
+or the request fails with `no_replica_acks` before anything is pruned. The
+shard watermark is computed independently from the per-shard minimum ACK (or
+the applied cursor without ACKs) and is capped by the requested `through`, so a
+shard log is never held back by the standard log cursor. The response carries
+the standard `deleted` count plus a `sharded` report (`watermark`, per-shard
+`applied`/`acked`/`pruned`). If a shard fails after earlier shards were pruned,
+the error is `prune_partial` and includes the partial report.
+
 Automatic retention is opt-in:
 
 ```env
@@ -291,8 +356,9 @@ NONODB_REPLICATION_RETENTION_KEEP=0
 ```
 
 Every interval the primary prunes through `min_ack - keep`, but never beyond
-the current log head. With no replica acks nothing is pruned. Set `keep` above
-zero for a safety margin.
+the current log head. Shard logs use the same rule with their own per-shard
+minimum ACK, so a lagging shard holds back only that shard's log. With no
+replica acks nothing is pruned. Set `keep` above zero for a safety margin.
 
 `NONODB_REPLICATION_BOOTSTRAP=auto` installs a snapshot when the local database
 is fresh, or when the source log no longer contains the next sequence the
@@ -489,8 +555,9 @@ Database create/drop is part of the catalog. Replicas create missing databases
 and, by default, drop databases that disappear from the catalog. Set
 `NONODB_CLUSTER_PRUNE_DATABASES=0` to keep removed local databases.
 
-Vault payloads are replicated as encrypted envelopes. Tenant keys are
-client-supplied and remain outside the control plane.
+Vault payloads are replicated exactly as stored: the clear fields plus the
+`_enc.fields` ciphertext and `bidx` values, never a decrypted image. Tenant keys
+are client-supplied and remain outside the control plane.
 
 ## Implementation phases
 
@@ -577,7 +644,10 @@ There are three different mechanisms:
    metadata, indexes, subscriptions, and outbox events.
 2. **Application events** — when enabled, the primary writes event documents to
    `_events`. Those documents are replicated as `event_append` operations in the
-   same transaction. Subscription definitions are replicated as metadata.
+   same transaction. Subscription definitions and renewals are replicated as
+   metadata for **standard** collections. A subscription created on a
+   **sharded** collection is a logical rule in the root `META_DB`, and
+   `shard-replication` does not replicate it (see the feature table below).
 3. **Watch/streams** — long-poll `watch`, NDJSON, and SSE read replicated
    `_events`; connection-scoped `mode:"live"` notifications are dispatched by
    the replica apply path after commit.
@@ -608,7 +678,7 @@ inspection work; client writes are rejected with `read_only`.
 | TTL | Config and metadata replicated | Insertion and date-field settings replicate. Expiry runs on the primary and is replicated as a delete; date-field backfill replicates exact per-document expiry so strict reads match before any sweep. The replica does not run a local TTL sweeper. |
 | Document history | Yes | Generated locally from replicated before/after values and the replicated history setting. History pruning is paused while read-only and resumes after promotion. |
 | Automatic collection events | Yes | `_events` documents are replicated atomically with the source transaction. |
-| Conditional subscriptions | Yes | Definitions and renewals are replicated; evaluation happens only on the primary. |
+| Conditional subscriptions | Standard collections: yes; sharded collections: no | On a standard collection, definitions and renewals are replicated; evaluation happens only on the primary. On a sharded collection the rule lives in the root `META_DB` and is not part of `shard-replication`, so it must be recreated on a promoted replica. |
 | Long-poll `watch` on `_events` | Yes | Replicated outbox documents are readable. |
 | Live `/v1/watch`, NDJSON, SSE, thresholds | Yes | Apply dispatches local live notifications after commit. |
 | Background jobs / workers | Must target primary | Workers claim jobs with writes; a replica rejects the claim. |

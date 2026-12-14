@@ -2,10 +2,15 @@
 
 NonoDB supports a practical SQL subset over one collection:
 
-- read-only `SELECT`;
+- read-only `SELECT`, including one equality `JOIN`;
 - one-collection `INSERT`;
 - one-collection `UPDATE`;
 - one-collection `DELETE`.
+
+`UNION`/`UNION ALL`, `INTERSECT`, `EXCEPT`, common table expressions
+(`WITH`), subqueries, `INSERT ... SELECT`, and `UPDATE ... FROM` are not
+supported. They fail at parse time with `invalid_sql`; the statement is never
+partially executed.
 
 SQL is a translation layer on top of the normal storage paths, not a second
 storage engine. `SELECT` uses the same filters, indexes, TTL handling, LMDB
@@ -196,6 +201,8 @@ Without `RETURNING`, write results keep their existing shape.
 ```sql
 SELECT [DISTINCT] select_list
 FROM collection [AS alias]
+[ [INNER] JOIN collection [AS alias] ON alias.field = alias.field
+| LEFT [OUTER] JOIN collection [AS alias] ON alias.field = alias.field ]
 [WHERE condition]
 [GROUP BY field [, field ...]]
 [HAVING condition]
@@ -215,6 +222,42 @@ The `select_list` is either `*` or a comma-separated list of:
 
 The `FROM` table is a collection name. A table alias is optional and is
 stripped from qualified field names (`u.name` becomes `name`).
+
+### Joins
+
+One `INNER JOIN` or `LEFT [OUTER] JOIN` is supported per statement. The `ON`
+clause must be a single equality between one column of the `FROM` table and one
+column of the joined table:
+
+```sql
+SELECT u.name, t.budget
+FROM users AS u
+JOIN teams AS t ON u.team = t._id
+WHERE t.budget >= 100
+ORDER BY u.name;
+
+SELECT u.name, t.budget
+FROM users u
+LEFT JOIN teams t ON u.team = t._id;
+```
+
+Rules:
+
+- Both sides of `ON` are field paths. Qualified references to the joined table
+  use its alias (or collection name) and are rewritten internally. Unqualified
+  fields refer to the `FROM` table.
+- `INNER JOIN` drops main rows without a match. `LEFT JOIN` keeps them and
+  returns `NULL` for the joined columns, matching SQL semantics.
+- `WHERE` predicates that only touch the `FROM` table are applied before the
+  join (so a sharded plan can still route on `_id`). Predicates that reference
+  the joined table are applied after the join.
+- `SELECT *` is not supported with `JOIN`; list the columns explicitly. Use an
+  alias when both tables expose the same column name.
+- `SELECT` lists, `GROUP BY`, `HAVING`, and `ORDER BY` may reference joined
+  fields. Joined aggregate values are computed after the join.
+- Multiple joins, `RIGHT`/`FULL`/`CROSS JOIN`, non-equality joins, and joins
+  without a qualified joined column return `invalid_sql`.
+- A join reads both collections, so authorization requires read access to both.
 
 ### Conditions
 
@@ -390,9 +433,11 @@ same `access_path`, `index`, `bounds`, `candidates`, and actual counts as
   multi-row `INSERT`, `UPDATE`, or `DELETE` rolls back entirely.
 - SQL writes accept only standard collections, not vault collections.
 - SQL writes are not allowed inside a read `batch`; use a normal `sql` request.
-- `CREATE`, `DROP`, transactions, joins, subqueries, `INSERT ... SELECT`, and
-  `UPDATE ... FROM` are not supported.
-- One statement reads or writes one collection.
+- `CREATE`, `DROP`, transactions, `UNION`/`INTERSECT`/`EXCEPT`, CTEs
+  (`WITH`), subqueries, `INSERT ... SELECT`, and `UPDATE ... FROM` are not
+  supported.
+- One statement reads or writes one collection for writes. A `SELECT` may
+  read one joined collection in addition to its `FROM` table.
 - Scalar expressions in a grouped `SELECT` are not supported yet. Use a
   selected `GROUP BY` field or an aggregate alias.
 - Ordering a grouped query by a `GROUP BY` field that is not selected is not
@@ -404,11 +449,38 @@ same `access_path`, `index`, `bounds`, `candidates`, and actual counts as
   cached.
 - SQL parse and planning failures return `invalid_sql` (HTTP 400).
 
+## Sharded collections
+
+SQL runs on sharded logical collections through the same statement parser and
+the sharded coordinator. No SQL statement is executed on only one shard unless
+the statement itself routes there:
+
+- A `WHERE` predicate with an exact `_id` (or `_id IN (...)`) routes the read to
+  the owning shard(s).
+- A read without a shard key is a full scatter-gather across every shard with a
+  global `ORDER BY`/`OFFSET`/`LIMIT` merge, or a partial-group merge for
+  `GROUP BY`/`HAVING`.
+- `JOIN` uses the coordinator's `$lookup` build side. The join foreign
+  collection must exist and must also be sharded, and the join is executed over
+  all shards of the `FROM` collection (or the routed shards for an `_id`
+  predicate). Joining a sharded collection to a non-sharded collection is
+  rejected with `unsupported_operation` instead of returning empty rows.
+- `INSERT` routes each row by its `_id`; `UPDATE`/`DELETE` route an exact `_id`
+  predicate and otherwise fan out to every shard. Each shard write is its own
+  transaction; a per-shard failure is reported, never silently ignored.
+- `explain_sql` returns the same routing metadata as the sharded planner:
+  `plan` (`targeted`/`scatter`), `shards`, `targeted_shards`, `merge`,
+  `pushdown`, `pushdown_reason`, `routing` (`mode` + `reason`), `estimates`, and
+  `join_clause` for a join. A routed `ORDER BY ... LIMIT` reports
+  `merge: single-shard`; a scattered one reports `global-sort-merge` and names
+  the predicate that prevented routing.
+
 ## Authorization
 
 The collection name is parsed from the statement before execution.
 
-- `SELECT` and `explain_sql` require `read:<collection>`.
+- `SELECT` and `explain_sql` require `read:<collection>`. A `JOIN` requires
+  `read:` on both the `FROM` collection and the joined collection.
 - `INSERT`, `UPDATE`, and `DELETE` require `write:<collection>`.
 
 A matching wildcard scope also works. Parse errors return `invalid_sql` with

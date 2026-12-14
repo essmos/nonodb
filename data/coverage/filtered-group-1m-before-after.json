@@ -1,0 +1,54 @@
+{
+  "artifact": "data/coverage/filtered-group-1m-before-after.json",
+  "pipeline": [
+    {
+      "$match": {
+        "n": {
+          "$gte": 0
+        }
+      }
+    },
+    {
+      "$group": {
+        "_id": null,
+        "n": {
+          "$sum": 1
+        },
+        "sum": {
+          "$sum": "$n"
+        }
+      }
+    }
+  ],
+  "allow_scan": false,
+  "before": {
+    "collection_count": 1000000,
+    "group_count": 999482,
+    "group_sum": 499481895161,
+    "cold_ms": 3904.667895,
+    "exact": false,
+    "daemon_sha256": "eb619fb5ea6f6fa643bc3ffc2a68749564c9d4d3d64a71ef2dc6b08bb78965fa",
+    "commit": "e7b2854b38745a4d90b16d16ce1f4073d1211df3"
+  },
+  "after": {
+    "artifact": "data/coverage/filtered-group-1m-check.json",
+    "build": {
+      "commit": "1d44c2be76c183b388c39e0bb8a0b15facbe66ed",
+      "daemon_sha256": "8d36f64fbdfb3ee008c1f77869a3ed31032b5b191cd31bba68fdc19d74e8b63c"
+    },
+    "allow_scan": false,
+    "collection_count": 1000000,
+    "group_count": 1000000,
+    "group_sum": 499999500000,
+    "cold_ms": 3908.977827,
+    "exact": true
+  },
+  "fix_commit": "1d44c2be76c183b388c39e0bb8a0b15facbe66ed",
+  "before_commit": "e7b2854b38745a4d90b16d16ce1f4073d1211df3",
+  "summary": {
+    "before_count": 999482,
+    "after_count": 1000000,
+    "collection_count": 1000000,
+    "fixed": true
+  }
+}

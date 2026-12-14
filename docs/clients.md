@@ -47,7 +47,8 @@ All clients return a typed error for daemon errors (`ok: false`). Read
 operations are retried after a transport failure. Writes are never retried after
 an ambiguous transport error or `5xx`, because the write may have committed and
 only the response was lost. Use `write_batch` when several writes must succeed
-or fail together.
+or fail together and they fit one shard; a cross-shard `insert_many` has its own
+`partial_commit` reconciliation contract (see below).
 
 ## Routing writes to the primary
 
@@ -111,9 +112,10 @@ db := nonodb.New(
 ```
 
 Cursor operations (`cursor_find`, `cursor_aggregate`, `get_more`,
-`close_cursor`) and subscriptions stay on the node that created them; route
-those workloads to the same node. A mixed `batch` containing any write is sent
-to the primary as a whole.
+`close_cursor`) stay on the node that created them; route those workloads to
+the same node. Subscription `create`/`renew`/`delete` are writes and go to the
+primary; `list_subscriptions` is a read. A mixed `batch` containing any write
+is sent to the primary as a whole.
 
 ## Databases
 
@@ -843,21 +845,202 @@ vault := client.Vault("acme", "acme:v1", os.Getenv("ACME_VAULT_KEY"))
 docs := vault.Collection("vault")
 ```
 
+All four handles use the normal CRUD methods; the handle only adds the headers.
+The daemon rewrites every filter: the declared tenant field is injected, clear
+fields keep their normal operators and sorting, and an encrypted field matches
+by equality through its `bidx` blind index. `update`/`delete` accept a filter,
+not only an `_id`. `batch`, `write_batch`, and `lookup` are rejected with
+`unsupported_encrypted_operation`, as are range, sort, `$exists`, regex,
+full-text, fuzzy, and vector queries on encrypted fields. Creating the
+collection itself needs an `encryption` policy — see
+[Vault collections](vault.md).
+
 All four handles use the normal CRUD methods and send the tenant and key on
 every request. Clear fields keep normal filters, ranges, sorting, aggregation,
 and indexes; encrypted fields support equality through a blind index. `batch`,
 `write_batch`, search, fuzzy, vector, graph, and `lookup` are rejected by the
 daemon. See [Vault collections](vault.md).
 
+
+## Sharded collections
+
+A sharded collection is created explicitly. The daemon owns routing: it maps
+`_id` to one shard and exposes one HTTP endpoint, so **all four clients write to
+the single endpoint they already use**. There is no per-shard primary map in a
+client; `write_url`/`autoPrimary` keep their meaning (the database's writable
+endpoint), and sharding does not add a second routing layer.
+
+Python:
+
+```python
+db.create_sharded_collection("events", shards=10, shard_key="hash")
+info = db.collection_info("events")
+assert info["sharded"] is True and info["shard_count"] == 10
+```
+
+Rust:
+
+```rust
+db.create_sharded_collection("events", ShardedCreate::new(10))?;
+let info = db.collection_info("events")?.unwrap();
+assert_eq!(info["sharded"], json!(true));
+```
+
+Node.js:
+
+```js
+await db.createShardedCollection('events', { shards: 10, shardKey: 'hash' });
+const info = await db.collectionInfo('events');
+if (!info.sharded) throw new Error('expected a sharded collection');
+```
+
+Go:
+
+```go
+err := db.CreateShardedCollection(ctx, "events", nonodb.ShardedCreateOptions{Shards: 10})
+info, err := db.CollectionInfo(ctx, "events")
+if !info.Sharded { log.Fatal("expected a sharded collection") }
+```
+
+Each client exposes `collection_info`/`collectionInfo`/`CollectionInfo` with a
+`sharded` boolean that is always present, plus `shard_count`, `shard_key`,
+`catalog_version`, `routing_epoch`, and `health` for sharded entries. `find`, `count`,
+`aggregate`, `lookup`, cursors, indexes and TTL behave the same as on a single
+store; the daemon merges the per-shard results. The ordering the daemon returns
+is the ordering the client returns - clients never re-merge pages themselves.
+
+Cursors (`find_cursor`/`findCursor`/`FindCursor`) keep the same page size and
+resume-token contract on a sharded collection. A cursor opened with no sort is
+forced to a global `_id` order by the daemon so paging is resumable; the client
+only passes the token back to `get_more`. Aggregate cursors
+(`aggregate_cursor`/`aggregateCursor`/`AggregateCursor`) are supported for
+**row-local stages**: one leading `$match` plus `$project`/`$addFields`/`$set`/
+`$unset`, paged in `_id` order. Any other stage returns `cursor_not_resumable`
+because a blocking stage cannot resume from an `_id` keyset; run that pipeline
+with a regular `aggregate` instead.
+
+### Durability and partial writes on sharded collections
+
+A write to a sharded collection is acknowledged only after the touched shards
+have committed it. A single-document write routes to exactly one shard and is
+atomic. A multi-shard fan-out is **not** one atomic write: `insert_many`, and
+`update`/`delete` with `multi=true` and no exact `_id`, commit one transaction
+per shard.
+
+- If every touched shard commits, the response is a normal `ok: true`.
+- If at least one shard committed and at least one failed, the daemon returns
+  HTTP 200 with `ok: false`, `error.code: "partial_commit"` and a typed partial
+  report: `committed_shards`, `failed_shards`, per-shard `written` rows,
+  `retry_safe` and `retry_hint`. The client never sees `ok: true` for a write
+  that only landed on some shards.
+- If no shard committed, the normal typed error is returned and
+  `partial_commit` is not used.
+- With `request_id` (aliases: `idempotency_key`, `idempotencyKey`), a retry
+  skips shards whose writes are already recorded; without it `retry_safe` is
+  `false`.
+
+`write_batch` remains all-or-nothing. A one-shard catalog accepts a
+multi-operation batch against that collection; a multi-shard catalog accepts
+only a single `insert`/`insert_many` confined to one shard. A multi-operation or
+cross-shard shape is refused with `unsupported_operation` before any write
+(`cross_shard_atomicity_not_wired`, `single_op_write_batch_not_wired`, or
+`atomic_across_shards`). Send a cross-shard `insert_many` outside `write_batch`
+with a `request_id` and reconcile the possible partial report.
+
+### Batch lookups and joins
+
+`lookup`/`get_many` and `lookup_join` are executed by the daemon. On a sharded
+collection it fans the batch out to the shards that own the requested values,
+merges the hits and returns them in the caller's order, with `null` for missing
+keys and no duplicates. A shard-level failure fails the whole request with the
+daemon's typed error; the client never returns a short list as if it were
+complete. `lookup_chunked` keeps the same bounds and re-issues per chunk.
+
+### Unsupported operations and typed errors
+
+An operation the daemon does not support on a sharded collection returns
+`unsupported_operation` with `details.operation`, `details.group`,
+`details.reason`, `details.catalog_version` and `details.shard_count`. Every
+client surfaces the same `code` and `message` in its own error type:
+
+| Client | Error | Code accessor | Predicate |
+|---|---|---|---|
+| HTTP | `{"ok":false,"error":{...}}` | `error.code` | compare `code` |
+| Python | `NonoDBError` | `.code` | `.is_unsupported` |
+| Rust | `nonodb_client::Error::Api` | `.code()` | `.is_unsupported()` |
+| Node.js | `NonoDBError` | `.code` | `.isUnsupported` |
+| Go | `*nonodb.APIError` | `.Code` | `.IsUnsupported()` |
+
+The `SHARDED_UNSUPPORTED_OPS` operation table holds exactly `prune_stream`.
+Subscription operations (`create_subscription`, `renew_subscription`,
+`delete_subscription`, `list_subscriptions`) are supported on a sharded
+collection: the rule is pinned logical metadata and is evaluated by the external
+subscription worker, not by the writer. `watch`, `set_collection_events` and
+`get_collection_events` are supported through automatic events. That table is
+not the whole refusal surface: request-shape guards return the same
+`unsupported_operation` code with their own reason —
+live `watch` with `once`/`projection` (`mode: "live"`, `sharded_live_watch_option_not_wired`) or a restrictive event config (`sharded_live_watch_requires_permissive_events`); a `write_batch`
+shape that cannot be atomic (`cross_shard_atomicity_not_wired`,
+`single_op_write_batch_not_wired`, `atomic_across_shards`); `multi=false`
+update/delete without an exact `_id`, and `upsert` without an exact `_id` on a
+sharded collection (`cross_shard`); a unique index on a field other than `_id`
+(`global_unique`);
+a cross-collection `set_graph` bind (`sharded_graph_unsupported`); blocking
+stages in a cursor aggregate (`cursor_not_resumable`); and aggregation stages
+the sharded planner refuses with `unsupported_operation` (for example an
+unbounded `$push`). The per-operation table
+is
+[§6.5 of the sharding contract](internal/sharding-backend-contract.md#65-supported-and-refused-surface).
+To check before calling, all clients expose the daemon's
+`sharding_capability` probe:
+
+```python
+db.sharding_capability("events", "find")   # {"supported": True, ...}
+db.sharding_capability("events", "watch")  # {"supported": True, ...}
+db.sharding_capability("events", "create_subscription")  # {"supported": True, ...}
+db.sharding_capability("events", "prune_stream")  # unsupported_operation
+```
+
+### Sharded column in the coverage table
+
+| Operation | Python | Rust | Node.js | Go | On a sharded collection |
+|---|---|---|---|---|---|
+| `insert` / `insert_many` / `update` / `delete` | yes | yes | yes | yes | supported (routed by `_id`) |
+| `find` / `find_one` / `count` | yes | yes | yes | yes | supported (merged, sorted) |
+| `aggregate` (supported stages) | yes | yes | yes | yes | supported; lane-C stages only |
+| `cursor_find` / `get_more` / `close_cursor` | `find_cursor` | `find_cursor` | `findCursor` | `FindCursor` | supported, global `_id` order |
+| `cursor_aggregate` | `aggregate_cursor` | `aggregate_cursor` | `aggregateCursor` | `AggregateCursor` | supported for row-local stages (one leading `$match` plus `$project`/`$addFields`/`$set`/`$unset`); other stages return `cursor_not_resumable` |
+| `lookup` / `lookup_chunked` / `get_many` | yes | yes | yes | yes | supported, caller order, fan-out by shard |
+| `list_collections` / `collection_info` | yes | yes | yes | yes | supported; `sharded` always present |
+| `create_index` (non-unique or `_id` unique) | yes | yes | yes | yes | supported; unique on other fields is refused |
+| `write_batch` (multi-operation) | yes | yes | yes | yes | supported on a one-shard catalog; on multi-shard only a single `insert`/`insert_many` confined to one shard (other shapes refused) |
+| `watch` (non-group) | yes | via `exec` | yes | yes | document watch when events are disabled; event outbox view when the collection's event setting is enabled |
+| `set_collection_events` / `get_collection_events` | yes | via `exec` | yes | yes | supported |
+| `prune_stream` | yes | via `exec` | yes | yes | refused (`sharded_stream_prune_not_wired`) |
+| subscription operations | yes | via `exec` | yes | yes | supported via the pinned logical rule store; evaluation runs in the external subscription worker |
+| graph / search / vector / fuzzy / SQL | yes | yes | yes | yes | supported via the daemon's sharded path |
+
+Every supported cell above is exercised against a real sharded collection by
+`scripts/t27_acceptance.py` (Python, Node.js, Rust and Go smokes), which records
+the per-language output under `data/t27/`.
+
 ## API coverage
 
 All clients expose the common document operations:
 
-- `create_collection` for explicit standard/vault/time-series collection
-  creation, with an optional default TTL (`create_collection_with_ttl` in Rust,
-  optional arguments in Python/Node.js, `CreateCollectionWithTTL` in Go). For
-  time-series, pass the `timeseries` settings object with the required
-  `timeField` (and optional `metaField`, `granularity`, `expireAfterSeconds`);
+- `create_collection` for explicit collection creation, with an optional
+  default TTL (`create_collection_with_ttl` in Rust, optional arguments in
+  Python/Node.js, `CreateCollectionWithTTL` in Go). New collections are
+  columnar; clients send no storage profile, and `profile` exists only for the
+  `vault` and `timeseries` features (legacy `standard`/`columnar` values are
+  accepted but not sent). For time-series, pass the `timeseries` settings
+  object with the required `timeField` (and optional `metaField`,
+  `granularity`, `expireAfterSeconds`); the Python, Node.js, and Go helpers
+  infer the `timeseries` profile from those settings. Columnar bucket tuning
+  uses `columnar` with optional `bucket_max_docs`, `bucket_max_bytes`, and
+  `compression`;
+- `get_collection_columnar` / `set_collection_columnar` through the wire API,
+  Rust/Python/Node.js/Go clients, and CLI;
 - `get_collection_timeseries` / `set_collection_timeseries` and
   `retain_timeseries` through the wire API and CLI;
 - `set_collection_ttl`/`get_collection_ttl` for insertion-based collection TTL

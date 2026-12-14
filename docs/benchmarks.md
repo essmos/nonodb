@@ -40,6 +40,98 @@ run. The 100M dense comparator in the 1B table comes from an older ext4 host.
 
 ---
 
+## Columnar storage footprint
+
+`profile: "columnar"` groups rows into immutable column blocks and segment
+files while keeping the standard collection contract. On the 1M fixture pair
+(`data/t37b-standard-1m` and `data/t37b-columnar-1m`, the same documents,
+compacted) the on-disk `data.mdb` is:
+
+| profile | data.mdb | relative |
+|---|---:|---:|
+| standard | 2,062,137,584 B (2.06 GB) | 1.00x |
+| columnar | 465,707,008 B (466 MB) | **0.23x — 4.43x less disk** |
+
+This is a storage-footprint result, not a latency claim. Query-shape
+trade-offs are in [Columnar collections](columnar.md) and
+[Columnar large JSON](columnar-large-json.md).
+
+## Sharded collections (1M, 10M, 100M)
+
+The sharded comparison is reported as two shape-matched measurements, not an
+absolute 100M gate:
+
+1. **1M standard vs 1M columnar sharded**, both on the canonical 10-shard
+   segment fixture (`data/comparable-1m`).
+2. **1M columnar sharded vs 100M columnar sharded**, for scale.
+
+The 100M fixture is a 76-column, ~61 GB payload; the 1M fixture is a 10-shard
+segment payload. Point and `find+limit` are therefore reported as capacity
+notes, not pass/fail rows. Methodology, fixture provenance and residuals are in
+[Sharded performance](sharded-performance.md),
+[Sharded benchmark fixture](sharded-benchmark-fixture.md) and
+[Sharded read path](sharded-read-path.md).
+
+### 1M gate (canonical fixture, unchanged baseline)
+
+| metric | baseline | sharded median | ratio | threshold | verdict |
+|---|---:|---:|---:|---:|---|
+| point p50 | 0.005738 ms | 0.005 ms | **0.871x** | 1.10x | PASS |
+| point p95 | 2.706443 ms | 0.008 ms | **0.003x** | 1.50x | PASS |
+| find + limit=10 | 0.132506 ms | 0.018 ms | **0.136x** | 1.25x | PASS |
+| find + filter + sort | 258.527243 ms | 138.253 ms | **0.535x** | 1.25x | PASS |
+| count(`{}`) | 0.054011 ms | 0.056 ms | **1.037x** | 1.25x | PASS |
+
+Three runs, medians; point vector 1000 reads so p95 is a percentile rather than
+the maximum of ten samples.
+
+### Scale: 1M sharded vs 10M single vs 100M sharded
+
+| op | 1M sharded | 10M single | 100M sharded | 100M / 1M |
+|---|---:|---:|---:|---:|
+| point p50 | 5.0 µs | 5.51 µs | 16 µs | 3.20x |
+| point p95 | 8.0 µs | 5.65 µs | 31 µs | 3.88x |
+| find + limit=10 | 18 µs | 667 µs | 1.984 ms | 110.2x |
+| find + filter + sort | 138.3 ms | 0.522 ms | 72.1 ms | 0.52x |
+| count(`{}`) | 56 µs | 47 µs | 62 µs | 1.11x |
+
+The 10M column is single-store with ~10 fields, so 100M/10M is shape-confounded
+and is not used as a ratio. The accepted scale comparison is 100M/1M. The 100M
+payload does not fit RAM, so its rows are not fully warm.
+
+### Read-path change (before / after, same 1M fixture)
+
+| metric | before | after | change |
+|---|---:|---:|---:|
+| memory check | 25.423 µs | 0.064 µs | −99.7% |
+| find + limit=10, sharded | 138.148 µs | 13.715 µs | −90.1% |
+| find + limit=10, shard direct | 82.547 µs | 13.216 µs | −84.0% |
+| point `find_by_key` | 4.881 µs | 5.029 µs | unchanged (noise) |
+| filter+sort+limit=100 | 125.27 ms | 127.70 ms | unchanged (scan-bound) |
+
+Bounded bucket decode, per-shard count cache filled at open, and a 250 µs
+presence-check throttle are described in
+[Sharded read path](sharded-read-path.md).
+
+### HTTP and admin, single vs sharded (1M)
+
+All 18 daemon endpoints measured; ratios are `sharded / single` and the range
+is **0.675x–1.247x**. Representative rows:
+
+| operation | single p50 | sharded p50 | ratio |
+|---|---:|---:|---:|
+| `admin_map_info` | 0.856 ms | 0.609 ms | 0.711x |
+| `admin_resize_map` | 0.713 ms | 0.888 ms | 1.247x |
+| `http_capabilities` | 0.908 ms | 0.613 ms | 0.675x |
+| `http_healthz` | 0.476 ms | 0.514 ms | 1.081x |
+| `http_readyz` | 0.741 ms | 0.841 ms | 1.135x |
+| `http_readyz_write` | 0.738 ms | 0.850 ms | 1.153x |
+| `wire_hello_buildinfo_getparameter` | 0.371 ms | 0.374 ms | 1.006x |
+
+Full tables and reproduction: [Sharded HTTP and admin benchmarks](sharded-http-benchmarks.md).
+
+---
+
 ## 1B documents
 
 ### Data set

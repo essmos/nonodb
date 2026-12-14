@@ -1,0 +1,3 @@
+write_update_multi docs=253 ms=5.288
+write_delete_multi docs=253 ms=9.533
+artifact=data/appendix-b/s17-006-multi-1m-current.json

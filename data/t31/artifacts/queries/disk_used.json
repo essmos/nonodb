@@ -1,0 +1,20 @@
+{
+  "data": {
+    "result": [
+      {
+        "metric": {
+          "__name__": "nonodb_disk_used_ratio",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "mount": "data"
+        },
+        "value": [
+          1797125045.553,
+          "0.8604744203629032"
+        ]
+      }
+    ],
+    "resultType": "vector"
+  },
+  "status": "success"
+}

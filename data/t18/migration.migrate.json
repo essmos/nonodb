@@ -1,0 +1,314 @@
+{
+  "collections": [
+    {
+      "bytes": 6640,
+      "checksum": {
+        "algo": "sha256-sum-v1",
+        "bytes": 6640,
+        "documents": 40,
+        "value": "8d0e5b2998d0a4acc213f6ad6fbc1c60e970fa025b1c1011adfb2502880fdd64"
+      },
+      "count": 40,
+      "errors": [],
+      "evenness": {
+        "avg": 4.0,
+        "max": 6,
+        "max_deviation_pct": 50.0,
+        "min": 3,
+        "shards": 10
+      },
+      "indexes": [
+        {
+          "fields": [
+            "user",
+            "created"
+          ],
+          "geo": false,
+          "partial_filter_expression": null,
+          "sparse": false,
+          "text": false,
+          "unique": false
+        },
+        {
+          "fields": [
+            "total"
+          ],
+          "geo": false,
+          "partial_filter_expression": null,
+          "sparse": false,
+          "text": false,
+          "unique": false
+        }
+      ],
+      "name": "orders",
+      "resumed_from": null,
+      "sha256": "8d0e5b2998d0a4acc213f6ad6fbc1c60e970fa025b1c1011adfb2502880fdd64",
+      "sharded": true,
+      "shards": [
+        {
+          "buckets": 1,
+          "rows": 3,
+          "shard": 0
+        },
+        {
+          "buckets": 1,
+          "rows": 3,
+          "shard": 1
+        },
+        {
+          "buckets": 1,
+          "rows": 3,
+          "shard": 2
+        },
+        {
+          "buckets": 1,
+          "rows": 4,
+          "shard": 3
+        },
+        {
+          "buckets": 1,
+          "rows": 6,
+          "shard": 4
+        },
+        {
+          "buckets": 1,
+          "rows": 6,
+          "shard": 5
+        },
+        {
+          "buckets": 1,
+          "rows": 4,
+          "shard": 6
+        },
+        {
+          "buckets": 1,
+          "rows": 5,
+          "shard": 7
+        },
+        {
+          "buckets": 1,
+          "rows": 3,
+          "shard": 8
+        },
+        {
+          "buckets": 1,
+          "rows": 3,
+          "shard": 9
+        }
+      ],
+      "timeseries": null,
+      "ttl_field": null,
+      "ttl_seconds": null,
+      "warnings": []
+    },
+    {
+      "bytes": 11680,
+      "checksum": {
+        "algo": "sha256-sum-v1",
+        "bytes": 11680,
+        "documents": 60,
+        "value": "85374ca1ba8547570f9d8cfa9c5c57e47940841c9a712ddc70fe0076d4149d85"
+      },
+      "count": 60,
+      "errors": [],
+      "evenness": {
+        "avg": 6.0,
+        "max": 8,
+        "max_deviation_pct": 33.333,
+        "min": 5,
+        "shards": 10
+      },
+      "indexes": [
+        {
+          "fields": [
+            "email"
+          ],
+          "geo": false,
+          "partial_filter_expression": null,
+          "sparse": false,
+          "text": false,
+          "unique": true
+        },
+        {
+          "fields": [
+            "age"
+          ],
+          "geo": false,
+          "partial_filter_expression": null,
+          "sparse": false,
+          "text": false,
+          "unique": false
+        }
+      ],
+      "name": "users",
+      "resumed_from": null,
+      "sha256": "85374ca1ba8547570f9d8cfa9c5c57e47940841c9a712ddc70fe0076d4149d85",
+      "sharded": true,
+      "shards": [
+        {
+          "buckets": 1,
+          "rows": 5,
+          "shard": 0
+        },
+        {
+          "buckets": 1,
+          "rows": 6,
+          "shard": 1
+        },
+        {
+          "buckets": 1,
+          "rows": 7,
+          "shard": 2
+        },
+        {
+          "buckets": 1,
+          "rows": 6,
+          "shard": 3
+        },
+        {
+          "buckets": 1,
+          "rows": 8,
+          "shard": 4
+        },
+        {
+          "buckets": 1,
+          "rows": 7,
+          "shard": 5
+        },
+        {
+          "buckets": 1,
+          "rows": 6,
+          "shard": 6
+        },
+        {
+          "buckets": 1,
+          "rows": 5,
+          "shard": 7
+        },
+        {
+          "buckets": 1,
+          "rows": 5,
+          "shard": 8
+        },
+        {
+          "buckets": 1,
+          "rows": 5,
+          "shard": 9
+        }
+      ],
+      "timeseries": null,
+      "ttl_field": null,
+      "ttl_seconds": null,
+      "warnings": [
+        "index ['email']: skipped (global_unique: a unique index on `email` would only be enforced per shard; only `_id` is globally unique on a sharded collection)"
+      ]
+    },
+    {
+      "bytes": 2990,
+      "checksum": {
+        "algo": "sha256-sum-v1",
+        "bytes": 2990,
+        "documents": 25,
+        "value": "6c070fba4e644b5204fc63e307929689f8e88a76faeb8f04fa7bf2cf83a0feb1"
+      },
+      "count": 25,
+      "errors": [],
+      "evenness": {
+        "avg": 2.5,
+        "max": 4,
+        "max_deviation_pct": 60.0,
+        "min": 2,
+        "shards": 10
+      },
+      "indexes": [
+        {
+          "fields": [
+            "at"
+          ],
+          "geo": false,
+          "partial_filter_expression": null,
+          "sparse": false,
+          "text": false,
+          "unique": false
+        }
+      ],
+      "name": "events",
+      "resumed_from": null,
+      "sha256": "6c070fba4e644b5204fc63e307929689f8e88a76faeb8f04fa7bf2cf83a0feb1",
+      "sharded": true,
+      "shards": [
+        {
+          "buckets": 1,
+          "rows": 4,
+          "shard": 0
+        },
+        {
+          "buckets": 1,
+          "rows": 2,
+          "shard": 1
+        },
+        {
+          "buckets": 1,
+          "rows": 3,
+          "shard": 2
+        },
+        {
+          "buckets": 1,
+          "rows": 3,
+          "shard": 3
+        },
+        {
+          "buckets": 1,
+          "rows": 2,
+          "shard": 4
+        },
+        {
+          "buckets": 1,
+          "rows": 2,
+          "shard": 5
+        },
+        {
+          "buckets": 1,
+          "rows": 2,
+          "shard": 6
+        },
+        {
+          "buckets": 1,
+          "rows": 3,
+          "shard": 7
+        },
+        {
+          "buckets": 1,
+          "rows": 2,
+          "shard": 8
+        },
+        {
+          "buckets": 1,
+          "rows": 2,
+          "shard": 9
+        }
+      ],
+      "timeseries": null,
+      "ttl_field": null,
+      "ttl_seconds": null,
+      "warnings": []
+    }
+  ],
+  "finished_at": "2026-12-13T00:58:48.788529+00:00",
+  "ok": true,
+  "source": {
+    "database": "t18mig",
+    "uri": "mongodb://127.0.0.1:37018/?directConnection=true"
+  },
+  "started_at": "2026-12-13T00:58:48.348522+00:00",
+  "target": {
+    "database": "t18mig",
+    "dry_run": false,
+    "profile": "standard",
+    "sharded": {
+      "shard_key": "hash",
+      "shards": 10
+    }
+  },
+  "version": 1
+}

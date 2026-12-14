@@ -46,8 +46,9 @@ The HTTP status is usually `200` for success and one of `400`, `401`, `403`,
 
 ## Write durability
 
-Every write is always atomic: the document, indexes, history, events, TTL
-metadata, and subscriptions in one write commit or roll back together.
+Every write is always atomic: the document, indexes, history, events and TTL
+metadata in one write commit or roll back together. Subscription rules are
+stored as logical metadata; the writer never evaluates them.
 `insert`, `insert_many`, `update`, `find_and_modify`, `delete`, `sql` writes,
 and `write_batch` accept an optional `durability` field:
 
@@ -195,7 +196,8 @@ support only a restricted subset of operations. See
 | Graph `limit_nodes` / `limit_edges` | defaults 1,000 / 10,000 |
 | Graph result budget | 64 MiB (`truncated` instead of an error) |
 | `write_batch` operations | bounded by request size |
-| LMDB named databases | 1024 (`MDB_DBS_FULL` when exhausted) |
+| LMDB named databases | 1024 per environment (`MDB_DBS_FULL` when exhausted); a sharded collection has one environment per shard, so the documented ceiling is `1 + shards` environments per collection and the slot budget is per shard |
+| Open LMDB environments | one root plus every shard of every open sharded collection; `map_info` reports the product as `environments` |
 
 The server timeout can be raised with `NONODB_REQUEST_TIMEOUT`; the Python
 client timeout with `NONODB_TIMEOUT` or the `timeout=` argument.
@@ -245,7 +247,8 @@ client timeout with `NONODB_TIMEOUT` or the `timeout=` argument.
 | [`delete`](#delete) | Delete documents |
 | [`count`](#count) | Count matching documents |
 | [`aggregate`](#aggregate) | Read-only aggregation pipeline |
-| [`sql`](#sql) | SQL `SELECT`, `INSERT`, `UPDATE`, or `DELETE` over one collection |
+| [`group_sidecar`](#group_sidecar) | Inspect or start `$group` sidecar materialization |
+| [`sql`](#sql) | SQL `SELECT`, `INSERT`, `UPDATE`, or `DELETE` over one collection (plus one `JOIN` for `SELECT`) |
 | [`explain_sql`](#explain_sql) | Show the plan for a SQL `SELECT` |
 | [`create_index`](#create_index) | Create a secondary index |
 | [`create_indexes`](#create_indexes) | Create several indexes in one scan |
@@ -271,10 +274,11 @@ client timeout with `NONODB_TIMEOUT` or the `timeout=` argument.
 | [`history`](#document-history) | List revisions of one document |
 | [`get_version`](#document-history) | Read one exact document revision |
 | [`list_collections`](#list_collections) | List known collections |
+| [`shard_stats`](#shard_stats) | Per-shard rows, bytes, map usage, and the filesystem index re-check |
 | [`database_stats`](#database_stats) | Record counts, storage estimates, and quota status per collection |
 | [`get_quota`](#get_quota) | Read storage usage and limits for this database |
 | [`set_quota`](#set_quota) | Replace storage limits for this database |
-| [`create_collection`](#create_collection) | Create a standard or vault collection |
+| [`create_collection`](#create_collection) | Create a collection (columnar storage; optional vault/time-series features) |
 | [`drop_collection`](#drop_collection) | Drop a collection and its resources |
 | [`set_collection_ttl`](#document-ttl) | Set or clear insertion-based collection TTL |
 | [`set_collection_ttl_after`](#document-ttl) | Select date-field collection TTL |
@@ -282,6 +286,8 @@ client timeout with `NONODB_TIMEOUT` or the `timeout=` argument.
 | [`get_collection_ttl`](#document-ttl) | Read collection TTL and mode |
 | [`get_collection_timeseries`](#time-series-settings) | Read time-series settings |
 | [`set_collection_timeseries`](#time-series-settings) | Replace time-series settings |
+| [`get_collection_columnar`](#columnar-settings) | Read columnar settings and bucket statistics |
+| [`set_collection_columnar`](#columnar-settings) | Replace columnar bucket/compression settings |
 | [`set_collection_history`](#set_collection_history) | Set per-collection history retention (`0` disables) |
 | [`get_collection_history`](#get_collection_history) | Read per-collection history retention |
 | [`set_collection_events`](#set_collection_events) | Enable/disable automatic collection change events |
@@ -364,6 +370,67 @@ inserts must commit or roll back together.
 
 Requests are limited to 4 MiB. For large imports, send chunks of roughly
 500–1,000 documents and keep each request below the limit.
+
+### Sharded collections
+
+On a sharded collection `insert_many` partitions the batch by shard and commits
+each shard in its own transaction. That is **not** cross-shard atomicity, and
+the response never pretends otherwise:
+
+- If every shard commits, the operation is a normal success and
+  `inserted_ids` follows the caller's input order, exactly like a single-store
+  `insert_many`.
+- If at least one shard committed and at least one failed, the request is
+  answered with HTTP 200, `ok: false`, `error.code: partial_commit`, and a
+  per-shard report:
+
+```json
+{"ok": false, "error": {
+  "code": "partial_commit",
+  "message": "partial commit in insert_many: [0, 2] committed, [...] failed",
+  "details": {
+    "operation": "insert_many",
+    "catalog_version": 7,
+    "committed_shards": [0, 2],
+    "written": [
+      {"shard": 0, "ids": ["a1", "a2"], "rows": 2},
+      {"shard": 2, "ids": ["c1"], "rows": 1}
+    ],
+    "failed_shards": [{"shard": 1, "code": "duplicate_key", "message": "..."}],
+    "retry_safe": true,
+    "retry_hint": "resend with the same request_id; committed shards are skipped"
+  }
+}}
+```
+
+  `committed_shards` and `failed_shards` are ascending by shard; `written`
+  names the ids that are durable on each committed shard (for `update`/`delete`
+  multi it carries the changed row count instead). A client can reconcile without
+  re-reading the collection.
+- If no shard committed, the original typed error (`duplicate_key`, ...) is
+  returned instead and `partial_commit` is not used.
+- `request_id` makes a retry safe: each shard records the committed ids in the
+  same transaction as the documents, so re-sending the same request finishes
+  only the failed shards and never duplicates a document. `idempotency_key`
+  (and `idempotencyKey`) is accepted as an alias of `request_id`. Without a
+  `request_id`, `retry_safe` is `false` and a blind retry can duplicate inserts.
+- A batch confined to one shard keeps the single-store semantics: one
+  transaction, so a duplicate aborts the whole shard batch.
+- A multi-shard `update`/`delete` returns the same `partial_commit` report;
+  its `retry_safe` is `false` unless the operation is idempotent by shape.
+- `$currentDate` in a multi-shard `update` resolves to **one** instant per
+  request and that literal value is carried to every shard, so all documents
+  and the audit trail share the timestamp.
+
+`write_batch` stays all-or-nothing. A catalog with **one shard** accepts a
+multi-operation batch that targets that collection, and the whole batch commits
+or rolls back in the shard transaction. Once a catalog has more than one shard,
+only a single `insert` or `insert_many` confined to one shard is accepted:
+a multi-operation batch is refused with `cross_shard_atomicity_not_wired`, a
+single unsupported operation with `single_op_write_batch_not_wired`, and an
+`insert_many` that routes to more than one shard with `atomic_across_shards`.
+Those refusals happen before any write. Send a cross-shard `insert_many` outside
+`write_batch` with a `request_id` and reconcile a possible `partial_commit`.
 
 ## find
 
@@ -1061,6 +1128,30 @@ A terminal `$out` or `$merge` stage turns the request into a write. Such a
 request is routed through the single writer, requires `write:<target>`, and may
 include `durability` (`full`, `relaxed`, or `unsafe`).
 
+For sharded and non-sharded segment-backed collections, a `$group` without a
+materialized sidecar returns `group_sidecar_not_materialized` and starts a
+background build; retry after `group_sidecar` reports `ready`, or opt into a
+general scan with `NONODB_AGGREGATE_ALLOW_SCAN=1`. Filtered `$match` + `$group`
+plans, collections with open/unsealed buckets, and pipelines with a prefix
+stage before `$group` other than `$match` (for example `$sort`/`$unwind`)
+return the same typed error, because the unfiltered/sealed sidecar cannot serve
+them. Stages after `$group` remain supported.
+
+## group_sidecar
+
+```json
+{"op": "group_sidecar", "coll": "orders", "spec": {"_id": "$tenant", "n": {"$sum": 1}}, "start": true}
+```
+
+Sidecars are collection-scoped: two collections with the same pipeline in one
+store have separate files/status. `start: true` registers the spec and starts a
+background build; `start: false`
+only reads progress. The response contains one status per shard (`state` is
+`building`, `ready`, `error`, or `missing`, with `done`/`total` progress). A
+ready sidecar is reused across restarts and updated incrementally for touched
+or newly sealed buckets. Starting a build requires `write:<collection>`; status
+requires `read:<collection>`.
+
 Response:
 
 ```json
@@ -1500,9 +1591,10 @@ Replaces the target collection contents with the pipeline result:
 - The target documents are deleted and the new result documents are inserted in
   the same writer transaction. Existing indexes and collection settings are
   preserved.
-- If the target does not exist, it is created as a standard collection.
-- The source and target must be standard collections. Writing to the internal
-  `_events` collection is rejected.
+- If the target does not exist, it is created as a one-shard columnar sharded
+  catalog (the same default as `create_collection`).
+- The source and target must be ordinary collections (standard or columnar).
+  Writing to the internal `_events` collection is rejected.
 - The response contains `results: []`, plus `target`, `deleted`, and
   `inserted` counters.
 
@@ -1558,8 +1650,7 @@ Merges the pipeline result into an existing or new collection:
 
 ## sql
 
-Runs a SQL `SELECT`, `INSERT`, `UPDATE`, or `DELETE` over one collection. The
-collection name is parsed from the statement for authorization.
+Runs a SQL `SELECT`, `INSERT`, `UPDATE`, or `DELETE`. A `SELECT` reads one collection plus at most one joined collection. The collection names are parsed from the statement for authorization.
 
 ```json
 {
@@ -1589,10 +1680,13 @@ Supported clauses and limitations are documented in [SQL queries](sql.md):
 - `WHERE` with comparisons, `AND`/`OR`/`NOT`, parentheses, `IN`, `BETWEEN`,
   `IS NULL`, and `LIKE`;
 - `GROUP BY`, `HAVING`, `ORDER BY`, `LIMIT`, and `OFFSET`;
+- one `[INNER] JOIN` or `LEFT [OUTER] JOIN ... ON a.field = b.field` for
+  `SELECT`; the joined collection must be reachable and, on a sharded logical
+  collection, must also be sharded;
 - aggregate functions `COUNT`, `SUM`, `AVG`, `MIN`, and `MAX`, including their
   `DISTINCT` forms;
 - positional parameters with `?` or `$1`;
-- one collection, no joins or subqueries;
+- one collection per write, no `UNION`/CTE/subqueries/`INSERT ... SELECT`;
 - `INSERT INTO collection (columns...) VALUES (...) [RETURNING ...]` with one or
   more rows;
 - `UPDATE collection SET column = value... [WHERE ...] [RETURNING ...]`,
@@ -1608,10 +1702,12 @@ the inserted or updated documents, or the documents as they were before a
 delete. Aggregate functions are not allowed in `RETURNING`.
 
 `SELECT` is read-only and can be used in a read `batch`; write statements are
-rejected there. `SELECT` requires `read:<collection>`, while `INSERT`, `UPDATE`, and `DELETE`
-require `write:<collection>`. Parse and planning errors return
-`invalid_sql` (HTTP 400). A missing collection returns an empty `results`
-array for `SELECT`.
+rejected there. `SELECT`, including its joined collection, requires
+`read:<collection>`, while `INSERT`, `UPDATE`, and `DELETE` require
+`write:<collection>`. Parse and planning errors return
+`invalid_sql` (HTTP 400). A missing `FROM` collection returns an empty `results`
+array for `SELECT`; a `JOIN` to a missing or non-sharded collection returns the
+typed `unsupported_operation` instead of empty rows.
 
 ## explain_sql
 
@@ -1717,8 +1813,13 @@ Both cursor operations return the first page:
 {"op": "get_more", "cursor_id": 7, "batch_size": 500}
 ```
 
-Returns `{cursor_id, docs, has_more}`. A cursor is single-consumer: concurrent
-`get_more` calls return `cursor_busy`. Idle cursors expire after five minutes.
+Returns `{cursor_id, docs, has_more, resume_token}`. A cursor is
+single-consumer: concurrent `get_more` calls return `cursor_busy`. Idle
+cursors expire after five minutes. A `resume_token` records the page position,
+the plan and the sharded catalog revision. Replaying the same token returns the
+same page; a token minted before a shard was added/resharded/dropped, or before
+the query plan changed, is rejected with `cursor_not_found` instead of paging a
+stale position. A malformed token returns `invalid_cursor`.
 
 ### close_cursor
 
@@ -2062,7 +2163,7 @@ sorts and selective unsorted scans are parallelized for shallow queries.
 
 ## create_index
 
-`create_index` and `create_indexes` apply to standard and time-series
+`create_index` and `create_indexes` apply to standard, columnar, and time-series
 collections. Time-series indexes use per-bucket posting lists and maintain
 unique constraints by `(locator, seq)`; see
 [`docs/timeseries.md`](timeseries.md#secondary-indexes) for storage and
@@ -2847,7 +2948,7 @@ Returns `{"coll":"users","max_versions":50}`. Requires
 
 ### set_collection_events
 
-Configure automatic `insert`/`update`/`delete` events for a standard collection:
+Configure automatic `insert`/`update`/`delete` events for a collection:
 
 ```json
 {
@@ -2890,35 +2991,42 @@ Response:
 
 ## Conditional subscriptions
 
-Persistent subscriptions evaluate a client-defined condition over collection
-state on every write. They are different from event-count stream thresholds and
-from automatic events.
+Persistent subscriptions are logical rules. The daemon stores the rule and
+enables the collection outbox; it never runs a filter, count or aggregation in
+the write transaction. A separate subscription worker consumes the normal
+`_events` outbox and evaluates the rule through the ordinary read API.
 
 ```json
 {"op":"create_subscription","coll":"orders","name":"paid","ops":["insert","update","delete"],"filter":{"status":"paid"},"lease_seconds":600}
 {"op":"renew_subscription","coll":"orders","name":"paid","lease_seconds":600}
 {"op":"create_subscription","coll":"orders","name":"many","count":{"filter":{"total":{"$gt":100}},"gt":100}}
-{"op":"create_subscription","coll":"orders","name":"high_once","filter":{"total":{"$gt":100}},"once":true}
+{"op":"create_subscription","coll":"orders","name":"high_once","filter":{"total":{"$gt":100}},"once":true,"cooldown_seconds":30}
+{"op":"create_subscription","coll":"orders","name":"totals","aggregate":[{"$match":{"status":"paid"}},{"$group":{"_id":null,"total":{"$sum":"$total"}}}]}
 {"op":"list_subscriptions","coll":"orders"}
 {"op":"delete_subscription","coll":"orders","name":"paid"}
 ```
 
-By default **every write whose condition is true** emits an event. The optional
-`once:true` flag changes this to edge-triggered (`false -> true`). `ops=[]` means
-all operations. `filter` applies to the after document for insert/update and the
-before document for delete. `count` is evaluated over current collection state
-after the write; support comparisons `gt`, `gte`, `lt`, `lte`, `eq`, default
-`gt:0`.
+`filter` applies to the after document for insert/update and the before document
+for delete. `count` is a global count over the logical collection state at worker
+processing time; comparisons are `gt`, `gte`, `lt`, `lte`, `eq`, default `gt:0`.
+`aggregate` is an arbitrary read-only pipeline (the normal supported stages;
+`$out`/`$merge` are rejected). A non-empty aggregation result matches, and the
+rows are carried in the event. `once:true` makes emission edge-triggered
+(`false -> true`). `cooldown_seconds` sets a durable minimum interval between
+emissions. `ops=[]` means all operations.
 
 Events are stored in `_events` with default type `subscription.<name>` (or the
 optional `event_type`) and payload fields `subscription`, `coll`, `op`, `before`,
-`after`, and `count`. They commit atomically with the write and can be consumed
-with `watch`, `/v1/watch`, or `EventConsumer`.
+`after`, `count`, `aggregation`, and `source_event_id`. They are appended by the
+worker after the source write commits, so consumption is at-least-once; consumers
+must be idempotent. They can be consumed with `watch`, `/v1/watch`, or
+`EventConsumer`.
 
 Persistent subscriptions are leased. `lease_seconds` defaults to `600`; the
-client must call `renew_subscription` before expiry. Expired subscriptions stop
-evaluating conditions and are removed by the writer or the maintenance sweep.
-Expiry removes the subscription only, not existing `_events` documents.
+client must call `renew_subscription` before expiry. Expired rules stop being
+evaluated and are removed by the maintenance sweep. Expiry removes the rule only,
+not existing `_events` documents. Run `python3 -m nonodb_worker.subscriptions_worker`
+to keep rules firing; the daemon does not spawn the worker or evaluate it.
 
 `create_subscription`, `renew_subscription`, and `delete_subscription` require
 `admin:<collection>`; `list_subscriptions` requires `read:<collection>`. See
@@ -3099,33 +3207,118 @@ Rules:
   with unrelated requests, because its rollback must not affect them.
 - Operations execute in order, and later operations in the same batch see
   earlier uncommitted changes. Use a read batch for independent reads.
+- On a sharded collection the batch must fit one shard. A one-shard catalog
+  accepts multi-operation batches over its collection; a multi-shard catalog
+  accepts only a single `insert`/`insert_many` confined to one shard. Anything
+  that would span shards or collections is refused before any write (see
+  [Sharded collections](#sharded-collections)).
 
 ## create_collection
 
 ```json
 {
   "op": "create_collection",
-  "coll": "vault",
-  "profile": "vault",
-  "encryption": {
-    "tenant_field": "tenant_id",
-    "fields": {
-      "tenant_id": {"encrypted": false, "type": "string", "index": true},
-      "email": {"encrypted": true, "type": "string", "search": "equality"}
-    }
-  }
+  "coll": "users"
 }
 ```
 
 Response:
 
 ```json
-{"ok": true, "result": {"created": "vault", "profile": "vault", "ttl_seconds": null, "purge_history": false}}
+{"ok": true, "result": {"created": "users", "profile": "columnar", "ttl_seconds": null, "purge_history": false}}
 ```
 
-`profile` is `standard` (default), `vault`, or `timeseries`. An existing
-collection cannot be converted between profiles; the request fails with
-`vault_profile_immutable`.
+New ordinary collections are always columnar and are created as a **sharded
+catalog with one shard**. The storage engine is not a request option: omit
+`profile` and the daemon creates the one-shard default
+with the full one-shard API (atomic `write_batch`, upsert, unique non-`_id`
+indexes, transactions, TTL, history, search, graph). The daemon adds shards
+automatically when the configured target is exceeded; a collection spread over
+more than one shard keeps per-shard write semantics and only `_id` as a global
+unique index.
+
+### Sharded create options
+
+`sharded` is a supported optional create object. It sets the initial topology
+for the same one-shard columnar default; it does not select `standard` or turn
+sharding off:
+
+```json
+{"op": "create_collection", "coll": "events",
+ "sharded": {"shards": 4, "shard_key": "hash", "map_size": 67108864}}
+```
+
+- `shards` is the initial shard count, from `1` to `NONODB_SHARD_MAX_COUNT`
+  (default 64); `0`/too many are `invalid_query`/`shard_limit`. If the
+  `sharded` object is present but `shards` is omitted, the daemon uses its
+  default of **10** shards (`DEFAULT_SHARD_COUNT`); send `"shards": 1` for an
+  explicit one-shard start.
+- `shard_key` defaults to `hash`. `suffix` is an import/test helper and is
+  refused unless `NONODB_ALLOW_SUFFIX_SHARD_KEY=1`; it is never allowed for
+  `vault` or `timeseries`.
+- `map_size` is per shard, defaults to `NONODB_MAP_SIZE`, and must be a positive
+  multiple of the LMDB page size.
+- Omitted `sharded` means one shard plus automatic growth. The option changes
+  the starting plan, not the storage engine.
+
+The daemon-managed system collections are the pinned-root exception:
+`_jobs`, `_webhook_deliveries`, `_events` and `_webhooks` live in the database
+root store as standard-profile collections, not as columnar catalogs. A
+`sharded` create for `_jobs` or `_webhook_deliveries` is refused with
+`pinned_queue_collection` and the implicit create-on-write path leaves them in
+the root store. `_events` and `_webhooks` are opened through the root handle by
+the event and webhook code, but the daemon does not refuse an explicit
+`sharded` create for those two names: such a catalog is ignored by the writers
+and a sharded `_events` cannot back a stream
+(`sharded_events_stream_not_wired`). Treat both as root-only and do not create
+them with `sharded`.
+
+### Feature profiles
+
+`profile` is still accepted for feature profiles only:
+
+- `vault` — field-encrypted collection (requires an `encryption` policy).
+- `timeseries` — time-bucketed collection (requires `timeseries` settings).
+- `columnar` — explicit spelling of the default; accepted, never required.
+
+### Legacy standard
+
+`standard` is legacy. Existing standard collections remain fully readable and
+writable, but no public path creates a new one:
+
+- `profile: "standard"` is accepted as a legacy alias and creates columnar.
+  The response reports `"profile": "columnar"` — the profile that was actually
+  created. Clients that need the old storage type must migrate (see
+  [Migrating data](migration.md#standard-to-columnar-migration)).
+- An existing collection cannot be converted between profiles; the request
+  fails with `vault_profile_immutable` and no data is rewritten in place.
+
+A `vault` profile **requires** an `encryption` policy. Without one the request
+fails with `invalid_query` and the message `profile vault requires an encryption
+policy`. The policy needs a declared clear string `tenant_field` and a `fields`
+table (see [Vault collections](vault.md)):
+
+```json
+{
+  "op": "create_collection",
+  "coll": "users",
+  "profile": "vault",
+  "encryption": {
+    "tenant_field": "tenant_id",
+    "fields": {
+      "tenant_id": {"encrypted": false, "type": "string", "index": true},
+      "email": {"encrypted": true, "type": "string", "search": "equality",
+                "index": true, "normalize": "lower"},
+      "profile": {"encrypted": true, "type": "json"}
+    }
+  }
+}
+
+```
+
+```json
+{"ok": true, "result": {"created": "users", "profile": "vault", "ttl_seconds": null, "purge_history": false}}
+```
 
 `vault` requires an `encryption` policy with a clear, declared `tenant_field`.
 Unlisted fields are encrypted by default and encrypted fields are stored in
@@ -3195,6 +3388,54 @@ codecs, and measured compression:
   }
 }
 ```
+
+The columnar default accepts an optional `columnar` settings object. It keeps
+the full standard API and groups rows into immutable buckets by `_id` hash:
+
+```json
+{
+  "op": "create_collection",
+  "coll": "events",
+  "columnar": {
+    "bucket_max_docs": 512,
+    "bucket_max_bytes": 524288,
+    "compression": "balanced"
+  }
+}
+```
+
+The `profile` field also accepts `"columnar"` for older clients. It selects the
+same single-environment columnar default; passing it is never required.
+
+See [Columnar collections](columnar.md) for the storage format, parity,
+operational behavior, and migration guidance.
+
+### Columnar settings
+
+`get_collection_columnar` returns stored settings and bucket statistics.
+`set_collection_columnar` validates and replicates a replacement; the
+`settings` key also accepts `columnar`.
+
+```json
+{"op": "get_collection_columnar", "coll": "events"}
+```
+
+```json
+{"ok": true, "result": {"coll": "events", "profile": "columnar",
+ "columnar": {"bucket_max_docs": 512, "bucket_max_bytes": 524288,
+              "compression": "balanced"},
+ "stats": {"buckets": 4, "sealed_buckets": 3, "open_buckets": 1,
+           "rows": 1700}}}
+```
+
+```json
+{"op": "set_collection_columnar", "coll": "events",
+ "settings": {"bucket_max_docs": 1024, "compression": "max"}}
+```
+
+The MongoDB wire `create` command accepts `columnar` with `bucketMaxDocs`,
+`bucketMaxBytes`, and `compression`; `listCollections` reports them under
+`options.columnar`. `columnar` and `timeseries` are mutually exclusive.
 
 ### Time-series settings
 
@@ -3266,7 +3507,6 @@ An optional `ttl_seconds` sets the default document TTL for new inserts.
 {
   "op": "create_collection",
   "coll": "sessions",
-  "profile": "standard",
   "ttl_seconds": 86400,
   "ttl_purge_history": false
 }
@@ -3300,11 +3540,84 @@ search/vector sidecars. The request is idempotent: a missing collection returns
 Response:
 
 ```json
-{"ok": true, "result": {"collections": ["users", "settings"]}}
+{
+  "ok": true,
+  "result": {
+    "collections": ["users", "events"],
+    "collection_info": [
+      {"name": "users", "profile": "columnar",
+       "columnar": {"bucket_max_docs": 512, "bucket_max_bytes": 524288,
+                    "compression": "balanced"}},
+      {"name": "legacy_users", "profile": "standard"},
+      {"name": "events", "profile": "timeseries",
+       "timeseries": {"time_field": "ts", "granularity": "seconds"}}
+    ]
+  }
+}
 ```
 
-Standard collections are created on first write. Vault collections should be
-created explicitly with `create_collection`.
+`collections` keeps the historical name-only list used by existing clients.
+`collection_info` keeps `profile` and the profile settings (`columnar` or
+`timeseries`) for existing dashboards and migration tooling, but the field is
+descriptive: no client needs to send it back on create. A `standard` entry is a
+legacy collection that predates the columnar default; it stays fully usable and
+can be migrated with the offline CLI.
+
+Writes to a missing collection materialise the columnar default. Vault
+collections must be created explicitly with `create_collection`.
+
+## shard_stats
+
+```json
+{"op": "shard_stats", "coll": "events"}
+```
+
+Returns the real per-shard rows and bytes for one sharded collection, plus the
+P25 filesystem index re-check. It is a read op and never fabricates zeros: a
+shard that cannot be opened is reported with its own `state`, and
+`index_recheck` carries the typed `index_missing` / `index_stale` code with the
+shard id when the catalog's per-shard index metadata disagrees with the shard's
+actual index definitions or its manifest-referenced segment files.
+
+```json
+{
+  "ok": true,
+  "result": {
+    "collection": "events",
+    "shard_count": 2,
+    "catalog_version": 4,
+    "routing_epoch": 1,
+    "state": "active",
+    "health": {"state": "degraded", "shards_total": 2, "shards_open": 1,
+               "shards_missing": 1, "shards_failed": 0,
+               "active_catalog_version": 4, "repair_required": true},
+    "totals": {"rows": 7, "buckets": 2, "data_bytes": 2000, "id_bytes": 20,
+               "open_bytes": 500, "sealed_bytes": 1500},
+    "shard_list": [
+      {"id": 0, "path": "events/shard-0000", "state": "active",
+       "rows": 7, "buckets": 2, "data_bytes": 2000, "id_bytes": 20,
+       "open_bytes": 500, "sealed_bytes": 1500,
+       "map_size": 1073741824, "map_used_bytes": 7340032,
+       "map_used_ratio": 0.0068, "map_headroom_warning": false,
+       "indexes": ["score"], "catalog_version": 4}
+    ],
+    "index_recheck": [
+      {"shard": 1, "path": "events/shard-0001", "code": "index_missing",
+       "catalog_indexes": ["score"], "shard_indexes": [],
+       "missing": ["score"], "stale": [], "files_missing": []}
+    ],
+    "index_errors": [
+      {"shard": 1, "path": "events/shard-0001", "code": "index_missing",
+       "catalog_indexes": ["score"], "shard_indexes": [],
+       "missing": ["score"], "stale": [], "files_missing": []}
+    ]
+  }
+}
+```
+
+`list_collections` deliberately does not open every shard: it stays a
+metadata-only call. The GUI Shards panel calls `shard_stats` for one collection
+instead, and renders the table only when the daemon returns rows.
 
 ## get_quota
 
@@ -3396,6 +3709,9 @@ scopes are omitted and the totals are recalculated.
         "indexes": 7,
         "history_bytes": 0,
         "ttl_bytes": 0,
+        "id_bytes": 0,
+        "logical_bytes": 498000000,
+        "physical_bytes": 608000000,
         "total_bytes": 608000000,
         "requests_last_minute": 240,
         "avg_requests_per_second": 4.0
@@ -3407,7 +3723,12 @@ scopes are omitted and the totals are recalculated.
 
 `data_bytes` and `index_bytes` are allocated LMDB B-tree pages
 (`(branch + leaf + overflow) * page_size`). `history_bytes` and `ttl_bytes` are
-estimated from shared history/TTL keys and values. `requests_last_minute` is a
+estimated from shared history/TTL keys and values. `logical_bytes` is the
+encoded payload region before LMDB page allocation (for columnar, bucket
+payload plus id-map values). `physical_bytes` is the allocated
+data/index/history/TTL total and equals `total_bytes`; `id_bytes` is the subset
+of the columnar payload used by the id locator map. For standard and
+time-series profiles `id_bytes` is `0`. `requests_last_minute` is a
 rolling 60-second request count and `avg_requests_per_second` is that count
 divided by 60. `used_bytes` is the LMDB file high-water mark and can exceed the
 sum of collection totals because LMDB keeps freed pages and does not shrink the
@@ -3429,7 +3750,32 @@ after checking the tenant. `lookup`, `explain_lookup`, SQL, search/fuzzy/vector,
 graph, watch, `batch`, and `write_batch` are rejected with
 `unsupported_encrypted_operation`.
 
-See [Vault collections](vault.md).
+For a vault collection, `insert`, `insert_many`, `find`, `find_one`, `count`,
+`update`, `delete`, `find_and_modify`, `history`, `get_version`, `explain`,
+`aggregate`, and `rotate_vault_key` require the three vault headers
+(`X-NonoDB-Tenant`, `X-NonoDB-Key-Id`, `X-NonoDB-Key`). Index operations read the
+stored policy and need no key.
+
+- Filters are rewritten before execution: the declared `tenant_field` is
+  injected (a filter naming another tenant is `tenant_mismatch`), clear fields
+  keep their normal operators, and an encrypted field accepts only `$eq`/`$in`
+  through its `bidx` blind index (`encrypted_field_not_searchable` without one,
+  `unsupported_encrypted_operation` for every other operator, including
+  `$exists` and `$expr`).
+- Sort is limited to `_id` and clear fields; sorting on an encrypted field is
+  rejected.
+- Indexes are allowed on clear fields and on `bidx` equality fields; text, fuzzy,
+  vector, and geo indexes on encrypted values are rejected.
+- Aggregation injects the tenant before the user pipeline. `$lookup`,
+  `$graphLookup`, `$unionWith`, `$out`, `$merge`, `$facet`, `$expr`, and
+  `$group`/computed `$project` over encrypted fields are rejected.
+- `batch`, `write_batch`, and `lookup` are rejected with
+  `unsupported_encrypted_operation`.
+- Insertion-based TTL works; date-field TTL is not supported for vault
+  collections.
+
+See [Vault collections](vault.md) for the policy, envelope, rotation, and error
+codes.
 
 ---
 
@@ -3441,19 +3787,38 @@ See [Vault collections](vault.md).
 {"op": "map_info"}
 ```
 
-Response:
+Response (truncated):
 
 ```json
 {"ok": true, "result": {
   "map_size": 1073741824,
   "used_bytes": 7340032,
   "free_bytes": 1066401792,
-  "page_size": 4096
+  "page_size": 4096,
+  "headroom_warning_ratio": 0.8,
+  "environments": {"root": 1, "shards": 20, "total": 21},
+  "warnings": [
+    {"code": "map_headroom", "collection": "events", "shard": 3,
+     "map_size": 1073741824, "used_bytes": 913000000, "used_ratio": 0.85,
+     "threshold": 0.8, "action": "resize_map"}
+  ],
+  "collections": [
+    {"collection": "events", "shard_count": 10, "catalog_version": 7,
+     "catalog_map_size": 1073741824,
+     "shards": [
+       {"shard": 0, "map_size": 1073741824, "used_bytes": 530000000,
+        "free_bytes": 543741824, "used_ratio": 0.49, "headroom_warning": false}
+     ]}
+  ]
 }}
 ```
 
 `map_size` is the address-space limit, not disk or RAM usage. `used_bytes` is
-the LMDB high-water mark.
+the LMDB high-water mark. `map_size` is per environment, so a sharded
+collection has one value per shard: `collections[].shards[]` reports each
+shard's own map, and a shard at or above `NONODB_MAP_HEADROOM_PERCENT`
+(default `80`) appears in `warnings` before any write fails.
+`environments` counts the root plus every open shard environment.
 
 ### resize_map
 
@@ -3461,16 +3826,28 @@ the LMDB high-water mark.
 {"op": "resize_map", "size": 4294967296}
 ```
 
-Response:
+Response (truncated):
 
 ```json
-{"ok": true, "result": {"old_size": 1073741824, "map_size": 4294967296}}
+{"ok": true, "result": {
+  "old_size": 1073741824,
+  "map_size": 4294967296,
+  "shards": [
+    {"collection": "events", "old_size": 1073741824, "map_size": 4294967296,
+     "shards": [
+       {"shard": 0, "old_size": 1073741824, "map_size": 4294967296}
+     ]}
+  ]
+}}
 ```
 
-`size` is in bytes and must be a multiple of `page_size` and at least the
-current map size. The operation waits for active transactions and temporarily
-blocks new ones. It only grows the map; shrinking requires an offline restart.
-See [Operations](operations.md#capacity-and-memory).
+`size` is in bytes and must be a multiple of `page_size`. The root and every
+shard map grow to at least `size`; a shard already larger keeps its size. Each
+per-shard row reports the actual old and new size, and the larger floor is
+persisted in that collection's catalog so a restart maps every shard at least
+as large as its file. The operation waits for active transactions and
+temporarily blocks new ones. It only grows the map; shrinking requires an
+offline restart. See [Operations](operations.md#capacity-and-memory).
 
 ## Health and metrics
 
@@ -3521,6 +3898,62 @@ additive.
 `limits` entries are objects with `value`, `unit`, `scope`, and a one-line
 `hint` describing the failure and the supported workaround. The document
 contains no credentials, keys, tenant data, or document contents.
+
+`features.sharding` is the single source of truth for which operations the
+daemon serves on a sharded collection. Boolean flags are derived from the
+`operations` table, and every refusal names the typed `reason` and the owning
+`owner` task, so a client never hard-codes a control list:
+
+```json
+{
+  "features": {
+    "sharding": {
+      "enabled": true,
+      "max_shards": 64,
+      "profiles": ["columnar", "timeseries"],
+      "search": true, "aggregate": true, "sql": true, "graph": true, "streams": true,
+      "auto_index": true, "global_revision_ids": false,
+      "cursor_pagination": true, "backup_includes_shards": true,
+      "restore_validates_catalog": true,
+      "operations": {
+        "find": {"supported": true, "group": "query"},
+        "search": {"supported": true, "group": "search"},
+        "watch": {"supported": true, "group": "events"},
+        "set_collection_events": {"supported": true, "group": "events"},
+        "get_collection_events": {"supported": true, "group": "events"},
+        "prune_stream": {"supported": false, "group": "streams",
+                         "reason": "sharded_stream_prune_not_wired", "owner": "T10"},
+        "create_subscription": {"supported": true, "group": "subscriptions"},
+        "renew_subscription": {"supported": true, "group": "subscriptions"},
+        "delete_subscription": {"supported": true, "group": "subscriptions"},
+        "list_subscriptions": {"supported": true, "group": "subscriptions"}
+      },
+      "unsupported_operations": ["prune_stream"]
+    }
+  }
+}
+```
+
+A missing operation entry is **not** support; treat the `operations` table as
+closed. `sharding_capability` returns the same verdict as the `operations` table
+for the single current `unsupported_operations` entry (`prune_stream`) and, for
+a refused operation, a `400 unsupported_operation` whose details carry
+`operation`, `group`, `reason`,
+`owner`, `shard_count` and `shard_key`. The probe only consults that refusal
+table, so it answers `{"supported": true}` for any other string — including an
+operation the sharded dispatch does not implement or a typo — and that answer
+is not a support claim. Check the `operations` table for supported operations.
+`auto_index` is true because automatic indexes track the logical
+sharded collection: successful sharded reads are recorded at dispatch, and
+readiness uses the total count and per-shard index intersection while create or
+drop fans out to every shard and republishes the catalog. Only non-unique
+secondary indexes are created and sharded vault collections are excluded.
+`global_revision_ids` is false because globally unique revision ids still run
+only on the single store (T28); `backup_includes_shards` and
+`restore_validates_catalog` are true for database-scoped sharded roots
+(T12b/T17).
+
+The document contains no credentials, keys, tenant data, or document contents.
 
 ### GET /v1/server
 
@@ -3981,6 +4414,7 @@ collection, op, id, and before/after documents. Replicas reject stale epochs. Re
 | `duplicate_key` | 400 | Duplicate `_id` or unique-index conflict |
 | `document_too_large` | 413 | Document exceeds 1 MiB |
 | `result_too_large` | 413 | `lookup` result budget exceeds 64 MiB |
+| `storage_full` | 507 | A shard reached its own `map_size` or named-database slot limit. `details` names `collection`, `shard`, `reason` (`map_full` or `dbs_full`), `map_size`, and `used_bytes` |
 | `invalid_ttl` | 400 | Invalid collection default or document `_ttl` value |
 | `invalid_date` | 400 | Invalid `$date` payload, RFC 3339 string, or missing timezone |
 | `invalid_numeric` | 400 | Invalid Extended JSON number or decimal arithmetic overflow |
@@ -3995,7 +4429,8 @@ collection, op, id, and before/after documents. Replicas reject stale epochs. Re
 | `read_only` | 403 | Replica/standby rejected a write; response includes `Location` and `error.write_url` for the primary |
 | `rate_limited` | 429 | Too many failed logins from this IP; wait and retry |
 | `timeout` | 500 | Request exceeded the server timeout |
-| `cursor_not_found` | 400 | Cursor is unknown, expired, closed, or belongs to another principal |
+| `cursor_not_found` | 400 | Cursor is unknown, expired, closed, belongs to another principal, or its resume token was minted for a different plan/catalog revision |
+| `invalid_cursor` | 400 | `resume_token` is malformed or does not match `cursor_id` |
 | `cursor_busy` | 400 | Another `get_more` is already reading this cursor |
 | `storage` | 500 | LMDB/storage error |
 | `io` | 500 | Filesystem or I/O error |
@@ -4144,9 +4579,10 @@ that were never committed are delivered again rather than skipped.
 `delete_stream_group` removes the offset together with the group's leases and
 dead letters, so recreating a group with the same name starts clean.
 `/metrics/prometheus` exposes the same numbers as `nonodb_stream_*` series.
-Automatic change events (collection event configs and subscriptions) are written
-into `_events` by the daemon through the same path, so they also receive `_seq`
-and are delivered by groups.
+Automatic change events (collection event configs) are written into `_events`
+by the daemon through the same path, so they also receive `_seq` and are
+delivered by groups. Subscription events are appended later by the external
+subscription worker and normally use the collection's own ordering.
 
 `stream_dead` lists dead-lettered ranges sorted by stream, group and `from_seq`,
 and accepts `group`, `limit` and `offset` so a large backlog can be paged:
@@ -4158,8 +4594,8 @@ is being removed.
 `retry_stream_dead` requeues the range with a reset attempt counter; if the group
 already moved past it, committing the replay does not move the offset backwards.
 
-`create_stream` creates the collection if it does not exist (standard profile
-only: time-series and vault collections are rejected), and builds the `_seq`
+`create_stream` creates the collection if it does not exist (the columnar
+default; time-series and vault collections are rejected), and builds the `_seq`
 index, so it costs like an index build. A group read whose filter matches none of
 the leased events commits that range server-side, so a filtered member never
 stalls the group.

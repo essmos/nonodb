@@ -1,0 +1,11 @@
+imported 1000000 docs in 11.6s (86216 docs/s)
+imported 2000000 docs in 22.5s (89007 docs/s)
+imported 3000000 docs in 33.4s (89876 docs/s)
+imported 4000000 docs in 44.4s (90159 docs/s)
+imported 5000000 docs in 56.3s (88852 docs/s)
+imported 6000000 docs in 68.3s (87868 docs/s)
+imported 7000000 docs in 80.4s (87101 docs/s)
+imported 8000000 docs in 92.5s (86503 docs/s)
+imported 9000000 docs in 104.5s (86160 docs/s)
+imported 10000000 docs in 116.5s (85855 docs/s)
+done: 10000000 docs in 116.5s (85855 docs/s), rows=10000000 data_bytes=2230751232 id_bytes=240000000 index_bytes=0

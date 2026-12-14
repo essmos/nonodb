@@ -159,6 +159,102 @@ def main() -> int:
         stream_ctx.__exit__(None, None, None)
         client.close()
 
+        # Live watch on a sharded collection must work through the same
+        # streaming API (served from the logical `_events` outbox):
+        # the doc filter/`ops` semantics match single-store live watch,
+        # including delete matching against `before`.
+        request(
+            sock,
+            "/app1/v1/exec",
+            {
+                "op": "create_collection",
+                "coll": "sharded_live",
+                "sharded": {"shards": 2, "shard_key": "hash"},
+            },
+        )
+        request(
+            sock,
+            "/app1/v1/exec",
+            {"op": "set_collection_events", "coll": "sharded_live", "enabled": True},
+        )
+        transport = httpx.HTTPTransport(uds=str(sock))
+        client = httpx.Client(
+            transport=transport,
+            base_url="http://localhost",
+            timeout=httpx.Timeout(5.0, read=2.0),
+        )
+        stream_ctx = client.stream(
+            "POST",
+            "/app1/v1/watch",
+            content=json.dumps({
+                "op": "watch",
+                "coll": "sharded_live",
+                "mode": "live",
+                "ops": ["insert", "update", "delete"],
+                "filter": {"db": "app1", "status": "paid"},
+                "heartbeat_ms": 100,
+            }),
+            headers={
+                "content-type": "application/json",
+                "accept": "application/x-ndjson",
+            },
+        )
+        stream = stream_ctx.__enter__()
+        assert stream.status_code == 200, stream.read()
+        lines = stream.iter_lines()
+        ready = json.loads(next(lines))
+        assert ready["stream"]["mode"] == "live", ready
+
+        def next_sharded_event():
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                try:
+                    item = json.loads(next(lines))
+                except httpx.ReadTimeout:
+                    continue
+                if "heartbeat" in item or "stream" in item:
+                    continue
+                return item
+            raise AssertionError("no sharded live event")
+
+        request(
+            sock,
+            "/app1/v1/exec",
+            {"op": "insert", "coll": "sharded_live",
+             "doc": {"_id": "s1", "db": "app1", "status": "new"}},
+        )
+        request(
+            sock,
+            "/app1/v1/exec",
+            {"op": "insert", "coll": "sharded_live",
+             "doc": {"_id": "s2", "db": "app1", "status": "paid", "total": 1}},
+        )
+        event = next_sharded_event()
+        assert event["type"] == "subscription.live", event
+        assert event["payload"]["coll"] == "sharded_live", event
+        assert event["payload"]["op"] == "insert", event
+        assert event["payload"]["after"]["_id"] == "s2", event
+        assert event["payload"]["after"]["db"] == "app1", event
+        request(
+            sock,
+            "/app1/v1/exec",
+            {"op": "update", "coll": "sharded_live", "filter": {"_id": "s2"},
+             "update": {"$set": {"total": 2}}},
+        )
+        event = next_sharded_event()
+        assert event["payload"]["op"] == "update", event
+        assert event["payload"]["after"]["total"] == 2, event
+        request(
+            sock,
+            "/app1/v1/exec",
+            {"op": "delete", "coll": "sharded_live", "filter": {"_id": "s2"}},
+        )
+        event = next_sharded_event()
+        assert event["payload"]["op"] == "delete", event
+        assert event["payload"]["before"]["_id"] == "s2", event
+        stream_ctx.__exit__(None, None, None)
+        client.close()
+
         # Unknown databases are 404, not implicitly created.
         try:
             request(sock, "/typo/v1/exec", {"op": "list_collections"})

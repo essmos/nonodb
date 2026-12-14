@@ -24,7 +24,11 @@ use crate::metrics;
 use crate::protocol::{Request, WriteReq};
 use crate::writer::WriteJob;
 
-const STATE_VERSION: u32 = 1;
+/// State schema. Version 2 adds the `sharded` flag per tracked index; version
+/// 1 files still load (a missing flag means `false`, which is what the old
+/// daemon only ever produced).
+const STATE_VERSION: u32 = 2;
+const STATE_VERSION_MIN: u32 = 1;
 
 #[derive(Clone, Debug)]
 struct Config {
@@ -98,11 +102,23 @@ struct BuildCandidate {
     key: String,
     coll: String,
     fields: Vec<String>,
+    sharded: bool,
 }
 
 struct BuildGroup {
     coll: String,
     entries: Vec<(String, Vec<String>)>,
+    sharded: bool,
+}
+
+/// Where a logical collection lives, from the automatic indexer's point of
+/// view. A sharded vault collection has a catalog but must never grow an
+/// automatic index: its query shapes carry tenant keys, not indexing intent.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Location {
+    Local,
+    Sharded,
+    ShardedVault,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -111,6 +127,20 @@ struct AutoEntry {
     fields: Vec<String>,
     created_at: u64,
     last_demand: u64,
+    /// Persisted so eviction uses the sharded fan-out (every shard + catalog
+    /// republish) rather than a local `Collection` that does not exist.
+    #[serde(default)]
+    sharded: bool,
+}
+
+impl AutoEntry {
+    fn location(&self) -> Location {
+        if self.sharded {
+            Location::Sharded
+        } else {
+            Location::Local
+        }
+    }
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -146,7 +176,15 @@ impl AutoIndexer {
         write_tx: mpsc::Sender<WriteJob>,
         data_dir: impl AsRef<Path>,
     ) -> Arc<Self> {
-        let config = Config::from_env();
+        Self::start_with_config(store, write_tx, data_dir, Config::from_env())
+    }
+
+    fn start_with_config(
+        store: Arc<Store>,
+        write_tx: mpsc::Sender<WriteJob>,
+        data_dir: impl AsRef<Path>,
+        config: Config,
+    ) -> Arc<Self> {
         let state_path = data_dir.as_ref().join("auto-index.json");
         let inner = Inner::default();
         let me = Arc::new(Self {
@@ -166,9 +204,10 @@ impl AutoIndexer {
     }
 
     /// Records a query. `db_work` means the request was not served
-    /// by the cache and will actually perform a scan/index lookup.
-    pub fn record(&self, req: &Request, db_work: bool) {
-        if !self.config.enabled {
+    /// by the cache and will actually perform a scan/index lookup. `vaulted`
+    /// keeps encrypted requests out of the candidate registry entirely.
+    pub fn record(&self, req: &Request, db_work: bool, vaulted: bool) {
+        if !self.config.enabled || vaulted {
             return;
         }
         let Some((coll, fields)) = candidate_for(req, self.config.max_fields) else {
@@ -282,16 +321,28 @@ impl AutoIndexer {
             if selected.len() >= slots {
                 break;
             }
-            // A manual index with the same shape is already optimal - do not
-            // create a duplicate and stop counting this candidate.
-            if self.index_exists(&coll, &fields)? {
+            let location = self.location(&coll)?;
+            if location == Location::ShardedVault {
+                // A sharded vault request is never auto-indexed; drop any
+                // candidate that slipped past the request-level guard.
                 self.forget(&key);
                 continue;
             }
-            if !self.collection_ready(&coll, &fields)? {
+            // A manual index with the same shape is already optimal - do not
+            // create a duplicate and stop counting this candidate.
+            if self.index_exists(&coll, &fields, location)? {
+                self.forget(&key);
                 continue;
             }
-            selected.push(BuildCandidate { key, coll, fields });
+            if !self.collection_ready(&coll, &fields, location)? {
+                continue;
+            }
+            selected.push(BuildCandidate {
+                key,
+                coll,
+                fields,
+                sharded: location == Location::Sharded,
+            });
         }
 
         let mut groups: Vec<BuildGroup> = Vec::new();
@@ -302,31 +353,84 @@ impl AutoIndexer {
                 groups.push(BuildGroup {
                     coll: candidate.coll,
                     entries: vec![(candidate.key, candidate.fields)],
+                    sharded: candidate.sharded,
                 });
             }
         }
 
-        for BuildGroup { coll, entries } in groups {
+        for BuildGroup {
+            coll,
+            entries,
+            sharded,
+        } in groups
+        {
+            if sharded {
+                // `ShardedCollection` has no batch build, so each shape is one
+                // catalog-authoritative fan-out. Tracking each success on its
+                // own means a later failure can never leave an untracked index
+                // that eviction would not know about.
+                for (key, fields) in entries {
+                    let spec = auto_index_spec(&fields);
+                    let started = Instant::now();
+                    match crate::sharding::auto_index_create_sharded(
+                        &self.store,
+                        &coll,
+                        std::slice::from_ref(&spec),
+                    )
+                    .map_err(|error| error.message)
+                    {
+                        Ok(_) => {
+                            metrics::inc(&metrics::AUTO_INDEX_CREATED);
+                            metrics::add(
+                                &metrics::AUTO_INDEX_BUILD_NS,
+                                started.elapsed().as_nanos() as u64,
+                            );
+                            let mut inner = self.inner.lock().unwrap();
+                            inner.auto.insert(
+                                key.clone(),
+                                AutoEntry {
+                                    coll: coll.clone(),
+                                    fields: fields.clone(),
+                                    created_at: now,
+                                    last_demand: now,
+                                    sharded: true,
+                                },
+                            );
+                            inner.stats.remove(&key);
+                            drop(inner);
+                            self.dirty.store(true, Ordering::Relaxed);
+                            tracing::info!(
+                                collection = %coll,
+                                fields = ?fields,
+                                "created automatic sharded index"
+                            );
+                        }
+                        Err(e) => {
+                            metrics::inc(&metrics::AUTO_INDEX_BUILD_ERRORS);
+                            tracing::warn!(
+                                collection = %coll,
+                                fields = ?fields,
+                                "automatic sharded index creation failed: {e}"
+                            );
+                            self.backoff(&key);
+                        }
+                    }
+                }
+                continue;
+            }
+
             let specs: Vec<IndexSpec> = entries
                 .iter()
-                .map(|(_, fields)| IndexSpec {
-                    fields: fields.clone(),
-                    name: String::new(),
-                    directions: Vec::new(),
-                    unique: false,
-                    sparse: false,
-                    partial_filter_expression: None,
-                    include: Vec::new(),
-                    geo: false,
-                })
+                .map(|(_, fields)| auto_index_spec(fields))
                 .collect();
             let names: Vec<Vec<String>> =
                 entries.iter().map(|(_, fields)| fields.clone()).collect();
             let started = Instant::now();
-            match self.send_write(WriteReq::CreateIndexes {
+            let outcome = self.send_write(WriteReq::CreateIndexes {
                 coll: coll.clone(),
                 indexes: specs,
-            }) {
+            });
+            match outcome {
                 Ok(_) => {
                     metrics::add(&metrics::AUTO_INDEX_CREATED, entries.len() as u64);
                     metrics::add(
@@ -340,6 +444,7 @@ impl AutoIndexer {
                             fields,
                             created_at: now,
                             last_demand: now,
+                            sharded: false,
                         };
                         inner.auto.insert(key.clone(), entry);
                         inner.stats.remove(&key);
@@ -373,6 +478,15 @@ impl AutoIndexer {
         Ok(())
     }
 
+    /// Clears the hit counter for a failed candidate so the same broken shape
+    /// is not retried on every maintenance tick.
+    fn backoff(&self, key: &str) {
+        if let Some(entry) = self.inner.lock().unwrap().stats.get_mut(key) {
+            entry.hits = 0;
+            entry.window_start = Instant::now();
+        }
+    }
+
     fn expire_unused(&self) -> Result<(), String> {
         let now = now_secs();
         let ttl = self.config.ttl.as_secs();
@@ -389,7 +503,7 @@ impl AutoIndexer {
         for (key, entry) in tracked {
             // The index may have been dropped manually or disappeared after a restart.
             // In that case only clean up the registry; do not try to drop it again.
-            if !self.index_exists(&entry.coll, &entry.fields)? {
+            if !self.index_exists(&entry.coll, &entry.fields, entry.location())? {
                 self.forget(&key);
                 tracing::info!(
                     collection = %entry.coll,
@@ -406,10 +520,17 @@ impl AutoIndexer {
             }
 
             let field = entry.fields.join("+");
-            match self.send_write(WriteReq::DropIndex {
-                coll: entry.coll.clone(),
-                field,
-            }) {
+            let outcome = if entry.sharded {
+                crate::sharding::auto_index_drop_sharded(&self.store, &entry.coll, &field)
+                    .map(|dropped| serde_json::json!({"dropped": dropped}))
+                    .map_err(|error| error.message)
+            } else {
+                self.send_write(WriteReq::DropIndex {
+                    coll: entry.coll.clone(),
+                    field,
+                })
+            };
+            match outcome {
                 Ok(_) => {
                     metrics::inc(&metrics::AUTO_INDEX_DROPPED);
                     self.forget(&key);
@@ -439,7 +560,47 @@ impl AutoIndexer {
         self.dirty.store(true, Ordering::Relaxed);
     }
 
-    fn index_exists(&self, coll: &str, fields: &[String]) -> Result<bool, String> {
+    /// Classifies a collection name for the automatic indexer. A sharded
+    /// logical collection has no root LMDB database, so the local path would
+    /// always miss it.
+    fn location(&self, coll: &str) -> Result<Location, String> {
+        match self
+            .store
+            .sharded_catalog(coll)
+            .map_err(|error| error.to_string())?
+        {
+            Some(catalog) if catalog.is_field_vault() => Ok(Location::ShardedVault),
+            Some(_) => Ok(Location::Sharded),
+            None => Ok(Location::Local),
+        }
+    }
+
+    fn index_exists(
+        &self,
+        coll: &str,
+        fields: &[String],
+        location: Location,
+    ) -> Result<bool, String> {
+        let name = fields.join("+");
+        if location == Location::ShardedVault {
+            return Ok(false);
+        }
+        if location == Location::Sharded {
+            // The catalog intersection / per-shard truth, never a root
+            // `Collection` that does not exist for a sharded name.
+            if self
+                .store
+                .sharded_catalog(coll)
+                .map_err(|error| error.to_string())?
+                .is_none()
+            {
+                return Ok(false);
+            }
+            let collection = crate::sharding::cached_sharded_read(self.store.env().path(), coll)
+                .map_err(|error| error.message)?;
+            let indexes = collection.list_indexes().map_err(|e| e.to_string())?;
+            return Ok(indexes.iter().any(|(existing, _)| existing == &name));
+        }
         let rtxn = self.store.read_txn().map_err(|e| e.to_string())?;
         let Some(collection) = self
             .store
@@ -449,7 +610,6 @@ impl AutoIndexer {
             rtxn.commit().ok();
             return Ok(false);
         };
-        let name = fields.join("+");
         let exists = collection
             .index_defs_in(&rtxn)
             .map_err(|e| e.to_string())?
@@ -462,7 +622,40 @@ impl AutoIndexer {
     /// Checks whether the collection exists, has enough documents, and does not
     /// already have an index with exactly these fields. It also removes registry
     /// entries for indexes that no longer exist in LMDB (e.g. after a manual drop).
-    fn collection_ready(&self, coll: &str, fields: &[String]) -> Result<bool, String> {
+    ///
+    /// For a sharded logical collection both the size and the index list come
+    /// from the logical collection: the total count across shards and the
+    /// intersection of the per-shard index lists (plus the catalog metadata).
+    fn collection_ready(
+        &self,
+        coll: &str,
+        fields: &[String],
+        location: Location,
+    ) -> Result<bool, String> {
+        let name = fields.join("+");
+        if location == Location::ShardedVault {
+            return Ok(false);
+        }
+        if location == Location::Sharded {
+            if self
+                .store
+                .sharded_catalog(coll)
+                .map_err(|error| error.to_string())?
+                .is_none()
+            {
+                return Ok(false);
+            }
+            let collection = crate::sharding::cached_sharded_read(self.store.env().path(), coll)
+                .map_err(|error| error.message)?;
+            let indexes = collection.list_indexes().map_err(|e| e.to_string())?;
+            if indexes.iter().any(|(existing, _)| existing == &name) {
+                return Ok(false);
+            }
+            let count = collection
+                .count(&serde_json::json!({}))
+                .map_err(|e| e.to_string())?;
+            return Ok(count >= self.config.min_docs);
+        }
         let rtxn = self.store.read_txn().map_err(|e| e.to_string())?;
         let Some(collection) = self
             .store
@@ -473,7 +666,6 @@ impl AutoIndexer {
             return Ok(false);
         };
         let defs = collection.index_defs_in(&rtxn).map_err(|e| e.to_string())?;
-        let name = fields.join("+");
         if defs.iter().any(|d| d.name() == name) {
             rtxn.commit().ok();
             return Ok(false);
@@ -513,7 +705,7 @@ impl AutoIndexer {
             tracing::warn!(path = %self.state_path.display(), "invalid auto-index state");
             return;
         };
-        if state.version != STATE_VERSION {
+        if state.version < STATE_VERSION_MIN || state.version > STATE_VERSION {
             tracing::warn!(
                 path = %self.state_path.display(),
                 version = state.version,
@@ -570,6 +762,19 @@ fn split_candidate_key(key: &str) -> Option<(String, Vec<String>)> {
         return None;
     }
     Some((coll.to_string(), fields))
+}
+
+fn auto_index_spec(fields: &[String]) -> IndexSpec {
+    IndexSpec {
+        fields: fields.to_vec(),
+        name: String::new(),
+        directions: Vec::new(),
+        unique: false,
+        sparse: false,
+        partial_filter_expression: None,
+        include: Vec::new(),
+        geo: false,
+    }
 }
 
 /// Extracts the index shape from a filter: equality fields plus one range field.
@@ -792,5 +997,238 @@ mod tests {
         let (coll, fields) = split_candidate_key(&key).unwrap();
         assert_eq!(coll, "users");
         assert_eq!(fields, vec!["a", "b"]);
+    }
+
+    fn test_config(min_docs: usize, ttl: Duration, min_age: Duration) -> Config {
+        Config {
+            enabled: true,
+            min_hits: 1,
+            window: Duration::from_secs(300),
+            min_docs,
+            max_indexes: 4,
+            max_fields: 3,
+            ttl,
+            min_age,
+            interval: Duration::from_secs(1),
+        }
+    }
+
+    fn create_sharded_docs(store: &Store, dir: &Path) {
+        let plan = crate::sharding::ShardedOptions::default()
+            .validate(Some(nonodb_core::CollectionProfile::Columnar), None)
+            .unwrap();
+        crate::sharding::create_sharded(store, "docs", &plan, Default::default()).unwrap();
+        let collection = crate::sharding::cached_sharded(dir, "docs").unwrap();
+        for index in 0..5 {
+            collection
+                .insert_one(json!({"_id": format!("d{index}"), "status": "active"}))
+                .unwrap();
+        }
+    }
+
+    fn register_candidate(indexer: &AutoIndexer, coll: &str, fields: &[&str]) {
+        let fields: Vec<String> = fields.iter().map(|field| (*field).to_string()).collect();
+        indexer.inner.lock().unwrap().stats.insert(
+            candidate_key(coll, &fields),
+            CandidateStats {
+                hits: 1,
+                window_start: Instant::now(),
+            },
+        );
+    }
+
+    #[test]
+    fn sharded_collection_gets_index_on_every_shard_and_catalog() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(dir.path()).unwrap());
+        create_sharded_docs(&store, dir.path());
+        let (tx, _rx) = mpsc::channel::<WriteJob>();
+        let indexer = AutoIndexer::start_with_config(
+            store.clone(),
+            tx,
+            dir.path(),
+            test_config(1, Duration::from_secs(3600), Duration::from_secs(0)),
+        );
+        register_candidate(&indexer, "docs", &["status"]);
+
+        indexer.create_candidates().unwrap();
+
+        let collection = crate::sharding::cached_sharded(dir.path(), "docs").unwrap();
+        let shard_count = collection.shard_count();
+        let per_shard = collection.list_indexes_by_shard().unwrap();
+        assert_eq!(per_shard.len(), shard_count);
+        for shard in &per_shard {
+            assert!(
+                shard.iter().any(|(name, _)| name == "status"),
+                "shard is missing the automatic index: {shard:?}"
+            );
+        }
+        drop(collection);
+
+        let catalog = store.sharded_catalog("docs").unwrap().unwrap();
+        let recorded = catalog.indexes.expect("catalog index metadata");
+        assert_eq!(recorded.len(), shard_count);
+        for shard in recorded {
+            assert!(shard.iter().any(|(name, _)| name == "status"));
+        }
+
+        indexer.save_state().unwrap();
+        let state: StateFile =
+            serde_json::from_slice(&fs::read(dir.path().join("auto-index.json")).unwrap()).unwrap();
+        assert!(state
+            .indexes
+            .iter()
+            .any(|entry| entry.coll == "docs" && entry.sharded));
+    }
+
+    #[test]
+    fn sharded_eviction_drops_index_from_every_shard() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(dir.path()).unwrap());
+        create_sharded_docs(&store, dir.path());
+        let (tx, _rx) = mpsc::channel::<WriteJob>();
+        let indexer = AutoIndexer::start_with_config(
+            store.clone(),
+            tx,
+            dir.path(),
+            test_config(1, Duration::from_secs(0), Duration::from_secs(0)),
+        );
+        register_candidate(&indexer, "docs", &["status"]);
+        indexer.create_candidates().unwrap();
+        assert_eq!(indexer.inner.lock().unwrap().auto.len(), 1);
+
+        indexer.expire_unused().unwrap();
+
+        let collection = crate::sharding::cached_sharded(dir.path(), "docs").unwrap();
+        let shard_count = collection.shard_count();
+        let per_shard = collection.list_indexes_by_shard().unwrap();
+        assert_eq!(per_shard.len(), shard_count);
+        for shard in &per_shard {
+            assert!(!shard.iter().any(|(name, _)| name == "status"), "{shard:?}");
+        }
+        drop(collection);
+        let catalog = store.sharded_catalog("docs").unwrap().unwrap();
+        let recorded = catalog.indexes.expect("catalog index metadata");
+        for shard in recorded {
+            assert!(!shard.iter().any(|(name, _)| name == "status"));
+        }
+        assert!(indexer.inner.lock().unwrap().auto.is_empty());
+    }
+
+    #[test]
+    fn local_standard_and_columnar_auto_index_still_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(dir.path()).unwrap());
+        for (coll, profile) in [
+            ("standard_events", nonodb_core::CollectionProfile::Standard),
+            ("columnar_events", nonodb_core::CollectionProfile::Columnar),
+        ] {
+            let collection = store.create_collection(coll, profile).unwrap();
+            for index in 0..5 {
+                collection
+                    .insert_one(json!({"_id": format!("{coll}-{index}"), "kind": "view"}))
+                    .unwrap();
+            }
+        }
+
+        let (write_tx, write_rx) = mpsc::channel::<WriteJob>();
+        let writer_store = store.clone();
+        let stop = Arc::new(AtomicBool::new(false));
+        let writer_stop = stop.clone();
+        let quota = Arc::new(crate::quota::Quota::load("default", dir.path()).unwrap());
+        let writer = std::thread::spawn(move || {
+            crate::writer::run(
+                writer_store,
+                write_rx,
+                Arc::new(crate::cache::QueryCache::from_env()),
+                quota,
+                writer_stop,
+            )
+        });
+
+        let indexer = AutoIndexer::start_with_config(
+            store.clone(),
+            write_tx,
+            dir.path(),
+            test_config(1, Duration::from_secs(3600), Duration::from_secs(0)),
+        );
+        register_candidate(&indexer, "standard_events", &["kind"]);
+        register_candidate(&indexer, "columnar_events", &["kind"]);
+        indexer.create_candidates().unwrap();
+
+        for coll in ["standard_events", "columnar_events"] {
+            let collection = store.collection(coll).unwrap();
+            assert!(
+                collection
+                    .list_indexes()
+                    .unwrap()
+                    .iter()
+                    .any(|(name, _)| name == "kind"),
+                "{coll} is missing its automatic index"
+            );
+        }
+        assert_eq!(indexer.inner.lock().unwrap().auto.len(), 2);
+
+        drop(indexer);
+        stop.store(true, Ordering::Relaxed);
+        writer.join().unwrap();
+    }
+
+    #[test]
+    fn vault_requests_are_not_recorded_or_auto_indexed() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(dir.path()).unwrap());
+        let policy: nonodb_core::field_vault::Policy = serde_json::from_value(json!({
+            "tenant_field": "tenant_id",
+            "fields": {
+                "tenant_id": {"encrypted": false, "type": "string", "index": true},
+                "email": {"encrypted": true, "type": "string", "search": "equality",
+                          "index": true, "normalize": "lower"},
+                "note": {"encrypted": true, "type": "string"}
+            }
+        }))
+        .unwrap();
+        let plan = crate::sharding::ShardedOptions::default()
+            .validate_with(
+                Some(nonodb_core::CollectionProfile::Vault),
+                None,
+                Some(&policy),
+            )
+            .unwrap();
+        crate::sharding::create_sharded(&store, "users", &plan, Default::default()).unwrap();
+        let (tx, _rx) = mpsc::channel::<WriteJob>();
+        let indexer = AutoIndexer::start_with_config(
+            store.clone(),
+            tx,
+            dir.path(),
+            test_config(0, Duration::from_secs(3600), Duration::from_secs(0)),
+        );
+        let req = Request::Find {
+            coll: "users".into(),
+            filter: json!({"note": "alice@example.com"}),
+            projection: None,
+            sort: Vec::new(),
+            skip: 0,
+            limit: Some(1),
+            comment: None,
+            max_time_ms: None,
+            hint: None,
+        };
+
+        indexer.record(&req, true, true);
+        assert!(indexer.inner.lock().unwrap().stats.is_empty());
+
+        // Even a candidate seeded by another path is discarded, and a sharded
+        // vault collection never receives an automatic index.
+        register_candidate(&indexer, "users", &["note"]);
+        indexer.create_candidates().unwrap();
+        assert!(indexer.inner.lock().unwrap().stats.is_empty());
+        assert!(indexer.inner.lock().unwrap().auto.is_empty());
+        let collection = crate::sharding::cached_sharded(dir.path(), "users").unwrap();
+        assert!(collection
+            .list_indexes()
+            .unwrap()
+            .iter()
+            .all(|(name, _)| name != "note"));
     }
 }

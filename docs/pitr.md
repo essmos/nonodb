@@ -83,6 +83,56 @@ set `NONODB_PITR_REPLAY_TO` to the target timestamp. Replay runs before the
 writer accepts requests and is idempotent across restarts. Restore the matching
 snapshot first; a target newer than the current data is not a rollback.
 
+## Sharded databases
+
+A sharded collection has no single `data.mdb`, so its PITR point is the
+catalog plus every shard directory at one recorded per-shard head. Subscription
+rules are not part of that snapshot: a sharded subscription rule lives in the
+root store `META_DB`, outside the per-shard `catalog.json`/`data.mdb` set, so a
+sharded PITR restore does **not** restore subscription rules. Recreate or renew
+them after a restore. Use the `shard-replication` commands offline, with the
+daemon stopped:
+
+```bash
+# 1. One snapshot: catalog first, then every shard and sidecar.
+nonodb-cli shard-replication snapshot --source /var/lib/nonodb \
+  --out /var/backups/nonodb/sharded-20260101
+
+# 2. Verify every catalog/shard hash and document checksum.
+nonodb-cli shard-replication verify-snapshot \
+  --snapshot /var/backups/nonodb/sharded-20260101 --json
+
+# 3. Copy each shard's replication log into `<shard>/wal`.
+nonodb-cli shard-replication wal-archive --root /var/lib/nonodb --json
+
+# 4. Restore the snapshot into a new root and replay every shard to one time.
+nonodb-cli shard-replication restore \
+  --snapshot /var/backups/nonodb/sharded-20260101 \
+  --target /var/lib/nonodb-restored \
+  --to 2026-01-01T12:00:00Z --wal-root /var/lib/nonodb --json
+```
+
+Rules specific to shards:
+
+- **One timestamp, every shard.** The restore plans all shards before writing.
+  A WAL gap on one shard refuses the whole restore with `pitr_wal_gap` and the
+  owning shard; the target is not created or modified.
+- **No mixed-position serve.** The restore writes
+  `<target>/.pitr-restore-incomplete` first and removes it only after every
+  shard reaches the planned head. Re-running the same `restore` (or setting
+  `NONODB_PITR_REPLAY_TO` to the same target) resumes from the marker; the
+  daemon refuses to open a database whose marker is present.
+- **The catalog is history.** A copied `catalog.json` whose SHA-256 does not
+  match the snapshot manifest is refused instead of installed, so a restore
+  cannot land at the wrong routing epoch.
+- **WAL budget is global.** `wal-archive --budget BYTES` enforces one budget
+  across all shards and fails with the `wal_full` code naming the database;
+  it is not multiplied by the shard count. `--budget 0` disables the check.
+
+A snapshot from a different routing epoch or shard set is refused by the same
+hash check. `restore-status --root <data-root>` prints the in-flight marker, if
+any.
+
 ## Metrics and alerts
 
 PITR series are exposed per database:

@@ -93,6 +93,50 @@ curl --unix-socket /run/nonodb.sock http://localhost/v1/write \
 Replicated primaries send the settings with the collection-create operation, so
 replicas keep the same bucket layout.
 
+### Sharded time-series collections
+
+`create_collection` accepts `sharded` together with `profile: "timeseries"`.
+The `metaField` is required in that shape: **the shard key is
+`hash(metaField)`**, never `hash(_id)`. Every row of a series therefore lands on
+one shard, so a `(series, window)` bucket is never split and open-bucket count
+and bytes-per-row stay close to the single-store layout.
+
+```json
+{
+  "op": "create_collection",
+  "coll": "readings",
+  "profile": "timeseries",
+  "sharded": {"shards": 4, "shard_key": "hash"},
+  "timeseries": {"timeField": "ts", "metaField": "device", "granularity": "seconds"}
+}
+```
+
+Each shard is created as a **native time-series collection** with the same
+settings (bucket size, granularity, compression, `expireAfterSeconds`). Inserts
+stay `insert` / `insert_many`; `_id` is optional exactly as on a single store,
+because the shard's bucket writer owns the synthetic id. Synthetic ids encode
+the series hash and the row position, so series routed to different shards
+cannot collide. `count`, `find`, `explain`, and `retain_timeseries` fan out and
+merge; retention uses one cutoff instant on every shard and reports
+`dropped_buckets`, `tombstoned_buckets`, `dropped_rows`, `remaining_rows`
+summed in shard-id order.
+
+Fail-closed on sharded native time-series collections:
+
+| Request | Behaviour |
+|---|---|
+| `update` / `delete` / `findAndModify` addressed by `_id` | rejected with `unsupported_operation` and reason `timeseries_id_not_routable`; a synthetic `_id` does not determine the shard. Update/delete by another filter with `multi: true` is served per shard and is **not** atomic. |
+| `$match` on `_id` in `aggregate` | no shard-routing pushdown; the pipeline scatters. |
+| `lookup`/`find_by_key` on `_id` | scatter to every shard. |
+| `set_collection_columnar` | rejected; change `timeseries` settings instead. |
+| changing `metaField` after creation | rejected; the shard key is immutable. |
+
+Not yet at single-store parity on sharded collections: secondary/search/vector
+index and rollup maintenance across shards, `$timeBucketGapfill`/`$densify`/
+`$fill` parity tests, cross-shard `$out`/`$merge` atomicity, and published
+compression/benchmark numbers for the sharded layout. See T20 in
+`/home/docker/sharding-tasks.md`.
+
 ## Settings
 
 | Field | Default | Meaning |
@@ -348,10 +392,10 @@ Time-series writes use the same event pipeline as document collections.
 Enabling events for a time-series collection writes `insert`/`update`/`delete`
 entries to `_events` with the decoded document as `payload.before`/`after`;
 when an update moves a row to another bucket, the emitted `_id` is the new
-synthetic id. Persistent subscriptions (`CreateSubscription`) and live
-subscriptions (including `count` thresholds evaluated through the normal
-`count` path) fire for those events, so `watch` long-poll, NDJSON, and SSE
-streams deliver them unchanged. Webhook rules can match the collection and use
+synthetic id. Persistent subscriptions (`CreateSubscription`) are evaluated by the external
+subscription worker. Live subscriptions (including `count` thresholds evaluated through the normal
+`count` path) push those events directly, so `watch` long-poll, NDJSON, and
+SSE streams deliver them unchanged. Webhook rules can match the collection and use
 `count`, `sum`, or `avg` thresholds over row fields; the daemon worker posts
 deliveries with the threshold value in `webhook.threshold_value`. Event
 projections, filters, and `fields` filters apply exactly as for document
@@ -492,6 +536,12 @@ and sealed payloads is reclaimed when the bucket's whole window ages out
 window is older are dropped by key with **no column decode**; the boundary
 bucket keeps its immutable payload and marks only the expired rows deleted, so
 synthetic ids remain valid. Pending rows are inspected individually.
+
+For a sharded collection, retention runs on every physical shard with the same
+cutoff. The report sums the shard results and a failure after another shard
+committed is returned as a typed `partial_commit`; the delete is idempotent, so
+the same pass can be retried. Retention never rewrites the catalog, and sealing
+and compaction keep each shard's sidecars and index definitions intact.
 
 The daemon runs retention automatically for every time-series collection whose
 settings have `expireAfterSeconds` > 0. The schedule is controlled by:

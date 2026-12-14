@@ -161,3 +161,72 @@ func TestSearchAllUsesReadEndpoint(t *testing.T) {
 		t.Fatalf("read endpoint requests = %d", got)
 	}
 }
+
+func createCollectionPayload(t *testing.T, call func(*Client) error) map[string]any {
+	t.Helper()
+	var body map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		w.Header().Set("content-type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true,"result":{"created":"c"}}`))
+	}))
+	defer server.Close()
+	c := New(WithBaseURL(server.URL), WithToken("test"))
+	if err := call(c); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	return body
+}
+
+func TestCreateCollectionNeverSendsStorageProfile(t *testing.T) {
+	for _, profile := range []string{"", "standard", "Standard", "columnar"} {
+		profile := profile
+		body := createCollectionPayload(t, func(c *Client) error {
+			return c.CreateCollection(context.Background(), "c", profile)
+		})
+		if _, ok := body["profile"]; ok {
+			t.Fatalf("profile %q sent as %v; storage type must not be selectable", profile, body["profile"])
+		}
+		if body["op"] != "create_collection" || body["coll"] != "c" {
+			t.Fatalf("unexpected payload: %v", body)
+		}
+	}
+
+	// Feature profiles stay explicit.
+	body := createCollectionPayload(t, func(c *Client) error {
+		return c.CreateCollection(context.Background(), "c", "vault")
+	})
+	if body["profile"] != "vault" {
+		t.Fatalf("vault profile = %v", body["profile"])
+	}
+}
+
+func TestCreateCollectionWithColumnarSendsSettingsOnly(t *testing.T) {
+	body := createCollectionPayload(t, func(c *Client) error {
+		return c.CreateCollectionWithColumnar(context.Background(), "c", map[string]any{
+			"bucket_max_docs": float64(64),
+		}, nil)
+	})
+	if _, ok := body["profile"]; ok {
+		t.Fatalf("columnar create sent a profile: %v", body)
+	}
+	settings, ok := body["columnar"].(map[string]any)
+	if !ok || settings["bucket_max_docs"] != float64(64) {
+		t.Fatalf("columnar settings = %v", body["columnar"])
+	}
+}
+
+func TestShardedCreateDefaultsToNoStorageProfile(t *testing.T) {
+	body := createCollectionPayload(t, func(c *Client) error {
+		return c.CreateShardedCollection(context.Background(), "c", ShardedCreateOptions{Shards: 3})
+	})
+	if _, ok := body["profile"]; ok {
+		t.Fatalf("sharded create sent a profile: %v", body)
+	}
+	sharded, ok := body["sharded"].(map[string]any)
+	if !ok || sharded["shards"] != float64(3) {
+		t.Fatalf("sharded = %v", body["sharded"])
+	}
+}

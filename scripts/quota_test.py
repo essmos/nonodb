@@ -135,7 +135,17 @@ def main() -> int:
             docs.delete({"_id": "seed"})
             assert docs.count() == 0
 
+            # `data_bytes` is the stored LMDB/shard page allocation, not the
+            # logical JSON size. Deleting documents frees pages inside the
+            # environment but does not shrink the mapped file, so the same
+            # `usage + 1` budget that rejected the growing write above still
+            # cannot fit a re-insert. Clear the hard data limit (a destructive
+            # delete is always allowed) and refresh usage for the next
+            # resource-specific limits instead of assuming delete shrank the
+            # allocation.
+            db.exec({"op": "set_quota", "limits": all_limits()})
             docs.insert({"_id": "seed", "text": "seed" * 32})
+            usage = db.exec({"op": "get_quota"})["usage"]
             db.exec(
                 {
                     "op": "set_quota",
@@ -206,6 +216,31 @@ def main() -> int:
                 "persisted quota",
             )
             assert db.exec({"op": "database_stats"})["quota"]["status"] == "warning"
+
+            # Columnar writes use the same database data budget.
+            db.exec({"op": "set_quota", "limits": all_limits()})
+            db.create_collection(
+                "events",
+                profile="columnar",
+                columnar={"bucket_max_docs": 8, "compression": "max"},
+            )
+            events = db.collection("events")
+            events.insert({"_id": "e1", "v": 1})
+            events.update({"_id": "e1"}, {"$inc": {"v": 1}})
+            assert events.find_one({"_id": "e1"})["v"] == 2
+            before = db.exec({"op": "get_quota"})["usage"]["data_bytes"]
+            db.exec(
+                {
+                    "op": "set_quota",
+                    "limits": all_limits(data_bytes=before + 1),
+                }
+            )
+            expect_quota_error(
+                lambda: events.insert({"_id": "blocked-columnar", "v": 3}),
+                "columnar data quota",
+            )
+            db.exec({"op": "set_quota", "limits": all_limits()})
+            assert events.delete({"_id": "blocked-columnar"}) == 0
         finally:
             stop_daemon(proc)
 

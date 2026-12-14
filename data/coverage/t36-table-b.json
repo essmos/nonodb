@@ -1,0 +1,644 @@
+{
+ "goal": "T36 Table B",
+ "fixtures": {
+  "1m": "1,000,000 docs columnar sharded 10 shards",
+  "100m": "100,000,045 docs columnar sharded 10 shards"
+ },
+ "runs": {
+  "cold": 1,
+  "warm": 3
+ },
+ "rows": [
+  {
+   "stage": "$bucket",
+   "scope": "bounded",
+   "1m": {
+    "cold_ms": 3164.185,
+    "warm_ms": [],
+    "warm_median_ms": null,
+    "documents_examined": null,
+    "result_rows": 4,
+    "scope": "bounded",
+    "request": [
+     {
+      "$limit": 100
+     },
+     {
+      "$bucket": {
+       "groupBy": "$n",
+       "boundaries": [
+        0,
+        25,
+        50,
+        75,
+        100
+       ],
+       "default": "other",
+       "output": {
+        "n": {
+         "$sum": 1
+        }
+       }
+      }
+     }
+    ]
+   },
+   "100m": {
+    "cold_ms": null,
+    "warm_ms": [],
+    "warm_median_ms": null,
+    "documents_examined": null,
+    "result_rows": null,
+    "not_run": true,
+    "error": "resource_exhausted in sharded_aggregate_global: requested 3489660928 bytes, used 11198705664, limit 14669913783"
+   },
+   "scaling_ratio": null,
+   "verdict": "NOT RUN",
+   "reason": "bounded 100-document input violates the distribution-proof rule; no ratio is published. The 100M attempt also hit resource_exhausted."
+  },
+  {
+   "stage": "$bucketAuto",
+   "scope": "bounded",
+   "1m": {
+    "cold_ms": 2633.462,
+    "warm_ms": [],
+    "warm_median_ms": null,
+    "documents_examined": 10000,
+    "result_rows": 4,
+    "scope": "bounded",
+    "request": [
+     {
+      "$limit": 10000
+     },
+     {
+      "$bucketAuto": {
+       "groupBy": "$n",
+       "buckets": 4,
+       "output": {
+        "n": {
+         "$sum": 1
+        }
+       }
+      }
+     }
+    ]
+   },
+   "100m": {
+    "cold_ms": null,
+    "warm_ms": [],
+    "warm_median_ms": null,
+    "documents_examined": null,
+    "result_rows": null,
+    "not_run": true
+   },
+   "scaling_ratio": null,
+   "verdict": "NOT RUN",
+   "reason": "stopped at the $bucket resource_exhausted row; 100M pass cap reached"
+  },
+  {
+   "stage": "$facet",
+   "scope": "bounded",
+   "1m": {
+    "cold_ms": 2743.311,
+    "warm_ms": [],
+    "warm_median_ms": null,
+    "documents_examined": 10000,
+    "result_rows": 1,
+    "scope": "bounded",
+    "request": [
+     {
+      "$limit": 10000
+     },
+     {
+      "$facet": {
+       "by_status": [
+        {
+         "$group": {
+          "_id": "$status",
+          "n": {
+           "$sum": 1
+          }
+         }
+        }
+       ],
+       "top": [
+        {
+         "$sort": {
+          "n": -1
+         }
+        },
+        {
+         "$limit": 5
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "100m": {
+    "cold_ms": null,
+    "warm_ms": [],
+    "warm_median_ms": null,
+    "documents_examined": null,
+    "result_rows": null,
+    "not_run": true
+   },
+   "scaling_ratio": null,
+   "verdict": "NOT RUN",
+   "reason": "stopped at the $bucket resource_exhausted row; 100M pass cap reached"
+  },
+  {
+   "stage": "$sortByCount",
+   "scope": "bounded",
+   "1m": {
+    "cold_ms": 2583.418,
+    "warm_ms": [],
+    "warm_median_ms": null,
+    "documents_examined": 10000,
+    "result_rows": 2,
+    "scope": "bounded",
+    "request": [
+     {
+      "$limit": 10000
+     },
+     {
+      "$sortByCount": "$status"
+     }
+    ]
+   },
+   "100m": {
+    "cold_ms": null,
+    "warm_ms": [],
+    "warm_median_ms": null,
+    "documents_examined": null,
+    "result_rows": null,
+    "not_run": true
+   },
+   "scaling_ratio": null,
+   "verdict": "NOT RUN",
+   "reason": "stopped at the $bucket resource_exhausted row; 100M pass cap reached"
+  },
+  {
+   "stage": "$setWindowFields",
+   "scope": "bounded",
+   "1m": {
+    "cold_ms": 2661.281,
+    "warm_ms": [],
+    "warm_median_ms": null,
+    "documents_examined": 10000,
+    "result_rows": 1000,
+    "scope": "bounded",
+    "request": [
+     {
+      "$limit": 10000
+     },
+     {
+      "$setWindowFields": {
+       "partitionBy": "$status",
+       "sortBy": {
+        "n": 1
+       },
+       "output": {
+        "running": {
+         "$sum": "$n",
+         "window": {
+          "documents": [
+           "unbounded",
+           "current"
+          ]
+         }
+        }
+       }
+      }
+     },
+     {
+      "$limit": 1000
+     }
+    ]
+   },
+   "100m": {
+    "cold_ms": null,
+    "warm_ms": [],
+    "warm_median_ms": null,
+    "documents_examined": null,
+    "result_rows": null,
+    "not_run": true
+   },
+   "scaling_ratio": null,
+   "verdict": "NOT RUN",
+   "reason": "stopped at the $bucket resource_exhausted row; 100M pass cap reached"
+  },
+  {
+   "stage": "$sample",
+   "scope": "bounded",
+   "1m": {
+    "cold_ms": 2492.365,
+    "warm_ms": [],
+    "warm_median_ms": null,
+    "documents_examined": 10000,
+    "result_rows": 5,
+    "scope": "bounded",
+    "request": [
+     {
+      "$limit": 10000
+     },
+     {
+      "$sample": {
+       "size": 5
+      }
+     }
+    ]
+   },
+   "100m": {
+    "cold_ms": null,
+    "warm_ms": [],
+    "warm_median_ms": null,
+    "documents_examined": null,
+    "result_rows": null,
+    "not_run": true
+   },
+   "scaling_ratio": null,
+   "verdict": "NOT RUN",
+   "reason": "stopped at the $bucket resource_exhausted row; 100M pass cap reached"
+  },
+  {
+   "stage": "$densify/$fill",
+   "scope": "bounded",
+   "1m": {
+    "cold_ms": 2814.917,
+    "warm_ms": [],
+    "warm_median_ms": null,
+    "documents_examined": 10000,
+    "result_rows": 21,
+    "scope": "bounded",
+    "request": [
+     {
+      "$limit": 10000
+     },
+     {
+      "$match": {
+       "n": {
+        "$gte": 0,
+        "$lte": 20
+       }
+      }
+     },
+     {
+      "$sort": {
+       "n": 1
+      }
+     },
+     {
+      "$densify": {
+       "field": "n",
+       "range": {
+        "step": 1,
+        "bounds": [
+         0,
+         20
+        ]
+       }
+      }
+     },
+     {
+      "$fill": {
+       "output": {
+        "status": {
+         "value": "unknown"
+        }
+       }
+      }
+     },
+     {
+      "$limit": 5000
+     }
+    ]
+   },
+   "100m": {
+    "cold_ms": null,
+    "warm_ms": [],
+    "warm_median_ms": null,
+    "documents_examined": null,
+    "result_rows": null,
+    "not_run": true
+   },
+   "scaling_ratio": null,
+   "verdict": "NOT RUN",
+   "reason": "stopped at the $bucket resource_exhausted row; 100M pass cap reached"
+  },
+  {
+   "stage": "$timeBucketGapfill",
+   "scope": "bounded",
+   "1m": {
+    "cold_ms": 2561.356,
+    "warm_ms": [],
+    "warm_median_ms": null,
+    "documents_examined": 10000,
+    "result_rows": 6,
+    "scope": "bounded",
+    "request": [
+     {
+      "$limit": 10000
+     },
+     {
+      "$match": {
+       "n": {
+        "$gte": 0,
+        "$lt": 6
+       }
+      }
+     },
+     {
+      "$addFields": {
+       "ts": {
+        "$toDate": {
+         "$add": [
+          1700000000000,
+          {
+           "$multiply": [
+            "$n",
+            60000
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     {
+      "$timeBucketGapfill": {
+       "field": "ts",
+       "unit": "minute",
+       "bounds": [
+        {
+         "$date": {
+          "$numberLong": "1700000000000"
+         }
+        },
+        {
+         "$date": {
+          "$numberLong": "1700000300000"
+         }
+        }
+       ],
+       "output": {
+        "n": {
+         "method": "linear"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "100m": {
+    "cold_ms": null,
+    "warm_ms": [],
+    "warm_median_ms": null,
+    "documents_examined": null,
+    "result_rows": null,
+    "not_run": true
+   },
+   "scaling_ratio": null,
+   "verdict": "NOT RUN",
+   "reason": "stopped at the $bucket resource_exhausted row; 100M pass cap reached"
+  },
+  {
+   "stage": "$unwind",
+   "scope": "bounded",
+   "1m": {
+    "cold_ms": 2645.924,
+    "warm_ms": [],
+    "warm_median_ms": null,
+    "documents_examined": 10000,
+    "result_rows": 0,
+    "scope": "bounded",
+    "request": [
+     {
+      "$limit": 10000
+     },
+     {
+      "$unwind": "$tags"
+     },
+     {
+      "$group": {
+       "_id": "$tags",
+       "n": {
+        "$sum": 1
+       }
+      }
+     }
+    ]
+   },
+   "100m": {
+    "cold_ms": null,
+    "warm_ms": [],
+    "warm_median_ms": null,
+    "documents_examined": null,
+    "result_rows": null,
+    "not_run": true
+   },
+   "scaling_ratio": null,
+   "verdict": "NOT RUN",
+   "reason": "stopped at the $bucket resource_exhausted row; 100M pass cap reached"
+  },
+  {
+   "stage": "filtered group",
+   "scope": "filtered_sidecar",
+   "1m": {
+    "cold_ms": 29.09,
+    "warm_ms": [
+     23.222,
+     22.858,
+     23.664
+    ],
+    "warm_median_ms": 23.222,
+    "documents_examined": 1000000,
+    "fixture_documents": 1000000,
+    "result_rows": 2,
+    "request": [
+     {
+      "$match": {
+       "status": {
+        "$exists": true
+       }
+      }
+     },
+     {
+      "$group": {
+       "_id": "$status",
+       "sum": {
+        "$sum": "$amount"
+       },
+       "avg": {
+        "$avg": "$amount"
+       },
+       "min": {
+        "$min": "$amount"
+       },
+       "max": {
+        "$max": "$amount"
+       },
+       "count": {
+        "$count": {}
+       },
+       "first": {
+        "$first": "$amount"
+       },
+       "last": {
+        "$last": "$amount"
+       },
+       "sd_pop": {
+        "$stdDevPop": "$amount"
+       },
+       "sd_samp": {
+        "$stdDevSamp": "$amount"
+       },
+       "vwap": {
+        "$vwap": {
+         "price": "$amount",
+         "volume": "$qty"
+        }
+       },
+       "corr": {
+        "$corr": {
+         "x": "$amount",
+         "y": "$qty"
+        }
+       },
+       "cov": {
+        "$covariance": {
+         "x": "$amount",
+         "y": "$qty"
+        }
+       },
+       "reg": {
+        "$regression": {
+         "x": "$amount",
+         "y": "$qty"
+        }
+       }
+      }
+     },
+     {
+      "$sort": {
+       "_id": 1
+      }
+     }
+    ],
+    "sidecar": true
+   },
+   "100m": {
+    "cold_ms": 7842.115,
+    "warm_ms": [
+     7021.718,
+     6752.478,
+     6974.105
+    ],
+    "warm_median_ms": 6974.105,
+    "documents_examined": 100000000,
+    "fixture_documents": 100000045,
+    "result_rows": 4,
+    "request": [
+     {
+      "$match": {
+       "status": {
+        "$exists": true
+       }
+      }
+     },
+     {
+      "$group": {
+       "_id": "$status",
+       "sum": {
+        "$sum": "$amount"
+       },
+       "avg": {
+        "$avg": "$amount"
+       },
+       "min": {
+        "$min": "$amount"
+       },
+       "max": {
+        "$max": "$amount"
+       },
+       "count": {
+        "$count": {}
+       },
+       "first": {
+        "$first": "$amount"
+       },
+       "last": {
+        "$last": "$amount"
+       },
+       "sd_pop": {
+        "$stdDevPop": "$amount"
+       },
+       "sd_samp": {
+        "$stdDevSamp": "$amount"
+       },
+       "vwap": {
+        "$vwap": {
+         "price": "$amount",
+         "volume": "$qty"
+        }
+       },
+       "corr": {
+        "$corr": {
+         "x": "$amount",
+         "y": "$qty"
+        }
+       },
+       "cov": {
+        "$covariance": {
+         "x": "$amount",
+         "y": "$qty"
+        }
+       },
+       "reg": {
+        "$regression": {
+         "x": "$amount",
+         "y": "$qty"
+        }
+       }
+      }
+     },
+     {
+      "$sort": {
+       "_id": 1
+      }
+     }
+    ],
+    "sidecar": true
+   },
+   "scaling_ratio": 269.581,
+   "verdict": "FAIL",
+   "sidecar_build_ms": {
+    "1m": 980,
+    "100m": 1368000
+   },
+   "reason": "filtered sidecar on both sides; 100M matched 100,000,000 of 100,000,045 visible docs (45 missing status); ratio compared to the conservative 130x gate",
+   "fixture_documents": {
+    "1m": 1000000,
+    "100m": 100000045
+   },
+   "missing_filter_field": {
+    "1m": 0,
+    "100m": 45
+   },
+   "documents_examined_method": "sum of grouped counts; filtered sidecar row, 100M has 45 docs without status"
+  }
+ ],
+ "summary": {
+  "total": 10,
+  "pass": 0,
+  "fail": 1,
+  "not_run": 9
+ },
+ "stop": {
+  "stage": "$bucket",
+  "number": "requested 3489660928 bytes, used 11198705664, limit 14669913783",
+  "elapsed_ms": 55631.13,
+  "note": "bounded bucket row is not compared; kept as the resource stop evidence"
+ },
+ "selection": "only allowed small-result stages: bucket, bucketAuto, facet, sortByCount, window, sample, densifyFill, timeBucketGapfill, unwind, filtered group"
+}

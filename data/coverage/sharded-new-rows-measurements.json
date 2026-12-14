@@ -1,0 +1,6695 @@
+{
+  "artifact": "data/coverage/sharded-new-rows-measurements.json",
+  "build": {
+    "commit": "c6a184c3db56e527b39fd30a063b0e299061f18e",
+    "daemon_sha256": "0b6383aefc1860b1cd6326c8a57336f4d32597a6db5329b7be15267c37c53573"
+  },
+  "protocol": "fresh daemon per size/case; first aggregate call cold with cache TTL 0; three warm diagnostics; cold decides",
+  "preflight": {
+    "free_gb": 106.44,
+    "ok": true
+  },
+  "cases": [
+    {
+      "id": "new-global-facet",
+      "lane": "C",
+      "plan": "global-plan",
+      "pipeline": [
+        {
+          "$facet": {
+            "by_status": [
+              {
+                "$group": {
+                  "_id": "$status",
+                  "n": {
+                    "$sum": 1
+                  }
+                }
+              }
+            ],
+            "total": [
+              {
+                "$count": "n"
+              }
+            ]
+          }
+        }
+      ],
+      "budget_ms": null,
+      "sizes": {
+        "1m": {
+          "ok": true,
+          "cold_ms": 8009.411718,
+          "build_ms": null,
+          "read_ms": 8009.411718,
+          "warm_ms": [
+            8699.676593,
+            7817.27422,
+            6660.106572
+          ],
+          "p50_ms": 7817.27422,
+          "p95_ms": 8699.676593,
+          "request_sha256": "727871f9fc650216117353f8c917650528f9fa89f16434992047d0ed90400a7c",
+          "result_sha256": "ef9e860d618609a3229359c8a5eaad1374df2e12cc6c2388afa61a376191b7d4",
+          "result_rows": 1,
+          "documents_examined": 1000000,
+          "collection_count": 1000000,
+          "documents_examined_source": "collection count",
+          "proof_hits": null,
+          "sample_results": [
+            {
+              "by_status": [
+                {
+                  "_id": "active",
+                  "n": 666666
+                },
+                {
+                  "_id": "inactive",
+                  "n": 333334
+                }
+              ],
+              "total": [
+                {
+                  "n": 1000000
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "ratio": null,
+      "documents_examined": 1000000,
+      "plan_source": "native partial state / global plan / raw scan; no ratio and never labelled PASS",
+      "verdict": "MEASURED",
+      "owner": "T7"
+    },
+    {
+      "id": "new-routed-generic-accumulators",
+      "lane": "A",
+      "plan": "routed-aggregate",
+      "pipeline": [
+        {
+          "$match": {
+            "_id": {
+              "$in": [
+                "u0000002",
+                "gh-34495359374-s00"
+              ]
+            }
+          }
+        },
+        {
+          "$addFields": {
+            "worker_0": {
+              "$add": [
+                0,
+                1
+              ]
+            },
+            "worker_1": {
+              "$add": [
+                1,
+                1
+              ]
+            },
+            "worker_2": {
+              "$add": [
+                2,
+                1
+              ]
+            },
+            "worker_3": {
+              "$add": [
+                3,
+                1
+              ]
+            },
+            "worker_4": {
+              "$add": [
+                4,
+                1
+              ]
+            },
+            "worker_5": {
+              "$add": [
+                5,
+                1
+              ]
+            },
+            "worker_6": {
+              "$add": [
+                6,
+                1
+              ]
+            },
+            "worker_7": {
+              "$add": [
+                7,
+                1
+              ]
+            },
+            "worker_8": {
+              "$add": [
+                8,
+                1
+              ]
+            },
+            "worker_9": {
+              "$add": [
+                9,
+                1
+              ]
+            },
+            "worker_10": {
+              "$add": [
+                10,
+                1
+              ]
+            },
+            "worker_11": {
+              "$add": [
+                11,
+                1
+              ]
+            },
+            "worker_12": {
+              "$add": [
+                12,
+                1
+              ]
+            },
+            "worker_13": {
+              "$add": [
+                13,
+                1
+              ]
+            },
+            "worker_14": {
+              "$add": [
+                14,
+                1
+              ]
+            },
+            "worker_15": {
+              "$add": [
+                15,
+                1
+              ]
+            },
+            "worker_16": {
+              "$add": [
+                16,
+                1
+              ]
+            },
+            "worker_17": {
+              "$add": [
+                17,
+                1
+              ]
+            },
+            "worker_18": {
+              "$add": [
+                18,
+                1
+              ]
+            },
+            "worker_19": {
+              "$add": [
+                19,
+                1
+              ]
+            },
+            "worker_20": {
+              "$add": [
+                20,
+                1
+              ]
+            },
+            "worker_21": {
+              "$add": [
+                21,
+                1
+              ]
+            },
+            "worker_22": {
+              "$add": [
+                22,
+                1
+              ]
+            },
+            "worker_23": {
+              "$add": [
+                23,
+                1
+              ]
+            },
+            "worker_24": {
+              "$add": [
+                24,
+                1
+              ]
+            },
+            "worker_25": {
+              "$add": [
+                25,
+                1
+              ]
+            },
+            "worker_26": {
+              "$add": [
+                26,
+                1
+              ]
+            },
+            "worker_27": {
+              "$add": [
+                27,
+                1
+              ]
+            },
+            "worker_28": {
+              "$add": [
+                28,
+                1
+              ]
+            },
+            "worker_29": {
+              "$add": [
+                29,
+                1
+              ]
+            },
+            "worker_30": {
+              "$add": [
+                30,
+                1
+              ]
+            },
+            "worker_31": {
+              "$add": [
+                31,
+                1
+              ]
+            },
+            "worker_32": {
+              "$add": [
+                32,
+                1
+              ]
+            },
+            "worker_33": {
+              "$add": [
+                33,
+                1
+              ]
+            },
+            "worker_34": {
+              "$add": [
+                34,
+                1
+              ]
+            },
+            "worker_35": {
+              "$add": [
+                35,
+                1
+              ]
+            },
+            "worker_36": {
+              "$add": [
+                36,
+                1
+              ]
+            },
+            "worker_37": {
+              "$add": [
+                37,
+                1
+              ]
+            },
+            "worker_38": {
+              "$add": [
+                38,
+                1
+              ]
+            },
+            "worker_39": {
+              "$add": [
+                39,
+                1
+              ]
+            },
+            "worker_40": {
+              "$add": [
+                40,
+                1
+              ]
+            },
+            "worker_41": {
+              "$add": [
+                41,
+                1
+              ]
+            },
+            "worker_42": {
+              "$add": [
+                42,
+                1
+              ]
+            },
+            "worker_43": {
+              "$add": [
+                43,
+                1
+              ]
+            },
+            "worker_44": {
+              "$add": [
+                44,
+                1
+              ]
+            },
+            "worker_45": {
+              "$add": [
+                45,
+                1
+              ]
+            },
+            "worker_46": {
+              "$add": [
+                46,
+                1
+              ]
+            },
+            "worker_47": {
+              "$add": [
+                47,
+                1
+              ]
+            },
+            "worker_48": {
+              "$add": [
+                48,
+                1
+              ]
+            },
+            "worker_49": {
+              "$add": [
+                49,
+                1
+              ]
+            },
+            "worker_50": {
+              "$add": [
+                50,
+                1
+              ]
+            },
+            "worker_51": {
+              "$add": [
+                51,
+                1
+              ]
+            },
+            "worker_52": {
+              "$add": [
+                52,
+                1
+              ]
+            },
+            "worker_53": {
+              "$add": [
+                53,
+                1
+              ]
+            },
+            "worker_54": {
+              "$add": [
+                54,
+                1
+              ]
+            },
+            "worker_55": {
+              "$add": [
+                55,
+                1
+              ]
+            },
+            "worker_56": {
+              "$add": [
+                56,
+                1
+              ]
+            },
+            "worker_57": {
+              "$add": [
+                57,
+                1
+              ]
+            },
+            "worker_58": {
+              "$add": [
+                58,
+                1
+              ]
+            },
+            "worker_59": {
+              "$add": [
+                59,
+                1
+              ]
+            },
+            "worker_60": {
+              "$add": [
+                60,
+                1
+              ]
+            },
+            "worker_61": {
+              "$add": [
+                61,
+                1
+              ]
+            },
+            "worker_62": {
+              "$add": [
+                62,
+                1
+              ]
+            },
+            "worker_63": {
+              "$add": [
+                63,
+                1
+              ]
+            },
+            "worker_64": {
+              "$add": [
+                64,
+                1
+              ]
+            },
+            "worker_65": {
+              "$add": [
+                65,
+                1
+              ]
+            },
+            "worker_66": {
+              "$add": [
+                66,
+                1
+              ]
+            },
+            "worker_67": {
+              "$add": [
+                67,
+                1
+              ]
+            },
+            "worker_68": {
+              "$add": [
+                68,
+                1
+              ]
+            },
+            "worker_69": {
+              "$add": [
+                69,
+                1
+              ]
+            },
+            "worker_70": {
+              "$add": [
+                70,
+                1
+              ]
+            },
+            "worker_71": {
+              "$add": [
+                71,
+                1
+              ]
+            },
+            "worker_72": {
+              "$add": [
+                72,
+                1
+              ]
+            },
+            "worker_73": {
+              "$add": [
+                73,
+                1
+              ]
+            },
+            "worker_74": {
+              "$add": [
+                74,
+                1
+              ]
+            },
+            "worker_75": {
+              "$add": [
+                75,
+                1
+              ]
+            },
+            "worker_76": {
+              "$add": [
+                76,
+                1
+              ]
+            },
+            "worker_77": {
+              "$add": [
+                77,
+                1
+              ]
+            },
+            "worker_78": {
+              "$add": [
+                78,
+                1
+              ]
+            },
+            "worker_79": {
+              "$add": [
+                79,
+                1
+              ]
+            },
+            "worker_80": {
+              "$add": [
+                80,
+                1
+              ]
+            },
+            "worker_81": {
+              "$add": [
+                81,
+                1
+              ]
+            },
+            "worker_82": {
+              "$add": [
+                82,
+                1
+              ]
+            },
+            "worker_83": {
+              "$add": [
+                83,
+                1
+              ]
+            },
+            "worker_84": {
+              "$add": [
+                84,
+                1
+              ]
+            },
+            "worker_85": {
+              "$add": [
+                85,
+                1
+              ]
+            },
+            "worker_86": {
+              "$add": [
+                86,
+                1
+              ]
+            },
+            "worker_87": {
+              "$add": [
+                87,
+                1
+              ]
+            },
+            "worker_88": {
+              "$add": [
+                88,
+                1
+              ]
+            },
+            "worker_89": {
+              "$add": [
+                89,
+                1
+              ]
+            },
+            "worker_90": {
+              "$add": [
+                90,
+                1
+              ]
+            },
+            "worker_91": {
+              "$add": [
+                91,
+                1
+              ]
+            },
+            "worker_92": {
+              "$add": [
+                92,
+                1
+              ]
+            },
+            "worker_93": {
+              "$add": [
+                93,
+                1
+              ]
+            },
+            "worker_94": {
+              "$add": [
+                94,
+                1
+              ]
+            },
+            "worker_95": {
+              "$add": [
+                95,
+                1
+              ]
+            },
+            "worker_96": {
+              "$add": [
+                96,
+                1
+              ]
+            },
+            "worker_97": {
+              "$add": [
+                97,
+                1
+              ]
+            },
+            "worker_98": {
+              "$add": [
+                98,
+                1
+              ]
+            },
+            "worker_99": {
+              "$add": [
+                99,
+                1
+              ]
+            },
+            "worker_100": {
+              "$add": [
+                100,
+                1
+              ]
+            },
+            "worker_101": {
+              "$add": [
+                101,
+                1
+              ]
+            },
+            "worker_102": {
+              "$add": [
+                102,
+                1
+              ]
+            },
+            "worker_103": {
+              "$add": [
+                103,
+                1
+              ]
+            },
+            "worker_104": {
+              "$add": [
+                104,
+                1
+              ]
+            },
+            "worker_105": {
+              "$add": [
+                105,
+                1
+              ]
+            },
+            "worker_106": {
+              "$add": [
+                106,
+                1
+              ]
+            },
+            "worker_107": {
+              "$add": [
+                107,
+                1
+              ]
+            },
+            "worker_108": {
+              "$add": [
+                108,
+                1
+              ]
+            },
+            "worker_109": {
+              "$add": [
+                109,
+                1
+              ]
+            },
+            "worker_110": {
+              "$add": [
+                110,
+                1
+              ]
+            },
+            "worker_111": {
+              "$add": [
+                111,
+                1
+              ]
+            },
+            "worker_112": {
+              "$add": [
+                112,
+                1
+              ]
+            },
+            "worker_113": {
+              "$add": [
+                113,
+                1
+              ]
+            },
+            "worker_114": {
+              "$add": [
+                114,
+                1
+              ]
+            },
+            "worker_115": {
+              "$add": [
+                115,
+                1
+              ]
+            },
+            "worker_116": {
+              "$add": [
+                116,
+                1
+              ]
+            },
+            "worker_117": {
+              "$add": [
+                117,
+                1
+              ]
+            },
+            "worker_118": {
+              "$add": [
+                118,
+                1
+              ]
+            },
+            "worker_119": {
+              "$add": [
+                119,
+                1
+              ]
+            }
+          }
+        },
+        {
+          "$group": {
+            "_id": null,
+            "sum": {
+              "$sum": {
+                "$strLenCP": "$_id"
+              }
+            },
+            "count": {
+              "$count": {}
+            },
+            "avg": {
+              "$avg": {
+                "$strLenCP": "$_id"
+              }
+            },
+            "min": {
+              "$min": "$_id"
+            },
+            "max": {
+              "$max": "$_id"
+            },
+            "first": {
+              "$first": "$_id"
+            },
+            "last": {
+              "$last": "$_id"
+            },
+            "push": {
+              "$push": "$status"
+            },
+            "add": {
+              "$addToSet": "$status"
+            },
+            "add_unordered": {
+              "$addToSetUnordered": "$status"
+            },
+            "p50": {
+              "$percentile": {
+                "input": {
+                  "$strLenCP": "$_id"
+                },
+                "p": [
+                  0.5
+                ]
+              }
+            },
+            "median": {
+              "$median": {
+                "input": {
+                  "$strLenCP": "$_id"
+                }
+              }
+            },
+            "sd_pop": {
+              "$stdDevPop": {
+                "$strLenCP": "$_id"
+              }
+            },
+            "sd_samp": {
+              "$stdDevSamp": {
+                "$strLenCP": "$_id"
+              }
+            },
+            "hist": {
+              "$histogram": {
+                "input": {
+                  "$strLenCP": "$_id"
+                },
+                "boundaries": [
+                  0,
+                  20,
+                  40,
+                  60
+                ]
+              }
+            },
+            "counter": {
+              "$counterAgg": {
+                "input": {
+                  "$strLenCP": "$_id"
+                },
+                "time": "$n"
+              }
+            },
+            "gauge": {
+              "$gaugeAgg": {
+                "input": {
+                  "$strLenCP": "$_id"
+                },
+                "time": "$n"
+              }
+            },
+            "vwap": {
+              "$vwap": {
+                "price": {
+                  "$strLenCP": "$_id"
+                },
+                "volume": {
+                  "$strLenCP": "$_id"
+                }
+              }
+            },
+            "corr": {
+              "$corr": {
+                "x": {
+                  "$strLenCP": "$_id"
+                },
+                "y": "$n"
+              }
+            },
+            "cov": {
+              "$covariance": {
+                "x": {
+                  "$strLenCP": "$_id"
+                },
+                "y": "$n"
+              }
+            },
+            "reg": {
+              "$regression": {
+                "x": {
+                  "$strLenCP": "$_id"
+                },
+                "y": "$n"
+              }
+            }
+          }
+        }
+      ],
+      "budget_ms": 3000,
+      "sizes": {
+        "1m": {
+          "ok": true,
+          "cold_ms": 6.948736,
+          "build_ms": null,
+          "read_ms": 6.948736,
+          "warm_ms": [
+            1.847165,
+            1.531347,
+            1.577077
+          ],
+          "p50_ms": 1.577077,
+          "p95_ms": 1.847165,
+          "request_sha256": "2e705f6f217411b17ac923218e5b17f234880cf002bfc28bec4fd81fe825edc7",
+          "result_sha256": "999b3092ad463a4b23ec334bc8d4bfdb99cef97c05de6632b40d03e0798be005",
+          "result_rows": 1,
+          "documents_examined": 1,
+          "collection_count": 1000000,
+          "documents_examined_source": "routed _id hit",
+          "proof_hits": 1,
+          "sample_results": [
+            {
+              "_id": null,
+              "add": [
+                "active"
+              ],
+              "add_unordered": [
+                "active"
+              ],
+              "avg": 8,
+              "corr": null,
+              "count": 1,
+              "counter": {
+                "delta": 0,
+                "irate": null,
+                "last": 8,
+                "last_time": 2,
+                "rate": null,
+                "resets": 0
+              },
+              "cov": null,
+              "first": "u0000002",
+              "gauge": {
+                "average": null,
+                "delta": 0,
+                "first": 8,
+                "integral": 0,
+                "last": 8
+              },
+              "hist": [
+                1,
+                0,
+                0
+              ],
+              "last": "u0000002",
+              "max": "u0000002",
+              "median": 8,
+              "min": "u0000002",
+              "p50": [
+                8
+              ],
+              "push": [
+                "active"
+              ],
+              "reg": null,
+              "sd_pop": 0,
+              "sd_samp": null,
+              "sum": 8,
+              "vwap": 8
+            }
+          ]
+        },
+        "100m": {
+          "ok": true,
+          "cold_ms": 5.359232,
+          "build_ms": null,
+          "read_ms": 5.359232,
+          "warm_ms": [
+            2.007081,
+            1.634201,
+            1.544563
+          ],
+          "p50_ms": 1.634201,
+          "p95_ms": 2.007081,
+          "request_sha256": "2e705f6f217411b17ac923218e5b17f234880cf002bfc28bec4fd81fe825edc7",
+          "result_sha256": "138b33bf27e3e562337c3a66b6157fa8a49410e7ecd9e14b5acc50ff4c46f31e",
+          "result_rows": 1,
+          "documents_examined": 1,
+          "collection_count": 100000045,
+          "documents_examined_source": "routed _id hit",
+          "proof_hits": 1,
+          "sample_results": [
+            {
+              "_id": null,
+              "add": [
+                "paid"
+              ],
+              "add_unordered": [
+                "paid"
+              ],
+              "avg": 18,
+              "corr": null,
+              "count": 1,
+              "counter": {
+                "delta": 0,
+                "irate": null,
+                "last": null,
+                "last_time": null,
+                "rate": null,
+                "resets": 0
+              },
+              "cov": null,
+              "first": "gh-34495359374-s00",
+              "gauge": {
+                "average": null,
+                "delta": 0,
+                "first": null,
+                "integral": 0,
+                "last": null
+              },
+              "hist": [
+                1,
+                0,
+                0
+              ],
+              "last": "gh-34495359374-s00",
+              "max": "gh-34495359374-s00",
+              "median": 18,
+              "min": "gh-34495359374-s00",
+              "p50": [
+                18
+              ],
+              "push": [
+                "paid"
+              ],
+              "reg": null,
+              "sd_pop": 0,
+              "sd_samp": null,
+              "sum": 18,
+              "vwap": 18
+            }
+          ]
+        }
+      },
+      "documents_examined": 1,
+      "plan_source": "routed _id aggregate; documents_examined from exact _id hit",
+      "ratio": 0.771253,
+      "verdict": "PASS",
+      "owner": null
+    },
+    {
+      "id": "new-global-addfields-unset",
+      "lane": "C",
+      "plan": "global-plan",
+      "pipeline": [
+        {
+          "$addFields": {
+            "label": {
+              "$toUpper": [
+                "$status"
+              ]
+            }
+          }
+        },
+        {
+          "$unset": [
+            "email",
+            "blob"
+          ]
+        },
+        {
+          "$sort": {
+            "_id": 1
+          }
+        }
+      ],
+      "budget_ms": null,
+      "sizes": {
+        "1m": {
+          "ok": true,
+          "cold_ms": 9186.285869,
+          "build_ms": null,
+          "read_ms": 9186.285869,
+          "warm_ms": [
+            9089.55865,
+            9373.334903,
+            9371.402863
+          ],
+          "p50_ms": 9371.402863,
+          "p95_ms": 9373.334903,
+          "request_sha256": "eac3154d49d7d4e3bcfee70be87ebc9a7a97f1f9e69069e6863eaf9e06f6de5f",
+          "result_sha256": "b65abf50798fed7e234295ad9cfebecad6d3a7e1b810c7742d6168ac1ea08e26",
+          "result_rows": 1000000,
+          "documents_examined": 1000000,
+          "collection_count": 1000000,
+          "documents_examined_source": "collection count",
+          "proof_hits": null,
+          "sample_results": [
+            {
+              "_id": "u0000000",
+              "label": "INACTIVE",
+              "n": 0,
+              "name": "User 0",
+              "status": "inactive",
+              "tenant": 0
+            },
+            {
+              "_id": "u0000001",
+              "label": "ACTIVE",
+              "n": 1,
+              "name": "User 1",
+              "status": "active",
+              "tenant": 1
+            },
+            {
+              "_id": "u0000002",
+              "label": "ACTIVE",
+              "n": 2,
+              "name": "User 2",
+              "status": "active",
+              "tenant": 2
+            },
+            {
+              "_id": "u0000003",
+              "label": "INACTIVE",
+              "n": 3,
+              "name": "User 3",
+              "status": "inactive",
+              "tenant": 3
+            },
+            {
+              "_id": "u0000004",
+              "label": "ACTIVE",
+              "n": 4,
+              "name": "User 4",
+              "status": "active",
+              "tenant": 4
+            }
+          ]
+        }
+      },
+      "ratio": null,
+      "documents_examined": 1000000,
+      "plan_source": "native partial state / global plan / raw scan; no ratio and never labelled PASS",
+      "verdict": "MEASURED",
+      "owner": "T7"
+    },
+    {
+      "id": "new-global-project-sort",
+      "lane": "C",
+      "plan": "global-plan",
+      "pipeline": [
+        {
+          "$project": {
+            "_id": 1,
+            "status": 1,
+            "n": 1
+          }
+        },
+        {
+          "$sort": {
+            "_id": 1
+          }
+        }
+      ],
+      "budget_ms": null,
+      "sizes": {
+        "1m": {
+          "ok": true,
+          "cold_ms": 8204.811166,
+          "build_ms": null,
+          "read_ms": 8204.811166,
+          "warm_ms": [
+            7334.229041,
+            6840.478476,
+            7264.057655
+          ],
+          "p50_ms": 7264.057655,
+          "p95_ms": 7334.229041,
+          "request_sha256": "1b6bc981e0e375ff0c82730f519596d5082feee217d23cb7d1dc04d43d26d340",
+          "result_sha256": "8acceb837833aee0c591cccaaf4c9f0874e61284b2bb46dca0f645038dc50146",
+          "result_rows": 1000000,
+          "documents_examined": 1000000,
+          "collection_count": 1000000,
+          "documents_examined_source": "collection count",
+          "proof_hits": null,
+          "sample_results": [
+            {
+              "_id": "u0000000",
+              "n": 0,
+              "status": "inactive"
+            },
+            {
+              "_id": "u0000001",
+              "n": 1,
+              "status": "active"
+            },
+            {
+              "_id": "u0000002",
+              "n": 2,
+              "status": "active"
+            },
+            {
+              "_id": "u0000003",
+              "n": 3,
+              "status": "inactive"
+            },
+            {
+              "_id": "u0000004",
+              "n": 4,
+              "status": "active"
+            }
+          ]
+        }
+      },
+      "ratio": null,
+      "documents_examined": 1000000,
+      "plan_source": "native partial state / global plan / raw scan; no ratio and never labelled PASS",
+      "verdict": "MEASURED",
+      "owner": "T7"
+    },
+    {
+      "id": "new-global-bucket",
+      "lane": "C",
+      "plan": "global-plan",
+      "pipeline": [
+        {
+          "$bucket": {
+            "groupBy": "$n",
+            "boundaries": [
+              0,
+              25,
+              50,
+              75,
+              100
+            ],
+            "default": "other",
+            "output": {
+              "n": {
+                "$sum": 1
+              }
+            }
+          }
+        }
+      ],
+      "budget_ms": null,
+      "sizes": {
+        "1m": {
+          "ok": true,
+          "cold_ms": 3806.502031,
+          "build_ms": null,
+          "read_ms": 3806.502031,
+          "warm_ms": [
+            3945.829936,
+            3803.137221,
+            3829.869889
+          ],
+          "p50_ms": 3829.869889,
+          "p95_ms": 3945.829936,
+          "request_sha256": "91f237bfdc4569d7968e9f8b35a59c0e5e7ac64aa08bfa43b85c068fe226530c",
+          "result_sha256": "7aa72f14bec416d23330a0a0a1bf0c6c8e5d75f73060310fa9dd7eba2c6ad7e2",
+          "result_rows": 5,
+          "documents_examined": 1000000,
+          "collection_count": 1000000,
+          "documents_examined_source": "collection count",
+          "proof_hits": null,
+          "sample_results": [
+            {
+              "_id": 0,
+              "n": 25
+            },
+            {
+              "_id": 25,
+              "n": 25
+            },
+            {
+              "_id": 50,
+              "n": 25
+            },
+            {
+              "_id": 75,
+              "n": 25
+            },
+            {
+              "_id": "other",
+              "n": 999900
+            }
+          ]
+        }
+      },
+      "ratio": null,
+      "documents_examined": 1000000,
+      "plan_source": "native partial state / global plan / raw scan; no ratio and never labelled PASS",
+      "verdict": "MEASURED",
+      "owner": "T7"
+    },
+    {
+      "id": "new-global-bucket-auto",
+      "lane": "C",
+      "plan": "global-plan",
+      "pipeline": [
+        {
+          "$bucketAuto": {
+            "groupBy": "$n",
+            "buckets": 3,
+            "output": {
+              "n": {
+                "$sum": 1
+              }
+            }
+          }
+        }
+      ],
+      "budget_ms": null,
+      "sizes": {
+        "1m": {
+          "ok": true,
+          "cold_ms": 4898.840658,
+          "build_ms": null,
+          "read_ms": 4898.840658,
+          "warm_ms": [
+            4883.014306,
+            4882.834008,
+            4819.583021
+          ],
+          "p50_ms": 4882.834008,
+          "p95_ms": 4883.014306,
+          "request_sha256": "190784073fba38daf8254134a06e7a84257a4614a97b983f0f0442e5fcf158bf",
+          "result_sha256": "095ca75c1975f2abf9b0c96ff29a909b4098b11487b9ec4b4542862bdf75fef2",
+          "result_rows": 3,
+          "documents_examined": 1000000,
+          "collection_count": 1000000,
+          "documents_examined_source": "collection count",
+          "proof_hits": null,
+          "sample_results": [
+            {
+              "_id": {
+                "max": 333333,
+                "min": 0
+              },
+              "n": 333333
+            },
+            {
+              "_id": {
+                "max": 666666,
+                "min": 333333
+              },
+              "n": 333333
+            },
+            {
+              "_id": {
+                "max": 999999,
+                "min": 666666
+              },
+              "n": 333334
+            }
+          ]
+        }
+      },
+      "ratio": null,
+      "documents_examined": 1000000,
+      "plan_source": "native partial state / global plan / raw scan; no ratio and never labelled PASS",
+      "verdict": "MEASURED",
+      "owner": "T7"
+    },
+    {
+      "id": "new-global-sort-by-count",
+      "lane": "C",
+      "plan": "global-plan",
+      "pipeline": [
+        {
+          "$sortByCount": "$status"
+        }
+      ],
+      "budget_ms": null,
+      "sizes": {
+        "1m": {
+          "ok": true,
+          "cold_ms": 2940.182345,
+          "build_ms": null,
+          "read_ms": 2940.182345,
+          "warm_ms": [
+            3327.695077,
+            2940.444118,
+            3028.116375
+          ],
+          "p50_ms": 3028.116375,
+          "p95_ms": 3327.695077,
+          "request_sha256": "c83442ff13cab37f56b9d8e39c62d101bbe456eee65cfc33c68c47efacd1336e",
+          "result_sha256": "90d89f728f103a4b224fc2da26c69b16b23060778bc7a82e2a558fd8df5ba87f",
+          "result_rows": 2,
+          "documents_examined": 1000000,
+          "collection_count": 1000000,
+          "documents_examined_source": "collection count",
+          "proof_hits": null,
+          "sample_results": [
+            {
+              "_id": "active",
+              "count": 666666
+            },
+            {
+              "_id": "inactive",
+              "count": 333334
+            }
+          ]
+        }
+      },
+      "ratio": null,
+      "documents_examined": 1000000,
+      "plan_source": "native partial state / global plan / raw scan; no ratio and never labelled PASS",
+      "verdict": "MEASURED",
+      "owner": "T7"
+    },
+    {
+      "id": "new-global-window",
+      "lane": "C",
+      "plan": "global-plan",
+      "pipeline": [
+        {
+          "$setWindowFields": {
+            "partitionBy": "$status",
+            "sortBy": {
+              "_id": 1
+            },
+            "output": {
+              "row": {
+                "$documentNumber": {}
+              }
+            }
+          }
+        },
+        {
+          "$limit": 1000
+        }
+      ],
+      "budget_ms": null,
+      "sizes": {
+        "1m": {
+          "ok": true,
+          "cold_ms": 4290.149597,
+          "build_ms": null,
+          "read_ms": 4290.149597,
+          "warm_ms": [
+            3923.502414,
+            4082.816252,
+            3981.049315
+          ],
+          "p50_ms": 3981.049315,
+          "p95_ms": 4082.816252,
+          "request_sha256": "8471b419f18628b0675c0d4e81dfe77c717790464ba41bf512d9f09de2a7db20",
+          "result_sha256": "217362489cf6b495fcf2bc970d2a7bf7d72644d076e49fd3f14fd0bac0052c8c",
+          "result_rows": 1000,
+          "documents_examined": 1000000,
+          "collection_count": 1000000,
+          "documents_examined_source": "collection count",
+          "proof_hits": null,
+          "sample_results": [
+            {
+              "_id": "u0000000",
+              "blob": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "email": "user0000000@example.com",
+              "n": 0,
+              "name": "User 0",
+              "row": 1,
+              "status": "inactive",
+              "tenant": 0
+            },
+            {
+              "_id": "u0000001",
+              "blob": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "email": "user0000001@example.com",
+              "n": 1,
+              "name": "User 1",
+              "row": 1,
+              "status": "active",
+              "tenant": 1
+            },
+            {
+              "_id": "u0000002",
+              "blob": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "email": "user0000002@example.com",
+              "n": 2,
+              "name": "User 2",
+              "row": 2,
+              "status": "active",
+              "tenant": 2
+            },
+            {
+              "_id": "u0000003",
+              "blob": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "email": "user0000003@example.com",
+              "n": 3,
+              "name": "User 3",
+              "row": 2,
+              "status": "inactive",
+              "tenant": 3
+            },
+            {
+              "_id": "u0000004",
+              "blob": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "email": "user0000004@example.com",
+              "n": 4,
+              "name": "User 4",
+              "row": 3,
+              "status": "active",
+              "tenant": 4
+            }
+          ]
+        }
+      },
+      "ratio": null,
+      "documents_examined": 1000000,
+      "plan_source": "native partial state / global plan / raw scan; no ratio and never labelled PASS",
+      "verdict": "MEASURED",
+      "owner": "T7"
+    },
+    {
+      "id": "new-global-sample",
+      "lane": "C",
+      "plan": "global-plan",
+      "pipeline": [
+        {
+          "$sample": {
+            "size": 5
+          }
+        }
+      ],
+      "budget_ms": null,
+      "sizes": {
+        "1m": {
+          "ok": true,
+          "cold_ms": 3522.236287,
+          "build_ms": null,
+          "read_ms": 3522.236287,
+          "warm_ms": [
+            3692.559719,
+            3810.655532,
+            3875.370515
+          ],
+          "p50_ms": 3810.655532,
+          "p95_ms": 3875.370515,
+          "request_sha256": "680fd9aba23569462833aaff0f181f0e8006e1ffde70eb32bdb4f947c46c5184",
+          "result_sha256": "bd628da25f149b1a09b33ef86953fde9b7d74e097053750d54b6e32654f86f82",
+          "result_rows": 5,
+          "documents_examined": 1000000,
+          "collection_count": 1000000,
+          "documents_examined_source": "collection count",
+          "proof_hits": null,
+          "sample_results": [
+            {
+              "_id": "u0081743",
+              "blob": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "email": "user0081743@example.com",
+              "n": 81743,
+              "name": "User 81743",
+              "status": "active",
+              "tenant": 743
+            },
+            {
+              "_id": "u0826623",
+              "blob": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "email": "user0826623@example.com",
+              "n": 826623,
+              "name": "User 826623",
+              "status": "inactive",
+              "tenant": 623
+            },
+            {
+              "_id": "u0398166",
+              "blob": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "email": "user0398166@example.com",
+              "n": 398166,
+              "name": "User 398166",
+              "status": "inactive",
+              "tenant": 166
+            },
+            {
+              "_id": "u0390899",
+              "blob": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "email": "user0390899@example.com",
+              "n": 390899,
+              "name": "User 390899",
+              "status": "active",
+              "tenant": 899
+            },
+            {
+              "_id": "u0421167",
+              "blob": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "email": "user0421167@example.com",
+              "n": 421167,
+              "name": "User 421167",
+              "status": "inactive",
+              "tenant": 167
+            }
+          ]
+        }
+      },
+      "ratio": null,
+      "documents_examined": 1000000,
+      "plan_source": "native partial state / global plan / raw scan; no ratio and never labelled PASS",
+      "verdict": "MEASURED",
+      "owner": "T7"
+    },
+    {
+      "id": "new-global-unwind",
+      "lane": "C",
+      "plan": "global-plan",
+      "pipeline": [
+        {
+          "$limit": 10000
+        },
+        {
+          "$addFields": {
+            "arr": [
+              1,
+              2
+            ]
+          }
+        },
+        {
+          "$unwind": "$arr"
+        },
+        {
+          "$group": {
+            "_id": "$arr",
+            "n": {
+              "$sum": 1
+            }
+          }
+        }
+      ],
+      "budget_ms": null,
+      "sizes": {
+        "1m": {
+          "ok": true,
+          "cold_ms": 2717.01719,
+          "build_ms": null,
+          "read_ms": 2717.01719,
+          "warm_ms": [
+            3272.240839,
+            3316.072869,
+            2685.823274
+          ],
+          "p50_ms": 3272.240839,
+          "p95_ms": 3316.072869,
+          "request_sha256": "33a28ccdcf9b24a88275b32a5de6f7f3b3d52d22c83216d5d5eeea3993ad0e40",
+          "result_sha256": "ad5f801c3feb754c7cf1d21659c43bbc9c2cb1f6d799945e20c750ff96dd31cd",
+          "result_rows": 2,
+          "documents_examined": 1000000,
+          "collection_count": 1000000,
+          "documents_examined_source": "collection count",
+          "proof_hits": null,
+          "sample_results": [
+            {
+              "_id": 1,
+              "n": 10000
+            },
+            {
+              "_id": 2,
+              "n": 10000
+            }
+          ]
+        }
+      },
+      "ratio": null,
+      "documents_examined": 1000000,
+      "plan_source": "native partial state / global plan / raw scan; no ratio and never labelled PASS",
+      "verdict": "MEASURED",
+      "owner": "T7"
+    },
+    {
+      "id": "new-global-replace-root",
+      "lane": "C",
+      "plan": "global-plan",
+      "pipeline": [
+        {
+          "$replaceRoot": {
+            "newRoot": {
+              "id": "$_id",
+              "status": "$status"
+            }
+          }
+        },
+        {
+          "$limit": 10000
+        }
+      ],
+      "budget_ms": null,
+      "sizes": {
+        "1m": {
+          "ok": true,
+          "cold_ms": 3452.286405,
+          "build_ms": null,
+          "read_ms": 3452.286405,
+          "warm_ms": [
+            3529.041083,
+            3298.663577,
+            3421.914444
+          ],
+          "p50_ms": 3421.914444,
+          "p95_ms": 3529.041083,
+          "request_sha256": "5a1cbadb6965de8f2ea73cfac829885661533bdcbb81d49ecbb2a6bf8b71553f",
+          "result_sha256": "7fc899b6e8f7bf9dc7fb9c36a28e8a8710a12c4833f4ec1910506c0c01ba5062",
+          "result_rows": 10000,
+          "documents_examined": 1000000,
+          "collection_count": 1000000,
+          "documents_examined_source": "collection count",
+          "proof_hits": null,
+          "sample_results": [
+            {
+              "id": "u0000000",
+              "status": "inactive"
+            },
+            {
+              "id": "u0000001",
+              "status": "active"
+            },
+            {
+              "id": "u0000002",
+              "status": "active"
+            },
+            {
+              "id": "u0000003",
+              "status": "inactive"
+            },
+            {
+              "id": "u0000004",
+              "status": "active"
+            }
+          ]
+        }
+      },
+      "ratio": null,
+      "documents_examined": 1000000,
+      "plan_source": "native partial state / global plan / raw scan; no ratio and never labelled PASS",
+      "verdict": "MEASURED",
+      "owner": "T7"
+    },
+    {
+      "id": "new-global-replace-with",
+      "lane": "C",
+      "plan": "global-plan",
+      "pipeline": [
+        {
+          "$replaceWith": {
+            "id": "$_id",
+            "status": "$status"
+          }
+        },
+        {
+          "$limit": 10000
+        }
+      ],
+      "budget_ms": null,
+      "sizes": {
+        "1m": {
+          "ok": true,
+          "cold_ms": 3343.284144,
+          "build_ms": null,
+          "read_ms": 3343.284144,
+          "warm_ms": [
+            3310.546567,
+            3570.78548,
+            3212.656382
+          ],
+          "p50_ms": 3310.546567,
+          "p95_ms": 3570.78548,
+          "request_sha256": "5b65253fa0c86c9545471366c89d18b8e6ca0f5086055b40f8e563076b9be0a7",
+          "result_sha256": "7fc899b6e8f7bf9dc7fb9c36a28e8a8710a12c4833f4ec1910506c0c01ba5062",
+          "result_rows": 10000,
+          "documents_examined": 1000000,
+          "collection_count": 1000000,
+          "documents_examined_source": "collection count",
+          "proof_hits": null,
+          "sample_results": [
+            {
+              "id": "u0000000",
+              "status": "inactive"
+            },
+            {
+              "id": "u0000001",
+              "status": "active"
+            },
+            {
+              "id": "u0000002",
+              "status": "active"
+            },
+            {
+              "id": "u0000003",
+              "status": "inactive"
+            },
+            {
+              "id": "u0000004",
+              "status": "active"
+            }
+          ]
+        }
+      },
+      "ratio": null,
+      "documents_examined": 1000000,
+      "plan_source": "native partial state / global plan / raw scan; no ratio and never labelled PASS",
+      "verdict": "MEASURED",
+      "owner": "T7"
+    },
+    {
+      "id": "new-global-sort-skip-limit",
+      "lane": "C",
+      "plan": "global-plan",
+      "pipeline": [
+        {
+          "$sort": {
+            "n": -1,
+            "_id": 1
+          }
+        },
+        {
+          "$skip": 10
+        },
+        {
+          "$limit": 100
+        }
+      ],
+      "budget_ms": null,
+      "sizes": {
+        "1m": {
+          "ok": true,
+          "cold_ms": 3896.191227,
+          "build_ms": null,
+          "read_ms": 3896.191227,
+          "warm_ms": [
+            3976.729152,
+            3881.846587,
+            4666.761339
+          ],
+          "p50_ms": 3976.729152,
+          "p95_ms": 4666.761339,
+          "request_sha256": "7cb0fb3d43e56cf4e17e6e257cac997ccc1e795d7b8619fc2037058d02f127cb",
+          "result_sha256": "588d7948d4129e796eb1a9945531a2d060b9b67557144e8eef61918ff325eaec",
+          "result_rows": 100,
+          "documents_examined": 1000000,
+          "collection_count": 1000000,
+          "documents_examined_source": "collection count",
+          "proof_hits": null,
+          "sample_results": [
+            {
+              "_id": "u0000010",
+              "blob": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "email": "user0000010@example.com",
+              "n": 10,
+              "name": "User 10",
+              "status": "active",
+              "tenant": 10
+            },
+            {
+              "_id": "u0000011",
+              "blob": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "email": "user0000011@example.com",
+              "n": 11,
+              "name": "User 11",
+              "status": "active",
+              "tenant": 11
+            },
+            {
+              "_id": "u0000012",
+              "blob": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "email": "user0000012@example.com",
+              "n": 12,
+              "name": "User 12",
+              "status": "inactive",
+              "tenant": 12
+            },
+            {
+              "_id": "u0000013",
+              "blob": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "email": "user0000013@example.com",
+              "n": 13,
+              "name": "User 13",
+              "status": "active",
+              "tenant": 13
+            },
+            {
+              "_id": "u0000014",
+              "blob": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "email": "user0000014@example.com",
+              "n": 14,
+              "name": "User 14",
+              "status": "active",
+              "tenant": 14
+            }
+          ]
+        }
+      },
+      "ratio": null,
+      "documents_examined": 1000000,
+      "plan_source": "native partial state / global plan / raw scan; no ratio and never labelled PASS",
+      "verdict": "MEASURED",
+      "owner": "T7"
+    },
+    {
+      "id": "new-global-densify-fill",
+      "lane": "C",
+      "plan": "global-plan",
+      "pipeline": [
+        {
+          "$match": {
+            "n": {
+              "$gte": 0,
+              "$lte": 20
+            }
+          }
+        },
+        {
+          "$sort": {
+            "n": 1
+          }
+        },
+        {
+          "$densify": {
+            "field": "n",
+            "range": {
+              "step": 1,
+              "bounds": [
+                0,
+                20
+              ]
+            }
+          }
+        },
+        {
+          "$fill": {
+            "output": {
+              "status": {
+                "value": "unknown"
+              }
+            }
+          }
+        },
+        {
+          "$limit": 5000
+        }
+      ],
+      "budget_ms": null,
+      "sizes": {
+        "1m": {
+          "ok": true,
+          "cold_ms": 3131.62396,
+          "build_ms": null,
+          "read_ms": 3131.62396,
+          "warm_ms": [
+            3142.522355,
+            3083.808032,
+            2978.33056
+          ],
+          "p50_ms": 3083.808032,
+          "p95_ms": 3142.522355,
+          "request_sha256": "f90b488eab2481764e5648927c3bfd8c8b96ac1ab79f3f5f35d185babdcebde8",
+          "result_sha256": "edce0c5ebe96ba71386c3caeda9233a9f84f8bb1a78158107198a436b46fb4a3",
+          "result_rows": 21,
+          "documents_examined": 1000000,
+          "collection_count": 1000000,
+          "documents_examined_source": "collection count",
+          "proof_hits": null,
+          "sample_results": [
+            {
+              "_id": "u0000000",
+              "blob": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "email": "user0000000@example.com",
+              "n": 0,
+              "name": "User 0",
+              "status": "inactive",
+              "tenant": 0
+            },
+            {
+              "_id": "u0000001",
+              "blob": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "email": "user0000001@example.com",
+              "n": 1,
+              "name": "User 1",
+              "status": "active",
+              "tenant": 1
+            },
+            {
+              "_id": "u0000002",
+              "blob": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "email": "user0000002@example.com",
+              "n": 2,
+              "name": "User 2",
+              "status": "active",
+              "tenant": 2
+            },
+            {
+              "_id": "u0000003",
+              "blob": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "email": "user0000003@example.com",
+              "n": 3,
+              "name": "User 3",
+              "status": "inactive",
+              "tenant": 3
+            },
+            {
+              "_id": "u0000004",
+              "blob": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "email": "user0000004@example.com",
+              "n": 4,
+              "name": "User 4",
+              "status": "active",
+              "tenant": 4
+            }
+          ]
+        }
+      },
+      "ratio": null,
+      "documents_examined": 1000000,
+      "plan_source": "native partial state / global plan / raw scan; no ratio and never labelled PASS",
+      "verdict": "MEASURED",
+      "owner": "T7"
+    },
+    {
+      "id": "new-filtered-group",
+      "lane": "C",
+      "plan": "filtered-group-scan",
+      "pipeline": [
+        {
+          "$match": {
+            "status": {
+              "$in": [
+                "active",
+                "paid"
+              ]
+            }
+          }
+        },
+        {
+          "$group": {
+            "_id": "$status",
+            "n": {
+              "$sum": 1
+            },
+            "sum": {
+              "$sum": "$n"
+            }
+          }
+        },
+        {
+          "$sort": {
+            "_id": 1
+          }
+        }
+      ],
+      "budget_ms": null,
+      "sizes": {
+        "1m": {
+          "ok": true,
+          "cold_ms": 4396.799454,
+          "build_ms": null,
+          "read_ms": 4396.799454,
+          "warm_ms": [
+            4324.134863,
+            4666.877065,
+            4563.030706
+          ],
+          "p50_ms": 4563.030706,
+          "p95_ms": 4666.877065,
+          "request_sha256": "696d734f8dcadfc35d4ae3a2efb81671654fda7e0217e5e0606bf321c8a024cd",
+          "result_sha256": "598cc1cabc415307f58091fed9f3f8c5436ede1e6d7215ea9c53b483eadcd0fb",
+          "result_rows": 1,
+          "documents_examined": 1000000,
+          "collection_count": 1000000,
+          "documents_examined_source": "collection count",
+          "proof_hits": 1,
+          "sample_results": [
+            {
+              "_id": "active",
+              "n": 666666,
+              "sum": 333332666667
+            }
+          ]
+        }
+      },
+      "ratio": null,
+      "documents_examined": 1000000,
+      "plan_source": "native partial state / global plan / raw scan; no ratio and never labelled PASS",
+      "verdict": "MEASURED",
+      "owner": "T7"
+    },
+    {
+      "id": "new-sidecar-full-group",
+      "lane": "B",
+      "plan": "group-sidecar",
+      "pipeline": [
+        {
+          "$group": {
+            "_id": "$status",
+            "n": {
+              "$sum": 1
+            },
+            "total": {
+              "$sum": "$amount"
+            }
+          }
+        }
+      ],
+      "budget_ms": null,
+      "sizes": {
+        "1m": {
+          "ok": true,
+          "cold_ms": 8.344616,
+          "build_ms": null,
+          "read_ms": 8.344616,
+          "warm_ms": [
+            2.886854,
+            2.446316,
+            2.241472
+          ],
+          "p50_ms": 2.446316,
+          "p95_ms": 2.886854,
+          "request_sha256": "0b7e4fbc524f60a37c6c160523cc36fbd1290f82ddd7e3a157944a2da52d455f",
+          "result_sha256": "e4a1779d3296f8857b0524cb5e22875ea761068056a8e7b3203ad2a45e147365",
+          "result_rows": 2,
+          "documents_examined": 1000000,
+          "collection_count": 1000000,
+          "documents_examined_source": "collection count",
+          "proof_hits": null,
+          "sample_results": [
+            {
+              "_id": "active",
+              "n": 666666,
+              "total": 0
+            },
+            {
+              "_id": "inactive",
+              "n": 333334,
+              "total": 0
+            }
+          ]
+        },
+        "100m": {
+          "ok": true,
+          "cold_ms": 344.987627,
+          "build_ms": null,
+          "read_ms": 344.987627,
+          "warm_ms": [
+            2.976042,
+            2.625033,
+            2.362329
+          ],
+          "p50_ms": 2.625033,
+          "p95_ms": 2.976042,
+          "request_sha256": "0b7e4fbc524f60a37c6c160523cc36fbd1290f82ddd7e3a157944a2da52d455f",
+          "result_sha256": "ad49ffd8509c5e24822e742a1e82880e706342cc1c87cd76c83531d50da046f9",
+          "result_rows": 5,
+          "documents_examined": 100000045,
+          "collection_count": 100000045,
+          "documents_examined_source": "collection count",
+          "proof_hits": null,
+          "sample_results": [
+            {
+              "_id": "closed",
+              "n": 24977629,
+              "total": 249727370314.50903
+            },
+            {
+              "_id": "new",
+              "n": 25009689,
+              "total": 250233707491.601
+            },
+            {
+              "_id": "paid",
+              "n": 25008437,
+              "total": 250034004489.92096
+            },
+            {
+              "_id": "shipped",
+              "n": 25004240,
+              "total": 250011060623.60144
+            },
+            {
+              "_id": null,
+              "n": 50,
+              "total": 0
+            }
+          ]
+        }
+      },
+      "ratio": null,
+      "documents_examined": 100000045,
+      "sidecar_rows_1m": 1000000,
+      "sidecar_rows_100m": 100000045,
+      "sidecar_matches_count": true,
+      "plan_source": "materialized group sidecar; covered rows must equal collection count",
+      "verdict": "PASS",
+      "owner": null
+    },
+    {
+      "id": "new-global-set",
+      "lane": "C",
+      "plan": "global-plan",
+      "pipeline": [
+        {
+          "$set": {
+            "label": {
+              "$toUpper": [
+                "$status"
+              ]
+            }
+          }
+        },
+        {
+          "$sort": {
+            "_id": 1
+          }
+        },
+        {
+          "$limit": 1000
+        }
+      ],
+      "budget_ms": null,
+      "sizes": {
+        "1m": {
+          "ok": true,
+          "cold_ms": 5442.768979,
+          "build_ms": null,
+          "read_ms": 5442.768979,
+          "warm_ms": [
+            5439.840581,
+            5280.846776,
+            5360.819536
+          ],
+          "p50_ms": 5360.819536,
+          "p95_ms": 5439.840581,
+          "request_sha256": "24149bc6a9ae15c49e1a24e6be8a8c969ae19a7a97624589d1f3805199988ef6",
+          "result_sha256": "38494d7bcabcde0ca45b9124e413cab9b7243cc7f4b64fe5c963223c83d426d6",
+          "result_rows": 1000,
+          "documents_examined": 1000000,
+          "collection_count": 1000000,
+          "documents_examined_source": "collection count",
+          "proof_hits": null,
+          "sample_results": [
+            {
+              "_id": "u0000000",
+              "blob": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "email": "user0000000@example.com",
+              "label": "INACTIVE",
+              "n": 0,
+              "name": "User 0",
+              "status": "inactive",
+              "tenant": 0
+            },
+            {
+              "_id": "u0000001",
+              "blob": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "email": "user0000001@example.com",
+              "label": "ACTIVE",
+              "n": 1,
+              "name": "User 1",
+              "status": "active",
+              "tenant": 1
+            },
+            {
+              "_id": "u0000002",
+              "blob": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "email": "user0000002@example.com",
+              "label": "ACTIVE",
+              "n": 2,
+              "name": "User 2",
+              "status": "active",
+              "tenant": 2
+            },
+            {
+              "_id": "u0000003",
+              "blob": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "email": "user0000003@example.com",
+              "label": "INACTIVE",
+              "n": 3,
+              "name": "User 3",
+              "status": "inactive",
+              "tenant": 3
+            },
+            {
+              "_id": "u0000004",
+              "blob": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "email": "user0000004@example.com",
+              "label": "ACTIVE",
+              "n": 4,
+              "name": "User 4",
+              "status": "active",
+              "tenant": 4
+            }
+          ]
+        }
+      },
+      "ratio": null,
+      "documents_examined": 1000000,
+      "plan_source": "native partial state / global plan / raw scan; no ratio and never labelled PASS",
+      "verdict": "MEASURED",
+      "owner": "T7"
+    },
+    {
+      "id": "new-count-metadata",
+      "lane": "B",
+      "plan": "count-metadata",
+      "pipeline": [
+        {
+          "$count": "n"
+        }
+      ],
+      "budget_ms": null,
+      "sizes": {
+        "1m": {
+          "ok": true,
+          "cold_ms": 4.067671,
+          "build_ms": null,
+          "read_ms": 4.067671,
+          "warm_ms": [
+            0.931242,
+            0.85445,
+            0.706427
+          ],
+          "p50_ms": 0.85445,
+          "p95_ms": 0.931242,
+          "request_sha256": "6a295c07bc110442dccfbe25df28a4227d19e4fd8f1fd0a5b04ef5209bda2efb",
+          "result_sha256": "09450466dbbcc110664550da142b3dd749391dfb7e8de93164a7840c46c4b243",
+          "result_rows": 1,
+          "documents_examined": 1000000,
+          "collection_count": 1000000,
+          "documents_examined_source": "collection count",
+          "proof_hits": null,
+          "sample_results": [
+            {
+              "n": 1000000
+            }
+          ]
+        },
+        "100m": {
+          "ok": true,
+          "cold_ms": 4.29765,
+          "build_ms": null,
+          "read_ms": 4.29765,
+          "warm_ms": [
+            0.89021,
+            0.720157,
+            0.718594
+          ],
+          "p50_ms": 0.720157,
+          "p95_ms": 0.89021,
+          "request_sha256": "6a295c07bc110442dccfbe25df28a4227d19e4fd8f1fd0a5b04ef5209bda2efb",
+          "result_sha256": "637fa31bd9836e855078ea2748b817f7b5ed0829d7ece154a17ef3cd1e3d2aef",
+          "result_rows": 1,
+          "documents_examined": 100000045,
+          "collection_count": 100000045,
+          "documents_examined_source": "collection count",
+          "proof_hits": null,
+          "sample_results": [
+            {
+              "n": 100000045
+            }
+          ]
+        }
+      },
+      "ratio": null,
+      "documents_examined": 100000045,
+      "sidecar_rows_1m": 1000000,
+      "sidecar_rows_100m": 100000045,
+      "sidecar_matches_count": true,
+      "plan_source": "materialized group sidecar; covered rows must equal collection count",
+      "verdict": "PASS",
+      "owner": null
+    },
+    {
+      "id": "new-global-time-bucket-gapfill",
+      "lane": "C",
+      "plan": "global-plan",
+      "pipeline": [
+        {
+          "$match": {
+            "n": {
+              "$gte": 0,
+              "$lt": 6
+            }
+          }
+        },
+        {
+          "$addFields": {
+            "ts": {
+              "$toDate": {
+                "$add": [
+                  1700000000000,
+                  {
+                    "$multiply": [
+                      "$n",
+                      60000
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "$timeBucketGapfill": {
+            "field": "ts",
+            "unit": "minute",
+            "bounds": [
+              {
+                "$date": {
+                  "$numberLong": "1700000000000"
+                }
+              },
+              {
+                "$date": {
+                  "$numberLong": "1700000300000"
+                }
+              }
+            ],
+            "output": {
+              "n": {
+                "method": "linear"
+              }
+            }
+          }
+        }
+      ],
+      "budget_ms": null,
+      "sizes": {
+        "1m": {
+          "ok": true,
+          "cold_ms": 3050.420553,
+          "build_ms": null,
+          "read_ms": 3050.420553,
+          "warm_ms": [
+            3082.979715,
+            3336.188998,
+            2989.561904
+          ],
+          "p50_ms": 3082.979715,
+          "p95_ms": 3336.188998,
+          "request_sha256": "c7795f27f916f7e1710905ad5ce1e9a4d1582bbcb71bc5b537a5564c060f06c2",
+          "result_sha256": "2a8d079397178e4e3f1ee7e795b1a07f9dd748e6ad78b46dac52db719ea7c0dd",
+          "result_rows": 6,
+          "documents_examined": 1000000,
+          "collection_count": 1000000,
+          "documents_examined_source": "collection count",
+          "proof_hits": null,
+          "sample_results": [
+            {
+              "_id": "u0000000",
+              "blob": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "email": "user0000000@example.com",
+              "n": 0,
+              "name": "User 0",
+              "status": "inactive",
+              "tenant": 0,
+              "ts": {
+                "$date": {
+                  "$numberLong": "1700000000000"
+                }
+              }
+            },
+            {
+              "_id": "u0000001",
+              "blob": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "email": "user0000001@example.com",
+              "n": 1,
+              "name": "User 1",
+              "status": "active",
+              "tenant": 1,
+              "ts": {
+                "$date": {
+                  "$numberLong": "1700000060000"
+                }
+              }
+            },
+            {
+              "_id": "u0000002",
+              "blob": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "email": "user0000002@example.com",
+              "n": 2,
+              "name": "User 2",
+              "status": "active",
+              "tenant": 2,
+              "ts": {
+                "$date": {
+                  "$numberLong": "1700000120000"
+                }
+              }
+            },
+            {
+              "_id": "u0000003",
+              "blob": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "email": "user0000003@example.com",
+              "n": 3,
+              "name": "User 3",
+              "status": "inactive",
+              "tenant": 3,
+              "ts": {
+                "$date": {
+                  "$numberLong": "1700000180000"
+                }
+              }
+            },
+            {
+              "_id": "u0000004",
+              "blob": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "email": "user0000004@example.com",
+              "n": 4,
+              "name": "User 4",
+              "status": "active",
+              "tenant": 4,
+              "ts": {
+                "$date": {
+                  "$numberLong": "1700000240000"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "ratio": null,
+      "documents_examined": 1000000,
+      "plan_source": "native partial state / global plan / raw scan; no ratio and never labelled PASS",
+      "verdict": "MEASURED",
+      "owner": "T7"
+    },
+    {
+      "id": "new-out-contract-gap",
+      "lane": "C",
+      "plan": "write-coordinator",
+      "pipeline": [
+        {
+          "$match": {
+            "_id": "u0000002"
+          }
+        },
+        {
+          "$out": "contract-gap-out"
+        }
+      ],
+      "budget_ms": null,
+      "sizes": {
+        "1m": {
+          "ok": true,
+          "cold_ms": 1.884361,
+          "build_ms": null,
+          "read_ms": 1.884361,
+          "warm_ms": [
+            1.178727,
+            0.915184,
+            1.004818
+          ],
+          "p50_ms": 1.004818,
+          "p95_ms": 1.178727,
+          "request_sha256": "694c094410801b4d1936e27c97ef0eb7456d007a8a4046003350f631ded5f38b",
+          "result_sha256": "f4f363106b7a359a5e0e5e159d7771ab8d460d8b8f6206a77da79b995b7ac468",
+          "result_rows": 0,
+          "documents_examined": 1000000,
+          "collection_count": 1000000,
+          "documents_examined_source": "collection count",
+          "proof_hits": null,
+          "sample_results": []
+        }
+      },
+      "ratio": null,
+      "documents_examined": 1000000,
+      "plan_source": "native partial state / global plan / raw scan; no ratio and never labelled PASS",
+      "verdict": "MEASURED",
+      "owner": "T7"
+    },
+    {
+      "id": "new-merge-contract-gap",
+      "lane": "C",
+      "plan": "write-coordinator",
+      "pipeline": [
+        {
+          "$match": {
+            "_id": "u0000002"
+          }
+        },
+        {
+          "$merge": {
+            "into": "contract-gap-merge",
+            "on": "_id"
+          }
+        }
+      ],
+      "budget_ms": null,
+      "sizes": {
+        "1m": {
+          "ok": true,
+          "cold_ms": 1.753293,
+          "build_ms": null,
+          "read_ms": 1.753293,
+          "warm_ms": [
+            1.186218,
+            0.923055,
+            0.879477
+          ],
+          "p50_ms": 0.923055,
+          "p95_ms": 1.186218,
+          "request_sha256": "6065d3ce4d3fdf523b83b9bff2243a2f70520dc61f611e809f4376fac089f133",
+          "result_sha256": "3b061855a50bc3f65bef93569628bb61c4675ee2df6917ee61afa02be0e1fdf6",
+          "result_rows": 0,
+          "documents_examined": 1000000,
+          "collection_count": 1000000,
+          "documents_examined_source": "collection count",
+          "proof_hits": null,
+          "sample_results": []
+        }
+      },
+      "ratio": null,
+      "documents_examined": 1000000,
+      "plan_source": "native partial state / global plan / raw scan; no ratio and never labelled PASS",
+      "verdict": "MEASURED",
+      "owner": "T7"
+    },
+    {
+      "id": "new-100m-smoke-native-first-last",
+      "lane": "C",
+      "plan": "native-sidecar-smoke",
+      "pipeline": [
+        {
+          "$group": {
+            "_id": "$status",
+            "first": {
+              "$first": "$_id"
+            },
+            "last": {
+              "$last": "$_id"
+            },
+            "_rows": {
+              "$sum": 1
+            }
+          }
+        },
+        {
+          "$sort": {
+            "_id": 1
+          }
+        }
+      ],
+      "budget_ms": null,
+      "sizes": {
+        "100m": {
+          "ok": true,
+          "cold_ms": 2465.772118,
+          "build_ms": 0.0,
+          "read_ms": 2465.772118,
+          "warm_ms": [],
+          "p50_ms": null,
+          "p95_ms": null,
+          "request_sha256": "53f111655e51bb93d6710df997cae4d3d82acc573defe587ad4ba02c0abf455b",
+          "result_sha256": "6870c6461384b266d78fad202bdf6916df8dae82c8a2be20948dfb6a1b3353f6",
+          "result_rows": 5,
+          "documents_examined": 218160,
+          "collection_count": 100000045,
+          "documents_examined_source": "sidecar state bucket rows read (sum of group_sidecar done), not collection documents",
+          "proof_hits": null,
+          "sample_results": [
+            {
+              "_id": null,
+              "_rows": 1050,
+              "first": "perf-1796572736845343409-batch-200",
+              "last": "perf-1796572736845343409-single-99"
+            },
+            {
+              "_id": "closed",
+              "_rows": 24977630,
+              "first": "gh-34495359375-s00",
+              "last": "gh-34538975124-s09"
+            },
+            {
+              "_id": "new",
+              "_rows": 25009690,
+              "first": "gh-34495359370-s00",
+              "last": "gh-34538975121-s09"
+            },
+            {
+              "_id": "paid",
+              "_rows": 25008440,
+              "first": "gh-34495359374-s00",
+              "last": "gh-34538975088-s09"
+            },
+            {
+              "_id": "shipped",
+              "_rows": 25004240,
+              "first": "gh-34495359384-s00",
+              "last": "gh-34538975108-s09"
+            }
+          ],
+          "restricted": true,
+          "grouped_rows_sum": 100001050,
+          "row_delta": 1005,
+          "restriction_reason": "grouped _rows sum 100,001,050 vs collection_count 100,000,045; 1,005 extra rows with missing status; prebuilt/stale sidecar state; smoke only, not a count gate"
+        }
+      },
+      "ratio": null,
+      "documents_examined": 218160,
+      "plan_source": "native partial state / global plan / raw scan; no ratio and never labelled PASS",
+      "verdict": "MEASURED",
+      "owner": "T7"
+    },
+    {
+      "id": "new-routed-gauge",
+      "lane": "A",
+      "plan": "routed-aggregate",
+      "pipeline": [
+        {
+          "$match": {
+            "_id": {
+              "$in": [
+                "u0000002",
+                "gh-34495359374-s00"
+              ]
+            }
+          }
+        },
+        {
+          "$addFields": {
+            "worker_0": {
+              "$add": [
+                0,
+                1
+              ]
+            },
+            "worker_1": {
+              "$add": [
+                1,
+                1
+              ]
+            },
+            "worker_2": {
+              "$add": [
+                2,
+                1
+              ]
+            },
+            "worker_3": {
+              "$add": [
+                3,
+                1
+              ]
+            },
+            "worker_4": {
+              "$add": [
+                4,
+                1
+              ]
+            },
+            "worker_5": {
+              "$add": [
+                5,
+                1
+              ]
+            },
+            "worker_6": {
+              "$add": [
+                6,
+                1
+              ]
+            },
+            "worker_7": {
+              "$add": [
+                7,
+                1
+              ]
+            },
+            "worker_8": {
+              "$add": [
+                8,
+                1
+              ]
+            },
+            "worker_9": {
+              "$add": [
+                9,
+                1
+              ]
+            },
+            "worker_10": {
+              "$add": [
+                10,
+                1
+              ]
+            },
+            "worker_11": {
+              "$add": [
+                11,
+                1
+              ]
+            },
+            "worker_12": {
+              "$add": [
+                12,
+                1
+              ]
+            },
+            "worker_13": {
+              "$add": [
+                13,
+                1
+              ]
+            },
+            "worker_14": {
+              "$add": [
+                14,
+                1
+              ]
+            },
+            "worker_15": {
+              "$add": [
+                15,
+                1
+              ]
+            },
+            "worker_16": {
+              "$add": [
+                16,
+                1
+              ]
+            },
+            "worker_17": {
+              "$add": [
+                17,
+                1
+              ]
+            },
+            "worker_18": {
+              "$add": [
+                18,
+                1
+              ]
+            },
+            "worker_19": {
+              "$add": [
+                19,
+                1
+              ]
+            },
+            "worker_20": {
+              "$add": [
+                20,
+                1
+              ]
+            },
+            "worker_21": {
+              "$add": [
+                21,
+                1
+              ]
+            },
+            "worker_22": {
+              "$add": [
+                22,
+                1
+              ]
+            },
+            "worker_23": {
+              "$add": [
+                23,
+                1
+              ]
+            },
+            "worker_24": {
+              "$add": [
+                24,
+                1
+              ]
+            },
+            "worker_25": {
+              "$add": [
+                25,
+                1
+              ]
+            },
+            "worker_26": {
+              "$add": [
+                26,
+                1
+              ]
+            },
+            "worker_27": {
+              "$add": [
+                27,
+                1
+              ]
+            },
+            "worker_28": {
+              "$add": [
+                28,
+                1
+              ]
+            },
+            "worker_29": {
+              "$add": [
+                29,
+                1
+              ]
+            },
+            "worker_30": {
+              "$add": [
+                30,
+                1
+              ]
+            },
+            "worker_31": {
+              "$add": [
+                31,
+                1
+              ]
+            },
+            "worker_32": {
+              "$add": [
+                32,
+                1
+              ]
+            },
+            "worker_33": {
+              "$add": [
+                33,
+                1
+              ]
+            },
+            "worker_34": {
+              "$add": [
+                34,
+                1
+              ]
+            },
+            "worker_35": {
+              "$add": [
+                35,
+                1
+              ]
+            },
+            "worker_36": {
+              "$add": [
+                36,
+                1
+              ]
+            },
+            "worker_37": {
+              "$add": [
+                37,
+                1
+              ]
+            },
+            "worker_38": {
+              "$add": [
+                38,
+                1
+              ]
+            },
+            "worker_39": {
+              "$add": [
+                39,
+                1
+              ]
+            },
+            "worker_40": {
+              "$add": [
+                40,
+                1
+              ]
+            },
+            "worker_41": {
+              "$add": [
+                41,
+                1
+              ]
+            },
+            "worker_42": {
+              "$add": [
+                42,
+                1
+              ]
+            },
+            "worker_43": {
+              "$add": [
+                43,
+                1
+              ]
+            },
+            "worker_44": {
+              "$add": [
+                44,
+                1
+              ]
+            },
+            "worker_45": {
+              "$add": [
+                45,
+                1
+              ]
+            },
+            "worker_46": {
+              "$add": [
+                46,
+                1
+              ]
+            },
+            "worker_47": {
+              "$add": [
+                47,
+                1
+              ]
+            },
+            "worker_48": {
+              "$add": [
+                48,
+                1
+              ]
+            },
+            "worker_49": {
+              "$add": [
+                49,
+                1
+              ]
+            },
+            "worker_50": {
+              "$add": [
+                50,
+                1
+              ]
+            },
+            "worker_51": {
+              "$add": [
+                51,
+                1
+              ]
+            },
+            "worker_52": {
+              "$add": [
+                52,
+                1
+              ]
+            },
+            "worker_53": {
+              "$add": [
+                53,
+                1
+              ]
+            },
+            "worker_54": {
+              "$add": [
+                54,
+                1
+              ]
+            },
+            "worker_55": {
+              "$add": [
+                55,
+                1
+              ]
+            },
+            "worker_56": {
+              "$add": [
+                56,
+                1
+              ]
+            },
+            "worker_57": {
+              "$add": [
+                57,
+                1
+              ]
+            },
+            "worker_58": {
+              "$add": [
+                58,
+                1
+              ]
+            },
+            "worker_59": {
+              "$add": [
+                59,
+                1
+              ]
+            },
+            "worker_60": {
+              "$add": [
+                60,
+                1
+              ]
+            },
+            "worker_61": {
+              "$add": [
+                61,
+                1
+              ]
+            },
+            "worker_62": {
+              "$add": [
+                62,
+                1
+              ]
+            },
+            "worker_63": {
+              "$add": [
+                63,
+                1
+              ]
+            },
+            "worker_64": {
+              "$add": [
+                64,
+                1
+              ]
+            },
+            "worker_65": {
+              "$add": [
+                65,
+                1
+              ]
+            },
+            "worker_66": {
+              "$add": [
+                66,
+                1
+              ]
+            },
+            "worker_67": {
+              "$add": [
+                67,
+                1
+              ]
+            },
+            "worker_68": {
+              "$add": [
+                68,
+                1
+              ]
+            },
+            "worker_69": {
+              "$add": [
+                69,
+                1
+              ]
+            },
+            "worker_70": {
+              "$add": [
+                70,
+                1
+              ]
+            },
+            "worker_71": {
+              "$add": [
+                71,
+                1
+              ]
+            },
+            "worker_72": {
+              "$add": [
+                72,
+                1
+              ]
+            },
+            "worker_73": {
+              "$add": [
+                73,
+                1
+              ]
+            },
+            "worker_74": {
+              "$add": [
+                74,
+                1
+              ]
+            },
+            "worker_75": {
+              "$add": [
+                75,
+                1
+              ]
+            },
+            "worker_76": {
+              "$add": [
+                76,
+                1
+              ]
+            },
+            "worker_77": {
+              "$add": [
+                77,
+                1
+              ]
+            },
+            "worker_78": {
+              "$add": [
+                78,
+                1
+              ]
+            },
+            "worker_79": {
+              "$add": [
+                79,
+                1
+              ]
+            },
+            "worker_80": {
+              "$add": [
+                80,
+                1
+              ]
+            },
+            "worker_81": {
+              "$add": [
+                81,
+                1
+              ]
+            },
+            "worker_82": {
+              "$add": [
+                82,
+                1
+              ]
+            },
+            "worker_83": {
+              "$add": [
+                83,
+                1
+              ]
+            },
+            "worker_84": {
+              "$add": [
+                84,
+                1
+              ]
+            },
+            "worker_85": {
+              "$add": [
+                85,
+                1
+              ]
+            },
+            "worker_86": {
+              "$add": [
+                86,
+                1
+              ]
+            },
+            "worker_87": {
+              "$add": [
+                87,
+                1
+              ]
+            },
+            "worker_88": {
+              "$add": [
+                88,
+                1
+              ]
+            },
+            "worker_89": {
+              "$add": [
+                89,
+                1
+              ]
+            },
+            "worker_90": {
+              "$add": [
+                90,
+                1
+              ]
+            },
+            "worker_91": {
+              "$add": [
+                91,
+                1
+              ]
+            },
+            "worker_92": {
+              "$add": [
+                92,
+                1
+              ]
+            },
+            "worker_93": {
+              "$add": [
+                93,
+                1
+              ]
+            },
+            "worker_94": {
+              "$add": [
+                94,
+                1
+              ]
+            },
+            "worker_95": {
+              "$add": [
+                95,
+                1
+              ]
+            },
+            "worker_96": {
+              "$add": [
+                96,
+                1
+              ]
+            },
+            "worker_97": {
+              "$add": [
+                97,
+                1
+              ]
+            },
+            "worker_98": {
+              "$add": [
+                98,
+                1
+              ]
+            },
+            "worker_99": {
+              "$add": [
+                99,
+                1
+              ]
+            },
+            "worker_100": {
+              "$add": [
+                100,
+                1
+              ]
+            },
+            "worker_101": {
+              "$add": [
+                101,
+                1
+              ]
+            },
+            "worker_102": {
+              "$add": [
+                102,
+                1
+              ]
+            },
+            "worker_103": {
+              "$add": [
+                103,
+                1
+              ]
+            },
+            "worker_104": {
+              "$add": [
+                104,
+                1
+              ]
+            },
+            "worker_105": {
+              "$add": [
+                105,
+                1
+              ]
+            },
+            "worker_106": {
+              "$add": [
+                106,
+                1
+              ]
+            },
+            "worker_107": {
+              "$add": [
+                107,
+                1
+              ]
+            },
+            "worker_108": {
+              "$add": [
+                108,
+                1
+              ]
+            },
+            "worker_109": {
+              "$add": [
+                109,
+                1
+              ]
+            },
+            "worker_110": {
+              "$add": [
+                110,
+                1
+              ]
+            },
+            "worker_111": {
+              "$add": [
+                111,
+                1
+              ]
+            },
+            "worker_112": {
+              "$add": [
+                112,
+                1
+              ]
+            },
+            "worker_113": {
+              "$add": [
+                113,
+                1
+              ]
+            },
+            "worker_114": {
+              "$add": [
+                114,
+                1
+              ]
+            },
+            "worker_115": {
+              "$add": [
+                115,
+                1
+              ]
+            },
+            "worker_116": {
+              "$add": [
+                116,
+                1
+              ]
+            },
+            "worker_117": {
+              "$add": [
+                117,
+                1
+              ]
+            },
+            "worker_118": {
+              "$add": [
+                118,
+                1
+              ]
+            },
+            "worker_119": {
+              "$add": [
+                119,
+                1
+              ]
+            }
+          }
+        },
+        {
+          "$group": {
+            "_id": null,
+            "gauge": {
+              "$gaugeAgg": {
+                "input": {
+                  "$strLenCP": "$_id"
+                },
+                "time": "$n"
+              }
+            }
+          }
+        }
+      ],
+      "budget_ms": 3000,
+      "sizes": {
+        "1m": {
+          "ok": true,
+          "cold_ms": 6.849146,
+          "build_ms": null,
+          "read_ms": 6.849146,
+          "warm_ms": [
+            1.737282,
+            1.410114,
+            1.381451
+          ],
+          "p50_ms": 1.410114,
+          "p95_ms": 1.737282,
+          "request_sha256": "ba3ad9c2549ed8921a45e47ca443f95bc861864cae99e380e46fc9a554cec9be",
+          "result_sha256": "a91abdc576e5cef1b680c50f9183e1a846cfa8a94891a2ae0ff1c350c4273d6f",
+          "result_rows": 1,
+          "documents_examined": 1,
+          "collection_count": 1000000,
+          "documents_examined_source": "routed _id hit",
+          "proof_hits": 1,
+          "sample_results": [
+            {
+              "_id": null,
+              "gauge": {
+                "average": null,
+                "delta": 0,
+                "first": 8,
+                "integral": 0,
+                "last": 8
+              }
+            }
+          ]
+        },
+        "100m": {
+          "ok": true,
+          "cold_ms": 5.001133,
+          "build_ms": null,
+          "read_ms": 5.001133,
+          "warm_ms": [
+            1.782291,
+            1.67384,
+            1.726056
+          ],
+          "p50_ms": 1.726056,
+          "p95_ms": 1.782291,
+          "request_sha256": "ba3ad9c2549ed8921a45e47ca443f95bc861864cae99e380e46fc9a554cec9be",
+          "result_sha256": "c5e9492204befb5def0692644bccbb56502ccd5b9524442e2a9d9221b532830d",
+          "result_rows": 1,
+          "documents_examined": 1,
+          "collection_count": 100000045,
+          "documents_examined_source": "routed _id hit",
+          "proof_hits": 1,
+          "sample_results": [
+            {
+              "_id": null,
+              "gauge": {
+                "average": null,
+                "delta": 0,
+                "first": null,
+                "integral": 0,
+                "last": null
+              }
+            }
+          ]
+        }
+      },
+      "documents_examined": 1,
+      "plan_source": "routed _id aggregate; documents_examined from exact _id hit",
+      "ratio": 0.730183,
+      "verdict": "PASS",
+      "owner": null
+    },
+    {
+      "id": "new-routed-cov",
+      "lane": "A",
+      "plan": "routed-aggregate",
+      "pipeline": [
+        {
+          "$match": {
+            "_id": {
+              "$in": [
+                "u0000002",
+                "gh-34495359374-s00"
+              ]
+            }
+          }
+        },
+        {
+          "$addFields": {
+            "worker_0": {
+              "$add": [
+                0,
+                1
+              ]
+            },
+            "worker_1": {
+              "$add": [
+                1,
+                1
+              ]
+            },
+            "worker_2": {
+              "$add": [
+                2,
+                1
+              ]
+            },
+            "worker_3": {
+              "$add": [
+                3,
+                1
+              ]
+            },
+            "worker_4": {
+              "$add": [
+                4,
+                1
+              ]
+            },
+            "worker_5": {
+              "$add": [
+                5,
+                1
+              ]
+            },
+            "worker_6": {
+              "$add": [
+                6,
+                1
+              ]
+            },
+            "worker_7": {
+              "$add": [
+                7,
+                1
+              ]
+            },
+            "worker_8": {
+              "$add": [
+                8,
+                1
+              ]
+            },
+            "worker_9": {
+              "$add": [
+                9,
+                1
+              ]
+            },
+            "worker_10": {
+              "$add": [
+                10,
+                1
+              ]
+            },
+            "worker_11": {
+              "$add": [
+                11,
+                1
+              ]
+            },
+            "worker_12": {
+              "$add": [
+                12,
+                1
+              ]
+            },
+            "worker_13": {
+              "$add": [
+                13,
+                1
+              ]
+            },
+            "worker_14": {
+              "$add": [
+                14,
+                1
+              ]
+            },
+            "worker_15": {
+              "$add": [
+                15,
+                1
+              ]
+            },
+            "worker_16": {
+              "$add": [
+                16,
+                1
+              ]
+            },
+            "worker_17": {
+              "$add": [
+                17,
+                1
+              ]
+            },
+            "worker_18": {
+              "$add": [
+                18,
+                1
+              ]
+            },
+            "worker_19": {
+              "$add": [
+                19,
+                1
+              ]
+            },
+            "worker_20": {
+              "$add": [
+                20,
+                1
+              ]
+            },
+            "worker_21": {
+              "$add": [
+                21,
+                1
+              ]
+            },
+            "worker_22": {
+              "$add": [
+                22,
+                1
+              ]
+            },
+            "worker_23": {
+              "$add": [
+                23,
+                1
+              ]
+            },
+            "worker_24": {
+              "$add": [
+                24,
+                1
+              ]
+            },
+            "worker_25": {
+              "$add": [
+                25,
+                1
+              ]
+            },
+            "worker_26": {
+              "$add": [
+                26,
+                1
+              ]
+            },
+            "worker_27": {
+              "$add": [
+                27,
+                1
+              ]
+            },
+            "worker_28": {
+              "$add": [
+                28,
+                1
+              ]
+            },
+            "worker_29": {
+              "$add": [
+                29,
+                1
+              ]
+            },
+            "worker_30": {
+              "$add": [
+                30,
+                1
+              ]
+            },
+            "worker_31": {
+              "$add": [
+                31,
+                1
+              ]
+            },
+            "worker_32": {
+              "$add": [
+                32,
+                1
+              ]
+            },
+            "worker_33": {
+              "$add": [
+                33,
+                1
+              ]
+            },
+            "worker_34": {
+              "$add": [
+                34,
+                1
+              ]
+            },
+            "worker_35": {
+              "$add": [
+                35,
+                1
+              ]
+            },
+            "worker_36": {
+              "$add": [
+                36,
+                1
+              ]
+            },
+            "worker_37": {
+              "$add": [
+                37,
+                1
+              ]
+            },
+            "worker_38": {
+              "$add": [
+                38,
+                1
+              ]
+            },
+            "worker_39": {
+              "$add": [
+                39,
+                1
+              ]
+            },
+            "worker_40": {
+              "$add": [
+                40,
+                1
+              ]
+            },
+            "worker_41": {
+              "$add": [
+                41,
+                1
+              ]
+            },
+            "worker_42": {
+              "$add": [
+                42,
+                1
+              ]
+            },
+            "worker_43": {
+              "$add": [
+                43,
+                1
+              ]
+            },
+            "worker_44": {
+              "$add": [
+                44,
+                1
+              ]
+            },
+            "worker_45": {
+              "$add": [
+                45,
+                1
+              ]
+            },
+            "worker_46": {
+              "$add": [
+                46,
+                1
+              ]
+            },
+            "worker_47": {
+              "$add": [
+                47,
+                1
+              ]
+            },
+            "worker_48": {
+              "$add": [
+                48,
+                1
+              ]
+            },
+            "worker_49": {
+              "$add": [
+                49,
+                1
+              ]
+            },
+            "worker_50": {
+              "$add": [
+                50,
+                1
+              ]
+            },
+            "worker_51": {
+              "$add": [
+                51,
+                1
+              ]
+            },
+            "worker_52": {
+              "$add": [
+                52,
+                1
+              ]
+            },
+            "worker_53": {
+              "$add": [
+                53,
+                1
+              ]
+            },
+            "worker_54": {
+              "$add": [
+                54,
+                1
+              ]
+            },
+            "worker_55": {
+              "$add": [
+                55,
+                1
+              ]
+            },
+            "worker_56": {
+              "$add": [
+                56,
+                1
+              ]
+            },
+            "worker_57": {
+              "$add": [
+                57,
+                1
+              ]
+            },
+            "worker_58": {
+              "$add": [
+                58,
+                1
+              ]
+            },
+            "worker_59": {
+              "$add": [
+                59,
+                1
+              ]
+            },
+            "worker_60": {
+              "$add": [
+                60,
+                1
+              ]
+            },
+            "worker_61": {
+              "$add": [
+                61,
+                1
+              ]
+            },
+            "worker_62": {
+              "$add": [
+                62,
+                1
+              ]
+            },
+            "worker_63": {
+              "$add": [
+                63,
+                1
+              ]
+            },
+            "worker_64": {
+              "$add": [
+                64,
+                1
+              ]
+            },
+            "worker_65": {
+              "$add": [
+                65,
+                1
+              ]
+            },
+            "worker_66": {
+              "$add": [
+                66,
+                1
+              ]
+            },
+            "worker_67": {
+              "$add": [
+                67,
+                1
+              ]
+            },
+            "worker_68": {
+              "$add": [
+                68,
+                1
+              ]
+            },
+            "worker_69": {
+              "$add": [
+                69,
+                1
+              ]
+            },
+            "worker_70": {
+              "$add": [
+                70,
+                1
+              ]
+            },
+            "worker_71": {
+              "$add": [
+                71,
+                1
+              ]
+            },
+            "worker_72": {
+              "$add": [
+                72,
+                1
+              ]
+            },
+            "worker_73": {
+              "$add": [
+                73,
+                1
+              ]
+            },
+            "worker_74": {
+              "$add": [
+                74,
+                1
+              ]
+            },
+            "worker_75": {
+              "$add": [
+                75,
+                1
+              ]
+            },
+            "worker_76": {
+              "$add": [
+                76,
+                1
+              ]
+            },
+            "worker_77": {
+              "$add": [
+                77,
+                1
+              ]
+            },
+            "worker_78": {
+              "$add": [
+                78,
+                1
+              ]
+            },
+            "worker_79": {
+              "$add": [
+                79,
+                1
+              ]
+            },
+            "worker_80": {
+              "$add": [
+                80,
+                1
+              ]
+            },
+            "worker_81": {
+              "$add": [
+                81,
+                1
+              ]
+            },
+            "worker_82": {
+              "$add": [
+                82,
+                1
+              ]
+            },
+            "worker_83": {
+              "$add": [
+                83,
+                1
+              ]
+            },
+            "worker_84": {
+              "$add": [
+                84,
+                1
+              ]
+            },
+            "worker_85": {
+              "$add": [
+                85,
+                1
+              ]
+            },
+            "worker_86": {
+              "$add": [
+                86,
+                1
+              ]
+            },
+            "worker_87": {
+              "$add": [
+                87,
+                1
+              ]
+            },
+            "worker_88": {
+              "$add": [
+                88,
+                1
+              ]
+            },
+            "worker_89": {
+              "$add": [
+                89,
+                1
+              ]
+            },
+            "worker_90": {
+              "$add": [
+                90,
+                1
+              ]
+            },
+            "worker_91": {
+              "$add": [
+                91,
+                1
+              ]
+            },
+            "worker_92": {
+              "$add": [
+                92,
+                1
+              ]
+            },
+            "worker_93": {
+              "$add": [
+                93,
+                1
+              ]
+            },
+            "worker_94": {
+              "$add": [
+                94,
+                1
+              ]
+            },
+            "worker_95": {
+              "$add": [
+                95,
+                1
+              ]
+            },
+            "worker_96": {
+              "$add": [
+                96,
+                1
+              ]
+            },
+            "worker_97": {
+              "$add": [
+                97,
+                1
+              ]
+            },
+            "worker_98": {
+              "$add": [
+                98,
+                1
+              ]
+            },
+            "worker_99": {
+              "$add": [
+                99,
+                1
+              ]
+            },
+            "worker_100": {
+              "$add": [
+                100,
+                1
+              ]
+            },
+            "worker_101": {
+              "$add": [
+                101,
+                1
+              ]
+            },
+            "worker_102": {
+              "$add": [
+                102,
+                1
+              ]
+            },
+            "worker_103": {
+              "$add": [
+                103,
+                1
+              ]
+            },
+            "worker_104": {
+              "$add": [
+                104,
+                1
+              ]
+            },
+            "worker_105": {
+              "$add": [
+                105,
+                1
+              ]
+            },
+            "worker_106": {
+              "$add": [
+                106,
+                1
+              ]
+            },
+            "worker_107": {
+              "$add": [
+                107,
+                1
+              ]
+            },
+            "worker_108": {
+              "$add": [
+                108,
+                1
+              ]
+            },
+            "worker_109": {
+              "$add": [
+                109,
+                1
+              ]
+            },
+            "worker_110": {
+              "$add": [
+                110,
+                1
+              ]
+            },
+            "worker_111": {
+              "$add": [
+                111,
+                1
+              ]
+            },
+            "worker_112": {
+              "$add": [
+                112,
+                1
+              ]
+            },
+            "worker_113": {
+              "$add": [
+                113,
+                1
+              ]
+            },
+            "worker_114": {
+              "$add": [
+                114,
+                1
+              ]
+            },
+            "worker_115": {
+              "$add": [
+                115,
+                1
+              ]
+            },
+            "worker_116": {
+              "$add": [
+                116,
+                1
+              ]
+            },
+            "worker_117": {
+              "$add": [
+                117,
+                1
+              ]
+            },
+            "worker_118": {
+              "$add": [
+                118,
+                1
+              ]
+            },
+            "worker_119": {
+              "$add": [
+                119,
+                1
+              ]
+            }
+          }
+        },
+        {
+          "$group": {
+            "_id": null,
+            "cov": {
+              "$covariance": {
+                "x": {
+                  "$strLenCP": "$_id"
+                },
+                "y": "$n"
+              }
+            }
+          }
+        }
+      ],
+      "budget_ms": 3000,
+      "sizes": {
+        "1m": {
+          "ok": true,
+          "cold_ms": 7.691085,
+          "build_ms": null,
+          "read_ms": 7.691085,
+          "warm_ms": [
+            1.743022,
+            1.429348,
+            1.353931
+          ],
+          "p50_ms": 1.429348,
+          "p95_ms": 1.743022,
+          "request_sha256": "1fd92c4b35fd12bbeb084d35c39935659b5fd9547e6fc83b7305478482a77348",
+          "result_sha256": "e592448886851d285f5f6753a3d4bd71ea1c3b121f68505a0a5a19db5304dfb9",
+          "result_rows": 1,
+          "documents_examined": 1,
+          "collection_count": 1000000,
+          "documents_examined_source": "routed _id hit",
+          "proof_hits": 1,
+          "sample_results": [
+            {
+              "_id": null,
+              "cov": null
+            }
+          ]
+        },
+        "100m": {
+          "ok": true,
+          "cold_ms": 5.477567,
+          "build_ms": null,
+          "read_ms": 5.477567,
+          "warm_ms": [
+            1.80648,
+            1.410149,
+            1.381188
+          ],
+          "p50_ms": 1.410149,
+          "p95_ms": 1.80648,
+          "request_sha256": "1fd92c4b35fd12bbeb084d35c39935659b5fd9547e6fc83b7305478482a77348",
+          "result_sha256": "e592448886851d285f5f6753a3d4bd71ea1c3b121f68505a0a5a19db5304dfb9",
+          "result_rows": 1,
+          "documents_examined": 1,
+          "collection_count": 100000045,
+          "documents_examined_source": "routed _id hit",
+          "proof_hits": 1,
+          "sample_results": [
+            {
+              "_id": null,
+              "cov": null
+            }
+          ]
+        }
+      },
+      "documents_examined": 1,
+      "plan_source": "routed _id aggregate; documents_examined from exact _id hit",
+      "ratio": 0.712197,
+      "verdict": "PASS",
+      "owner": null
+    },
+    {
+      "id": "new-routed-reg",
+      "lane": "A",
+      "plan": "routed-aggregate",
+      "pipeline": [
+        {
+          "$match": {
+            "_id": {
+              "$in": [
+                "u0000002",
+                "gh-34495359374-s00"
+              ]
+            }
+          }
+        },
+        {
+          "$addFields": {
+            "worker_0": {
+              "$add": [
+                0,
+                1
+              ]
+            },
+            "worker_1": {
+              "$add": [
+                1,
+                1
+              ]
+            },
+            "worker_2": {
+              "$add": [
+                2,
+                1
+              ]
+            },
+            "worker_3": {
+              "$add": [
+                3,
+                1
+              ]
+            },
+            "worker_4": {
+              "$add": [
+                4,
+                1
+              ]
+            },
+            "worker_5": {
+              "$add": [
+                5,
+                1
+              ]
+            },
+            "worker_6": {
+              "$add": [
+                6,
+                1
+              ]
+            },
+            "worker_7": {
+              "$add": [
+                7,
+                1
+              ]
+            },
+            "worker_8": {
+              "$add": [
+                8,
+                1
+              ]
+            },
+            "worker_9": {
+              "$add": [
+                9,
+                1
+              ]
+            },
+            "worker_10": {
+              "$add": [
+                10,
+                1
+              ]
+            },
+            "worker_11": {
+              "$add": [
+                11,
+                1
+              ]
+            },
+            "worker_12": {
+              "$add": [
+                12,
+                1
+              ]
+            },
+            "worker_13": {
+              "$add": [
+                13,
+                1
+              ]
+            },
+            "worker_14": {
+              "$add": [
+                14,
+                1
+              ]
+            },
+            "worker_15": {
+              "$add": [
+                15,
+                1
+              ]
+            },
+            "worker_16": {
+              "$add": [
+                16,
+                1
+              ]
+            },
+            "worker_17": {
+              "$add": [
+                17,
+                1
+              ]
+            },
+            "worker_18": {
+              "$add": [
+                18,
+                1
+              ]
+            },
+            "worker_19": {
+              "$add": [
+                19,
+                1
+              ]
+            },
+            "worker_20": {
+              "$add": [
+                20,
+                1
+              ]
+            },
+            "worker_21": {
+              "$add": [
+                21,
+                1
+              ]
+            },
+            "worker_22": {
+              "$add": [
+                22,
+                1
+              ]
+            },
+            "worker_23": {
+              "$add": [
+                23,
+                1
+              ]
+            },
+            "worker_24": {
+              "$add": [
+                24,
+                1
+              ]
+            },
+            "worker_25": {
+              "$add": [
+                25,
+                1
+              ]
+            },
+            "worker_26": {
+              "$add": [
+                26,
+                1
+              ]
+            },
+            "worker_27": {
+              "$add": [
+                27,
+                1
+              ]
+            },
+            "worker_28": {
+              "$add": [
+                28,
+                1
+              ]
+            },
+            "worker_29": {
+              "$add": [
+                29,
+                1
+              ]
+            },
+            "worker_30": {
+              "$add": [
+                30,
+                1
+              ]
+            },
+            "worker_31": {
+              "$add": [
+                31,
+                1
+              ]
+            },
+            "worker_32": {
+              "$add": [
+                32,
+                1
+              ]
+            },
+            "worker_33": {
+              "$add": [
+                33,
+                1
+              ]
+            },
+            "worker_34": {
+              "$add": [
+                34,
+                1
+              ]
+            },
+            "worker_35": {
+              "$add": [
+                35,
+                1
+              ]
+            },
+            "worker_36": {
+              "$add": [
+                36,
+                1
+              ]
+            },
+            "worker_37": {
+              "$add": [
+                37,
+                1
+              ]
+            },
+            "worker_38": {
+              "$add": [
+                38,
+                1
+              ]
+            },
+            "worker_39": {
+              "$add": [
+                39,
+                1
+              ]
+            },
+            "worker_40": {
+              "$add": [
+                40,
+                1
+              ]
+            },
+            "worker_41": {
+              "$add": [
+                41,
+                1
+              ]
+            },
+            "worker_42": {
+              "$add": [
+                42,
+                1
+              ]
+            },
+            "worker_43": {
+              "$add": [
+                43,
+                1
+              ]
+            },
+            "worker_44": {
+              "$add": [
+                44,
+                1
+              ]
+            },
+            "worker_45": {
+              "$add": [
+                45,
+                1
+              ]
+            },
+            "worker_46": {
+              "$add": [
+                46,
+                1
+              ]
+            },
+            "worker_47": {
+              "$add": [
+                47,
+                1
+              ]
+            },
+            "worker_48": {
+              "$add": [
+                48,
+                1
+              ]
+            },
+            "worker_49": {
+              "$add": [
+                49,
+                1
+              ]
+            },
+            "worker_50": {
+              "$add": [
+                50,
+                1
+              ]
+            },
+            "worker_51": {
+              "$add": [
+                51,
+                1
+              ]
+            },
+            "worker_52": {
+              "$add": [
+                52,
+                1
+              ]
+            },
+            "worker_53": {
+              "$add": [
+                53,
+                1
+              ]
+            },
+            "worker_54": {
+              "$add": [
+                54,
+                1
+              ]
+            },
+            "worker_55": {
+              "$add": [
+                55,
+                1
+              ]
+            },
+            "worker_56": {
+              "$add": [
+                56,
+                1
+              ]
+            },
+            "worker_57": {
+              "$add": [
+                57,
+                1
+              ]
+            },
+            "worker_58": {
+              "$add": [
+                58,
+                1
+              ]
+            },
+            "worker_59": {
+              "$add": [
+                59,
+                1
+              ]
+            },
+            "worker_60": {
+              "$add": [
+                60,
+                1
+              ]
+            },
+            "worker_61": {
+              "$add": [
+                61,
+                1
+              ]
+            },
+            "worker_62": {
+              "$add": [
+                62,
+                1
+              ]
+            },
+            "worker_63": {
+              "$add": [
+                63,
+                1
+              ]
+            },
+            "worker_64": {
+              "$add": [
+                64,
+                1
+              ]
+            },
+            "worker_65": {
+              "$add": [
+                65,
+                1
+              ]
+            },
+            "worker_66": {
+              "$add": [
+                66,
+                1
+              ]
+            },
+            "worker_67": {
+              "$add": [
+                67,
+                1
+              ]
+            },
+            "worker_68": {
+              "$add": [
+                68,
+                1
+              ]
+            },
+            "worker_69": {
+              "$add": [
+                69,
+                1
+              ]
+            },
+            "worker_70": {
+              "$add": [
+                70,
+                1
+              ]
+            },
+            "worker_71": {
+              "$add": [
+                71,
+                1
+              ]
+            },
+            "worker_72": {
+              "$add": [
+                72,
+                1
+              ]
+            },
+            "worker_73": {
+              "$add": [
+                73,
+                1
+              ]
+            },
+            "worker_74": {
+              "$add": [
+                74,
+                1
+              ]
+            },
+            "worker_75": {
+              "$add": [
+                75,
+                1
+              ]
+            },
+            "worker_76": {
+              "$add": [
+                76,
+                1
+              ]
+            },
+            "worker_77": {
+              "$add": [
+                77,
+                1
+              ]
+            },
+            "worker_78": {
+              "$add": [
+                78,
+                1
+              ]
+            },
+            "worker_79": {
+              "$add": [
+                79,
+                1
+              ]
+            },
+            "worker_80": {
+              "$add": [
+                80,
+                1
+              ]
+            },
+            "worker_81": {
+              "$add": [
+                81,
+                1
+              ]
+            },
+            "worker_82": {
+              "$add": [
+                82,
+                1
+              ]
+            },
+            "worker_83": {
+              "$add": [
+                83,
+                1
+              ]
+            },
+            "worker_84": {
+              "$add": [
+                84,
+                1
+              ]
+            },
+            "worker_85": {
+              "$add": [
+                85,
+                1
+              ]
+            },
+            "worker_86": {
+              "$add": [
+                86,
+                1
+              ]
+            },
+            "worker_87": {
+              "$add": [
+                87,
+                1
+              ]
+            },
+            "worker_88": {
+              "$add": [
+                88,
+                1
+              ]
+            },
+            "worker_89": {
+              "$add": [
+                89,
+                1
+              ]
+            },
+            "worker_90": {
+              "$add": [
+                90,
+                1
+              ]
+            },
+            "worker_91": {
+              "$add": [
+                91,
+                1
+              ]
+            },
+            "worker_92": {
+              "$add": [
+                92,
+                1
+              ]
+            },
+            "worker_93": {
+              "$add": [
+                93,
+                1
+              ]
+            },
+            "worker_94": {
+              "$add": [
+                94,
+                1
+              ]
+            },
+            "worker_95": {
+              "$add": [
+                95,
+                1
+              ]
+            },
+            "worker_96": {
+              "$add": [
+                96,
+                1
+              ]
+            },
+            "worker_97": {
+              "$add": [
+                97,
+                1
+              ]
+            },
+            "worker_98": {
+              "$add": [
+                98,
+                1
+              ]
+            },
+            "worker_99": {
+              "$add": [
+                99,
+                1
+              ]
+            },
+            "worker_100": {
+              "$add": [
+                100,
+                1
+              ]
+            },
+            "worker_101": {
+              "$add": [
+                101,
+                1
+              ]
+            },
+            "worker_102": {
+              "$add": [
+                102,
+                1
+              ]
+            },
+            "worker_103": {
+              "$add": [
+                103,
+                1
+              ]
+            },
+            "worker_104": {
+              "$add": [
+                104,
+                1
+              ]
+            },
+            "worker_105": {
+              "$add": [
+                105,
+                1
+              ]
+            },
+            "worker_106": {
+              "$add": [
+                106,
+                1
+              ]
+            },
+            "worker_107": {
+              "$add": [
+                107,
+                1
+              ]
+            },
+            "worker_108": {
+              "$add": [
+                108,
+                1
+              ]
+            },
+            "worker_109": {
+              "$add": [
+                109,
+                1
+              ]
+            },
+            "worker_110": {
+              "$add": [
+                110,
+                1
+              ]
+            },
+            "worker_111": {
+              "$add": [
+                111,
+                1
+              ]
+            },
+            "worker_112": {
+              "$add": [
+                112,
+                1
+              ]
+            },
+            "worker_113": {
+              "$add": [
+                113,
+                1
+              ]
+            },
+            "worker_114": {
+              "$add": [
+                114,
+                1
+              ]
+            },
+            "worker_115": {
+              "$add": [
+                115,
+                1
+              ]
+            },
+            "worker_116": {
+              "$add": [
+                116,
+                1
+              ]
+            },
+            "worker_117": {
+              "$add": [
+                117,
+                1
+              ]
+            },
+            "worker_118": {
+              "$add": [
+                118,
+                1
+              ]
+            },
+            "worker_119": {
+              "$add": [
+                119,
+                1
+              ]
+            }
+          }
+        },
+        {
+          "$group": {
+            "_id": null,
+            "reg": {
+              "$regression": {
+                "x": {
+                  "$strLenCP": "$_id"
+                },
+                "y": "$n"
+              }
+            }
+          }
+        }
+      ],
+      "budget_ms": 3000,
+      "sizes": {
+        "1m": {
+          "ok": true,
+          "cold_ms": 6.623207,
+          "build_ms": null,
+          "read_ms": 6.623207,
+          "warm_ms": [
+            1.817253,
+            1.62608,
+            1.432491
+          ],
+          "p50_ms": 1.62608,
+          "p95_ms": 1.817253,
+          "request_sha256": "0da14fcb35af9175d35b88cbbda95f8cab6585a159bde51f5b713d16114211ea",
+          "result_sha256": "460ad5d1bc89744090c9c8568a3e84cbabeae763c760a6112e635ccb6c27999d",
+          "result_rows": 1,
+          "documents_examined": 1,
+          "collection_count": 1000000,
+          "documents_examined_source": "routed _id hit",
+          "proof_hits": 1,
+          "sample_results": [
+            {
+              "_id": null,
+              "reg": null
+            }
+          ]
+        },
+        "100m": {
+          "ok": true,
+          "cold_ms": 4.947121,
+          "build_ms": null,
+          "read_ms": 4.947121,
+          "warm_ms": [
+            2.162116,
+            1.632249,
+            1.880213
+          ],
+          "p50_ms": 1.880213,
+          "p95_ms": 2.162116,
+          "request_sha256": "0da14fcb35af9175d35b88cbbda95f8cab6585a159bde51f5b713d16114211ea",
+          "result_sha256": "460ad5d1bc89744090c9c8568a3e84cbabeae763c760a6112e635ccb6c27999d",
+          "result_rows": 1,
+          "documents_examined": 1,
+          "collection_count": 100000045,
+          "documents_examined_source": "routed _id hit",
+          "proof_hits": 1,
+          "sample_results": [
+            {
+              "_id": null,
+              "reg": null
+            }
+          ]
+        }
+      },
+      "documents_examined": 1,
+      "plan_source": "routed _id aggregate; documents_examined from exact _id hit",
+      "ratio": 0.746937,
+      "verdict": "PASS",
+      "owner": null
+    },
+    {
+      "id": "new-full-group-sum",
+      "lane": "C",
+      "plan": "raw-scan",
+      "pipeline": [
+        {
+          "$group": {
+            "_id": "$status",
+            "sum": {
+              "$sum": {
+                "$strLenCP": "$_id"
+              }
+            }
+          }
+        },
+        {
+          "$sort": {
+            "_id": 1
+          }
+        }
+      ],
+      "budget_ms": null,
+      "sizes": {
+        "1m": {
+          "ok": true,
+          "cold_ms": 632.169039,
+          "build_ms": null,
+          "read_ms": 632.169039,
+          "warm_ms": [
+            2.761841,
+            2.093779,
+            2.181925
+          ],
+          "p50_ms": 2.181925,
+          "p95_ms": 2.761841,
+          "request_sha256": "38b7ccba9de837619f4926d51f74320b07d5ca52510909e8c4fb392194905782",
+          "result_sha256": "c82b566c7eb0ffcf1ed12529316d654a0761f7331db7c659ec36b84f4c72e4f5",
+          "result_rows": 2,
+          "documents_examined": 1000000,
+          "collection_count": 1000000,
+          "documents_examined_source": "collection count",
+          "proof_hits": null,
+          "sample_results": [
+            {
+              "_id": "active",
+              "sum": 5333328
+            },
+            {
+              "_id": "inactive",
+              "sum": 2666672
+            }
+          ]
+        }
+      },
+      "ratio": null,
+      "documents_examined": 1000000,
+      "plan_source": "native partial state / global plan / raw scan; no ratio and never labelled PASS",
+      "verdict": "MEASURED",
+      "owner": "T7"
+    },
+    {
+      "id": "new-full-group-count",
+      "lane": "C",
+      "plan": "raw-scan",
+      "pipeline": [
+        {
+          "$group": {
+            "_id": "$status",
+            "count": {
+              "$count": {}
+            }
+          }
+        },
+        {
+          "$sort": {
+            "_id": 1
+          }
+        }
+      ],
+      "budget_ms": null,
+      "sizes": {
+        "1m": {
+          "ok": true,
+          "cold_ms": 75.256906,
+          "build_ms": null,
+          "read_ms": 75.256906,
+          "warm_ms": [
+            2.893882,
+            2.262032,
+            2.126405
+          ],
+          "p50_ms": 2.262032,
+          "p95_ms": 2.893882,
+          "request_sha256": "8257ab691c52168177801cef74d6e82a7dfb87e9f88df5cd625ef269282f4809",
+          "result_sha256": "90d89f728f103a4b224fc2da26c69b16b23060778bc7a82e2a558fd8df5ba87f",
+          "result_rows": 2,
+          "documents_examined": 1000000,
+          "collection_count": 1000000,
+          "documents_examined_source": "collection count",
+          "proof_hits": null,
+          "sample_results": [
+            {
+              "_id": "active",
+              "count": 666666
+            },
+            {
+              "_id": "inactive",
+              "count": 333334
+            }
+          ]
+        }
+      },
+      "ratio": null,
+      "documents_examined": 1000000,
+      "plan_source": "native partial state / global plan / raw scan; no ratio and never labelled PASS",
+      "verdict": "MEASURED",
+      "owner": "T7"
+    },
+    {
+      "id": "new-full-group-avg",
+      "lane": "C",
+      "plan": "raw-scan",
+      "pipeline": [
+        {
+          "$group": {
+            "_id": "$status",
+            "avg": {
+              "$avg": {
+                "$strLenCP": "$_id"
+              }
+            }
+          }
+        },
+        {
+          "$sort": {
+            "_id": 1
+          }
+        }
+      ],
+      "budget_ms": null,
+      "sizes": {
+        "1m": {
+          "ok": true,
+          "cold_ms": 805.49115,
+          "build_ms": null,
+          "read_ms": 805.49115,
+          "warm_ms": [
+            2.99105,
+            2.565169,
+            2.240539
+          ],
+          "p50_ms": 2.565169,
+          "p95_ms": 2.99105,
+          "request_sha256": "025a161efb91c222c04ac4c31954422903128caeebcb4511f3deb24696de9544",
+          "result_sha256": "8a37ecac16b331f0180ff4818d95574a08b3866c352c69663026e67233fc33c9",
+          "result_rows": 2,
+          "documents_examined": 1000000,
+          "collection_count": 1000000,
+          "documents_examined_source": "collection count",
+          "proof_hits": null,
+          "sample_results": [
+            {
+              "_id": "active",
+              "avg": 8
+            },
+            {
+              "_id": "inactive",
+              "avg": 8
+            }
+          ]
+        }
+      },
+      "ratio": null,
+      "documents_examined": 1000000,
+      "plan_source": "native partial state / global plan / raw scan; no ratio and never labelled PASS",
+      "verdict": "MEASURED",
+      "owner": "T7"
+    },
+    {
+      "id": "new-full-group-min",
+      "lane": "C",
+      "plan": "raw-scan",
+      "pipeline": [
+        {
+          "$group": {
+            "_id": "$status",
+            "min": {
+              "$min": "$_id"
+            }
+          }
+        },
+        {
+          "$sort": {
+            "_id": 1
+          }
+        }
+      ],
+      "budget_ms": null,
+      "sizes": {
+        "1m": {
+          "ok": true,
+          "cold_ms": 186.019549,
+          "build_ms": null,
+          "read_ms": 186.019549,
+          "warm_ms": [
+            3.517324,
+            2.937432,
+            2.502876
+          ],
+          "p50_ms": 2.937432,
+          "p95_ms": 3.517324,
+          "request_sha256": "29e3341e479cc66b7d977426a982e98bf3cff08494fe4003270572e12938648e",
+          "result_sha256": "209df8bd8e332792a2ab19ade6e4a0203c96832d1aedb4382fb9b62f5fca75e0",
+          "result_rows": 2,
+          "documents_examined": 1000000,
+          "collection_count": 1000000,
+          "documents_examined_source": "collection count",
+          "proof_hits": null,
+          "sample_results": [
+            {
+              "_id": "active",
+              "min": "u0000001"
+            },
+            {
+              "_id": "inactive",
+              "min": "u0000000"
+            }
+          ]
+        }
+      },
+      "ratio": null,
+      "documents_examined": 1000000,
+      "plan_source": "native partial state / global plan / raw scan; no ratio and never labelled PASS",
+      "verdict": "MEASURED",
+      "owner": "T7"
+    },
+    {
+      "id": "new-full-group-max",
+      "lane": "C",
+      "plan": "raw-scan",
+      "pipeline": [
+        {
+          "$group": {
+            "_id": "$status",
+            "max": {
+              "$max": "$_id"
+            }
+          }
+        },
+        {
+          "$sort": {
+            "_id": 1
+          }
+        }
+      ],
+      "budget_ms": null,
+      "sizes": {
+        "1m": {
+          "ok": true,
+          "cold_ms": 191.894037,
+          "build_ms": null,
+          "read_ms": 191.894037,
+          "warm_ms": [
+            2.844521,
+            2.534694,
+            2.499997
+          ],
+          "p50_ms": 2.534694,
+          "p95_ms": 2.844521,
+          "request_sha256": "6109c953dea606b1fc3e25bbd0d0ff5f49db948bbb8248aa095363f62ababccf",
+          "result_sha256": "ea27ca81fd8a727ce299721d85a47b8a68a5c5b8c6124789aaf8e6adae12066b",
+          "result_rows": 2,
+          "documents_examined": 1000000,
+          "collection_count": 1000000,
+          "documents_examined_source": "collection count",
+          "proof_hits": null,
+          "sample_results": [
+            {
+              "_id": "active",
+              "max": "u0999998"
+            },
+            {
+              "_id": "inactive",
+              "max": "u0999999"
+            }
+          ]
+        }
+      },
+      "ratio": null,
+      "documents_examined": 1000000,
+      "plan_source": "native partial state / global plan / raw scan; no ratio and never labelled PASS",
+      "verdict": "MEASURED",
+      "owner": "T7"
+    },
+    {
+      "id": "new-full-group-first",
+      "lane": "C",
+      "plan": "native-group-state",
+      "pipeline": [
+        {
+          "$group": {
+            "_id": "$status",
+            "first": {
+              "$first": "$_id"
+            },
+            "_rows": {
+              "$sum": 1
+            },
+            "_sum": {
+              "$sum": {
+                "$strLenCP": "$_id"
+              }
+            }
+          }
+        },
+        {
+          "$sort": {
+            "_id": 1
+          }
+        }
+      ],
+      "budget_ms": null,
+      "sizes": {
+        "1m": {
+          "ok": true,
+          "cold_ms": 11.660633,
+          "build_ms": 0.0,
+          "read_ms": 11.660633,
+          "warm_ms": [
+            10.191785,
+            9.089918,
+            8.879776
+          ],
+          "p50_ms": 9.089918,
+          "p95_ms": 10.191785,
+          "request_sha256": "b98957dc9e0b8ad917c4b92a80d159c5a8d0903d4896e6041d434ae0d10c2f6f",
+          "result_sha256": "1650ae53d371200ac9840e78844c79567bd1ee3384b4423f605e02a849f42a21",
+          "result_rows": 2,
+          "documents_examined": 1958,
+          "collection_count": 1000000,
+          "documents_examined_source": "sidecar state bucket rows read (sum of group_sidecar done), not collection documents",
+          "proof_hits": null,
+          "sample_results": [
+            {
+              "_id": "active",
+              "_rows": 666666,
+              "_sum": 5333328,
+              "first": "u0000001"
+            },
+            {
+              "_id": "inactive",
+              "_rows": 333334,
+              "_sum": 2666672,
+              "first": "u0000000"
+            }
+          ]
+        }
+      },
+      "ratio": null,
+      "documents_examined": 1958,
+      "plan_source": "native partial state / global plan / raw scan; no ratio and never labelled PASS",
+      "verdict": "MEASURED",
+      "owner": "T7",
+      "result_count": 1000000,
+      "result_sum": 8000000,
+      "count_matches": true,
+      "sum_matches": true
+    },
+    {
+      "id": "new-full-group-last",
+      "lane": "C",
+      "plan": "native-group-state",
+      "pipeline": [
+        {
+          "$group": {
+            "_id": "$status",
+            "last": {
+              "$last": "$_id"
+            },
+            "_rows": {
+              "$sum": 1
+            },
+            "_sum": {
+              "$sum": {
+                "$strLenCP": "$_id"
+              }
+            }
+          }
+        },
+        {
+          "$sort": {
+            "_id": 1
+          }
+        }
+      ],
+      "budget_ms": null,
+      "sizes": {
+        "1m": {
+          "ok": true,
+          "cold_ms": 12.841828,
+          "build_ms": 0.0,
+          "read_ms": 12.841828,
+          "warm_ms": [
+            11.094999,
+            9.580936,
+            9.738215
+          ],
+          "p50_ms": 9.738215,
+          "p95_ms": 11.094999,
+          "request_sha256": "6228c3a8ac4dcb4836b97d2e61fe1b0a84b8a30307ac7b750d6fee3b6062c411",
+          "result_sha256": "930eb62c293094b30781e72870d314e5a6a7d7f801df411fb57fb55f8b8c2a72",
+          "result_rows": 2,
+          "documents_examined": 1958,
+          "collection_count": 1000000,
+          "documents_examined_source": "sidecar state bucket rows read (sum of group_sidecar done), not collection documents",
+          "proof_hits": null,
+          "sample_results": [
+            {
+              "_id": "active",
+              "_rows": 666666,
+              "_sum": 5333328,
+              "last": "u0999998"
+            },
+            {
+              "_id": "inactive",
+              "_rows": 333334,
+              "_sum": 2666672,
+              "last": "u0999999"
+            }
+          ]
+        }
+      },
+      "ratio": null,
+      "documents_examined": 1958,
+      "plan_source": "native partial state / global plan / raw scan; no ratio and never labelled PASS",
+      "verdict": "MEASURED",
+      "owner": "T7",
+      "result_count": 1000000,
+      "result_sum": 8000000,
+      "count_matches": true,
+      "sum_matches": true
+    },
+    {
+      "id": "new-full-group-push",
+      "lane": "D",
+      "plan": "lane-d-declined",
+      "pipeline": [
+        {
+          "$group": {
+            "_id": "$status",
+            "push": {
+              "$push": "$status"
+            }
+          }
+        },
+        {
+          "$sort": {
+            "_id": 1
+          }
+        }
+      ],
+      "budget_ms": null,
+      "sizes": {
+        "1m": {
+          "ok": true,
+          "expected_error": "unsupported_operation: sharded: $push not supported (exact multi-shard result cardinality is O(number of input values); this accumulator is lane D, not a bounded-memory lane C measurement)",
+          "cold_ms": 4.294716,
+          "warm_ms": [],
+          "p50_ms": null,
+          "p95_ms": null,
+          "documents_examined": null
+        }
+      },
+      "ratio": null,
+      "expected_error": "unsupported_operation: sharded: $push not supported (exact multi-shard result cardinality is O(number of input values); this accumulator is lane D, not a bounded-memory lane C measurement)",
+      "plan_source": "lane D explicit product limitation; expected error, not a measurement",
+      "verdict": "DECLINED",
+      "owner": "T19d",
+      "reason": "exact result cardinality is O(number of input values); bounded-memory exact merge is impossible"
+    },
+    {
+      "id": "new-full-group-add",
+      "lane": "D",
+      "plan": "lane-d-declined",
+      "pipeline": [
+        {
+          "$group": {
+            "_id": "$status",
+            "add": {
+              "$addToSet": "$status"
+            }
+          }
+        },
+        {
+          "$sort": {
+            "_id": 1
+          }
+        }
+      ],
+      "budget_ms": null,
+      "sizes": {
+        "1m": {
+          "ok": true,
+          "expected_error": "unsupported_operation: sharded: $addToSet not supported (exact multi-shard result cardinality is O(number of input values); this accumulator is lane D, not a bounded-memory lane C measurement)",
+          "cold_ms": 3.913145,
+          "warm_ms": [],
+          "p50_ms": null,
+          "p95_ms": null,
+          "documents_examined": null
+        }
+      },
+      "ratio": null,
+      "expected_error": "unsupported_operation: sharded: $addToSet not supported (exact multi-shard result cardinality is O(number of input values); this accumulator is lane D, not a bounded-memory lane C measurement)",
+      "plan_source": "lane D explicit product limitation; expected error, not a measurement",
+      "verdict": "DECLINED",
+      "owner": "T19d",
+      "reason": "exact result cardinality is O(number of input values); bounded-memory exact merge is impossible"
+    },
+    {
+      "id": "new-full-group-add_unordered",
+      "lane": "D",
+      "plan": "lane-d-declined",
+      "pipeline": [
+        {
+          "$group": {
+            "_id": "$status",
+            "add_unordered": {
+              "$addToSetUnordered": "$status"
+            }
+          }
+        },
+        {
+          "$sort": {
+            "_id": 1
+          }
+        }
+      ],
+      "budget_ms": null,
+      "sizes": {
+        "1m": {
+          "ok": true,
+          "expected_error": "unsupported_operation: sharded: $addToSetUnordered not supported (exact multi-shard result cardinality is O(number of input values); this accumulator is lane D, not a bounded-memory lane C measurement)",
+          "cold_ms": 3.783381,
+          "warm_ms": [],
+          "p50_ms": null,
+          "p95_ms": null,
+          "documents_examined": null
+        }
+      },
+      "ratio": null,
+      "expected_error": "unsupported_operation: sharded: $addToSetUnordered not supported (exact multi-shard result cardinality is O(number of input values); this accumulator is lane D, not a bounded-memory lane C measurement)",
+      "plan_source": "lane D explicit product limitation; expected error, not a measurement",
+      "verdict": "DECLINED",
+      "owner": "T19d",
+      "reason": "exact result cardinality is O(number of input values); bounded-memory exact merge is impossible"
+    },
+    {
+      "id": "new-full-group-p50",
+      "lane": "C",
+      "plan": "native-group-state",
+      "pipeline": [
+        {
+          "$group": {
+            "_id": "$status",
+            "p50": {
+              "$percentile": {
+                "input": {
+                  "$strLenCP": "$_id"
+                },
+                "p": [
+                  0.5
+                ]
+              }
+            },
+            "_rows": {
+              "$sum": 1
+            },
+            "_sum": {
+              "$sum": {
+                "$strLenCP": "$_id"
+              }
+            }
+          }
+        },
+        {
+          "$sort": {
+            "_id": 1
+          }
+        }
+      ],
+      "budget_ms": null,
+      "sizes": {
+        "1m": {
+          "ok": true,
+          "cold_ms": 3349.935229,
+          "build_ms": 0.0,
+          "read_ms": 3349.935229,
+          "warm_ms": [
+            1137.8059,
+            1289.630061,
+            1114.898509
+          ],
+          "p50_ms": 1137.8059,
+          "p95_ms": 1289.630061,
+          "request_sha256": "3abfdaf6eaca419a6c8439cc8c10dad40097d616f713bd54574f2d55718784da",
+          "result_sha256": "0153da87dd01986399e0d3d40b4db3faebf2fac9670683772a89f9c0ba69d737",
+          "result_rows": 2,
+          "documents_examined": 1958,
+          "collection_count": 1000000,
+          "documents_examined_source": "sidecar state bucket rows read (sum of group_sidecar done), not collection documents",
+          "proof_hits": null,
+          "sample_results": [
+            {
+              "_id": "active",
+              "_rows": 666666,
+              "_sum": 5333328,
+              "p50": [
+                8
+              ]
+            },
+            {
+              "_id": "inactive",
+              "_rows": 333334,
+              "_sum": 2666672,
+              "p50": [
+                8
+              ]
+            }
+          ]
+        }
+      },
+      "ratio": null,
+      "documents_examined": 1958,
+      "plan_source": "native partial state / global plan / raw scan; no ratio and never labelled PASS",
+      "verdict": "MEASURED",
+      "owner": "T7",
+      "result_count": 1000000,
+      "result_sum": 8000000,
+      "count_matches": true,
+      "sum_matches": true
+    },
+    {
+      "id": "new-full-group-median",
+      "lane": "C",
+      "plan": "native-group-state",
+      "pipeline": [
+        {
+          "$group": {
+            "_id": "$status",
+            "median": {
+              "$median": {
+                "input": {
+                  "$strLenCP": "$_id"
+                }
+              }
+            },
+            "_rows": {
+              "$sum": 1
+            },
+            "_sum": {
+              "$sum": {
+                "$strLenCP": "$_id"
+              }
+            }
+          }
+        },
+        {
+          "$sort": {
+            "_id": 1
+          }
+        }
+      ],
+      "budget_ms": null,
+      "sizes": {
+        "1m": {
+          "ok": true,
+          "cold_ms": 3149.014077,
+          "build_ms": 0.0,
+          "read_ms": 3149.014077,
+          "warm_ms": [
+            1112.616736,
+            1149.002128,
+            1616.019343
+          ],
+          "p50_ms": 1149.002128,
+          "p95_ms": 1616.019343,
+          "request_sha256": "eb5ef8f9eff93f856f824a0e5cd83feaae1761f7cb896d5e6bdea3858f89dc56",
+          "result_sha256": "8ca1a40bfef81aec226d6e419cf97641c72d8f6c23e0b210ca51ea5a98a30690",
+          "result_rows": 2,
+          "documents_examined": 1958,
+          "collection_count": 1000000,
+          "documents_examined_source": "sidecar state bucket rows read (sum of group_sidecar done), not collection documents",
+          "proof_hits": null,
+          "sample_results": [
+            {
+              "_id": "active",
+              "_rows": 666666,
+              "_sum": 5333328,
+              "median": 8
+            },
+            {
+              "_id": "inactive",
+              "_rows": 333334,
+              "_sum": 2666672,
+              "median": 8
+            }
+          ]
+        }
+      },
+      "ratio": null,
+      "documents_examined": 1958,
+      "plan_source": "native partial state / global plan / raw scan; no ratio and never labelled PASS",
+      "verdict": "MEASURED",
+      "owner": "T7",
+      "result_count": 1000000,
+      "result_sum": 8000000,
+      "count_matches": true,
+      "sum_matches": true
+    },
+    {
+      "id": "new-full-group-sd_pop",
+      "lane": "C",
+      "plan": "native-group-state",
+      "pipeline": [
+        {
+          "$group": {
+            "_id": "$status",
+            "sd_pop": {
+              "$stdDevPop": {
+                "$strLenCP": "$_id"
+              }
+            },
+            "_rows": {
+              "$sum": 1
+            },
+            "_sum": {
+              "$sum": {
+                "$strLenCP": "$_id"
+              }
+            }
+          }
+        },
+        {
+          "$sort": {
+            "_id": 1
+          }
+        }
+      ],
+      "budget_ms": null,
+      "sizes": {
+        "1m": {
+          "ok": true,
+          "cold_ms": 10.183267,
+          "build_ms": 0.0,
+          "read_ms": 10.183267,
+          "warm_ms": [
+            8.602255,
+            8.564129,
+            8.333758
+          ],
+          "p50_ms": 8.564129,
+          "p95_ms": 8.602255,
+          "request_sha256": "9835d5fec5772c921ce23832a4b66dffd286d7f422f0a1df5167d785c1298558",
+          "result_sha256": "f14e95e82a39fed253e73e8d0575fa2c4d6b25d703b2a82bb41c7659ae142775",
+          "result_rows": 2,
+          "documents_examined": 1958,
+          "collection_count": 1000000,
+          "documents_examined_source": "sidecar state bucket rows read (sum of group_sidecar done), not collection documents",
+          "proof_hits": null,
+          "sample_results": [
+            {
+              "_id": "active",
+              "_rows": 666666,
+              "_sum": 5333328,
+              "sd_pop": 0
+            },
+            {
+              "_id": "inactive",
+              "_rows": 333334,
+              "_sum": 2666672,
+              "sd_pop": 0
+            }
+          ]
+        }
+      },
+      "ratio": null,
+      "documents_examined": 1958,
+      "plan_source": "native partial state / global plan / raw scan; no ratio and never labelled PASS",
+      "verdict": "MEASURED",
+      "owner": "T7",
+      "result_count": 1000000,
+      "result_sum": 8000000,
+      "count_matches": true,
+      "sum_matches": true
+    },
+    {
+      "id": "new-full-group-sd_samp",
+      "lane": "C",
+      "plan": "native-group-state",
+      "pipeline": [
+        {
+          "$group": {
+            "_id": "$status",
+            "sd_samp": {
+              "$stdDevSamp": {
+                "$strLenCP": "$_id"
+              }
+            },
+            "_rows": {
+              "$sum": 1
+            },
+            "_sum": {
+              "$sum": {
+                "$strLenCP": "$_id"
+              }
+            }
+          }
+        },
+        {
+          "$sort": {
+            "_id": 1
+          }
+        }
+      ],
+      "budget_ms": null,
+      "sizes": {
+        "1m": {
+          "ok": true,
+          "cold_ms": 9.354722,
+          "build_ms": 0.0,
+          "read_ms": 9.354722,
+          "warm_ms": [
+            8.412341,
+            8.10541,
+            7.947055
+          ],
+          "p50_ms": 8.10541,
+          "p95_ms": 8.412341,
+          "request_sha256": "ca98018f109c736bb1c86044c875b56b5b217ee94c565f9f61dbc53decd05b57",
+          "result_sha256": "feb637179ad8935a59bfc34785c669296550149c823f0014daa4f9b78590b508",
+          "result_rows": 2,
+          "documents_examined": 1958,
+          "collection_count": 1000000,
+          "documents_examined_source": "sidecar state bucket rows read (sum of group_sidecar done), not collection documents",
+          "proof_hits": null,
+          "sample_results": [
+            {
+              "_id": "active",
+              "_rows": 666666,
+              "_sum": 5333328,
+              "sd_samp": 0
+            },
+            {
+              "_id": "inactive",
+              "_rows": 333334,
+              "_sum": 2666672,
+              "sd_samp": 0
+            }
+          ]
+        }
+      },
+      "ratio": null,
+      "documents_examined": 1958,
+      "plan_source": "native partial state / global plan / raw scan; no ratio and never labelled PASS",
+      "verdict": "MEASURED",
+      "owner": "T7",
+      "result_count": 1000000,
+      "result_sum": 8000000,
+      "count_matches": true,
+      "sum_matches": true
+    },
+    {
+      "id": "new-full-group-hist",
+      "lane": "C",
+      "plan": "native-group-state",
+      "pipeline": [
+        {
+          "$group": {
+            "_id": "$status",
+            "hist": {
+              "$histogram": {
+                "input": {
+                  "$strLenCP": "$_id"
+                },
+                "boundaries": [
+                  0,
+                  20,
+                  40,
+                  60
+                ]
+              }
+            },
+            "_rows": {
+              "$sum": 1
+            },
+            "_sum": {
+              "$sum": {
+                "$strLenCP": "$_id"
+              }
+            }
+          }
+        },
+        {
+          "$sort": {
+            "_id": 1
+          }
+        }
+      ],
+      "budget_ms": null,
+      "sizes": {
+        "1m": {
+          "ok": true,
+          "cold_ms": 10.865035,
+          "build_ms": 0.0,
+          "read_ms": 10.865035,
+          "warm_ms": [
+            8.202669,
+            8.286731,
+            19.664058
+          ],
+          "p50_ms": 8.286731,
+          "p95_ms": 19.664058,
+          "request_sha256": "6f507b3182ad5b488b012dd34500c2e7fabf9f15fc7bd50193aa6fc1af27c40f",
+          "result_sha256": "ad8953ed2a61e1fcf64360757164abe6804ac5d325894596865dff74e56fb864",
+          "result_rows": 2,
+          "documents_examined": 1958,
+          "collection_count": 1000000,
+          "documents_examined_source": "sidecar state bucket rows read (sum of group_sidecar done), not collection documents",
+          "proof_hits": null,
+          "sample_results": [
+            {
+              "_id": "active",
+              "_rows": 666666,
+              "_sum": 5333328,
+              "hist": [
+                666666,
+                0,
+                0
+              ]
+            },
+            {
+              "_id": "inactive",
+              "_rows": 333334,
+              "_sum": 2666672,
+              "hist": [
+                333334,
+                0,
+                0
+              ]
+            }
+          ]
+        }
+      },
+      "ratio": null,
+      "documents_examined": 1958,
+      "plan_source": "native partial state / global plan / raw scan; no ratio and never labelled PASS",
+      "verdict": "MEASURED",
+      "owner": "T7",
+      "result_count": 1000000,
+      "result_sum": 8000000,
+      "count_matches": true,
+      "sum_matches": true
+    },
+    {
+      "id": "new-full-group-counter",
+      "lane": "C",
+      "plan": "native-group-state",
+      "pipeline": [
+        {
+          "$group": {
+            "_id": "$status",
+            "counter": {
+              "$counterAgg": {
+                "input": {
+                  "$strLenCP": "$_id"
+                },
+                "time": "$n"
+              }
+            },
+            "_rows": {
+              "$sum": 1
+            },
+            "_sum": {
+              "$sum": {
+                "$strLenCP": "$_id"
+              }
+            }
+          }
+        },
+        {
+          "$sort": {
+            "_id": 1
+          }
+        }
+      ],
+      "budget_ms": null,
+      "sizes": {
+        "1m": {
+          "ok": true,
+          "cold_ms": 1315.854347,
+          "build_ms": 0.0,
+          "read_ms": 1315.854347,
+          "warm_ms": [
+            1375.727678,
+            1307.548611,
+            1333.781939
+          ],
+          "p50_ms": 1333.781939,
+          "p95_ms": 1375.727678,
+          "request_sha256": "9a722bf711f4c369f506dae3c481785e0d3d2f52994a23cc339cfc6713b9a6c8",
+          "result_sha256": "7a28c8e4219db1c40299cdd48763d1fb6cf56f22c5945b6416ae4702f7c7d119",
+          "result_rows": 2,
+          "documents_examined": 1958,
+          "collection_count": 1000000,
+          "documents_examined_source": "sidecar state bucket rows read (sum of group_sidecar done), not collection documents",
+          "proof_hits": null,
+          "sample_results": [
+            {
+              "_id": "active",
+              "_rows": 666666,
+              "_sum": 5333328,
+              "counter": {
+                "delta": 0,
+                "irate": 0,
+                "last": 8,
+                "last_time": 999998,
+                "rate": 0,
+                "resets": 0
+              }
+            },
+            {
+              "_id": "inactive",
+              "_rows": 333334,
+              "_sum": 2666672,
+              "counter": {
+                "delta": 0,
+                "irate": 0,
+                "last": 8,
+                "last_time": 999999,
+                "rate": 0,
+                "resets": 0
+              }
+            }
+          ]
+        }
+      },
+      "ratio": null,
+      "documents_examined": 1958,
+      "plan_source": "native partial state / global plan / raw scan; no ratio and never labelled PASS",
+      "verdict": "MEASURED",
+      "owner": "T7",
+      "result_count": 1000000,
+      "result_sum": 8000000,
+      "count_matches": true,
+      "sum_matches": true
+    },
+    {
+      "id": "new-full-group-gauge",
+      "lane": "C",
+      "plan": "native-group-state",
+      "pipeline": [
+        {
+          "$group": {
+            "_id": "$status",
+            "gauge": {
+              "$gaugeAgg": {
+                "input": {
+                  "$strLenCP": "$_id"
+                },
+                "time": "$n"
+              }
+            },
+            "_rows": {
+              "$sum": 1
+            },
+            "_sum": {
+              "$sum": {
+                "$strLenCP": "$_id"
+              }
+            }
+          }
+        },
+        {
+          "$sort": {
+            "_id": 1
+          }
+        }
+      ],
+      "budget_ms": null,
+      "sizes": {
+        "1m": {
+          "ok": true,
+          "cold_ms": 1356.689029,
+          "build_ms": 0.0,
+          "read_ms": 1356.689029,
+          "warm_ms": [
+            1321.785286,
+            1336.023259,
+            1336.605493
+          ],
+          "p50_ms": 1336.023259,
+          "p95_ms": 1336.605493,
+          "request_sha256": "64770e1d296c270391a0d38df43fad4d4d5df133b509d4c89e8579cc6b11fb04",
+          "result_sha256": "9d61e4285da1ccc53bd790cd011da46e4d0d1103eb2059d9d7cc00012556e305",
+          "result_rows": 2,
+          "documents_examined": 1958,
+          "collection_count": 1000000,
+          "documents_examined_source": "sidecar state bucket rows read (sum of group_sidecar done), not collection documents",
+          "proof_hits": null,
+          "sample_results": [
+            {
+              "_id": "active",
+              "_rows": 666666,
+              "_sum": 5333328,
+              "gauge": {
+                "average": 7.999999999902985,
+                "delta": 0,
+                "first": 8,
+                "integral": 7999.975999902985,
+                "last": 8
+              }
+            },
+            {
+              "_id": "inactive",
+              "_rows": 333334,
+              "_sum": 2666672,
+              "gauge": {
+                "average": 8.00000000004123,
+                "delta": 0,
+                "first": 8,
+                "integral": 7999.992000041229,
+                "last": 8
+              }
+            }
+          ]
+        }
+      },
+      "ratio": null,
+      "documents_examined": 1958,
+      "plan_source": "native partial state / global plan / raw scan; no ratio and never labelled PASS",
+      "verdict": "MEASURED",
+      "owner": "T7",
+      "result_count": 1000000,
+      "result_sum": 8000000,
+      "count_matches": true,
+      "sum_matches": true
+    },
+    {
+      "id": "new-full-group-vwap",
+      "lane": "C",
+      "plan": "native-group-state",
+      "pipeline": [
+        {
+          "$group": {
+            "_id": "$status",
+            "vwap": {
+              "$vwap": {
+                "price": {
+                  "$strLenCP": "$_id"
+                },
+                "volume": {
+                  "$strLenCP": "$_id"
+                }
+              }
+            },
+            "_rows": {
+              "$sum": 1
+            },
+            "_sum": {
+              "$sum": {
+                "$strLenCP": "$_id"
+              }
+            }
+          }
+        },
+        {
+          "$sort": {
+            "_id": 1
+          }
+        }
+      ],
+      "budget_ms": null,
+      "sizes": {
+        "1m": {
+          "ok": true,
+          "cold_ms": 9.312276,
+          "build_ms": 0.0,
+          "read_ms": 9.312276,
+          "warm_ms": [
+            7.573463,
+            7.551632,
+            7.432073
+          ],
+          "p50_ms": 7.551632,
+          "p95_ms": 7.573463,
+          "request_sha256": "50941a1d8e880e7ede464f7d523595dc869271d73f0a3b85b01dbaeef54226db",
+          "result_sha256": "850ba7daa75096d1766c0b37cd362b5a6462d4f96c71105409543a820110c635",
+          "result_rows": 2,
+          "documents_examined": 1958,
+          "collection_count": 1000000,
+          "documents_examined_source": "sidecar state bucket rows read (sum of group_sidecar done), not collection documents",
+          "proof_hits": null,
+          "sample_results": [
+            {
+              "_id": "active",
+              "_rows": 666666,
+              "_sum": 5333328,
+              "vwap": 8
+            },
+            {
+              "_id": "inactive",
+              "_rows": 333334,
+              "_sum": 2666672,
+              "vwap": 8
+            }
+          ]
+        }
+      },
+      "ratio": null,
+      "documents_examined": 1958,
+      "plan_source": "native partial state / global plan / raw scan; no ratio and never labelled PASS",
+      "verdict": "MEASURED",
+      "owner": "T7",
+      "result_count": 1000000,
+      "result_sum": 8000000,
+      "count_matches": true,
+      "sum_matches": true
+    },
+    {
+      "id": "new-full-group-corr",
+      "lane": "C",
+      "plan": "native-group-state",
+      "pipeline": [
+        {
+          "$group": {
+            "_id": "$status",
+            "corr": {
+              "$corr": {
+                "x": {
+                  "$strLenCP": "$_id"
+                },
+                "y": "$n"
+              }
+            },
+            "_rows": {
+              "$sum": 1
+            },
+            "_sum": {
+              "$sum": {
+                "$strLenCP": "$_id"
+              }
+            }
+          }
+        },
+        {
+          "$sort": {
+            "_id": 1
+          }
+        }
+      ],
+      "budget_ms": null,
+      "sizes": {
+        "1m": {
+          "ok": true,
+          "cold_ms": 11.147909,
+          "build_ms": 0.0,
+          "read_ms": 11.147909,
+          "warm_ms": [
+            9.20109,
+            9.224644,
+            12.758599
+          ],
+          "p50_ms": 9.224644,
+          "p95_ms": 12.758599,
+          "request_sha256": "382e99ff172df5e0255d179690ad2ee4c68eee29252b5c498e5b3a44b28db60c",
+          "result_sha256": "5614b8dcb81713779ddddc8e60515691f3df6d4abecbbad017033cb8c3587273",
+          "result_rows": 2,
+          "documents_examined": 1958,
+          "collection_count": 1000000,
+          "documents_examined_source": "sidecar state bucket rows read (sum of group_sidecar done), not collection documents",
+          "proof_hits": null,
+          "sample_results": [
+            {
+              "_id": "active",
+              "_rows": 666666,
+              "_sum": 5333328,
+              "corr": null
+            },
+            {
+              "_id": "inactive",
+              "_rows": 333334,
+              "_sum": 2666672,
+              "corr": null
+            }
+          ]
+        }
+      },
+      "ratio": null,
+      "documents_examined": 1958,
+      "plan_source": "native partial state / global plan / raw scan; no ratio and never labelled PASS",
+      "verdict": "MEASURED",
+      "owner": "T7",
+      "result_count": 1000000,
+      "result_sum": 8000000,
+      "count_matches": true,
+      "sum_matches": true
+    },
+    {
+      "id": "new-full-group-cov",
+      "lane": "C",
+      "plan": "native-group-state",
+      "pipeline": [
+        {
+          "$group": {
+            "_id": "$status",
+            "cov": {
+              "$covariance": {
+                "x": {
+                  "$strLenCP": "$_id"
+                },
+                "y": "$n"
+              }
+            },
+            "_rows": {
+              "$sum": 1
+            },
+            "_sum": {
+              "$sum": {
+                "$strLenCP": "$_id"
+              }
+            }
+          }
+        },
+        {
+          "$sort": {
+            "_id": 1
+          }
+        }
+      ],
+      "budget_ms": null,
+      "sizes": {
+        "1m": {
+          "ok": true,
+          "cold_ms": 11.136834,
+          "build_ms": 0.0,
+          "read_ms": 11.136834,
+          "warm_ms": [
+            9.224603,
+            9.18634,
+            9.056806
+          ],
+          "p50_ms": 9.18634,
+          "p95_ms": 9.224603,
+          "request_sha256": "fc664c679df04124b44421044fad50684cc22eae173d12f95a9ac4c3820e7815",
+          "result_sha256": "b1f5a4e35bcc5de13669cbee4b83804028342098fa33bfd27833189a6ad6b15a",
+          "result_rows": 2,
+          "documents_examined": 1958,
+          "collection_count": 1000000,
+          "documents_examined_source": "sidecar state bucket rows read (sum of group_sidecar done), not collection documents",
+          "proof_hits": null,
+          "sample_results": [
+            {
+              "_id": "active",
+              "_rows": 666666,
+              "_sum": 5333328,
+              "cov": 0
+            },
+            {
+              "_id": "inactive",
+              "_rows": 333334,
+              "_sum": 2666672,
+              "cov": 0
+            }
+          ]
+        }
+      },
+      "ratio": null,
+      "documents_examined": 1958,
+      "plan_source": "native partial state / global plan / raw scan; no ratio and never labelled PASS",
+      "verdict": "MEASURED",
+      "owner": "T7",
+      "result_count": 1000000,
+      "result_sum": 8000000,
+      "count_matches": true,
+      "sum_matches": true
+    },
+    {
+      "id": "new-full-group-reg",
+      "lane": "C",
+      "plan": "native-group-state",
+      "pipeline": [
+        {
+          "$group": {
+            "_id": "$status",
+            "reg": {
+              "$regression": {
+                "x": {
+                  "$strLenCP": "$_id"
+                },
+                "y": "$n"
+              }
+            },
+            "_rows": {
+              "$sum": 1
+            },
+            "_sum": {
+              "$sum": {
+                "$strLenCP": "$_id"
+              }
+            }
+          }
+        },
+        {
+          "$sort": {
+            "_id": 1
+          }
+        }
+      ],
+      "budget_ms": null,
+      "sizes": {
+        "1m": {
+          "ok": true,
+          "cold_ms": 11.295648,
+          "build_ms": 0.0,
+          "read_ms": 11.295648,
+          "warm_ms": [
+            9.347322,
+            9.283411,
+            9.33898
+          ],
+          "p50_ms": 9.33898,
+          "p95_ms": 9.347322,
+          "request_sha256": "4aa0aecfea5ba0f4f2b153773b7e03914744d412e4e1f9630acb67e271d6da25",
+          "result_sha256": "60fb91e2ce2f8506f87f127a887e06d8c2cf030da8b95e3682beb99e576a234d",
+          "result_rows": 2,
+          "documents_examined": 1958,
+          "collection_count": 1000000,
+          "documents_examined_source": "sidecar state bucket rows read (sum of group_sidecar done), not collection documents",
+          "proof_hits": null,
+          "sample_results": [
+            {
+              "_id": "active",
+              "_rows": 666666,
+              "_sum": 5333328,
+              "reg": {
+                "intercept": null,
+                "slope": null
+              }
+            },
+            {
+              "_id": "inactive",
+              "_rows": 333334,
+              "_sum": 2666672,
+              "reg": {
+                "intercept": null,
+                "slope": null
+              }
+            }
+          ]
+        }
+      },
+      "ratio": null,
+      "documents_examined": 1958,
+      "plan_source": "native partial state / global plan / raw scan; no ratio and never labelled PASS",
+      "verdict": "MEASURED",
+      "owner": "T7",
+      "result_count": 1000000,
+      "result_sum": 8000000,
+      "count_matches": true,
+      "sum_matches": true
+    }
+  ],
+  "counts": {
+    "total": 46,
+    "A_pass": 4,
+    "A_fail": 0,
+    "C_measured": 37,
+    "C_resource_exhausted": 0,
+    "C_fail": 0,
+    "D_declined": 3,
+    "D_fail": 0,
+    "B_pass": 2,
+    "B_fail": 0,
+    "smoke_100m": 7
+  }
+}

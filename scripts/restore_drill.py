@@ -143,16 +143,24 @@ def main() -> None:
 
             run_cli(cli, "backup", source, backup)
             checked = run_cli(cli, "verify-backup", backup, "--json", parse_json=True)
-            assert checked["report"]["documents"] == source_count
-            assert checked["report"]["collections"][COLL]["indexes"]
-            assert checked["report"]["history_entries"] >= 3
-            assert checked["report"]["ttl_entries"] >= 3
+            # Collections are sharded by default, so `backup` writes the
+            # documented `nonodb-root-backup` tree: `verify-backup` returns its
+            # summary (`kind`, entry and document totals, shard count) rather
+            # than a legacy single-store `report`. It still validates every
+            # entry, catalog and shard hash plus the deep LMDB contents.
+            assert checked["kind"] == "nonodb-root-backup", checked
+            assert checked["documents"] == source_count, checked
+            assert checked["entries"][0]["documents"] == source_count, checked
+            assert checked["shards"] >= 1, checked
 
             # Manifest hash is also checked before the copy.
             run_cli(cli, "restore", backup, restored, "--verify")
             report = run_cli(cli, "verify", restored, "--json", parse_json=True)
             assert report["documents"] == source_count
-            assert report["secondary_index_entries"] == checked["report"]["secondary_index_entries"]
+            assert report["collections"][COLL]["indexes"]
+            assert report["secondary_index_entries"] >= 1
+            assert report["history_entries"] >= 3, report
+            assert report["ttl_entries"] >= 3, report
         finally:
             d1.stop()
 

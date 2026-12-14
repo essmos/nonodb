@@ -5,6 +5,7 @@
 //! daemon metrics endpoint instead. It is intentionally small and process-local:
 //! a restart loses only the progress display, never index data.
 
+use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -14,6 +15,8 @@ use serde::Serialize;
 #[derive(Debug, Clone, Serialize)]
 pub struct BackfillSnapshot {
     pub collection: String,
+    /// Physical shard that started the build, when a sharded caller set one.
+    pub shard: Option<usize>,
     pub target: String,
     pub kind: String,
     pub processed: u64,
@@ -25,6 +28,7 @@ pub struct BackfillSnapshot {
 
 struct BackfillState {
     collection: String,
+    shard: Option<usize>,
     target: String,
     kind: String,
     total: u64,
@@ -38,6 +42,7 @@ impl BackfillState {
         let now = now_ms();
         BackfillSnapshot {
             collection: self.collection.clone(),
+            shard: self.shard,
             target: self.target.clone(),
             kind: self.kind.clone(),
             processed: self.processed.load(Ordering::Relaxed),
@@ -50,6 +55,29 @@ impl BackfillState {
 }
 
 static REGISTRY: OnceLock<Mutex<Vec<Arc<BackfillState>>>> = OnceLock::new();
+
+thread_local! {
+    static CURRENT_SHARD: Cell<Option<usize>> = const { Cell::new(None) };
+}
+
+/// Marks progress started inside the closure as belonging to one physical
+/// shard. Nested scopes restore the previous value on drop.
+pub struct ShardScope(Option<usize>);
+
+impl Drop for ShardScope {
+    fn drop(&mut self) {
+        CURRENT_SHARD.with(|current| current.set(self.0));
+    }
+}
+
+pub fn shard_scope(shard: usize) -> ShardScope {
+    let previous = CURRENT_SHARD.with(|current| current.replace(Some(shard)));
+    ShardScope(previous)
+}
+
+fn current_shard() -> Option<usize> {
+    CURRENT_SHARD.with(Cell::get)
+}
 
 fn registry() -> &'static Mutex<Vec<Arc<BackfillState>>> {
     REGISTRY.get_or_init(|| Mutex::new(Vec::new()))
@@ -83,6 +111,7 @@ impl Drop for BackfillGuard {
 pub fn begin(collection: &str, target: &str, kind: &str, total: u64) -> BackfillGuard {
     let state = Arc::new(BackfillState {
         collection: collection.to_string(),
+        shard: current_shard(),
         target: target.to_string(),
         kind: kind.to_string(),
         total,
@@ -113,6 +142,35 @@ pub fn snapshot() -> Vec<BackfillSnapshot> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shard_scope_tags_the_build_and_restores_the_previous_value() {
+        {
+            let _outer = shard_scope(2);
+            {
+                let _inner = shard_scope(7);
+                let _guard = begin("shard-scope-test", "field", "index", 1);
+            }
+            let _guard = begin("shard-scope-outer", "field", "index", 1);
+        }
+        let entries = snapshot();
+        assert_eq!(
+            entries
+                .iter()
+                .find(|entry| entry.collection == "shard-scope-test")
+                .unwrap()
+                .shard,
+            Some(7)
+        );
+        assert_eq!(
+            entries
+                .iter()
+                .find(|entry| entry.collection == "shard-scope-outer")
+                .unwrap()
+                .shard,
+            Some(2)
+        );
+    }
 
     #[test]
     fn progress_tracks_processed_and_finishes_on_drop() {

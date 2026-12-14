@@ -1,0 +1,21 @@
+{
+  "data": {
+    "result": [
+      {
+        "metric": {
+          "__name__": "nonodb_shard_row_skew_ratio",
+          "collection": "skewdocs",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb"
+        },
+        "value": [
+          1797125045.549,
+          "9.174311926605505"
+        ]
+      }
+    ],
+    "resultType": "vector"
+  },
+  "status": "success"
+}

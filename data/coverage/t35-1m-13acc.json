@@ -1,0 +1,96 @@
+{
+ "sidecar": {
+  "tag": "1m-sidecar",
+  "data": "data/comparable-1m",
+  "allow_scan": false,
+  "read_ms": 49801.097,
+  "rows": [
+   {
+    "_id": "active",
+    "avg": 499999.5,
+    "corr": 1,
+    "count": 666666,
+    "cov": 83333291666.43172,
+    "first": 1,
+    "last": 999998,
+    "max": 999998,
+    "min": 1,
+    "reg": {
+     "intercept": 0,
+     "slope": 1
+    },
+    "sd_pop": 288674.84591881325,
+    "sd_samp": 288675.06242540776,
+    "sum": 333332666667,
+    "vwap": 666665.9999992384
+   },
+   {
+    "_id": "inactive",
+    "avg": 499999.5,
+    "corr": 1,
+    "count": 333334,
+    "cov": 83333916667.17226,
+    "first": 0,
+    "last": 999999,
+    "max": 999999,
+    "min": 0,
+    "reg": {
+     "intercept": 0,
+     "slope": 1
+    },
+    "sd_pop": 288675.71194378304,
+    "sd_samp": 288676.1449574592,
+    "sum": 166666833333,
+    "vwap": 666666.9999993446
+   }
+  ],
+  "error": null
+ },
+ "general": {
+  "tag": "1m-general",
+  "data": "data/comparable-1m",
+  "allow_scan": true,
+  "read_ms": 52204.089,
+  "rows": [
+   {
+    "_id": "active",
+    "avg": 499999.5,
+    "corr": 1,
+    "count": 666666,
+    "cov": 83333291666.43172,
+    "first": 1,
+    "last": 999998,
+    "max": 999998,
+    "min": 1,
+    "reg": {
+     "intercept": 0,
+     "slope": 1
+    },
+    "sd_pop": 288674.84591881325,
+    "sd_samp": 288675.06242540776,
+    "sum": 333332666667,
+    "vwap": 666665.9999992384
+   },
+   {
+    "_id": "inactive",
+    "avg": 499999.5,
+    "corr": 1,
+    "count": 333334,
+    "cov": 83333916667.17226,
+    "first": 0,
+    "last": 999999,
+    "max": 999999,
+    "min": 0,
+    "reg": {
+     "intercept": 0,
+     "slope": 1
+    },
+    "sd_pop": 288675.71194378304,
+    "sd_samp": 288676.1449574592,
+    "sum": 166666833333,
+    "vwap": 666666.9999993446
+   }
+  ],
+  "error": null
+ }
+}

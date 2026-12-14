@@ -1,0 +1,77 @@
+# T18 / T27: isolated Docker lab for the Mongo wire and the openCypher TCK.
+#
+#   docker compose -f data/t18/docker-compose.yml up -d mongod nonodb
+#   docker compose -f data/t18/docker-compose.yml run --rm tck --shards 10 ...
+#   docker compose -f data/t18/docker-compose.yml down -v
+#
+# Pinned images: mongo:7.0.14, python:3.13-slim-trixie (the daemon binary is
+# built against the host glibc 2.41, so the runner base must be trixie).
+name: nonodb-t18
+
+services:
+  # Reference server: real MongoDB. Used by the migration smoke and by
+  # mongosh runs that must prove the client is a real MongoDB client.
+  mongod:
+    image: mongo:7.0.14
+    command:
+      - mongod
+      - --bind_ip_all
+      - --port
+      - "27017"
+      - --wiredTigerCacheSizeGB
+      - "0.25"
+    ports:
+      - "127.0.0.1:37018:27017"
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  # NonoDB daemon with the Mongo wire listener.
+  nonodb:
+    image: python:3.13-slim-trixie
+    entrypoint: ["/src/target/release/nonodb-daemon"]
+    environment:
+      NONODB_DATA: /data
+      NONODB_SOCK: /run/nonodb/nonodb.sock
+      NONODB_MONGO_ADDR: 0.0.0.0:27017
+      NONODB_LOG: warn
+    volumes:
+      - ../../:/src:ro
+      - ./rundata:/data
+      - ./run:/run/nonodb
+    ports:
+      - "127.0.0.1:37017:27017"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import socket,sys; s=socket.socket(socket.AF_UNIX); s.settimeout(2); s.connect('/run/nonodb/nonodb.sock')"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  # TCK runner: python + the pinned openCypher corpus + the repo harness.
+  # `docker compose run --rm tck --shards 10 --output /out/tck-sharded-10.json`
+  tck:
+    build:
+      context: .
+      dockerfile: tck-runner.Dockerfile
+    image: nonodb-t18-tck:latest
+    working_dir: /src
+    volumes:
+      - ../../:/src:ro
+      - ../../tck/opencypher:/tck:ro
+      - ./:/out
+    command: ["--tck-dir", "/tck", "--output", "/out/tck-report.json"]
+    network_mode: none
+
+  # mongosh from the pinned MongoDB image, attached to the isolated network.
+  mongosh:
+    image: mongo:7.0.14
+    entrypoint: ["mongosh"]
+    volumes:
+      - ./:/lab:ro
+      - ../../:/src:ro
+
+networks:
+  default:
+    name: nonodb-t18

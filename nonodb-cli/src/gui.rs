@@ -51,14 +51,14 @@ pub fn run(args: &[String]) -> Result<(), String> {
             "--host" => {
                 host = args
                     .get(i + 1)
-                    .ok_or("--host wymaga adresu, np. 127.0.0.1 albo 0.0.0.0")?
+                    .ok_or("--host requires an address, e.g. 127.0.0.1 or 0.0.0.0")?
                     .clone();
                 i += 2;
             }
             "--port" => {
                 port = args
                     .get(i + 1)
-                    .ok_or("--port wymaga numeru")?
+                    .ok_or("--port requires a number")?
                     .parse()
                     .map_err(|e| format!("port: {e}"))?;
                 i += 2;
@@ -70,7 +70,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
             "--url" => {
                 url = Some(
                     args.get(i + 1)
-                        .ok_or("--url wymaga adresu, np. http://127.0.0.1:7879")?
+                        .ok_or("--url requires an address, e.g. http://127.0.0.1:7879")?
                         .clone(),
                 );
                 i += 2;
@@ -78,14 +78,14 @@ pub fn run(args: &[String]) -> Result<(), String> {
             "--cluster" => {
                 cluster_spec = Some(
                     args.get(i + 1)
-                        .ok_or("--cluster wymaga listy name=url,name=url")?
+                        .ok_or("--cluster requires a name=url,name=url list")?
                         .clone(),
                 );
                 i += 2;
             }
             "--progress-file" => {
                 progress_file = Some(PathBuf::from(
-                    args.get(i + 1).ok_or("--progress-file wymaga ścieżki")?,
+                    args.get(i + 1).ok_or("--progress-file requires a path")?,
                 ));
                 i += 2;
             }
@@ -93,19 +93,19 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 open = false;
                 i += 1;
             }
-            other => return Err(format!("nieznana opcja gui: {other}")),
+            other => return Err(format!("unknown gui option: {other}")),
         }
     }
 
     let loopback = matches!(host.as_str(), "127.0.0.1" | "localhost" | "::1" | "[::1]");
     if !loopback && !allow_remote {
         return Err(format!(
-            "odmowa nasłuchu na {host}: użyj --allow-remote, aby świadomie wystawić GUI"
+            "refusing to listen on {host}: use --allow-remote to deliberately expose the GUI"
         ));
     }
     if !loopback {
         eprintln!(
-            "UWAGA: GUI nasłuchuje na {host}:{port}. Wystawiaj je tylko za TLS, auth i zaufanym reverse proxy."
+            "WARNING: GUI listens on {host}:{port}. Expose it only behind TLS, auth and a trusted reverse proxy."
         );
     }
 

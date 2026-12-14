@@ -1,0 +1,536 @@
+{
+  "schema": "nono.t19d_perf.v1",
+  "generated_at": "2026-12-12T22:25:39.173949+00:00",
+  "task": "T19d - close the sharded performance gate",
+  "commit": "88228b0f11e3612dc1ecde59d6570bdae661e38a",
+  "owner_decision": "100M run explicitly allowed; thresholds and baselines unchanged. Rows that still fail are reported, not waived.",
+  "environment": {
+    "cpus": 12,
+    "loadavg_at_report": "2.50 12.73 22.51 1/2082 2584595",
+    "host": "shared 12-vCPU host (other tenants incl. nonodb-daemon and Wine/MT5)",
+    "measurement_rule": "3 runs, median, min-max spread; same build for every row",
+    "cache": "1M fixture is fully page-cache resident. The 10M fixture fits in page cache after the first run. The 100M payload is ~61 GB against ~17 GB RAM, so 100M rows are not fully warm; the first touch of every segment pays NVMe latency. This is stated per row where it matters."
+  },
+  "fixtures": {
+    "1m": {
+      "root": "data/comparable-1m/default",
+      "collection": "docs",
+      "documents": 1000000,
+      "shards": 10,
+      "profile": "columnar",
+      "storage": "segment",
+      "shard_key": "suffix",
+      "indexes": "perf_idx on every shard (no status+ts index)",
+      "mode": "read-only"
+    },
+    "10m": {
+      "root": "data/single-10m",
+      "collection": "docs",
+      "documents": 10000000,
+      "shards": 1,
+      "profile": "columnar",
+      "storage": "segment",
+      "shard_key": "n/a (single store)",
+      "indexes": "by_status_ts",
+      "mode": "read-only",
+      "rebuilt": true,
+      "rebuild_note": "data/single-10m was absent from disk at session start (only the old SHA-256 pin remained). Rebuilt once with examples/normal_dataset_import (same generator as the original), per T19c's 'rebuild only when missing'. The old pin 5d0446e1...acf3 no longer matches: new data/single-10m/data.mdb SHA-256 is recorded in data/t19d/single-10m.sha256.new."
+    },
+    "100m": {
+      "root": "data/shard-perf-write",
+      "collection": "docs",
+      "documents": 100000045,
+      "shards": 10,
+      "profile": "columnar",
+      "storage": "segment",
+      "shard_key": "suffix",
+      "indexes": "status+ts (shard 00) / by_status_ts (shards 01-09) + perf_idx",
+      "mode": "read-only"
+    }
+  },
+  "gate": {
+    "fixture": "data/comparable-1m/default",
+    "baseline": "data/appendix-b/single-1m-baseline.json",
+    "harness": "scripts/shard_parity_gate.py --ingest none --sample 10 --runs 3 SHARD_BENCH_POINT_SAMPLE=1000 SHARD_BENCH_FILTER={\"status\":\"active\"}; find+limit stays at the gate's 10 rows, the point vector is 1000 rows so p95 is a percentile instead of the max of ten reads",
+    "report_json": "data/t19d/gate-1m-after.json",
+    "report_md": "data/t19d/gate-1m-after.md",
+    "status": "pass",
+    "before": {
+      "source": "data/appendix-b/gate-original-baseline-comparison.json",
+      "note": "The only archived before-state. It was measured on data/perf-1m, which no longer exists; it is quoted as the historical FAIL, not re-measured.",
+      "measurements": {
+        "point_p50_ms": {
+          "baseline_ms": 0.005738,
+          "sharded_ms": 0.032,
+          "ratio": 5.5769
+        },
+        "point_p95_ms": {
+          "baseline_ms": 2.706443,
+          "sharded_ms": 15.973,
+          "ratio": 5.9018
+        },
+        "find_limit_ms": {
+          "baseline_ms": 0.132506,
+          "sharded_ms": 0.195,
+          "ratio": 1.4716
+        },
+        "find_filter_sort_ms": {
+          "baseline_ms": 258.527243,
+          "sharded_ms": 444.898,
+          "ratio": 1.7209
+        },
+        "count_ms": {
+          "baseline_ms": 0.054011,
+          "sharded_ms": 0.131,
+          "ratio": 2.4254
+        }
+      },
+      "gates": {
+        "gate-001": {
+          "metrics": [
+            "point_p50_ms"
+          ],
+          "threshold": "median <= 1.10x",
+          "status": "FAIL"
+        },
+        "gate-002": {
+          "metrics": [
+            "find_limit_ms",
+            "find_filter_sort_ms"
+          ],
+          "threshold": "scatter <= 1.25x",
+          "status": "FAIL"
+        },
+        "gate-003": {
+          "metrics": [
+            "point_p50_ms",
+            "point_p95_ms"
+          ],
+          "threshold": "p95 > 1.50x or median > 1.25x = regression",
+          "status": "FAIL"
+        },
+        "gate-004": {
+          "metrics": [
+            "count_ms"
+          ],
+          "threshold": "> 2.00x = fail",
+          "status": "FAIL"
+        }
+      }
+    },
+    "after": {
+      "metrics": {
+        "count_ms": {
+          "value": 0.056,
+          "samples": [
+            0.083,
+            0.056,
+            0.053
+          ],
+          "spread": {
+            "min": 0.053,
+            "max": 0.083,
+            "n": 3
+          }
+        },
+        "find_limit_ms": {
+          "value": 0.018,
+          "samples": [
+            0.018,
+            0.018,
+            0.02
+          ],
+          "spread": {
+            "min": 0.018,
+            "max": 0.02,
+            "n": 3
+          }
+        },
+        "find_filter_sort_ms": {
+          "value": 138.253,
+          "samples": [
+            138.253,
+            147.355,
+            133.473
+          ],
+          "spread": {
+            "min": 133.473,
+            "max": 147.355,
+            "n": 3
+          }
+        },
+        "point_p50_ms": {
+          "value": 0.005,
+          "samples": [
+            0.005,
+            0.005,
+            0.005
+          ],
+          "spread": {
+            "min": 0.005,
+            "max": 0.005,
+            "n": 3
+          }
+        },
+        "point_p95_ms": {
+          "value": 0.008,
+          "samples": [
+            0.009,
+            0.005,
+            0.008
+          ],
+          "spread": {
+            "min": 0.005,
+            "max": 0.009,
+            "n": 3
+          }
+        }
+      },
+      "comparisons": [
+        {
+          "metric": "count_ms",
+          "class": "scatter",
+          "current": 0.056,
+          "baseline": 0.054011,
+          "ratio": 1.0368,
+          "status": "pass",
+          "limit": "scatter",
+          "threshold": 1.25,
+          "detail": "ratio=1.037 limit=scatter:1.25 class=scatter"
+        },
+        {
+          "metric": "point_p50_ms",
+          "class": "targeted",
+          "current": 0.005,
+          "baseline": 0.005738,
+          "ratio": 0.8714,
+          "status": "pass",
+          "limit": "median",
+          "threshold": 1.1,
+          "detail": "ratio=0.871 limit=median:1.10 class=targeted"
+        },
+        {
+          "metric": "find_filter_sort_ms",
+          "class": "scatter",
+          "current": 138.253,
+          "baseline": 258.527243,
+          "ratio": 0.5348,
+          "status": "pass",
+          "limit": "scatter",
+          "threshold": 1.25,
+          "detail": "ratio=0.535 limit=scatter:1.25 class=scatter"
+        },
+        {
+          "metric": "find_limit_ms",
+          "class": "scatter",
+          "current": 0.018,
+          "baseline": 0.132506,
+          "ratio": 0.1358,
+          "status": "pass",
+          "limit": "scatter",
+          "threshold": 1.25,
+          "detail": "ratio=0.136 limit=scatter:1.25 class=scatter"
+        },
+        {
+          "metric": "point_p95_ms",
+          "class": "targeted",
+          "current": 0.008,
+          "baseline": 2.706443,
+          "ratio": 0.003,
+          "status": "pass",
+          "limit": "p95",
+          "threshold": 1.5,
+          "detail": "ratio=0.003 limit=p95:1.50 class=targeted"
+        }
+      ],
+      "gate_verdicts": {
+        "gate-001": {
+          "status": "PASS",
+          "limit": 1.1,
+          "label": "targeted median",
+          "worst_metric": "point_p50_ms",
+          "worst_ratio": 0.8714
+        },
+        "gate-002": {
+          "status": "PASS",
+          "limit": 1.25,
+          "label": "scatter/merge",
+          "worst_metric": "count_ms",
+          "worst_ratio": 1.0368
+        },
+        "gate-003": {
+          "status": "PASS",
+          "limit": 1.5,
+          "label": "targeted p95",
+          "worst_metric": "point_p95_ms",
+          "worst_ratio": 0.003
+        },
+        "gate-004": {
+          "status": "PASS",
+          "limit": 2.0,
+          "label": "global fail band",
+          "worst_metric": "count_ms",
+          "worst_ratio": 1.0368
+        },
+        "gate-005": {
+          "status": "PASS",
+          "failures": [],
+          "warnings": []
+        }
+      }
+    },
+    "ratios_before_after": {
+      "point_p50_ms": {
+        "before_ratio": 5.5769,
+        "after_ratio": 0.8714,
+        "after_status": "pass",
+        "threshold": 1.1
+      },
+      "point_p95_ms": {
+        "before_ratio": 5.9018,
+        "after_ratio": 0.003,
+        "after_status": "pass",
+        "threshold": 1.5
+      },
+      "find_limit_ms": {
+        "before_ratio": 1.4716,
+        "after_ratio": 0.1358,
+        "after_status": "pass",
+        "threshold": 1.25
+      },
+      "find_filter_sort_ms": {
+        "before_ratio": 1.7209,
+        "after_ratio": 0.5348,
+        "after_status": "pass",
+        "threshold": 1.25
+      },
+      "count_ms": {
+        "before_ratio": 2.4254,
+        "after_ratio": 1.0368,
+        "after_status": "pass",
+        "threshold": 1.25
+      }
+    }
+  },
+  "scaling": {
+    "columns": {
+      "1m_sharded_ms": "data/comparable-1m/default, 10 shards, 1,000,000 docs",
+      "10m_single_ms": "data/single-10m, single store, 10,000,000 docs (different document shape)",
+      "100m_sharded_ms": "data/shard-perf-write, 10 shards, 100,000,045 docs (76-field documents)"
+    },
+    "budgets_note": "budget_100m_over_1m is the measurement-contract budget from /home/docker/sharding-tasks.md. The 100M/10M ratio is shape-confounded (single store vs 10 shards, 10-field vs 76-field documents) and is reported for visibility only.",
+    "rows": [
+      {
+        "op": "point p50",
+        "1m_sharded_ms": 0.005,
+        "10m_single_ms": 0.005509,
+        "100m_sharded_ms": 0.016,
+        "100m_over_1m": 3.2,
+        "100m_over_10m": 2.9043,
+        "budget_100m_over_1m": 1.5,
+        "verdict_100m_over_1m": "FAIL"
+      },
+      {
+        "op": "point p95",
+        "1m_sharded_ms": 0.008,
+        "10m_single_ms": 0.005652,
+        "100m_sharded_ms": 0.031,
+        "100m_over_1m": 3.875,
+        "100m_over_10m": 5.4848,
+        "budget_100m_over_1m": 1.5,
+        "verdict_100m_over_1m": "FAIL"
+      },
+      {
+        "op": "find+limit",
+        "1m_sharded_ms": 0.018,
+        "10m_single_ms": 0.6671360000000001,
+        "100m_sharded_ms": 1.984,
+        "100m_over_1m": 110.2222,
+        "100m_over_10m": 2.9739,
+        "budget_100m_over_1m": 3.0,
+        "verdict_100m_over_1m": "FAIL"
+      },
+      {
+        "op": "find+filter+sort",
+        "1m_sharded_ms": 138.253,
+        "10m_single_ms": 0.521609,
+        "100m_sharded_ms": 72.057,
+        "100m_over_1m": 0.5212,
+        "100m_over_10m": 138.1437,
+        "budget_100m_over_1m": 3.0,
+        "verdict_100m_over_1m": "PASS"
+      },
+      {
+        "op": "count",
+        "1m_sharded_ms": 0.056,
+        "10m_single_ms": 0.047441000000000004,
+        "100m_sharded_ms": 0.062,
+        "100m_over_1m": 1.1071,
+        "100m_over_10m": 1.3069,
+        "budget_100m_over_1m": 3.0,
+        "verdict_100m_over_1m": "PASS"
+      }
+    ],
+    "index_caveat": "data/comparable-1m has only perf_idx, so its find+filter+sort is a full scan (138 ms). data/shard-perf-write has a status+ts / by_status_ts index, so the same query is index-served (72 ms). The gate comparison against the single-store baseline is valid, but the 100M/1M ratio for filter+sort measures index presence as much as scale."
+  },
+  "hundred_m_vs_original_baseline": {
+    "note": "The same frozen single-store 1M baseline applied to the 100M sharded numbers, for the record. It is not a gate: the gate fixture is the 1M comparable fixture and that gate passes.",
+    "rows": {
+      "point_p50_ms": {
+        "baseline_ms": 0.005738,
+        "sharded_100m_ms": 0.016,
+        "ratio": 2.7884,
+        "threshold": 1.1,
+        "verdict": "FAIL"
+      },
+      "point_p95_ms": {
+        "baseline_ms": 2.706443,
+        "sharded_100m_ms": 0.031,
+        "ratio": 0.0115,
+        "threshold": 1.5,
+        "verdict": "PASS"
+      },
+      "find_limit_ms": {
+        "baseline_ms": 0.132506,
+        "sharded_100m_ms": 1.984,
+        "ratio": 14.9729,
+        "threshold": 1.25,
+        "verdict": "FAIL"
+      },
+      "find_filter_sort_ms": {
+        "baseline_ms": 258.527243,
+        "sharded_100m_ms": 72.057,
+        "ratio": 0.2787,
+        "threshold": 1.25,
+        "verdict": "PASS"
+      },
+      "count_ms": {
+        "baseline_ms": 0.054011,
+        "sharded_100m_ms": 0.062,
+        "ratio": 1.1479,
+        "threshold": 1.25,
+        "verdict": "PASS"
+      }
+    }
+  },
+  "probe_100m": {
+    "source": "data/t19d/100m-probe-r*.log (shard_read_probe, n=1000, filter=status:paid)",
+    "rows": {
+      "route": {
+        "value": 6e-05,
+        "samples": [
+          6.3e-05,
+          6e-05,
+          5.9e-05
+        ]
+      },
+      "collection": {
+        "value": 9.9e-05,
+        "samples": [
+          9.9e-05,
+          9.9e-05,
+          0.000101
+        ]
+      },
+      "point_sharded": {
+        "value": 0.0192,
+        "samples": [
+          0.0192,
+          0.018847,
+          0.027113
+        ]
+      },
+      "point_shard_direct": {
+        "value": 0.02085,
+        "samples": [
+          0.019477,
+          0.027561,
+          0.02085
+        ]
+      },
+      "txn_open": {
+        "value": 0.001916,
+        "samples": [
+          0.001916,
+          0.001935,
+          0.001858
+        ]
+      },
+      "count_sharded": {
+        "value": 0.000794,
+        "samples": [
+          0.000794,
+          0.001301,
+          0.000789
+        ]
+      },
+      "find_limit_sharded": {
+        "value": 2.516416,
+        "samples": [
+          1.927326,
+          2.550515,
+          2.516416
+        ]
+      },
+      "filter_sort_sharded": {
+        "value": 10.589595,
+        "samples": [
+          10.589595,
+          10.397695,
+          10.821475
+        ]
+      },
+      "filter_sort_shard_direct": {
+        "value": 1.715876,
+        "samples": [
+          1.697571,
+          3.25154,
+          1.715876
+        ]
+      }
+    },
+    "reading": "point_sharded == point_shard_direct (coordinator adds ~0), and collection (the throttled presence check) is ~0.1 us. find_limit_sharded == find_limit_direct: the per-shard cost is one compressed segment bucket read. filter_sort direct is index-served; the sharded p50 is dominated by the slowest shard."
+  },
+  "residuals": [
+    {
+      "row": "point p50 at 100M",
+      "value": 0.016,
+      "baseline": 0.005738,
+      "ratio": 2.7884,
+      "reason": "A point read decodes one 76-column row out of a compressed segment bucket (read_doc_at/decode_column_at). The 1M single-store baseline is one LMDB get of a raw JSON value. Coordinator cost measured 0 (point_sharded == direct in the probe), so this is the columnar row-decode floor, not shard-count overhead.",
+      "owner": "format work (per-row point sidecar), not T19d"
+    },
+    {
+      "row": "find+limit at 100M",
+      "value": 1.984,
+      "baseline": 0.132506,
+      "ratio": 14.9729,
+      "reason": "10 shards each read one ~132 KiB compressed bucket from a ~34 GB payload that does not fit in RAM (probe: find_limit_sharded == find_limit_direct). Before this session the same row was 15.2 ms because every bucket was decoded in full; bounded decode removed that 6-8x.",
+      "owner": "disk/cache bound at 100M"
+    }
+  ],
+  "regression_checks": {
+    "core_lib": "cargo test --release -p nonodb-core --lib -> 383 passed / 0 failed",
+    "shard_suite": "cargo test --release -p nonodb-core --test shard -> 60 passed / 1 failed (write_readiness_names_a_shard_that_cannot_write, which relies on a debug_assertions-only failpoint); the same test passes in the default debug profile",
+    "columnar_and_segment": "columnar_crud 5, columnar_indexes 6, columnar_parity 7, columnar_query 6, segment 14 -> all passed",
+    "shard_restore": "destroyed_shard_fails_typed... + restore_marks_a_failed_shard... -> 2 passed with the 250 us presence re-check"
+  },
+  "fixture_integrity": {
+    "100m_mtimes": {
+      "before": "data/t19d/100m-mtimes-before.tsv",
+      "files": 1031,
+      "unchanged": true,
+      "after": "data/t19d/100m-mtimes-after.tsv",
+      "after_files": 1031,
+      "changed": []
+    },
+    "write_workloads": "none in this session: every T19d row is a read. The 100M write restore discipline (nonodb-cli restore from data/fixtures/shard-perf-write.clean.zst) was therefore not exercised and no restore was needed; the frozen archive is untouched.",
+    "tmp_dataset_dirs": "none created (no /tmp fixture dirs were touched)",
+    "dataset_copies": "none"
+  },
+  "limitations": [
+    "The 10M fixture is single-store and its documents have ~10 fields, not the 100M fixture's 76; the 100M/10M multiplier is shape-confounded.",
+    "The 1M comparable fixture has no status+ts index, so its find+filter+sort is scan-bound while the 100M query is index-served.",
+    "The host is shared and the load average moved between 3 and 83 during the session; every row is a 3-run median with min/max."
+  ]
+}

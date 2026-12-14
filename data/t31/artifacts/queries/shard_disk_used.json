@@ -1,0 +1,596 @@
+{
+  "data": {
+    "result": [
+      {
+        "metric": {
+          "__name__": "nonodb_shard_disk_used_ratio",
+          "collection": "docs",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "shard": "0"
+        },
+        "value": [
+          1797125045.551,
+          "0.8604744203629032"
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "nonodb_shard_disk_used_ratio",
+          "collection": "docs",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "shard": "1"
+        },
+        "value": [
+          1797125045.551,
+          "0.8604744203629032"
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "nonodb_shard_disk_used_ratio",
+          "collection": "docs",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "shard": "2"
+        },
+        "value": [
+          1797125045.551,
+          "0.8604744203629032"
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "nonodb_shard_disk_used_ratio",
+          "collection": "docs",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "shard": "3"
+        },
+        "value": [
+          1797125045.551,
+          "0.8604744203629032"
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "nonodb_shard_disk_used_ratio",
+          "collection": "docs",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "shard": "4"
+        },
+        "value": [
+          1797125045.551,
+          "0.8604744203629032"
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "nonodb_shard_disk_used_ratio",
+          "collection": "docs",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "shard": "5"
+        },
+        "value": [
+          1797125045.551,
+          "0.8604744203629032"
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "nonodb_shard_disk_used_ratio",
+          "collection": "docs",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "shard": "6"
+        },
+        "value": [
+          1797125045.551,
+          "0.8604744203629032"
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "nonodb_shard_disk_used_ratio",
+          "collection": "docs",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "shard": "7"
+        },
+        "value": [
+          1797125045.551,
+          "0.8604744203629032"
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "nonodb_shard_disk_used_ratio",
+          "collection": "docs",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "shard": "8"
+        },
+        "value": [
+          1797125045.551,
+          "0.8604744203629032"
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "nonodb_shard_disk_used_ratio",
+          "collection": "docs",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "shard": "9"
+        },
+        "value": [
+          1797125045.551,
+          "0.8604744203629032"
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "nonodb_shard_disk_used_ratio",
+          "collection": "epochdocs",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "shard": "0"
+        },
+        "value": [
+          1797125045.551,
+          "0.8604744203629032"
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "nonodb_shard_disk_used_ratio",
+          "collection": "epochdocs",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "shard": "1"
+        },
+        "value": [
+          1797125045.551,
+          "0.8604744203629032"
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "nonodb_shard_disk_used_ratio",
+          "collection": "epochdocs",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "shard": "2"
+        },
+        "value": [
+          1797125045.551,
+          "0.8604744203629032"
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "nonodb_shard_disk_used_ratio",
+          "collection": "epochdocs",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "shard": "3"
+        },
+        "value": [
+          1797125045.551,
+          "0.8604744203629032"
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "nonodb_shard_disk_used_ratio",
+          "collection": "epochdocs",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "shard": "4"
+        },
+        "value": [
+          1797125045.551,
+          "0.8604744203629032"
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "nonodb_shard_disk_used_ratio",
+          "collection": "epochdocs",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "shard": "5"
+        },
+        "value": [
+          1797125045.551,
+          "0.8604744203629032"
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "nonodb_shard_disk_used_ratio",
+          "collection": "epochdocs",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "shard": "6"
+        },
+        "value": [
+          1797125045.551,
+          "0.8604744203629032"
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "nonodb_shard_disk_used_ratio",
+          "collection": "epochdocs",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "shard": "7"
+        },
+        "value": [
+          1797125045.551,
+          "0.8604744203629032"
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "nonodb_shard_disk_used_ratio",
+          "collection": "epochdocs",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "shard": "8"
+        },
+        "value": [
+          1797125045.551,
+          "0.8604744203629032"
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "nonodb_shard_disk_used_ratio",
+          "collection": "epochdocs",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "shard": "9"
+        },
+        "value": [
+          1797125045.551,
+          "0.8604744203629032"
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "nonodb_shard_disk_used_ratio",
+          "collection": "skewdocs",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "shard": "0"
+        },
+        "value": [
+          1797125045.551,
+          "0.8604744203629032"
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "nonodb_shard_disk_used_ratio",
+          "collection": "skewdocs",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "shard": "1"
+        },
+        "value": [
+          1797125045.551,
+          "0.8604744203629032"
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "nonodb_shard_disk_used_ratio",
+          "collection": "skewdocs",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "shard": "2"
+        },
+        "value": [
+          1797125045.551,
+          "0.8604744203629032"
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "nonodb_shard_disk_used_ratio",
+          "collection": "skewdocs",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "shard": "3"
+        },
+        "value": [
+          1797125045.551,
+          "0.8604744203629032"
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "nonodb_shard_disk_used_ratio",
+          "collection": "skewdocs",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "shard": "4"
+        },
+        "value": [
+          1797125045.551,
+          "0.8604744203629032"
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "nonodb_shard_disk_used_ratio",
+          "collection": "skewdocs",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "shard": "5"
+        },
+        "value": [
+          1797125045.551,
+          "0.8604744203629032"
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "nonodb_shard_disk_used_ratio",
+          "collection": "skewdocs",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "shard": "6"
+        },
+        "value": [
+          1797125045.551,
+          "0.8604744203629032"
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "nonodb_shard_disk_used_ratio",
+          "collection": "skewdocs",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "shard": "7"
+        },
+        "value": [
+          1797125045.551,
+          "0.8604744203629032"
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "nonodb_shard_disk_used_ratio",
+          "collection": "skewdocs",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "shard": "8"
+        },
+        "value": [
+          1797125045.551,
+          "0.8604744203629032"
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "nonodb_shard_disk_used_ratio",
+          "collection": "skewdocs",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "shard": "9"
+        },
+        "value": [
+          1797125045.551,
+          "0.8604744203629032"
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "nonodb_shard_disk_used_ratio",
+          "collection": "writedocs",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "shard": "0"
+        },
+        "value": [
+          1797125045.551,
+          "0.8604744203629032"
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "nonodb_shard_disk_used_ratio",
+          "collection": "writedocs",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "shard": "1"
+        },
+        "value": [
+          1797125045.551,
+          "0.8604744203629032"
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "nonodb_shard_disk_used_ratio",
+          "collection": "writedocs",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "shard": "2"
+        },
+        "value": [
+          1797125045.551,
+          "0.8604744203629032"
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "nonodb_shard_disk_used_ratio",
+          "collection": "writedocs",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "shard": "3"
+        },
+        "value": [
+          1797125045.551,
+          "0.8604744203629032"
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "nonodb_shard_disk_used_ratio",
+          "collection": "writedocs",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "shard": "4"
+        },
+        "value": [
+          1797125045.551,
+          "0.8604744203629032"
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "nonodb_shard_disk_used_ratio",
+          "collection": "writedocs",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "shard": "5"
+        },
+        "value": [
+          1797125045.551,
+          "0.8604744203629032"
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "nonodb_shard_disk_used_ratio",
+          "collection": "writedocs",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "shard": "6"
+        },
+        "value": [
+          1797125045.551,
+          "0.8604744203629032"
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "nonodb_shard_disk_used_ratio",
+          "collection": "writedocs",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "shard": "7"
+        },
+        "value": [
+          1797125045.551,
+          "0.8604744203629032"
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "nonodb_shard_disk_used_ratio",
+          "collection": "writedocs",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "shard": "8"
+        },
+        "value": [
+          1797125045.551,
+          "0.8604744203629032"
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "nonodb_shard_disk_used_ratio",
+          "collection": "writedocs",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "shard": "9"
+        },
+        "value": [
+          1797125045.551,
+          "0.8604744203629032"
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "nonodb_shard_disk_used_ratio",
+          "collection": "mapfull",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "shard": "0"
+        },
+        "value": [
+          1797125045.551,
+          "0.8604744203629032"
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "nonodb_shard_disk_used_ratio",
+          "collection": "mapfull",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "shard": "1"
+        },
+        "value": [
+          1797125045.551,
+          "0.8604744203629032"
+        ]
+      }
+    ],
+    "resultType": "vector"
+  },
+  "status": "success"
+}

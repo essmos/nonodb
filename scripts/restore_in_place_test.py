@@ -109,7 +109,14 @@ def main() -> int:
         shutil.copytree(backup, tampered)
         manifest_path = tampered / "manifest.json"
         manifest = json.loads(manifest_path.read_text())
-        with (tampered / manifest["data_file"]).open("ab") as handle:
+        # Collections are sharded by default, so a database backup is a
+        # `nonodb-root-backup` tree: its payload is the selected entry
+        # (`<entry>/data.mdb`) plus every nested shard directory, not a single
+        # root `data.mdb`. Tamper the entry environment, which preflight must
+        # still hash-check before touching the live database.
+        entry = manifest["entries"][0]
+        entry_root = tampered / entry.get("relative_path", entry["name"])
+        with (entry_root / entry["data_file"]).open("ab") as handle:
             handle.write(b"tampered")
         proc, data, sock = start_daemon(tmp)
         try:
@@ -134,7 +141,7 @@ def main() -> int:
             preflight = body["result"]
             assert preflight["database"] == DATABASE, body
             assert preflight["confirmation"] == f"RESTORE {DATABASE}", body
-            assert preflight["manifest"]["sha256"] == manifest["sha256"], body
+            assert preflight["manifest"]["entries"][0]["sha256"] == entry["sha256"], body
 
             # Typed confirmation is mandatory.
             status, body = api(

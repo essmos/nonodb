@@ -40,6 +40,25 @@ export interface FindOptions extends QueryOptions {
   hint?: string | Record<string, 1 | -1>;
 }
 
+export interface CursorFindOptions extends FindOptions {
+  batchSize?: number;
+}
+
+export interface CursorAggregateOptions extends QueryOptions {
+  limit?: number;
+  batchSize?: number;
+}
+
+export interface ShardedCreateOptions {
+  shards?: number;
+  shardKey?: 'hash' | 'suffix' | Record<string, unknown>;
+  mapSize?: number;
+  profile?: string;
+  columnar?: Record<string, unknown> | null;
+  timeseries?: Record<string, unknown> | null;
+  ttlSeconds?: number;
+}
+
 export interface FindOneOptions extends QueryOptions {
   projection?: Record<string, 0 | 1>;
   hint?: string | Record<string, 1 | -1>;
@@ -87,6 +106,18 @@ export class NonoDBError extends Error {
   oldest?: string | null;
   /** Primary endpoint advertised on `read_only`. */
   writeUrl?: string;
+  /** True for the daemon's typed sharded refusal (`unsupported_operation`). */
+  readonly isUnsupported: boolean;
+}
+
+export class Cursor {
+  readonly cursorId: number;
+  /** Opaque daemon-minted resume token; identical on single and sharded stores. */
+  readonly resumeToken: string | null;
+  readonly batchSize?: number;
+  nextBatch(): Promise<any[]>;
+  close(): Promise<boolean>;
+  [Symbol.asyncIterator](): AsyncGenerator<any, void, unknown>;
 }
 
 export class NonoDB {
@@ -96,7 +127,17 @@ export class NonoDB {
   capabilities(): Promise<Capabilities>;
   exec(payload: Record<string, unknown>): Promise<any>;
   collections(): Promise<string[]>;
-  createCollection(name: string, profile?: string, ttlSeconds?: number | null, purgeHistory?: boolean | null, timeseries?: Record<string, unknown> | null): Promise<any>;
+  listCollections(): Promise<{ collections: string[]; collection_info: Array<Record<string, any>> }>;
+  collectionInfo(name: string): Promise<Record<string, any> | null>;
+  shardedInfo(name: string): Promise<Record<string, any>>;
+  shardingCapability(coll: string, operation: string): Promise<Record<string, any>>;
+  createShardedCollection(name: string, options?: ShardedCreateOptions): Promise<any>;
+  /** Create a collection. Storage is columnar by default; `profile` is only
+   *  needed for the `vault` and `timeseries` features (legacy `standard` is
+   *  accepted but never sent). */
+  createCollection(name: string, profile?: string | null, ttlSeconds?: number | null, purgeHistory?: boolean | null, timeseries?: Record<string, unknown> | null, columnar?: Record<string, unknown> | null): Promise<any>;
+  getCollectionColumnar(name: string): Promise<any>;
+  setCollectionColumnar(name: string, settings: Record<string, unknown>): Promise<any>;
   setCollectionTtl(name: string, ttlSeconds: number | null, purgeHistory?: boolean | null): Promise<any>;
   collectionTtl(name: string): Promise<number | null>;
   sql(query: string, params?: unknown[]): Promise<Record<string, any>[]>;
@@ -194,4 +235,6 @@ export class Collection {
   findOne(filter?: Record<string, unknown>, options?: FindOneOptions): Promise<any | null>;
   count(filter?: Record<string, unknown>, options?: QueryOptions): Promise<number>;
   aggregate(pipeline: Record<string, unknown>[], options?: AggregateOptions): Promise<any[]>;
+  findCursor(filter?: Record<string, unknown>, options?: CursorFindOptions): Promise<Cursor>;
+  aggregateCursor(pipeline: Record<string, unknown>[], options?: CursorAggregateOptions): Promise<Cursor>;
 }

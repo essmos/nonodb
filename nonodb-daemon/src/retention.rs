@@ -87,23 +87,94 @@ async fn run_once(databases: &Databases, config: Config) {
             }
         };
         let through = min_ack.saturating_sub(config.keep).min(head);
-        if through == 0 {
+        if through > 0 {
+            match runtime.store.prune_replication_through(through) {
+                Ok(deleted) if deleted > 0 => {
+                    metrics::add(&metrics::REPLICATION_PRUNED_TOTAL, deleted as u64);
+                    tracing::info!(
+                        database = name,
+                        origin,
+                        through,
+                        deleted,
+                        "replication log retention pruned"
+                    );
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    tracing::warn!(database = name, error = %error, "retention prune failed");
+                }
+            }
+        }
+
+        // Shard logs have their own sequence and ACK cursors.  Prune them only
+        // through the minimum per-shard ACK (minus the same keep margin), so
+        // the standard log ACK is no longer the only safe-pruning input.
+        let shard_root = databases.root().join(&name);
+        if !shard_root.is_dir() {
             continue;
         }
-        match runtime.store.prune_replication_through(through) {
-            Ok(deleted) if deleted > 0 => {
-                metrics::add(&metrics::REPLICATION_PRUNED_TOTAL, deleted as u64);
+        let root = shard_root.clone();
+        let shard_origin = origin.clone();
+        let joined = tokio::task::spawn_blocking(move || {
+            nonodb_core::shard_replication::plan_shard_prune(
+                &root,
+                Some(shard_origin.as_str()),
+                None,
+                true,
+            )
+        })
+        .await;
+        let plan = match joined {
+            Ok(Ok(plan)) if !plan.shards.is_empty() => plan,
+            Ok(Ok(_)) => continue,
+            Ok(Err(error)) => {
+                tracing::warn!(
+                    database = name,
+                    origin,
+                    code = error.code,
+                    error = %error,
+                    "per-shard retention plan skipped"
+                );
+                continue;
+            }
+            Err(error) => {
+                tracing::warn!(database = name, error = %error, "retention shard plan join failed");
+                continue;
+            }
+        };
+        let shard_through = plan.watermark.saturating_sub(config.keep);
+        if shard_through == 0 {
+            continue;
+        }
+        let root = shard_root.clone();
+        let applied = tokio::task::spawn_blocking(move || {
+            nonodb_core::shard_replication::apply_shard_prune(&root, &plan, shard_through)
+        })
+        .await;
+        match applied {
+            Ok(Ok(report)) if report.pruned_records > 0 => {
+                metrics::add(&metrics::REPLICATION_PRUNED_TOTAL, report.pruned_records);
                 tracing::info!(
                     database = name,
                     origin,
-                    through,
-                    deleted,
-                    "replication log retention pruned"
+                    through = report.watermark,
+                    deleted = report.pruned_records,
+                    shards = report.shards.len(),
+                    "shard replication log retention pruned"
                 );
             }
-            Ok(_) => {}
+            Ok(Ok(_)) => {}
+            Ok(Err(error)) => {
+                tracing::warn!(
+                    database = name,
+                    code = error.code,
+                    error = %error,
+                    partial = error.is_partial(),
+                    "shard retention prune failed"
+                );
+            }
             Err(error) => {
-                tracing::warn!(database = name, error = %error, "retention prune failed");
+                tracing::warn!(database = name, error = %error, "retention shard prune join failed");
             }
         }
     }

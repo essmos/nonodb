@@ -1,0 +1,628 @@
+{
+ "artifact": "/tmp/t35-1m.json",
+ "goal": "T35 filtered $group projection",
+ "git_head": "227bde4",
+ "branch": "experiment/ts-general",
+ "plan": {
+  "runs": 4,
+  "1m_per_accumulator_18": true,
+  "100m_shape": "raw-full-group count+sum",
+  "no_fixture_copy": true,
+  "build_ms": 0,
+  "100m_status": "RESOLVED: filtered sidecar build 335871 ms (once), read 491.9 ms; exact parity with unfiltered sidecar for all non-null status groups (50 missing-status rows excluded)"
+ },
+ "fixtures": {
+  "1m": {
+   "before": {
+    "binary": "data/coverage/binaries/nonodb-daemon-302649d",
+    "sha256": "7e70882eb1361a0145aaa58d6089cdbdb9fef614dd5c5ddd01b1a43c55c10c9a",
+    "collection_count": 1000000,
+    "documents_examined": 1000000,
+    "build_ms": 0,
+    "read_ms": 52454.226,
+    "rows": [
+     {
+      "_id": "active",
+      "avg": 499999.5,
+      "corr": 0.0010009975034956683,
+      "count": 666666,
+      "counter": {
+       "delta": 999997,
+       "irate": 1000,
+       "last": 999998,
+       "last_time": 999998,
+       "rate": 1000,
+       "resets": 0
+      },
+      "cov": 83416.37512468781,
+      "first": 1,
+      "gauge": {
+       "average": 499999.5000000001,
+       "delta": 999997,
+       "first": 1,
+       "integral": 499998000.00150007,
+       "last": 999998
+      },
+      "hist": [
+       66,
+       600,
+       666000
+      ],
+      "last": 999998,
+      "max": 999998,
+      "median": 499999.5,
+      "min": 1,
+      "p50": [
+       499999.5
+      ],
+      "reg": {
+       "intercept": 498.99950199949967,
+       "slope": 1.000997001997577e-06
+      },
+      "sdpop": 288674.84591881325,
+      "sdsamp": 288675.06242540776,
+      "sum": 333332666667,
+      "vwap": 500166.4994994995
+     },
+     {
+      "_id": "inactive",
+      "avg": 499999.5,
+      "corr": 0.000998003510980262,
+      "count": 333334,
+      "counter": {
+       "delta": 999999,
+       "irate": 1000,
+       "last": 999999,
+       "last_time": 999999,
+       "rate": 1000,
+       "resets": 0
+      },
+      "cov": 83167.5,
+      "first": 0,
+      "gauge": {
+       "average": 499999.50000000006,
+       "delta": 999999,
+       "first": 0,
+       "integral": 499999000.0005001,
+       "last": 999999
+      },
+      "hist": [
+       34,
+       300,
+       333000
+      ],
+      "last": 999999,
+      "max": 999999,
+      "median": 499999.5,
+      "min": 0,
+      "p50": [
+       499999.5
+      ],
+      "reg": {
+       "intercept": 499.00099899201507,
+       "slope": 9.980030139728472e-07
+      },
+      "sdpop": 288675.71194378304,
+      "sdsamp": 288676.1449574592,
+      "sum": 166666833333,
+      "vwap": 500166.00100199797
+     }
+    ]
+   },
+   "after": {
+    "binary": "target/release/nonodb-daemon",
+    "sha256": "011fd80fbc05856650894e7479a1221d14699aa515bccaf5a81212845ffd326f",
+    "collection_count": 1000000,
+    "documents_examined": 1000000,
+    "build_ms": 0,
+    "read_ms": 54418.475,
+    "rows": [
+     {
+      "_id": "active",
+      "avg": 499999.5,
+      "corr": 0.0010009975034956683,
+      "count": 666666,
+      "counter": {
+       "delta": 999997,
+       "irate": 1000,
+       "last": 999998,
+       "last_time": 999998,
+       "rate": 1000,
+       "resets": 0
+      },
+      "cov": 83416.37512468781,
+      "first": 1,
+      "gauge": {
+       "average": 499999.5000000001,
+       "delta": 999997,
+       "first": 1,
+       "integral": 499998000.00150007,
+       "last": 999998
+      },
+      "hist": [
+       66,
+       600,
+       666000
+      ],
+      "last": 999998,
+      "max": 999998,
+      "median": 499999.5,
+      "min": 1,
+      "p50": [
+       499999.5
+      ],
+      "reg": {
+       "intercept": 498.99950199949967,
+       "slope": 1.000997001997577e-06
+      },
+      "sdpop": 288674.84591881325,
+      "sdsamp": 288675.06242540776,
+      "sum": 333332666667,
+      "vwap": 500166.4994994995
+     },
+     {
+      "_id": "inactive",
+      "avg": 499999.5,
+      "corr": 0.000998003510980262,
+      "count": 333334,
+      "counter": {
+       "delta": 999999,
+       "irate": 1000,
+       "last": 999999,
+       "last_time": 999999,
+       "rate": 1000,
+       "resets": 0
+      },
+      "cov": 83167.5,
+      "first": 0,
+      "gauge": {
+       "average": 499999.50000000006,
+       "delta": 999999,
+       "first": 0,
+       "integral": 499999000.0005001,
+       "last": 999999
+      },
+      "hist": [
+       34,
+       300,
+       333000
+      ],
+      "last": 999999,
+      "max": 999999,
+      "median": 499999.5,
+      "min": 0,
+      "p50": [
+       499999.5
+      ],
+      "reg": {
+       "intercept": 499.00099899201507,
+       "slope": 9.980030139728472e-07
+      },
+      "sdpop": 288675.71194378304,
+      "sdsamp": 288676.1449574592,
+      "sum": 166666833333,
+      "vwap": 500166.00100199797
+     }
+    ]
+   },
+   "exact": true
+  },
+  "100m": {
+   "before": {
+    "binary": "data/coverage/binaries/nonodb-daemon-302649d",
+    "sha256": "7e70882eb1361a0145aaa58d6089cdbdb9fef614dd5c5ddd01b1a43c55c10c9a",
+    "collection_count": 100000045,
+    "documents_examined": 100000045,
+    "build_ms": 0,
+    "read_ms": 752788,
+    "source": "objective raw-full-group baseline",
+    "rerun": "resource_exhausted requested=2348810240 used=7548334080 limit=9856949943"
+   },
+   "after": {
+    "binary": "target/release/nonodb-daemon",
+    "sha256": "3f9b0583b9cd832ff5180d30d5c702031440aa5d0b586c03334100144673f77f",
+    "collection_count": 100000045,
+    "documents_examined": 100000045,
+    "build_ms": 335871,
+    "read_ms": 524.47,
+    "rows": [
+     {
+      "_id": "closed",
+      "n": 24977629,
+      "sum": 249727370314.50903
+     },
+     {
+      "_id": "new",
+      "n": 25009689,
+      "sum": 250233707491.601
+     },
+     {
+      "_id": "paid",
+      "n": 25008437,
+      "sum": 250034004489.92096
+     },
+     {
+      "_id": "shipped",
+      "n": 25004240,
+      "sum": 250011060623.60144
+     }
+    ],
+    "path": "filtered group sidecar (10 shards)"
+   },
+   "unfiltered_reference": {
+    "read_ms": 569.147,
+    "rows": [
+     {
+      "_id": "closed",
+      "n": 24977629,
+      "total": 249727370314.50903
+     },
+     {
+      "_id": "new",
+      "n": 25009689,
+      "total": 250233707491.601
+     },
+     {
+      "_id": "paid",
+      "n": 25008437,
+      "total": 250034004489.92096
+     },
+     {
+      "_id": "shipped",
+      "n": 25004240,
+      "total": 250011060623.60144
+     },
+     {
+      "_id": null,
+      "n": 50,
+      "total": 0
+     }
+    ],
+    "note": "existing unfiltered group sidecar"
+   },
+   "parity": {
+    "four_non_null_groups_exact": true,
+    "filtered_count": 99999995,
+    "unfiltered_count": 100000045,
+    "excluded_missing_status": 50
+   },
+   "exact": true,
+   "sidecar": {
+    "hash": "25bf4e5c7ae61c48",
+    "files_per_shard": 10,
+    "bytes_per_shard": 4712096,
+    "filter": {
+     "status": {
+      "$exists": true
+     }
+    },
+    "group": {
+     "_id": "$status",
+     "n": {
+      "$sum": 1
+     },
+     "sum": {
+      "$sum": "$amount"
+     }
+    }
+   },
+   "blocker_resolved": "filtered sidecar read 491.9 ms; dirty buckets (overlays/deleted) recomputed per query"
+  }
+ },
+ "accumulators": {
+  "1m": {
+   "avg": {
+    "before": {
+     "active": 499999.5,
+     "inactive": 499999.5
+    },
+    "after": {
+     "active": 499999.5,
+     "inactive": 499999.5
+    },
+    "exact": true
+   },
+   "corr": {
+    "before": {
+     "active": 0.0010009975034956683,
+     "inactive": 0.000998003510980262
+    },
+    "after": {
+     "active": 0.0010009975034956683,
+     "inactive": 0.000998003510980262
+    },
+    "exact": true
+   },
+   "count": {
+    "before": {
+     "active": 666666,
+     "inactive": 333334
+    },
+    "after": {
+     "active": 666666,
+     "inactive": 333334
+    },
+    "exact": true
+   },
+   "counter": {
+    "before": {
+     "active": {
+      "delta": 999997,
+      "irate": 1000,
+      "last": 999998,
+      "last_time": 999998,
+      "rate": 1000,
+      "resets": 0
+     },
+     "inactive": {
+      "delta": 999999,
+      "irate": 1000,
+      "last": 999999,
+      "last_time": 999999,
+      "rate": 1000,
+      "resets": 0
+     }
+    },
+    "after": {
+     "active": {
+      "delta": 999997,
+      "irate": 1000,
+      "last": 999998,
+      "last_time": 999998,
+      "rate": 1000,
+      "resets": 0
+     },
+     "inactive": {
+      "delta": 999999,
+      "irate": 1000,
+      "last": 999999,
+      "last_time": 999999,
+      "rate": 1000,
+      "resets": 0
+     }
+    },
+    "exact": true
+   },
+   "cov": {
+    "before": {
+     "active": 83416.37512468781,
+     "inactive": 83167.5
+    },
+    "after": {
+     "active": 83416.37512468781,
+     "inactive": 83167.5
+    },
+    "exact": true
+   },
+   "first": {
+    "before": {
+     "active": 1,
+     "inactive": 0
+    },
+    "after": {
+     "active": 1,
+     "inactive": 0
+    },
+    "exact": true
+   },
+   "gauge": {
+    "before": {
+     "active": {
+      "average": 499999.5000000001,
+      "delta": 999997,
+      "first": 1,
+      "integral": 499998000.00150007,
+      "last": 999998
+     },
+     "inactive": {
+      "average": 499999.50000000006,
+      "delta": 999999,
+      "first": 0,
+      "integral": 499999000.0005001,
+      "last": 999999
+     }
+    },
+    "after": {
+     "active": {
+      "average": 499999.5000000001,
+      "delta": 999997,
+      "first": 1,
+      "integral": 499998000.00150007,
+      "last": 999998
+     },
+     "inactive": {
+      "average": 499999.50000000006,
+      "delta": 999999,
+      "first": 0,
+      "integral": 499999000.0005001,
+      "last": 999999
+     }
+    },
+    "exact": true
+   },
+   "hist": {
+    "before": {
+     "active": [
+      66,
+      600,
+      666000
+     ],
+     "inactive": [
+      34,
+      300,
+      333000
+     ]
+    },
+    "after": {
+     "active": [
+      66,
+      600,
+      666000
+     ],
+     "inactive": [
+      34,
+      300,
+      333000
+     ]
+    },
+    "exact": true
+   },
+   "last": {
+    "before": {
+     "active": 999998,
+     "inactive": 999999
+    },
+    "after": {
+     "active": 999998,
+     "inactive": 999999
+    },
+    "exact": true
+   },
+   "max": {
+    "before": {
+     "active": 999998,
+     "inactive": 999999
+    },
+    "after": {
+     "active": 999998,
+     "inactive": 999999
+    },
+    "exact": true
+   },
+   "median": {
+    "before": {
+     "active": 499999.5,
+     "inactive": 499999.5
+    },
+    "after": {
+     "active": 499999.5,
+     "inactive": 499999.5
+    },
+    "exact": true
+   },
+   "min": {
+    "before": {
+     "active": 1,
+     "inactive": 0
+    },
+    "after": {
+     "active": 1,
+     "inactive": 0
+    },
+    "exact": true
+   },
+   "p50": {
+    "before": {
+     "active": [
+      499999.5
+     ],
+     "inactive": [
+      499999.5
+     ]
+    },
+    "after": {
+     "active": [
+      499999.5
+     ],
+     "inactive": [
+      499999.5
+     ]
+    },
+    "exact": true
+   },
+   "reg": {
+    "before": {
+     "active": {
+      "intercept": 498.99950199949967,
+      "slope": 1.000997001997577e-06
+     },
+     "inactive": {
+      "intercept": 499.00099899201507,
+      "slope": 9.980030139728472e-07
+     }
+    },
+    "after": {
+     "active": {
+      "intercept": 498.99950199949967,
+      "slope": 1.000997001997577e-06
+     },
+     "inactive": {
+      "intercept": 499.00099899201507,
+      "slope": 9.980030139728472e-07
+     }
+    },
+    "exact": true
+   },
+   "sdpop": {
+    "before": {
+     "active": 288674.84591881325,
+     "inactive": 288675.71194378304
+    },
+    "after": {
+     "active": 288674.84591881325,
+     "inactive": 288675.71194378304
+    },
+    "exact": true
+   },
+   "sdsamp": {
+    "before": {
+     "active": 288675.06242540776,
+     "inactive": 288676.1449574592
+    },
+    "after": {
+     "active": 288675.06242540776,
+     "inactive": 288676.1449574592
+    },
+    "exact": true
+   },
+   "sum": {
+    "before": {
+     "active": 333332666667,
+     "inactive": 166666833333
+    },
+    "after": {
+     "active": 333332666667,
+     "inactive": 166666833333
+    },
+    "exact": true
+   },
+   "vwap": {
+    "before": {
+     "active": 500166.4994994995,
+     "inactive": 500166.00100199797
+    },
+    "after": {
+     "active": 500166.4994994995,
+     "inactive": 500166.00100199797
+    },
+    "exact": true
+   }
+  }
+ },
+ "acceptance": {
+  "decision": "T35b audit: 11 PASS, 2 FAIL ($first/$last ordering defect), 5 DECLINED; completion not requested",
+  "status": "incomplete_audit_defect",
+  "matrix": "data/coverage/t35-accumulator-matrix.json",
+  "declined": [
+   "$percentile",
+   "$median",
+   "$histogram",
+   "$counterAgg",
+   "$gaugeAgg"
+  ],
+  "verification": {
+   "sha256sums": "sha256sum -c data/coverage/SHA256SUMS OK",
+   "fmt": "cargo fmt --check OK",
+   "clippy": "cargo clippy --workspace --all-targets -- -D warnings OK",
+   "tests": "cargo test --workspace OK"
+  },
+  "audit_response": "data/coverage/t35b-audit-response.md",
+  "summary": {
+   "pass": 11,
+   "fail": 2,
+   "declined": 5
+  }
+ },
+ "superseded_by": "data/coverage/t35-accumulator-matrix.json",
+ "supersession_note": "Older 2-accumulator sidecar was built before five overlay status/amount updates and is not comparable to the current 13-accumulator partition."
+}

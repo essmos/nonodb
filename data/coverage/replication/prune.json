@@ -1,0 +1,56 @@
+{
+  "pruned_records": 500,
+  "shards": [
+    {
+      "applied": 50,
+      "key": "default/docs/0",
+      "pruned": 50
+    },
+    {
+      "applied": 50,
+      "key": "default/docs/1",
+      "pruned": 50
+    },
+    {
+      "applied": 50,
+      "key": "default/docs/2",
+      "pruned": 50
+    },
+    {
+      "applied": 50,
+      "key": "default/docs/3",
+      "pruned": 50
+    },
+    {
+      "applied": 50,
+      "key": "default/docs/4",
+      "pruned": 50
+    },
+    {
+      "applied": 50,
+      "key": "default/docs/5",
+      "pruned": 50
+    },
+    {
+      "applied": 50,
+      "key": "default/docs/6",
+      "pruned": 50
+    },
+    {
+      "applied": 50,
+      "key": "default/docs/7",
+      "pruned": 50
+    },
+    {
+      "applied": 50,
+      "key": "default/docs/8",
+      "pruned": 50
+    },
+    {
+      "applied": 51,
+      "key": "default/docs/9",
+      "pruned": 50
+    }
+  ],
+  "watermark": 50
+}

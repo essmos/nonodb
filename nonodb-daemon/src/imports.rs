@@ -133,6 +133,16 @@ pub struct ImportStatus {
 #[derive(Clone)]
 struct StagingGuard(PathBuf);
 
+/// A verified backup payload. Legacy single-store backups stage one
+/// `data.mdb`; a sharded whole-root backup stages the selected database
+/// directory with every nested shard.
+struct PreparedBackup {
+    manifest: Value,
+    source: PathBuf,
+    info: Option<String>,
+    bytes: u64,
+}
+
 impl Drop for StagingGuard {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
@@ -280,15 +290,16 @@ impl ImportManager {
         std::fs::create_dir_all(&staging)
             .map_err(|error| format!("create restore staging: {error}"))?;
         let _guard = StagingGuard(staging.clone());
-        let (manifest, _data, info, bytes) =
-            self.prepare_backup(&staging, &source, &location).await?;
+        let prepared = self
+            .prepare_backup(&staging, &source, &location, Some(&database))
+            .await?;
         Ok(json!({
             "database": database,
             "source": source.label(),
             "location": location,
-            "backup_bytes": bytes,
-            "manifest": manifest,
-            "info": info,
+            "backup_bytes": prepared.bytes,
+            "manifest": prepared.manifest,
+            "info": prepared.info,
             "confirmation": format!("RESTORE {database}"),
             "safety_root": self.databases.root().join("restore-safety").display().to_string(),
         }))
@@ -323,14 +334,19 @@ impl ImportManager {
         std::fs::create_dir_all(&staging)
             .map_err(|error| format!("create restore staging: {error}"))?;
         let _guard = StagingGuard(staging.clone());
-        let (manifest, data, _info, bytes) = self
-            .prepare_backup(&staging, &request.source, &request.location)
+        let prepared = self
+            .prepare_backup(
+                &staging,
+                &request.source,
+                &request.location,
+                Some(&request.database),
+            )
             .await?;
         let outcome = self
             .databases
             .restore_database(
                 &request.database,
-                &data,
+                &prepared.source,
                 &request.source.label(),
                 &request.location,
             )
@@ -340,8 +356,8 @@ impl ImportManager {
             "database": outcome.database,
             "backup": request.location,
             "source": outcome.source,
-            "backup_bytes": bytes,
-            "manifest": manifest,
+            "backup_bytes": prepared.bytes,
+            "manifest": prepared.manifest,
             "safety_snapshot": outcome.safety_snapshot.display().to_string(),
             "rollback": "Stop the daemon, move the safety snapshot back to the database directory, and start the daemon.",
         }))
@@ -352,13 +368,29 @@ impl ImportManager {
         staging: &Path,
         source: &ImportSource,
         location: &str,
-    ) -> Result<(BackupManifest, PathBuf, Option<String>, u64), String> {
+        target: Option<&str>,
+    ) -> Result<PreparedBackup, String> {
         let (manifest, payload, info) = match source {
             ImportSource::Local { .. } => {
                 let backup_dir = self.allowed_local(Path::new(location))?;
-                let manifest = verify::read_manifest(&backup_dir)
-                    .map_err(|error| error.to_string())?
-                    .ok_or_else(|| format!("missing manifest.json in {}", backup_dir.display()))?;
+                let manifest_path = backup_dir.join("manifest.json");
+                let raw = std::fs::read(&manifest_path).map_err(|error| {
+                    if error.kind() == std::io::ErrorKind::NotFound {
+                        format!("missing manifest.json in {}", backup_dir.display())
+                    } else {
+                        error.to_string()
+                    }
+                })?;
+                let value: Value = serde_json::from_slice(&raw)
+                    .map_err(|error| format!("invalid {}: {error}", manifest_path.display()))?;
+                if value.get("kind").and_then(Value::as_str) == Some("nonodb-root-backup") {
+                    let info =
+                        std::fs::read_to_string(backup_dir.join(nonodb_core::BACKUP_INFO_FILE))
+                            .ok();
+                    return stage_root_backup(&backup_dir, &value, staging, target, info);
+                }
+                let manifest: BackupManifest = serde_json::from_value(value)
+                    .map_err(|error| format!("invalid {}: {error}", manifest_path.display()))?;
                 let source = verify::manifest_data_path(&backup_dir, &manifest)
                     .map_err(|error| error.to_string())?;
                 let payload = staging.join("payload.bin");
@@ -366,24 +398,43 @@ impl ImportManager {
                     .map_err(|error| format!("copy backup payload: {error}"))?;
                 let info =
                     std::fs::read_to_string(backup_dir.join(nonodb_core::BACKUP_INFO_FILE)).ok();
-                (manifest, payload, info)
+                (
+                    serde_json::to_value(&manifest).map_err(|error| error.to_string())?,
+                    payload,
+                    info,
+                )
             }
             ImportSource::S3 { .. } => {
                 let s3 = source.s3().ok_or("missing S3 source")?;
                 let reader = S3Reader::new(s3)?;
                 let manifest_key = path_join(location, "manifest.json");
                 let text = reader.get_text(&manifest_key).await?;
-                let manifest = serde_json::from_str::<BackupManifest>(&text)
+                let value: Value = serde_json::from_str(&text)
+                    .map_err(|error| format!("parse remote manifest: {error}"))?;
+                if value.get("kind").and_then(Value::as_str) == Some("nonodb-root-backup") {
+                    return Err(
+                        "root_backup_s3_unsupported: a sharded whole-root backup must be \
+                         restored with `nonodb-cli restore`; restart it from a local path"
+                            .into(),
+                    );
+                }
+                let manifest = serde_json::from_value::<BackupManifest>(value)
                     .map_err(|error| format!("parse remote manifest: {error}"))?;
                 let payload = staging.join("payload.bin");
                 let data_key = path_join(location, &manifest.data_file);
                 reader.get_to_file(&data_key, &payload).await?;
                 let info_key = path_join(location, nonodb_core::BACKUP_INFO_FILE);
                 let info = reader.get_text(&info_key).await.ok();
-                (manifest, payload, info)
+                (
+                    serde_json::to_value(&manifest).map_err(|error| error.to_string())?,
+                    payload,
+                    info,
+                )
             }
         };
 
+        let manifest: BackupManifest =
+            serde_json::from_value(manifest.clone()).map_err(|error| error.to_string())?;
         let size = std::fs::metadata(&payload)
             .map_err(|error| error.to_string())?
             .len();
@@ -403,7 +454,12 @@ impl ImportManager {
         let data = prepare_payload(staging, &manifest, &payload)?;
         verify::verify_data_dir_allow_missing_search(staging)
             .map_err(|error| format!("verify backup: {error}"))?;
-        Ok((manifest, data, info, size))
+        Ok(PreparedBackup {
+            manifest: serde_json::to_value(&manifest).map_err(|error| error.to_string())?,
+            source: data,
+            info,
+            bytes: size,
+        })
     }
 
     pub fn start(self: &Arc<Self>, request: RunImportRequest) -> Result<ImportStatus, String> {
@@ -473,23 +529,28 @@ impl ImportManager {
         std::fs::create_dir_all(&staging)
             .map_err(|error| format!("create import staging {}: {error}", staging.display()))?;
         let _guard = StagingGuard(staging.clone());
-        let (manifest, data, info, size) = self
-            .prepare_backup(&staging, &request.source, &request.location)
+        let prepared = self
+            .prepare_backup(
+                &staging,
+                &request.source,
+                &request.location,
+                Some(&request.target_database),
+            )
             .await?;
         self.databases
-            .import_database(&request.target_database, &data)
+            .import_database(&request.target_database, &prepared.source)
             .await
             .map_err(|error| error.message)?;
         tracing::info!(
             import = %id,
             source = %request.source.label(),
             target = %request.target_database,
-            bytes = size,
-            info_present = info.is_some(),
-            manifest = %manifest.data_file,
+            bytes = prepared.bytes,
+            info_present = prepared.info.is_some(),
+            kind = prepared.manifest.get("kind").and_then(|value| value.as_str()).unwrap_or("legacy"),
             "backup imported"
         );
-        Ok(size)
+        Ok(prepared.bytes)
     }
 
     fn allowed_local(&self, path: &Path) -> Result<PathBuf, String> {
@@ -514,6 +575,232 @@ impl ImportManager {
                 .join(", ")
         ))
     }
+}
+
+/// Selects the database entry a root backup restores. A restore-in-place or
+/// import naming an entry uses it; a single-entry backup is unambiguous.
+fn select_root_entry<'a>(manifest: &'a Value, target: Option<&str>) -> Result<&'a Value, String> {
+    let entries = manifest
+        .get("entries")
+        .and_then(Value::as_array)
+        .ok_or("manifest_invalid error=entries is not an array")?;
+    if manifest
+        .get("failed_entries")
+        .and_then(Value::as_u64)
+        .unwrap_or(0)
+        != 0
+    {
+        return Err("manifest_invalid error=backup contains failed entries".into());
+    }
+    if let Some(target) = target {
+        if let Some(entry) = entries
+            .iter()
+            .find(|entry| entry.get("name").and_then(Value::as_str) == Some(target))
+        {
+            return Ok(entry);
+        }
+    }
+    if entries.len() == 1 {
+        return Ok(&entries[0]);
+    }
+    let names: Vec<&str> = entries
+        .iter()
+        .filter_map(|entry| entry.get("name").and_then(Value::as_str))
+        .collect();
+    Err(format!(
+        "backup contains several databases ({}); select one by name",
+        names.join(", ")
+    ))
+}
+
+/// Rejects absolute paths and `..` so a manifest cannot point outside the
+/// backup tree while preflight verifies artifacts.
+fn safe_backup_path(root: &Path, relative: &str, label: &str) -> Result<PathBuf, String> {
+    let path = Path::new(relative);
+    if path.is_absolute()
+        || path
+            .components()
+            .any(|component| !matches!(component, std::path::Component::Normal(_)))
+    {
+        return Err(format!(
+            "manifest_invalid {label} error=unsafe path `{relative}`"
+        ));
+    }
+    Ok(root.join(path))
+}
+
+fn check_artifact(
+    label: &str,
+    path: &Path,
+    size: Option<u64>,
+    sha: Option<&str>,
+) -> Result<u64, String> {
+    let meta = std::fs::metadata(path).map_err(|error| {
+        format!(
+            "missing_artifact {label} path={} error={error}",
+            path.display()
+        )
+    })?;
+    if let Some(expected) = size {
+        if meta.len() != expected {
+            return Err(format!(
+                "size_mismatch {label} expected={expected} actual={}",
+                meta.len()
+            ));
+        }
+    }
+    if let Some(expected) = sha {
+        let actual = verify::sha256_file(path).map_err(|error| error.to_string())?;
+        if actual != expected {
+            return Err(format!(
+                "hash_mismatch {label} expected={expected} actual={actual}"
+            ));
+        }
+    }
+    Ok(meta.len())
+}
+
+/// Stages a database entry of a documented `nonodb-root-backup` manifest. The
+/// whole entry tree is copied only after every environment, catalog and shard
+/// hash in the manifest has been checked, so a tampered shard never reaches
+/// the target.
+fn stage_root_backup(
+    backup_dir: &Path,
+    manifest: &Value,
+    staging: &Path,
+    target: Option<&str>,
+    info: Option<String>,
+) -> Result<PreparedBackup, String> {
+    if manifest.get("version").and_then(Value::as_u64) != Some(1) {
+        return Err("manifest_invalid error=unsupported root backup version".into());
+    }
+    let entry = select_root_entry(manifest, target)?;
+    let name = entry
+        .get("name")
+        .and_then(Value::as_str)
+        .ok_or("manifest_invalid error=entry has no name")?;
+    let relative = entry
+        .get("relative_path")
+        .and_then(Value::as_str)
+        .unwrap_or(name);
+    let kind = entry
+        .get("kind")
+        .and_then(Value::as_str)
+        .unwrap_or("single");
+    if !matches!(kind, "single" | "database") {
+        return Err(format!(
+            "manifest_invalid entry={name} error=unsupported root entry kind `{kind}`"
+        ));
+    }
+    let entry_root = safe_backup_path(backup_dir, relative, &format!("entry={name}"))?;
+    if !entry_root.is_dir() {
+        return Err(format!(
+            "missing_artifact entry={name} path={} error=database directory is missing",
+            entry_root.display()
+        ));
+    }
+    let mut bytes = check_artifact(
+        &format!("entry={name} data.mdb"),
+        &entry_root.join("data.mdb"),
+        entry.get("data_size").and_then(Value::as_u64),
+        entry.get("sha256").and_then(Value::as_str),
+    )?;
+    if let Some(collections) = entry.get("sharded").and_then(Value::as_array) {
+        for collection in collections {
+            let collection_name = collection
+                .get("name")
+                .and_then(Value::as_str)
+                .ok_or("manifest_invalid error=sharded entry has no name")?;
+            let collection_root = safe_backup_path(
+                &entry_root,
+                collection_name,
+                &format!("collection={collection_name}"),
+            )?;
+            if let Some(catalog) = collection.get("catalog") {
+                bytes = bytes.saturating_add(check_artifact(
+                    &format!("entry={name} collection={collection_name} catalog"),
+                    &collection_root.join(
+                        catalog
+                            .get("file")
+                            .and_then(Value::as_str)
+                            .unwrap_or("catalog.json"),
+                    ),
+                    None,
+                    catalog.get("sha256").and_then(Value::as_str),
+                )?);
+            }
+            if let Some(lock) = collection.get("catalog_lock") {
+                bytes = bytes.saturating_add(check_artifact(
+                    &format!("entry={name} collection={collection_name} catalog lock"),
+                    &collection_root.join(
+                        lock.get("file")
+                            .and_then(Value::as_str)
+                            .unwrap_or("CATALOG.lock"),
+                    ),
+                    None,
+                    lock.get("sha256").and_then(Value::as_str),
+                )?);
+            }
+            let shards = collection
+                .get("shards")
+                .and_then(Value::as_array)
+                .ok_or_else(|| format!("manifest_invalid collection={collection_name} error=shards is not an array"))?;
+            for shard in shards {
+                let shard_path = shard
+                    .get("path")
+                    .and_then(Value::as_str)
+                    .ok_or("manifest_invalid error=shard has no path")?;
+                let shard_root = safe_backup_path(
+                    &entry_root,
+                    shard_path,
+                    &format!("collection={collection_name} shard={shard_path}"),
+                )?;
+                bytes = bytes.saturating_add(check_artifact(
+                    &format!("entry={name} collection={collection_name} shard={shard_path}"),
+                    &shard_root.join("data.mdb"),
+                    shard.get("data_size").and_then(Value::as_u64),
+                    shard.get("sha256").and_then(Value::as_str),
+                )?);
+            }
+        }
+    }
+    let staged = staging.join(name);
+    copy_backup_tree(&entry_root, &staged)?;
+    verify::verify_data_dir_allow_missing_search(&staged)
+        .map_err(|error| format!("verify backup entry={name}: {error}"))?;
+    Ok(PreparedBackup {
+        manifest: manifest.clone(),
+        source: staged,
+        info,
+        bytes,
+    })
+}
+
+fn copy_backup_tree(source: &Path, target: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(target)
+        .map_err(|error| format!("create {}: {error}", target.display()))?;
+    for entry in
+        std::fs::read_dir(source).map_err(|error| format!("read {}: {error}", source.display()))?
+    {
+        let entry = entry.map_err(|error| error.to_string())?;
+        let name = entry.file_name();
+        if name == "lock.mdb" {
+            continue;
+        }
+        let from = entry.path();
+        let to = target.join(&name);
+        if entry
+            .file_type()
+            .map_err(|error| error.to_string())?
+            .is_dir()
+        {
+            copy_backup_tree(&from, &to)?;
+        } else {
+            std::fs::copy(&from, &to)
+                .map_err(|error| format!("copy {} -> {}: {error}", from.display(), to.display()))?;
+        }
+    }
+    Ok(())
 }
 
 fn prepare_payload(

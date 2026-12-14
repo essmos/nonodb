@@ -1,0 +1,48 @@
+{
+  "artifact": "data/coverage/cursor-reconnect.json",
+  "daemon_sha256": "7e70882eb1361a0145aaa58d6089cdbdb9fef614dd5c5ddd01b1a43c55c10c9a",
+  "git_head": "302649d",
+  "branch": "experiment/ts-general",
+  "rows": 60,
+  "cursor_find": {
+    "seen": 60,
+    "unique": 60,
+    "pages": [
+      13,
+      13,
+      13,
+      13,
+      8
+    ],
+    "resume_token_present": true,
+    "resume_token_length": 208,
+    "reconnect_new_client": true,
+    "retry_same_token": 4,
+    "retry_same_token_ok": true,
+    "close_closed": true,
+    "close_again_closed": true,
+    "stale_token_error": "invalid_cursor",
+    "ok": true
+  },
+  "cursor_aggregate": {
+    "seen": 60,
+    "unique": 60,
+    "pages": [
+      13,
+      13,
+      13,
+      13,
+      8
+    ],
+    "resume_token_present": true,
+    "resume_token_length": 208,
+    "reconnect_new_client": true,
+    "retry_same_token": 4,
+    "retry_same_token_ok": true,
+    "close_closed": true,
+    "close_again_closed": true,
+    "stale_token_error": "invalid_cursor",
+    "ok": true
+  },
+  "verdict": "PASS"
+}

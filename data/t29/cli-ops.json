@@ -1,0 +1,15 @@
+{
+  "task": "T29",
+  "branch": "wip/t35-typed-partials",
+  "code_commit": "565316a",
+  "generated_at": "2026-12-12",
+  "fixture": "database-scoped 10-shard default/docs + local audit collection",
+  "test": "nonodb-cli/tests/sharded_cli_ops.rs",
+  "counts": {"pass": 12, "expected_error": 0, "not_run": 4, "deferred": 0, "fail": 0},
+  "not_run": [
+    "forced one-shard resize refusal",
+    "scripts/restore_drill.py on a sharded root",
+    "all 8 unsupported ops through exec (representative op diffed; capability table checked)",
+    "root-level sharded collection via backup-all (database-scoped fixture only)"
+  ]
+}

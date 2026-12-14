@@ -1,0 +1,37 @@
+{
+ "goal": "T36 single-collection fixtures",
+ "source": "data/comparable-1m",
+ "source_documents": 1000000,
+ "export": {
+  "script": "scripts/coverage/export_t36_1m.py",
+  "file": "data/coverage-work/t36-1m.jsonl.gz",
+  "exported_documents": 1000000,
+  "wall_seconds": 132.9
+ },
+ "fixtures": {
+  "standard": {
+   "root": "data/t36-standard-1m",
+   "collection": "docs",
+   "profile": "standard",
+   "documents": 1000000,
+   "import_seconds": 7.0,
+   "docs_per_second": 142009,
+   "data_bytes": 242024448,
+   "logical_bytes": 242024448,
+   "on_disk": "232M"
+  },
+  "columnar": {
+   "root": "data/t36-columnar-1m",
+   "collection": "docs",
+   "profile": "columnar",
+   "documents": 1000000,
+   "import_seconds": 18.8,
+   "docs_per_second": 53214,
+   "data_bytes": 116961280,
+   "id_bytes": 46000000,
+   "logical_bytes": 59303919,
+   "on_disk": "114M"
+  }
+ },
+ "build_rule": "built once; never rebuilt inside a measurement"
+}

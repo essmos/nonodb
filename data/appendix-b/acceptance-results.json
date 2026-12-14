@@ -1,0 +1,1100 @@
+{
+  "records": {
+    "s01-001": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "functional: parity ({\"payload\": {\"op\": \"find\", \"filter\": {\"_id\": \"mut-insert\"}}})"
+    },
+    "s01-002": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "functional: parity ({\"payload\": {\"op\": \"find\", \"filter\": {\"_id\": {\"$in\": [\"mut-many-1\", \"mut-many-2\"]}}}})"
+    },
+    "s01-003": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "functional: parity ({\"payload\": {\"op\": \"find\", \"filter\": {\"v\": {\"$gte\": 100}}, \"sort\": [[\"v\", 1]], \"limit\": 5000}})"
+    },
+    "s01-004": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "functional: parity ({\"payload\": {\"op\": \"find_one\", \"filter\": {\"_id\": \"d0000100\"}}})"
+    },
+    "s01-005": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "functional: parity ({\"payload\": {\"op\": \"find\", \"filter\": {\"_id\": \"d0000200\"}}})"
+    },
+    "s01-006": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "functional: parity ({\"value\": {\"_id\": \"d0000300\", \"fam\": true, \"g\": \"g11\", \"status\": \"paid\", \"ts\": 1700000000300, \"v\": 300}})"
+    },
+    "s01-007": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "functional: parity ({\"payload\": {\"op\": \"find\", \"filter\": {\"_id\": \"d0000201\"}}})"
+    },
+    "s01-008": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "functional: parity ({\"payload\": {\"op\": \"count\", \"filter\": {\"status\": \"paid\"}}})"
+    },
+    "s01-009": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s01-010": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s02-001": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "functional: parity ({\"payload\": {\"op\": \"lookup\", \"values\": [\"d0000001\", \"d0000002\", \"missing\"]}})"
+    },
+    "s02-002": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "functional: parity ({\"selected_index\": \"_id_\"})"
+    },
+    "s02-003": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s02-004": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "functional: parity ({\"pages\": 5000})"
+    },
+    "s02-005": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s02-006": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "functional: parity ({\"rows\": 5000})"
+    },
+    "s02-007": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "functional: parity ({\"rows\": 5000})"
+    },
+    "s02-008": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s03-001": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "functional: parity ({\"payload\": {\"op\": \"aggregate\", \"pipeline\": [{\"$match\": {}}, {\"$group\": {\"_id\": \"$g\", \"n\": {\"$sum\": 1}, \"total\": {\"$sum\": \"$v\"}}}, {\"$sort\": {\"_id\": 1}}]}})"
+    },
+    "s03-002": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s03-003": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s03-004": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s03-005": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s04-001": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "functional: parity ({\"payload\": {\"op\": \"list_indexes\"}})"
+    },
+    "s04-002": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "functional: parity ({\"payload\": {\"op\": \"list_indexes\"}})"
+    },
+    "s04-003": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "functional: parity ({\"payload\": {\"op\": \"list_indexes\"}})"
+    },
+    "s04-004": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "functional: parity ({\"payload\": {\"op\": \"list_indexes\"}})"
+    },
+    "s04-005": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s04-006": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s04-007": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s04-008": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s04-009": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s04-010": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s04-011": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s04-012": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s04-013": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s04-014": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s04-015": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s04-016": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s04-017": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s04-018": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s04-019": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s04-020": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s04-021": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s05-001": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s05-002": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s05-003": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s05-004": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s05-005": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s05-006": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s05-007": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s05-008": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s05-009": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s05-010": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s05-011": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s05-012": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s05-013": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s05-014": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s05-015": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s05-016": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s05-017": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s05-018": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s05-019": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s06-001": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "functional: parity ({\"revisions\": 1})"
+    },
+    "s06-002": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "functional: parity ({\"rev\": 1})"
+    },
+    "s06-003": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "functional: parity ({\"max_versions\": 5})"
+    },
+    "s06-004": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "functional: parity ({\"max_versions\": 5})"
+    },
+    "s06-005": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s07-001": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s07-002": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s07-003": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s07-004": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s07-005": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s07-006": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s07-007": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s07-008": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s07-009": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s07-010": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s07-011": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s07-012": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s08-001": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s08-002": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s08-003": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s08-004": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s08-005": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s08-006": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s08-007": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s08-008": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s08-009": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s08-010": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s08-011": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s08-012": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s08-013": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s08-014": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s08-015": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s08-016": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s09-001": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s09-002": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s09-003": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s09-004": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s09-005": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s09-006": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s09-007": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s09-008": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s09-009": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s09-010": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s10-001": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "functional: parity ({\"sharded\": {\"catalog_version\": 2, \"columnar\": {\"bucket_max_bytes\": 65536, \"bucket_max_docs\": 64, \"compression\": \"balanced\", \"storage\": \"segment\"}, \"health\": {\"active_catalog_version\": 2, \"repair_required\": false, \"shards_failed\": 0, \"shards_missing\": 0, \"shards_open\": 3, \"shards_total\": 3, \"state\": \"ok\"}, \"name\": \"sharded\", \"profile\": \"columnar\", \"shard_count\": 3, \"shard_key\": \"hash\", \"sharded\": true}})"
+    },
+    "s10-002": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s10-003": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s10-004": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s10-005": {
+      "status": "FAIL",
+      "category": "FAIL",
+      "evidence": "functional: parity claim without a measured value"
+    },
+    "s10-006": {
+      "status": "FAIL",
+      "category": "FAIL",
+      "evidence": "functional: parity claim without a measured value"
+    },
+    "s10-007": {
+      "status": "FAIL",
+      "category": "FAIL",
+      "evidence": "functional: parity claim without a measured value"
+    },
+    "s10-008": {
+      "status": "FAIL",
+      "category": "FAIL",
+      "evidence": "functional: parity claim without a measured value"
+    },
+    "s10-009": {
+      "status": "FAIL",
+      "category": "FAIL",
+      "evidence": "functional: parity claim without a measured value"
+    },
+    "s10-010": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s10-011": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s10-012": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s11-001": {
+      "status": "FAIL",
+      "category": "FAIL",
+      "evidence": "no single-vs-sharded measured value; only request path/op (/healthz, /readyz, /readyz/write)"
+    },
+    "s11-002": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "functional: parity ({\"sharded_metrics\": {\"buckets\": 15627, \"collection\": \"sharded\", \"data_bytes\": 10501210, \"id_bytes\": 46000038, \"open_bytes\": 4899, \"rows\": 1000002, \"sealed_bytes\": 10496311, \"sharded\": true, \"shards\": 3}})"
+    },
+    "s11-003": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "functional: parity ({\"sharding\": {\"aggregate\": false, \"async_index_jobs\": false, \"backup_includes_shards\": false, \"bulk_by_ids\": false, \"create_collection\": true, \"cross_shard_writes\": false, \"cursor_pagination\": false, \"enabled\": true, \"global_sort\": true, \"global_unique_indexes\": false, \"graph\": false, \"max_shards\": 64, \"offset_pagination\": \"unsupported_for_scatter\", \"point_ops\": true, \"profiles\": [\"columnar\"], \"replication_catalog_metadata\": false, \"restore_validates_catalog\": false, \"search\": false, \"shard_keys\": [\"hash\"], \"sql\": false, \"streams\": false}})"
+    },
+    "s11-004": {
+      "status": "FAIL",
+      "category": "FAIL",
+      "evidence": "no single-vs-sharded measured value; only request path/op (/v1/server)"
+    },
+    "s11-005": {
+      "status": "FAIL",
+      "category": "FAIL",
+      "evidence": "no single-vs-sharded measured value; only request path/op (/v1/network, firewall)"
+    },
+    "s11-006": {
+      "status": "FAIL",
+      "category": "FAIL",
+      "evidence": "no single-vs-sharded measured value; only request path/op (/v1/auth)"
+    },
+    "s11-007": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: http_expected_error"
+    },
+    "s11-008": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: http_expected_error"
+    },
+    "s11-009": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: http_expected_error"
+    },
+    "s11-010": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: http_expected_error"
+    },
+    "s11-011": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: http_expected_error"
+    },
+    "s11-012": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: http_expected_error"
+    },
+    "s11-013": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: http_expected_error"
+    },
+    "s11-014": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: http_expected_error"
+    },
+    "s12-001": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: http_expected_error"
+    },
+    "s12-002": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: http_expected_error"
+    },
+    "s12-003": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: http_expected_error"
+    },
+    "s12-004": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: http_expected_error"
+    },
+    "s12-005": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: http_expected_error"
+    },
+    "s12-006": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: http_expected_error"
+    },
+    "s12-007": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: http_expected_error"
+    },
+    "s12-008": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: http_expected_error"
+    },
+    "s12-009": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: http_expected_error"
+    },
+    "s12-010": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: http_expected_error"
+    },
+    "s12-011": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: http_expected_error"
+    },
+    "s12-012": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: http_expected_error"
+    },
+    "s13-001": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: mongo_expected_error"
+    },
+    "s13-002": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: mongo_expected_error"
+    },
+    "s13-003": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: mongo_expected_error"
+    },
+    "s13-004": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: mongo_expected_error"
+    },
+    "s13-005": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: mongo_expected_error"
+    },
+    "s13-006": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: mongo_expected_error"
+    },
+    "s13-007": {
+      "status": "FAIL",
+      "category": "FAIL",
+      "evidence": "no single-vs-sharded measured value; only request path/op (hello, buildInfo, getParameter)"
+    },
+    "s13-008": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: mongo_expected_error"
+    },
+    "s13-009": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: mongo_expected_error"
+    },
+    "s14-001": {
+      "status": "FAIL",
+      "category": "FAIL",
+      "evidence": "no single-vs-sharded measured value; only request path/op (Connect / profile / server info)"
+    },
+    "s14-002": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s14-003": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s14-004": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: http_exec_expected_error"
+    },
+    "s14-005": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "functional: parity ({\"payload\": {\"op\": \"find\", \"filter\": {\"_id\": \"d0000001\"}}})"
+    },
+    "s14-006": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s14-007": {
+      "status": "FAIL",
+      "category": "FAIL",
+      "evidence": "backlog: import returns typed 501, but real GUI/API export was not exercised (T17a)"
+    },
+    "s14-008": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: http_expected_error"
+    },
+    "s14-009": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: http_expected_error"
+    },
+    "s14-010": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: http_exec_expected_error"
+    },
+    "s14-011": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s14-012": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: http_exec_expected_error"
+    },
+    "s14-013": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: http_expected_error"
+    },
+    "s14-014": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: http_expected_error"
+    },
+    "s14-015": {
+      "status": "FAIL",
+      "category": "FAIL",
+      "evidence": "no single-vs-sharded measured value; only request path/op (Network)"
+    },
+    "s14-016": {
+      "status": "FAIL",
+      "category": "FAIL",
+      "evidence": "no single-vs-sharded measured value; only request path/op (Authorization)"
+    },
+    "s14-017": {
+      "status": "FAIL",
+      "category": "FAIL",
+      "evidence": "no single-vs-sharded measured value; only request path/op (Sidebar / collection list / command palette)"
+    },
+    "s14-018": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "functional: parity ({\"create\": \"sharded\", \"drop\": true})"
+    },
+    "s14-019": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "functional: parity ({\"payload\": {\"op\": \"find\", \"filter\": {\"_id\": \"d0000003\"}}})"
+    },
+    "s14-020": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "functional: parity ({\"payload\": {\"op\": \"list_indexes\"}})"
+    },
+    "s14-021": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: http_exec_expected_error"
+    },
+    "s14-022": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: http_exec_expected_error"
+    },
+    "s14-023": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "functional: parity ({\"payload\": {\"op\": \"aggregate\", \"pipeline\": [{\"$group\": {\"_id\": \"$g\", \"n\": {\"$sum\": 1}}}, {\"$sort\": {\"_id\": 1}}]}})"
+    },
+    "s14-024": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "functional: parity ({\"schema_fields\": [\"_id\", \"g\", \"status\", \"ts\", \"v\"]})"
+    },
+    "s14-025": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: http_exec_expected_error"
+    },
+    "s14-026": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: http_exec_expected_error"
+    },
+    "s14-027": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "functional: parity ({\"max_versions\": 5})"
+    },
+    "s14-028": {
+      "status": "FAIL",
+      "category": "FAIL",
+      "evidence": "backlog: JSON rows were exercised, not CSV without offset (T17b)"
+    },
+    "s14-029": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: http_expected_error"
+    },
+    "s14-030": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "functional: expected_error"
+    },
+    "s15-001": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "parity-gate-final.log"
+    },
+    "s15-002": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "section15-parity-ops.log"
+    },
+    "s15-003": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "parity-gate-summary.md"
+    },
+    "s15-004": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "section15-point-mutation.log"
+    },
+    "s15-005": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "section15-find-filter-col.log"
+    },
+    "s15-006": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "parity-gate-final.log"
+    },
+    "s15-007": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "workspace-test-final.log"
+    },
+    "s15-008": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "clippy-final.log"
+    },
+    "s16-001": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "workspace-test-final.log: sharded_point_ops_and_scatter_find"
+    },
+    "s16-002": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "workspace-test-final.log: sharded_duplicate_and_cross_shard_writes_are_rejected"
+    },
+    "s16-003": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "workspace-test-final.log: sharded_skip_and_limit_are_applied_globally"
+    },
+    "s16-004": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "workspace-test-final.log: sharded_empty_shards_do_not_break_scans_or_reopen"
+    },
+    "s16-005": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "workspace-test-final.log: sharded_open_reports_missing_corrupt_and_incomplete_catalogs"
+    },
+    "s16-006": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "workspace-test-final.log: sharded_catalog_reopens_and_keeps_shards"
+    },
+    "s16-007": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "workspace-test-final.log: sharded_interrupted_batch_can_resume_after_reopen"
+    },
+    "s16-008": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "workspace-test-final.log: sharded_insert_many_partial_failure_can_be_retried"
+    },
+    "s16-009": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "workspace-test-final.log: sharded_shard_key_change_is_rejected_in_place"
+    },
+    "s16-010": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "workspace-test-final.log: sharded_add_or_remove_shard_requires_a_new_catalog"
+    },
+    "s17-001": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "1M point p50=0.270ms p95=0.493ms p99=16.363ms n=100; 100M point p50=0.014ms p95=0.022ms p99=12.654ms n=100"
+    },
+    "s17-002": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "1M find_sort_skip rows=100 ms=1074.297; 100M find_limit_100 find_limit_100 rows=100 ms=19.329 p50=19.329 min=16.906 max=23.320 runs=5"
+    },
+    "s17-003": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "cursor drain: functional s02-006/s02-007"
+    },
+    "s17-004": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "1M aggregate_group rows=1 docs=1000000 ms=44.613 p50=44.613 min=44.613 max=44.613 ns_doc=44.613 runs=1; 100M aggregate_group rows=4 docs=99999995 ms=325.690 p50=325.690 min=325.690 max=325.690 ns_doc=3.257 runs=1"
+    },
+    "s17-005": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "1M write_insert_many docs=800 batches=1 total_ms=69.174 per_batch_ms=69.174; 100M write_insert_many docs=800 batches=1 total_ms=10.742 per_batch_ms=10.742"
+    },
+    "s17-006": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "1M write_update_single p50=0.935ms p95=1.388ms n=200; write_delete_single p50=1.089ms p95=1.587ms n=1000; write_update_multi error=sharded: update not supported (without exact `_id` touches multiple shards (multi=true)); write_delete_multi error=sharded: delete not supported (without exact `_id` touches multiple shards (multi=true)); 100M update write_update_single p50=0.842ms p95=1.134ms n=200; delete write_delete_single p50=1.085ms p95=1.661ms n=1000"
+    },
+    "s17-007": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "1M write_index_build ms=3040.877; 100M write_index_build ms=246707.747"
+    },
+    "s17-008": {
+      "status": "FAIL",
+      "category": "FAIL",
+      "evidence": "backlog T19b: real fuzzy/vector was not exercised beyond the capability probe"
+    },
+    "s17-009": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "artifact: backup/restore HTTP 501 typed unsupported (s11-007/s11-013)"
+    },
+    "s17-010": {
+      "status": "PASS",
+      "category": "unsupported_operation",
+      "evidence": "artifact: replication HTTP 501 typed unsupported (s12-001)"
+    },
+    "s17-011": {
+      "status": "FAIL",
+      "category": "FAIL",
+      "evidence": "backlog T19b: CPU/RSS measured only at 1M; 100M CPU/RSS missing"
+    },
+    "s17-012": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "shard_bench 1M/100M read+write logs contain no Error/panic/OOM/timeout"
+    },
+    "s17-013": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "10M single and 100M sharded comparison logs"
+    },
+    "gate-001": {
+      "status": "FAIL",
+      "category": "FAIL",
+      "evidence": "FAIL vs original baseline: point p50 5.58x (threshold 1.10x); source gate-original-baseline-comparison.json"
+    },
+    "gate-002": {
+      "status": "FAIL",
+      "category": "FAIL",
+      "evidence": "FAIL vs original baseline: find_limit 1.47x, find_filter_sort 1.72x (threshold 1.25x); source gate-original-baseline-comparison.json"
+    },
+    "gate-003": {
+      "status": "FAIL",
+      "category": "FAIL",
+      "evidence": "FAIL vs original baseline: point p50 5.58x, point p95 5.90x (regression threshold); source gate-original-baseline-comparison.json"
+    },
+    "gate-004": {
+      "status": "FAIL",
+      "category": "FAIL",
+      "evidence": "FAIL vs original baseline: count 2.43x (fail threshold 2.00x); source gate-original-baseline-comparison.json"
+    },
+    "gate-005": {
+      "status": "PASS",
+      "category": "parity",
+      "evidence": "no OOM/timeout/wrong-result/partial-commit marker observed; workspace_ok=True, parity_failures=0=True, no_oom_timeout=True; performance gate remains FAIL via gate-001..004"
+    }
+  },
+  "total": 219
+}

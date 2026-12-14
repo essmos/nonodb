@@ -1,0 +1,882 @@
+{
+  "artifact": "data/golden/appendix-b-single.verdicts.json",
+  "note": "Corrected single-store denominator: only rows executed on the single side.",
+  "rows_detail": [
+    {
+      "id": "gate-001",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "gate-002",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "gate-003",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "gate-004",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "gate-005",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s01-001",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s01-002",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s01-003",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s01-004",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s01-005",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s01-006",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s01-007",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s01-008",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s01-009",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s01-010",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s02-001",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s02-002",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s02-003",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s02-004",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s02-005",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s02-006",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s02-007",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s02-008",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s03-001",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s03-002",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s03-003",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s03-004",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s03-005",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s04-001",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s04-002",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s04-003",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s04-004",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s04-005",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s04-006",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s04-007",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s04-008",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s04-009",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s04-010",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s04-011",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s04-012",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s04-013",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s04-014",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s04-015",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s04-016",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s04-017",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s04-018",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s04-019",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s04-020",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s04-021",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s05-001",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s05-002",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s05-003",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s05-004",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s05-005",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s05-006",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s05-007",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s05-008",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s05-009",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s05-010",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s05-011",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s05-012",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s05-013",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s05-014",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s05-015",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s05-016",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s05-017",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s05-018",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s05-019",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s06-001",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s06-002",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s06-003",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s06-004",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s06-005",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s07-001",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s07-002",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s07-003",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s07-004",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s07-005",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s07-006",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s07-007",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s07-008",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s07-009",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s07-010",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s07-011",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s07-012",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s08-001",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s08-002",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s08-003",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s08-004",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s08-005",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s08-006",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s08-007",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s08-008",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s08-009",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s08-010",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s08-011",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s08-012",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s08-013",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s08-014",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s08-015",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s08-016",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s09-001",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s09-002",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s09-003",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s09-004",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s09-005",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s09-006",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s09-007",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s09-008",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s09-009",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s09-010",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s10-001",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s10-002",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s10-003",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s10-004",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s10-005",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s10-006",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s10-007",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s10-008",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s10-009",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s10-010",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s10-011",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s10-012",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s11-001",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s11-002",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s11-003",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s11-004",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s11-005",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s11-006",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s11-007",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s11-008",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s11-009",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s11-010",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s11-011",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s11-012",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s11-013",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s11-014",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s12-001",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s12-002",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s12-003",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s12-004",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s12-005",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s12-006",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s12-007",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s12-008",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s12-009",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s12-010",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s12-011",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s12-012",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s13-001",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s13-002",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s13-003",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s13-004",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s13-005",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s13-006",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s13-007",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s13-008",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s13-009",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s14-001",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s14-002",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s14-003",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s14-004",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s14-005",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s14-006",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s14-007",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s14-008",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s14-009",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s14-010",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s14-011",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s14-012",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s14-013",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s14-014",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s14-015",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s14-016",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s14-017",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s14-018",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s14-019",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s14-020",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s14-021",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s14-022",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s14-023",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s14-024",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s14-025",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s14-026",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s14-027",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s14-028",
+      "single_verdict": "pass"
+    },
+    {
+      "id": "s14-029",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s14-030",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s15-001",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s15-002",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s15-003",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s15-004",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s15-005",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s15-006",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s15-007",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s15-008",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s16-001",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s16-002",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s16-003",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s16-004",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s16-005",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s16-006",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s16-007",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s16-008",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s16-009",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s16-010",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s17-001",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s17-002",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s17-003",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s17-004",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s17-005",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s17-006",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s17-007",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s17-008",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s17-009",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s17-010",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s17-011",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s17-012",
+      "single_verdict": "excluded"
+    },
+    {
+      "id": "s17-013",
+      "single_verdict": "excluded"
+    }
+  ]
+}

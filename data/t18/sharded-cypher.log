@@ -1,0 +1,4 @@
+typed_error    set_graph(sharded nodes + sharded edges): invalid_query: invalid query: graph edge collection `edges_005838` does not exist
+silent_success set_graph(sharded nodes + single-store edges): set_graph returned {"directed": true, "edge_collection": "plain_edges_005838", "from_field": "from", "generation": 0, "label_field": "label", "node_collection":
+typed_error    cypher on the bound sharded collection: invalid_query: invalid query: graph is not configured for this collection
+ok             control: cypher on a single-store collection: {"columns": ["c"], "row_count": 1, "rows": [{"c": 1}], "truncated": false}

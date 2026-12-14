@@ -1,0 +1,4 @@
+get_collection_metrics       before    371.465x after    2.002/   2.549 ms    1.273x PASS
+get_collection_columnar      before    126.163x after    1.995/   1.745 ms    0.875x PASS
+index_status                 before     45.322x after    1.340/   1.297 ms    0.968x PASS
+backfill_collection_ttl      before      7.796x after    8.277/   8.678 ms    1.048x PASS

@@ -1,0 +1,208 @@
+{
+  "after_delete": [
+    {
+      "_id": "other",
+      "avg": 31.5,
+      "count": 29,
+      "max": 59.5,
+      "min": 3.5,
+      "n": 29
+    },
+    {
+      "_id": "paid",
+      "avg": 30.5,
+      "count": 29,
+      "max": 58.5,
+      "min": 2.5,
+      "n": 29
+    },
+    {
+      "_id": "refunded",
+      "avg": 0.5,
+      "count": 1,
+      "max": 0.5,
+      "min": 0.5,
+      "n": 1
+    },
+    {
+      "_id": null,
+      "avg": 999.5,
+      "count": 1,
+      "max": 999.5,
+      "min": 999.5,
+      "n": 1
+    }
+  ],
+  "after_restart": [
+    {
+      "_id": "other",
+      "avg": 31.5,
+      "count": 29,
+      "max": 59.5,
+      "min": 3.5,
+      "n": 29
+    },
+    {
+      "_id": "paid",
+      "avg": 30.5,
+      "count": 29,
+      "max": 58.5,
+      "min": 2.5,
+      "n": 29
+    },
+    {
+      "_id": "refunded",
+      "avg": 0.5,
+      "count": 1,
+      "max": 0.5,
+      "min": 0.5,
+      "n": 1
+    },
+    {
+      "_id": null,
+      "avg": 999.5,
+      "count": 1,
+      "max": 999.5,
+      "min": 999.5,
+      "n": 1
+    }
+  ],
+  "after_update": [
+    {
+      "_id": "other",
+      "avg": 30.5,
+      "count": 30,
+      "max": 59.5,
+      "min": 1.5,
+      "n": 30
+    },
+    {
+      "_id": "paid",
+      "avg": 30.5,
+      "count": 29,
+      "max": 58.5,
+      "min": 2.5,
+      "n": 29
+    },
+    {
+      "_id": "refunded",
+      "avg": 0.5,
+      "count": 1,
+      "max": 0.5,
+      "min": 0.5,
+      "n": 1
+    },
+    {
+      "_id": null,
+      "avg": 999.5,
+      "count": 1,
+      "max": 999.5,
+      "min": 999.5,
+      "n": 1
+    }
+  ],
+  "b_parity_exact": true,
+  "before": [
+    {
+      "_id": "other",
+      "avg": 30.5,
+      "count": 30,
+      "max": 59.5,
+      "min": 1.5,
+      "n": 30
+    },
+    {
+      "_id": "paid",
+      "avg": 29.5,
+      "count": 30,
+      "max": 58.5,
+      "min": 0.5,
+      "n": 30
+    },
+    {
+      "_id": null,
+      "avg": 999.5,
+      "count": 1,
+      "max": 999.5,
+      "min": 999.5,
+      "n": 1
+    }
+  ],
+  "checks": {
+    "b_parity_exact": true,
+    "delete_is_visible": true,
+    "empty_match_matches_before": true,
+    "filtered_group_typed": true,
+    "nonmergeable_typed": true,
+    "null_group_present": true,
+    "open_bucket_typed": true,
+    "restart_matches_delete": true,
+    "trigger_waited_for_sidecar": true,
+    "update_is_visible": true
+  },
+  "empty_match": [
+    {
+      "_id": "other",
+      "avg": 30.5,
+      "count": 30,
+      "max": 59.5,
+      "min": 1.5,
+      "n": 30
+    },
+    {
+      "_id": "paid",
+      "avg": 29.5,
+      "count": 30,
+      "max": 58.5,
+      "min": 0.5,
+      "n": 30
+    },
+    {
+      "_id": null,
+      "avg": 999.5,
+      "count": 1,
+      "max": 999.5,
+      "min": 999.5,
+      "n": 1
+    }
+  ],
+  "filtered_group_error": "group spec not materialized: filtered `$match` + `$group` cannot use the unfiltered materialized sidecar; remove the filter, or set NONODB_AGGREGATE_ALLOW_SCAN=1 for an explicit general scan",
+  "local_before": [
+    {
+      "_id": "other",
+      "avg": 30.5,
+      "count": 30,
+      "max": 59.5,
+      "min": 1.5,
+      "n": 30
+    },
+    {
+      "_id": "paid",
+      "avg": 29.5,
+      "count": 30,
+      "max": 58.5,
+      "min": 0.5,
+      "n": 30
+    },
+    {
+      "_id": null,
+      "avg": 999.5,
+      "count": 1,
+      "max": 999.5,
+      "min": 999.5,
+      "n": 1
+    }
+  ],
+  "nonmergeable_error": "sharded: $addToSet not supported ($group accumulator is not mergeable)",
+  "open_bucket_error": "group spec not materialized: collection `docs` has open/unsealed rows; seal them before the sidecar can serve `$group`, or set NONODB_AGGREGATE_ALLOW_SCAN=1 for an explicit general scan",
+  "sidecar_status": [
+    null,
+    null,
+    null
+  ],
+  "trigger_error": "group spec not materialized: for 3 shard(s); background build started (first shard 103887665872672); retry when `group_sidecar_status` reports ready, or set NONODB_AGGREGATE_ALLOW_SCAN=1 for explicit general fallback",
+  "build": {
+    "commit": "ea4afd341233620f57442278aa5ac4760b7bed9b",
+    "daemon_sha256": "351d356bfe58e2c64cca9a9444a86df52791eb65da347706c09b2c2c6d26312a"
+  }
+}

@@ -197,6 +197,42 @@ Open **Webhooks** in the console sidebar to:
   not part of `data.mdb`; if it is lost, threshold and delivery cursor state is
   rebuilt from the current collection/outbox as far as possible.
 
+## Sharded databases
+
+The delivery table `_webhook_deliveries` is **pinned** to the database root store,
+the same contract as `_jobs` (see [Background jobs](workers.md#sharded-databases-_jobs-is-pinned)).
+A sharded `create_collection` for it is refused with `unsupported_operation`,
+`reason: pinned_queue_collection`; a delivery poll is therefore one environment
+read per tick, not a fan-out over ten shards.
+
+A rule on a **sharded** data collection is evaluated from its automatic change
+events (see [Sharded events](events.md#sharded-collections)):
+
+- `create_webhook` enables the permissive event setting on the sharded catalog,
+  drains already-committed shard events, and records the rule and its start
+  cursor in the pinned `_webhooks` collection.
+- `filter` is evaluated against the logical `before`/`after` document exactly as
+  for a single-store rule.
+- A threshold `count`/`sum`/`avg` bootstrap reads the **logical** collection:
+  every shard is scanned once when the rule is created or its fingerprint
+  changes. It is not a fan-out on every write; the runtime state stays
+  incremental from the event stream.
+- Deliveries are written to the pinned `_webhook_deliveries`, so retries,
+  backoff, HMAC, dead-letter and `retry_webhook_delivery` are unchanged.
+- One worker per daemon performs the drain, evaluation and delivery, and it runs
+  only while the node is writable (`replicator::writable()`), so a replica does
+  not send duplicates. A grow or restart replays from the saved cursor and the
+  endpoint's idempotency key; exactly-once HTTP delivery is not claimed.
+- `webhooks-state.json` stays in the database directory and is part of the
+  database-tree capture used by sharded backups; the shard catalogs, shard
+  directories and the root `_events`/`_webhook_deliveries` collections are
+  captured by the same backup.
+
+Remaining sharded limits, stated explicitly: there is no leader election between
+several writable daemons for one database directory (the single-writer rule
+already applies), and a delivery whose HTTP request succeeded but whose local
+state update did not commit is retried with the same `Idempotency-Key`.
+
 ## Integration examples
 
 ### Python receiver

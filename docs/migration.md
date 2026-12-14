@@ -31,6 +31,75 @@ normal HTTP/JSON write path, so authentication, collection profiles, indexes,
 dates, decimals, and BSON scalar validation behave exactly as they do for a
 normal client.
 
+## Standard to columnar migration
+
+New collections are columnar and sharded with exactly one shard by default.
+`standard` is legacy: existing standard collections stay fully readable and
+writable, but no public path creates a new one and there is no in-place
+conversion. Use the offline `migrate-collection` command to copy a legacy
+standard collection into a new **one-shard sharded columnar** collection in the
+same database.
+
+```bash
+nonodb-cli migrate-collection <data-dir> <source> [target] [--verify] [--drop-source] [--dry-run] [--json]
+```
+
+- **Offline.** The daemon must be stopped. The command opens the LMDB
+  environment directly; it does not proxy through `/v1/exec`.
+- **Data directory.** `<data-dir>` is the instance root or one database
+  directory. For a root, `--db <name>` (or `NONODB_DB`) selects the database and
+  `default` is used otherwise.
+- **Target name.** Defaults to `<source>_columnar`. It must not exist; the
+  command refuses with `migration_target_exists` and touches nothing. The source
+  and target must be different names.
+- **Source.** Must be an existing `standard` collection. `migration_source_missing`
+  and `migration_source_not_standard` are typed errors.
+- **Target shape.** The target is a sharded catalog with exactly one columnar
+  shard, the same shape a new collection gets from `create_collection`. It is
+  not a plain root-store collection, so the one-shard atomic surface
+  (`write_batch`, upsert, unique indexes on non-`_id` fields, transactions,
+  TTL, history, search, graph and SQL as supported) is available after
+  cutover.
+- **Double space.** The copy runs while the daemon is stopped, so nothing else
+  writes to the environment during the migration. Expect temporary disk use of
+  roughly source data plus indexes, because both collections exist until you
+  drop the source.
+
+The copy replays visible documents and retained history (including deleted
+ids), recreates secondary, text, fuzzy, vector and geo indexes, copies TTL,
+history and columnar settings, then verifies:
+
+- document count and a canonical document checksum;
+- the history id set and every history sequence;
+- secondary/text/fuzzy/vector index definitions;
+- TTL seconds, TTL field and history retention.
+
+Those checks always run. `--verify` surfaces them in the printed report (and
+in `--json` under `verification`): counts, checksum, history ids, index counts
+and TTL settings. `--dry-run` only reports the resolved source/target and the
+document count, and writes nothing.
+
+Failure handling and rollback: a failed migration removes the target catalog
+registration and its shard directory before exiting, so no partial columnar
+copy is left behind. The standard source is never modified. Rollback is simply
+continuing to use the source; if you passed `--drop-source`, restore the source
+from a backup or keep reading the target. The source is deleted only after the
+verified copy exists and only when `--drop-source` is explicit.
+
+```bash
+# inspect first
+nonodb-cli migrate-collection /var/lib/nonodb orders --dry-run
+# verified copy; source stays
+nonodb-cli migrate-collection /var/lib/nonodb orders --verify
+# explicit cutover once the application points at orders_columnar
+nonodb-cli migrate-collection /var/lib/nonodb orders orders_columnar --drop-source --json
+```
+
+`--json` prints a machine-readable report
+(`{"ok":true,"source":...,"target":...,"documents":N,"verification":{...}}`)
+and prints typed failures as `{"ok":false,"error":{"code":...,"message":...}}`
+with a non-zero exit status.
+
 ## Automated MongoDB migration
 
 For a quiesced MongoDB source, use the reference migration helper. It reads
@@ -51,17 +120,26 @@ of `--socket`. The target database is created automatically unless
 `--no-create-database` is passed. `--dry-run` discovers collections, counts
 documents, and validates `_id` values without writing.
 
+New target collections are columnar by default, matching the daemon's create
+default; `--target-profile standard` is accepted as a legacy alias and is
+normalised to columnar. The helper still preserves documents, ids, BSON types,
+indexes, and TTL, and runs the same checksum verification. Optional
+`--columnar-bucket-max-docs`, `--columnar-bucket-max-bytes`, and
+`--columnar-compression` control bucket settings. See
+[Columnar collections](columnar.md).
+
 What the helper does:
 
 - discovers collections and common scalar, compound, unique, geo, and
   single-field text indexes;
-- preserves `_id` strings and ObjectIds and converts BSON dates, Decimal128,
-  binary values, and other supported values to Extended JSON;
+- preserves `_id` strings (an ObjectId becomes its canonical 24-hex string on a
+  sharded target) and converts BSON dates, Decimal128, binary values, and other
+  supported values to Extended JSON;
 - maps `expireAfterSeconds` to date-field TTL on the indexed field, backfills
   existing documents, and preserves `sparse` and `partialFilterExpression` on
   translated indexes;
 - copies documents in bounded batches, checks source and target counts, and
-  compares a SHA-256 content checksum for every collection;
+  compares a `sha256-sum-v1` content checksum for every collection;
 - writes a JSON report with counts, checksums, translated indexes, TTL values,
   warnings, and the redacted source URI.
 
@@ -76,6 +154,15 @@ Useful options:
 | `--drop` | Drop a non-empty target collection before copying |
 | `--dry-run` | Discover and validate without writing |
 | `--report PATH` | Write the JSON migration report |
+| `--target-profile columnar` | Storage for new target collections (default; `standard` is a legacy alias) |
+| `--columnar-bucket-max-docs N` | Columnar bucket row limit (default 512) |
+| `--columnar-bucket-max-bytes N` | Columnar bucket byte limit (default 524288) |
+| `--columnar-compression fast\|balanced\|max` | Columnar codec (default balanced) |
+| `--target-sharded N` | Choose the initial shard count for every target collection (ordinary targets are sharded with one shard by default) |
+| `--shard-key hash\|suffix` | Shard key for `--target-sharded` (default `hash`) |
+| `--skip-unsupported-indexes` | Migrate documents and record unique non-`_id` indexes as skipped |
+| `--resume-state PATH` | Checkpoint file; resume each collection after its last committed `_id` |
+| `--timeout SECONDS` | NonoDB request timeout (default 120) |
 
 The source must be stopped or at a consistent snapshot. This is not a live CDC
 tool: writes made during the copy are not replayed. Unsupported `_id` types and
@@ -90,6 +177,44 @@ the indexed date plus `expireAfterSeconds`. The helper reports both
 `ttl_seconds` and `ttl_field`, and backfills TTL metadata after copying the
 documents. Documents with a missing or non-date TTL field never expire.
 
+### Copying into a sharded collection
+
+Every ordinary target collection is created as a logical sharded collection:
+`create_collection` materialises a one-shard sharded columnar catalog even
+without `--target-sharded`, so the helper reads the effective `sharded` flag
+back from the daemon instead of inferring it from the command line. Pass
+`--target-sharded N` to choose a larger initial shard count
+(`--shard-key hash`, or `suffix` for the documented import helper). The helper
+does not partition the source by file: it streams the source cursor in `_id`
+order and the daemon routes each document by `_id`, so the resulting
+partitioning is the collection's real shard placement. It then reads
+`get_collection_metrics` and verifies:
+
+- target count and `sha256-sum-v1` content checksum against the source;
+- `shard_details` row counts sum to the copied count;
+- `evenness.max_deviation_pct` is reported per collection (the 10-shard
+  acceptance target is ±10%).
+
+A sharded collection requires a string `_id`, so an ObjectId source `_id` is
+imported as its canonical 24-hex string. This conversion applies to the default
+implicit one-shard target too, not only when `--target-sharded` is passed.
+Other fields keep their BSON types.
+
+Two index shapes are rejected before any document is copied:
+
+- a **unique index on any field other than `_id`**, because it would only be
+  enforced per shard. This also applies to the default one-shard target. Pass
+  `--skip-unsupported-indexes` to copy the documents and record the index in
+  the report as skipped for an application-level duplicate check.
+- a **time-series collection without `metaField`**, because a sharded
+  time-series target uses `hash(metaField)` as the shard key.
+
+With `--resume-state PATH`, the helper checkpoints each committed batch as the
+last `_id`, document count, bytes, and content checksum. A killed run resumes
+with `_id > last_id`; the deterministic sharded `request_id` makes a batch that
+committed before its checkpoint idempotent, so a resume creates no duplicates.
+Re-running with the same state file skips collections already marked complete.
+
 ## Important limits
 
 | Limit | Value |
@@ -100,6 +225,8 @@ documents. Documents with a missing or non-date TTL field never expire.
 | Atomicity | Per `insert_many` request; not across collections |
 | Vault collections | Not supported by the generic importer |
 | Unsupported BSON | Code, Symbol, DBPointer |
+| Sharded unique indexes | Only `_id`; every other unique index is per shard and rejected |
+| Sharded time-series | Requires `timeseries.metaField`; shard key is `hash(metaField)` |
 
 The importer defaults to 500 documents or 3,000,000 encoded bytes per request,
 whichever comes first. Lower `--batch-size` if individual documents are large.
@@ -131,9 +258,12 @@ See [Dates](dates.md), [Numbers](numerics.md), and
 
 ### `_id` handling
 
-`_id` may be a string or an ObjectId. The importer currently converts common
-source ObjectId forms to a stable string for HTTP imports; use the MongoDB wire
-listener or the Extended JSON ObjectId form when the ID type must be preserved.
+`_id` may be a string or an ObjectId. A **sharded** target accepts only a
+string `_id` (the shard writer routes on it), so the importer converts an
+ObjectId to its canonical 24-hex string. The MongoDB wire listener's implicit
+create path also creates a one-shard sharded collection, so a driver-generated
+ObjectId `_id` insert is the same typed refusal there. On a single-store
+collection the Extended JSON ObjectId form can preserve the ID type.
 
 | Source `_id` | Imported `_id` |
 |---|---|
@@ -192,9 +322,18 @@ manifest:
 | `collections[].file` | yes | NDJSON path, relative to the manifest or absolute |
 | `collections[].ttl_seconds` | no | Collection TTL default for imported and future documents |
 | `collections[].indexes` | no | Indexes created after the collection is imported |
+| `collections[].count` | no | Expected document count (written by `--dry-run --update-manifest`) |
+| `collections[].sha256` | no | Expected `sha256-sum-v1` content checksum |
+| `collections[].sharded` | no | `{"shards": N, "shard_key": "hash"\|"suffix"}`; import into a logical sharded collection |
+| `collections[].timeseries` | no | `{"timeField": ..., "metaField": ...}`; create a native time-series collection |
 | `indexes[].fields` | yes | Single or compound index fields |
 | `indexes[].unique` | no | Enforce uniqueness; defaults to `false` |
+| `indexes[].sparse` | no | Omit documents without the key |
 | `indexes[].include` | no | Covering-index fields copied into the index |
+| `indexes[].partial_filter_expression` | no | Index only matching documents |
+| `indexes[].text` | no | Single-field text index |
+| `indexes[].geo` | no | Single-field GeoJSON point index |
+| `on_error` (top level) | no | `stop` (default) or `continue`; a bad record is reported with its line |
 
 Do not put database passwords, bearer tokens, private keys, or document
 contents in `source`. Keep credentials in environment variables or the client
@@ -253,6 +392,15 @@ Useful options:
 | `--batch-size N` | Maximum documents per `insert_many` request |
 | `--max-bytes N` | Maximum encoded bytes per request |
 | `--skip-indexes` | Import documents without creating manifest indexes |
+| `--skip-unsupported-indexes` | On a sharded target, record unique non-`_id` indexes as skipped instead of failing |
+| `--update-manifest` | With `--dry-run`, write `count` and `sha256` into the manifest |
+| `--state PATH` | Checkpoint file (default `<manifest>.state.json`) |
+| `--resume` | Continue from the checkpoint; the target must match the recorded prefix |
+| `--allow-existing` | Append to a non-empty target without a checkpoint |
+| `--verify` | Compare stored collections with the manifest count and checksum; write nothing |
+| `--on-error stop\|continue` | Override the manifest `on_error` policy |
+| `--progress-every N` | Print per-shard rows every N batches (0 disables) |
+| `--timeout SECONDS` | NonoDB request timeout (default 120) |
 
 The importer uses `insert_many`, not `write_batch`. A failed request can
 therefore leave the documents from earlier successful requests in place. For a
@@ -371,6 +519,100 @@ with open("users.csv", newline="", encoding="utf-8") as source:
 If a numeric value is money or another exact decimal, use
 `{"$numberDecimal": "..."}` instead of a float.
 
+
+## Sharded targets
+
+The same manifest imports into a logical sharded collection. Add `sharded` to
+an entry and the importer creates the collection (if missing) before writing:
+
+```json
+{
+  "version": 1,
+  "on_error": "stop",
+  "collections": [
+    {
+      "name": "users",
+      "file": "users.jsonl",
+      "count": 1000000,
+      "sha256": "…",
+      "sharded": {"shards": 10, "shard_key": "hash"},
+      "indexes": [
+        {"fields": ["tenant_id", "created_at"]},
+        {"fields": ["email"], "unique": true}
+      ]
+    }
+  ]
+}
+```
+
+`shard_key` defaults to `hash`. The importer does not partition the file: it
+writes bounded batches and the daemon routes every document by `_id`, so the
+file remains the source artifact and the target owns placement. Text and geo
+indexes work through the HTTP path; a **unique index on a field other than
+`_id`** is rejected before any document is copied because it can only be
+enforced per shard. Use `--skip-unsupported-indexes` to record it as skipped
+and enforce uniqueness in the application.
+
+### Counts, checksums, resume, and verification
+
+The manifest is the verification authority:
+
+1. `--dry-run --update-manifest` writes each entry's `count` and `sha256`.
+   `sha256` is the `sha256-sum-v1` content checksum: the 256-bit sum of one
+   SHA-256 digest per document. Summing is order-independent, which is what a
+   sharded target (and a resume) needs.
+2. Import. Each committed batch is checkpointed in `<manifest>.state.json`
+   with the line watermark, raw prefix hash, document count, bytes, and content
+   checksum.
+3. `--resume` re-reads and validates the checkpointed prefix, then continues.
+   Batches carry a deterministic `request_id`, so a batch that committed before
+   the checkpoint was written is replayed idempotently: no duplicates.
+4. `--verify` recomputes the file checksum, scans the stored collection with a
+   cursor, and compares count, checksum, and the per-shard row sum. It writes
+   nothing and exits non-zero on a mismatch.
+
+Progress lines report per-shard rows every `--progress-every` batches and at
+the end; the report (`--report PATH`) records each shard's rows, the
+`evenness.max_deviation_pct`, skipped indexes, and every record error.
+
+### A bad record
+
+`on_error` (manifest or `--on-error`) decides what a bad line does:
+
+- `stop`: the import stops at that line; the report records the collection,
+  line, `_id`, routing shard, code, and message.
+- `continue`: the record is reported the same way and the import goes on.
+
+If a batch fails, the importer isolates it record by record to find the exact
+line and its routing shard (`explain` on the `_id`). A malformed JSON line is a
+record error too. Documents are inserted before indexes, so a rejected index
+never leaves a half-indexed collection.
+
+### Native time-series targets
+
+Return a time-series collection as a native time-series target by adding
+`timeseries`. On a sharded target `metaField` is required and becomes the shard
+key:
+
+```json
+{
+  "name": "events",
+  "file": "events.jsonl",
+  "timeseries": {"timeField": "at", "metaField": "device"},
+  "sharded": {"shards": 4, "shard_key": "hash"}
+}
+```
+
+Documents keep their `timeField` values and the target buckets them with its own
+writer; retention (`retain_timeseries`) then runs per shard.
+
+### Cutover
+
+The source must still be stopped or at a consistent snapshot: this is a bulk
+copy, not a change feed. Import into a new collection name or an empty data
+directory, verify with `--verify`, then switch traffic. Writes made during the
+copy are not replayed.
+
 ## Validation and cutover
 
 1. Export a consistent source snapshot. Stop writes or record a cutover point.
@@ -378,7 +620,9 @@ If a numeric value is money or another exact decimal, use
 3. Write the manifest and run `--dry-run`.
 4. Import into an empty nonodb data directory or a new collection name.
 5. Compare counts and spot-check documents, dates, decimals, binary values, and
-   nulls:
+   nulls. With `count`/`sha256` in the manifest, `--verify` does the full count
+   and content comparison; for sharded collections it also checks the per-shard
+   row sum:
    ```bash
    NONODB_SOCK=/run/nonodb/nonodb.sock nonodb-cli count users '{}'
    NONODB_SOCK=/run/nonodb/nonodb.sock nonodb-cli find users '{}' --limit 5

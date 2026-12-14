@@ -1,0 +1,8 @@
+{
+  "count_ms": 11.545232,
+  "find_limit_ms": 1.632402,
+  "find_filter_sort_ms": 963.8372860000001,
+  "point_p50_ms": 0.351713,
+  "point_p95_ms": 16.356711500000003,
+  "label": "sum/median of single-store 1M shards"
+}

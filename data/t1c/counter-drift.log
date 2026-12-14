@@ -1,0 +1,11 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.25s
+warning: the following packages contain code that will be rejected by a future version of Rust: proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+     Running unittests src/lib.rs (target/debug/build/nonodb-core/06538613b080fe63/out/nonodb_core-06538613b080fe63)
+
+running 2 tests
+test columnar::tests::stats_cache_survives_full_compaction_with_raw_rows ... ok
+test columnar::tests::stats_after_writes_match_a_fresh_full_scan ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 358 filtered out; finished in 0.39s
+

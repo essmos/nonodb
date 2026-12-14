@@ -53,7 +53,10 @@ Non-goals are listed in [Roadmap and limits](roadmap.md).
 `nonodb-daemon` is the only writer. Administrative CLI commands may open a
 database read-only for backup, inspection, or verification; restore runs with
 the daemon stopped. Each database has its own environment and writer thread;
-there is never more than one writer per environment. With multiple databases, reads and writes in different databases
+there is never more than one writer per environment. A logical sharded
+collection adds one environment per shard, each with its own single LMDB
+writer, so its writes commit per shard rather than through the database writer
+thread. With multiple databases, reads and writes in different databases
 are independent. See [Multiple databases](multi-database.md). Read requests are executed on
 blocking worker threads (Tokio's `spawn_blocking`); write requests are sent to a
 dedicated writer thread over an `mpsc` channel. The HTTP layer never performs
@@ -171,23 +174,27 @@ entries are also written in that transaction. See [Document TTL](ttl.md) and
 A collection profile is stored in `meta` as `profile:<name>`. Missing means
 `standard`; the other supported values are `vault` and `timeseries`.
 
-A vault document keeps `_id`, the declared clear fields, and an encrypted field
-map:
+The policy lives in `meta` as `field_vault:<name>`: a required clear
+`tenant_field`, a per-field table, and a policy version. A vault document stores
+the clear fields plus one encrypted envelope per encrypted field:
 
 ```json
-{"_id":"...", "tenant_id":"acme", "email":"a@example.com", "_enc":{"v":2,"alg":"xchacha20poly1305-hkdf-sha256","kid":"acme:v1","policy":1,"fields":{"notes":{"n":"...","ct":"..."}}}}
+{"_id":"...", "tenant_id":"acme", "username":"alice",
+ "_enc":{"v":2,"alg":"xchacha20poly1305-hkdf-sha256","kid":"acme:v3","policy":1,
+         "fields":{"email":{"n":"...","ct":"...","bidx":"..."}}}}
 ```
 
-Each encrypted field gets its own nonce and XChaCha20-Poly1305 ciphertext.
-AAD binds the ciphertext to collection name, tenant, `_id`, field name, key id,
-and policy version. `_id`, the tenant field, and explicitly clear fields stay
-plaintext so primary-key lookup, tenant isolation, and clear-field indexes work.
+Each encrypted field gets its own 24-byte nonce and XChaCha20-Poly1305
+ciphertext under an HKDF-SHA256 subkey derived per field and purpose. AAD binds
+the ciphertext to collection name, tenant, `_id`, field name, key id, and policy
+version. `_id` and the declared tenant field stay clear so primary-key lookup
+and tenant isolation do not require decrypting every document; fields declared
+`search: "equality"` also store a per-tenant `bidx` blind index.
 
-Clear fields use normal secondary indexes. Encrypted fields may expose a
-deterministic equality `bidx`; range, sort, text, fuzzy, and vector operations
-stay unavailable for encrypted values. Vault requests require the three
-encryption headers. See [Vault collections](vault.md) for the API contract and
-threat model.
+Clear fields keep normal B-tree indexes, filters, and sorting. Encrypted fields
+can only be matched by equality through `bidx`, and text/fuzzy/vector indexes
+are refused on them. Vault writes require the three encryption headers. See
+[Vault collections](vault.md) for the API contract and threat model.
 
 ### Graph layout
 
@@ -216,6 +223,31 @@ Resources created by older releases may still use their legacy named
 sub-databases. They remain registered until a compacting backup/restore;
 recreated resources use the slot pool. See
 [Operations](operations.md#capacity-and-memory).
+
+### Sharded collection layout
+
+A logical sharded collection lives in its own directory under the database
+root: a `catalog.json` (the routing source of truth), a catalog lock, bounded
+catalog history, and one `shard-NNNN/` LMDB environment per shard. Each shard is
+a real collection — a columnar collection by default, or a native time-series
+collection when the create request carries `timeseries` settings. Documents
+route by `_id` (`stable_hash(_id)` modulo the initial shard count, plus any
+completed add-shard routing steps) or, for a native time-series shard, by
+`hash(metaField)` so one series is never split. The shard set is registered in
+the database `meta` registry, which is reconciled from `catalog.json` whenever
+the database is opened.
+
+The coordinator (`ShardedCollection`) opens every shard environment and fans
+out reads: point reads route to one shard, while `find`, `count`, `aggregate`,
+`sql`, search, graph and cursors scatter and merge into one result order.
+Writes route by the same key. A request that touches several shards is
+served per shard: there is no cross-shard atomicity, and a failure on one shard
+is reported as a typed `partial_commit` instead of a false success; a
+single-shard write keeps the normal writer transaction. A missing or destroyed
+shard fails closed with a typed `unavailable_shard` (HTTP 503) without taking
+healthy shards down. Every shard is backed up, verified, compacted and
+replicated separately. See
+[Sharding](internal/sharding-backend-contract.md) for the full contract.
 
 ## Read path
 
@@ -425,7 +457,11 @@ writer model, group commit, and crash-safety guarantees intact.
 
 ## Write path and group commit
 
-All writes go through a channel to one writer thread:
+Standard and vault writes go through a channel to one writer thread per
+database. A write to a logical sharded collection is routed in the request
+handler and commits in the target shard environment instead (one LMDB writer
+per shard), so it does not enter the database writer queue and cannot be
+reported as one atomic multi-shard commit.
 
 ```text
  request A ─┐

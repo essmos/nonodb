@@ -216,14 +216,20 @@ Create a collection through the running daemon:
 
 ```bash
 nonodb-cli create-collection orders --ttl 86400
+nonodb-cli create-collection events \
+  --bucket-max-docs 512 --bucket-max-bytes 524288 --compression balanced
 nonodb-cli create-collection readings --profile timeseries \
   --time-field ts --meta-field device --granularity seconds \
   --compression balanced --expire-after 86400
 ```
 
-`--profile` accepts `standard` (default), `vault`, and `timeseries`. For
-`vault`, pass the policy file with
-`--encryption-policy <file.json>` or inline JSON with `--encryption '<json>'`:
+New collections are columnar automatically; the storage type is not a CLI
+option. `--profile` names feature profiles only: `vault` and `timeseries`.
+
+A `vault` profile requires a policy: pass the policy JSON from
+[Vault collections](vault.md) with `--encryption-policy <file.json>` or inline
+with `--encryption '<json>'` (a bare `--profile vault` is refused by the
+daemon):
 
 ```bash
 cat > /tmp/users-policy.json <<'JSON'
@@ -246,7 +252,91 @@ inspect its policy through the API-backed commands.
 
 A time-series profile requires `--time-field`; `--meta-field`, `--granularity`
 (`seconds`/`minutes`/`hours`), `--compression` (`fast`/`balanced`/`max`), and
-`--expire-after` are optional.
+`--expire-after` are optional. For the columnar default, `--bucket-max-docs`,
+`--bucket-max-bytes`, and `--compression` tune buckets without selecting a
+storage type.
+
+`--profile standard` is retired: new collections are columnar. The flag is
+still accepted so old scripts keep working — the CLI prints a note and sends no
+storage profile — and `--profile columnar` is accepted the same way. Migrate
+existing standard collections with
+[`migrate-collection`](#migrate-collection-offline).
+
+`create-collection` has no `--sharded` flag. Create a logical sharded
+collection through the API (`create_collection` with `sharded`) or a client
+helper; the offline lifecycle commands below then manage it.
+
+## migrate-collection (offline)
+
+Copy a legacy standard collection into a new one-shard sharded columnar
+collection in the same database, with verification:
+
+```bash
+nonodb-cli migrate-collection /var/lib/nonodb orders
+nonodb-cli migrate-collection /var/lib/nonodb orders orders_v2 --verify
+nonodb-cli migrate-collection /var/lib/nonodb orders --drop-source --json
+nonodb-cli migrate-collection /var/lib/nonodb orders --dry-run
+```
+
+`<data-dir>` is the instance root or one database directory; `--db <name>`
+selects a database under the root. The daemon must be stopped — this is an
+offline command. The target defaults to `<source>_columnar`, must not already
+exist, and is never created partially: it is a sharded catalog with exactly one
+columnar shard (the same default as `create_collection`), and a failed
+migration removes its catalog registration and shard directory while leaving
+the source untouched. `--verify` prints document count,
+checksum, history ids, index counts and TTL/history settings from the copy that
+already ran during migration. `--drop-source` deletes the standard source only
+after the target is fully verified. Typed errors include
+`migration_source_missing`, `migration_source_not_standard`,
+`migration_target_exists`, and `migration_data_dir`; `--json` prints them as
+`{"ok":false,"error":{"code":...,"message":...}}` and exits non-zero.
+See [Migrating data](migration.md#standard-to-columnar-migration).
+
+## Shard lifecycle (offline)
+
+These commands work directly on a data root, not through the daemon. Stop the
+daemon first: each takes the collection's catalog lock and fails with
+`catalog ... is locked by another writer` while a daemon holds it
+(`catalog-rollback` adds the `catalog_open` marker to that message).
+
+| Command | What it does |
+|---|---|
+| `shard-repair <data-root> <collection>` | Compare `catalog.json` with the `shard-NNNN` directories, remove a stale `catalog.json.tmp`, clear `repair_required` and activate a stuck `building` state; refuse typed `missing_shard` / `failed_shard` / `extra_shard` instead of guessing |
+| `shard-add <data-root> <collection>` | Add one shard and move only the documents that the new routing step assigns to it; a crash leaves a resumable journal |
+| `shard-resume <data-root> <collection>` | Finish an interrupted `shard-add` or `shard-rollback` from its journal |
+| `shard-rollback <data-root> <collection>` | Roll back the last completed or in-flight add, copying moved documents back before the catalog forgets the shard |
+| `shard-restore <data-root> <collection> <shard> <backup-shard-dir>` | Restore exactly one shard from its own backup, re-verify its count and `_id` key-range checksum, and leave every other shard file untouched |
+| `catalog-history <data-root> <collection>` | List retained catalog versions with shard count, routing epoch and SHA-256 |
+| `catalog-rollback <data-root> <collection> [--version N]` | Republish a retained catalog version after verifying the checksum, definitions and shard directories; it writes no shard file |
+
+`--json` prints the structured report for every command. Add/rollback changes
+routing by copying documents; it never assumes a document may be dropped.
+
+Per-shard snapshot, restore and replication use the `shard-replication` group
+(`status`, `sync`, `resync`, `prune`, `promote`, `evidence`, `snapshot`,
+`verify-snapshot`, `wal-archive`, `restore`, `restore-status`); see
+[Sharded databases and PITR](pitr.md#sharded-databases) and
+[Replication](replication.md#sharded-collections).
+
+## get-collection-columnar / set-collection-columnar
+
+Read and update columnar settings over the daemon socket:
+
+```bash
+nonodb-cli get-collection-columnar events
+nonodb-cli set-collection-columnar events --compression max
+nonodb-cli set-collection-columnar events --bucket-max-docs 1024
+```
+
+`nonodb-cli inspect <data-dir> <collection>` reports the columnar profile, row
+count, bucket counts, id-map entries, and bucket bytes. For a sharded collection
+it opens `catalog.json` read-only and prints the sum across every shard, so the
+row count is the logical total and not the empty database environment. `nonodb-cli compact`
+also works on a stopped database that contains columnar collections.
+
+`set-collection-columnar` merges only the flags you pass. The new limits apply
+to new writes; sealed buckets are re-encoded by compaction.
 
 ## get-collection-timeseries / set-collection-timeseries
 
@@ -376,6 +466,7 @@ Show the LMDB address-space limit, high-water mark, and page size:
 
 ```bash
 nonodb-cli map
+nonodb-cli --db app1 map
 ```
 
 ```json
@@ -383,9 +474,23 @@ nonodb-cli map
   "map_size": 1073741824,
   "used_bytes": 7340032,
   "free_bytes": 1066401792,
-  "page_size": 4096
+  "page_size": 4096,
+  "environments": {"root": 1, "shards": 0, "total": 1},
+  "totals": {
+    "map_size": 1073741824,
+    "used_bytes": 7340032,
+    "free_bytes": 1066401792,
+    "environments": 1
+  }
 }
 ```
+
+For a sharded collection, `map` lists one entry per physical shard under
+`collections[].shards`, with each shard's own `map_size`, `used_bytes`,
+`free_bytes`, and used ratio. `totals` is the exact sum over the root
+environment and every shard; the top-level `map_size`/`used_bytes` still
+describe only the root. A shard above the headroom threshold is also named in
+`warnings` with `action: "resize_map"` before a write fails.
 
 ## events
 
@@ -406,7 +511,8 @@ See [Outbox events](events.md).
 
 ## subscriptions
 
-Persistent conditions over collection state, evaluated by the writer:
+Persistent conditions over collection state. The daemon stores the rule and the
+normal change events; an external subscription worker evaluates it:
 
 ```bash
 nonodb-cli subscribe orders paid --filter '{"status":"paid"}' --lease 600
@@ -420,8 +526,9 @@ nonodb-cli unsubscribe orders paid
 
 By default every matching write emits. `--once` is optional and switches to
 edge-triggered (`false -> true`). Persistent subscriptions have a client lease
-(default 600 seconds); run `subscription-ping` before it expires. Events are
-stored in `_events` with type `subscription.<name>` unless `--type` is given. See
+(default 600 seconds); run `subscription-ping` before it expires. Run
+`python3 -m nonodb_worker.subscriptions_worker` to evaluate rules and append
+events to `_events` with type `subscription.<name>` unless `--type` is given. See
 [Conditional subscriptions](subscriptions.md).
 
 ## streams
@@ -479,8 +586,13 @@ nonodb-cli resize 4294967296
 ```
 
 ```json
-{"old_size": 1073741824, "map_size": 4294967296}
+{"old_size": 1073741824, "map_size": 4294967296, "shards": []}
 ```
+
+For a sharded collection, `resize` grows every shard and reports each shard's
+`old_size` and `map_size` under `shards[].shards`. A shard that refuses the
+resize is reported by collection and shard number; the command never reports a
+silent half-resize as success.
 
 The size must be page-aligned and at least the current map size. The command
 waits for active transactions; use a longer `NONODB_TIMEOUT` if a large write
@@ -556,32 +668,60 @@ not copied. See
 
 ## backup
 
-Create a consistent, compacted copy of one database. In the multi-database
-layout the source is `./data/<database>/` (or legacy `./data/`):
+Back up a whole data root in one command. A mixed root can contain both
+single-store databases (`<root>/<database>/data.mdb`) and sharded collections
+(`<root>/<name>/catalog.json` plus `shard-*` directories):
 
 ```bash
-nonodb-cli --db app1 backup ./data ./backup
+nonodb-cli backup /var/lib/nonodb "/var/backups/nonodb/$(date -u +%Y%m%dT%H%M%SZ)"
+nonodb-cli backup /var/lib/nonodb /var/backups/nonodb/sharded.tar.zst \
+  --compression zstd --encrypt /etc/nonodb/backup-recipient.txt
 ```
 
 ```text
-backup: ./data/app1 -> ./backup/data.mdb
-manifest: ./backup/manifest.json (sha256 ...)
+single: app (3 collections, 9 documents)
+sharded: lookup (catalog v1, 10 shards, 25 documents)
+backup: 2 entries, 34 documents -> /var/backups/nonodb/.../manifest.json
 ```
 
-- The source is opened read-only.
-- The copy can be made while the daemon is running.
-- `CompactionOption::Enabled` omits free pages, so the backup is usually smaller
-  than the live `data.mdb`.
-- The output directory is created if needed.
-- The selected database's `data.mdb` is copied. `lock.mdb` is not part of the
-  backup.
-- Search sidecars (`search/`, `vector-ann/`) are copied by default; use
-  `--without-search-sidecars` to omit them.
-- The copy is synced to disk before the command exits.
-- `manifest.json` records the source, timestamp, file size, and SHA-256.
+- Every directory with `data.mdb` is copied with one consistent
+  `Env::copy_to_file`; all collections inside that environment are included.
+- Every directory with `catalog.json` copies the catalog, `CATALOG.lock`, every
+  recorded shard with its own consistent copy, `seg/`, and `colproj-*.bin`
+  sidecars. Search sidecars (`search/`, `vector-ann/`) are copied by default;
+  use `--without-search-sidecars` to omit them.
+- `manifest.json` is one tree: each entry has `kind` (`single`, `sharded`, or
+  `database` for a database that owns nested sharded collections),
+  per-environment and per-shard document counts, SHA-256 values, and a sharded
+  entry also records `catalog_version` and its shard list.
+- The archive report also records `shard_hashes`, the checksum of every
+  archived shard file, so an encrypted restore can be compared against the
+  copy that was actually taken without decrypting the manifest first.
+- `--encrypt <recipient-file>` age-encrypts the one archive with a public
+  `age1...` recipient (requires `--compression zstd`). The sidecar
+  `OUT.report.json` records the public recipient in an `encryption` block and
+  `key_inside_archive: false`; no private identity is ever written into the
+  archive, its report, or the backup directory. A recipient file inside the
+  data root or inside the archive destination is refused with
+  `key_inside_source` / `key_inside_archive_dir`. `--encrypt` is refused
+  without `--compression zstd`.
+- `--compression zstd` writes one single-file archive plus `OUT.report.json`.
+  `--max-bytes SIZE` and `--max-seconds N` add a budget: the archive is kept,
+  the report gains a `budget` block, and a violated limit exits non-zero with
+  `over_budget field=archive_size_bytes|total_wall_seconds actual=... limit=...`.
+- `--db NAME`/`--collection NAME` filter both backup and restore. A filter that
+  selects nothing fails with `no_entries_matched`; a partially copied root
+  fails with `partial_backup entries_failed=... failed=kind/name,...`.
+- Internal entries `lock.mdb` and `.node/` are skipped whole and named in
+  `manifest.internal`; they are never copied partially.
+- `CATALOG.lock` bytes are copied for layout fidelity, but the lock state is
+  not restored.
+- The source is opened read-only, so a backup can run while the daemon serves
+  reads. Restore/compression of the whole-root image are separate goals.
 
-The resulting directory is a one-database backup, not an instance root. To
-inspect and verify it directly:
+If the argument is directly a single database directory containing `data.mdb`,
+the legacy one-database backup format is still produced (`data.mdb` +
+`manifest.json`). To inspect and verify a direct single-database backup:
 
 ```bash
 nonodb-cli inspect ./backup
@@ -605,6 +745,39 @@ previous file until the swap succeeds. Stop the daemon first — the command
 refuses to run against a live environment. `nonodb-cli backup` produces a
 compacted copy without replacing the source, which is safer on a primary.
 
+A database directory that owns sharded collections compacts the environment and
+then every `shard-NNNN` of each collection. You can also pass one sharded
+collection directory directly:
+
+```bash
+nonodb-cli compact /var/lib/nonodb/default
+nonodb-cli compact /var/lib/nonodb/default/docs --force
+```
+
+Compaction is per shard and idempotent. A missing, failed or extra shard is
+refused with a typed `missing_shard`/`failed_shard`/`extra_shard` error naming
+the collection; the catalog version and document count are checked after the
+pass and a mismatch is an error rather than a silent half-compaction.
+
+## export
+
+Export one collection as a single `_id`-ordered stream without starting the
+daemon:
+
+```bash
+nonodb-cli export /var/lib/nonodb/default users --format json --out users.json
+nonodb-cli export /var/lib/nonodb users --format ndjson --out users.ndjson
+nonodb-cli export /var/lib/nonodb/default docs --format csv --out docs.csv
+nonodb-cli export /var/lib/nonodb/default docs --filter '{"v":{"$gt":10}}' --limit 100 --format ndjson
+```
+
+The data directory may be a database environment, a mixed root, or a sharded
+collection directory. A sharded collection is read through the coordinator and
+merged in `_id` order, so the output is one stream with no duplicates or
+shard-grouped reordering. `--format json` writes one array, `ndjson` writes one
+document per line, and `csv` writes a header plus one quoted row per document.
+Without `--out` the stream goes to stdout.
+
 ## backup-all
 
 Back up every database under an instance root:
@@ -614,9 +787,13 @@ nonodb-cli backup-all /var/lib/nonodb /var/backups/nonodb/instance
 ```
 
 It writes `instance/manifest.json` plus `<database>/data.mdb`,
-`<database>/manifest.json`, and search sidecars for each database. Each database
-copy is consistent on its own, but the set is not atomic across databases. The
-auth registry is not copied. Use `--without-search-sidecars` to omit sidecars.
+`<database>/manifest.json`, and search sidecars for each database. When a
+database owns sharded collections (`<database>/<collection>/catalog.json`), the
+entry also contains `catalog.json`, `CATALOG.lock`, every `shard-NNNN` directory,
+and its sidecars; the instance manifest records the collection, its catalog
+version, and the SHA-256 and document count of every shard. Each database copy
+is consistent on its own, but the set is not atomic across databases. The auth
+registry is not copied. Use `--without-search-sidecars` to omit sidecars.
 
 ## restore-all
 
@@ -624,10 +801,14 @@ Restore every database listed in an instance manifest:
 
 ```bash
 nonodb-cli restore-all /var/backups/nonodb/instance /var/lib/nonodb --force --verify
+nonodb-cli restore-all /var/backups/nonodb/instance /var/lib/nonodb --force --repair
 ```
 
 Stop the daemon first. Existing database files require `--force`; databases not
-listed in the manifest are left untouched.
+listed in the manifest are left untouched. `--repair` validates every restored
+sharded catalog and clears a stale `catalog.json.tmp` or interrupted restore
+marker; a missing, failed or extra shard is refused with a typed error naming
+the collection.
 
 ## verify
 
@@ -647,6 +828,12 @@ The command opens the database read-only and checks:
 - vector index entries against the stored document vectors;
 - history and TTL entry counts.
 
+A database root that owns nested sharded collections
+(`ROOT/default/docs/catalog.json`) also verifies every shard, reports the
+logical collection with its real summed row count, and adds a `sharded` section
+with the catalog/lock SHA-256 and a per-shard `sha256` and row count. A missing
+or failed shard makes `verify` exit non-zero instead of reporting zero rows.
+
 Legacy secondary index formats are counted but not reconstructed exactly.
 
 ## verify-backup
@@ -660,6 +847,25 @@ nonodb-cli verify-backup ./backup --json
 
 The JSON form returns both the manifest and the verification report. A non-zero
 exit status means the backup must not be used.
+
+An age-encrypted archive (`age-encryption.org/v1` header) is refused with a
+typed `encrypted_archive` error; decrypt and restore it with
+`NONODB_BACKUP_IDENTITY_FILE` instead.
+
+`verify-backup` accepts three manifest shapes:
+
+- a single-database backup (`data.mdb` + `manifest.json`);
+- a whole-root backup from `backup ROOT OUT` (`kind: nonodb-root-backup`),
+  including every top-level sharded collection and every database-scoped
+  nested shard;
+- an instance backup from `backup-all ROOT OUT` (`kind:
+  nonodb-instance-backup`), verified database by database.
+
+For a sharded collection it checks the catalog and lock SHA-256 and every
+shard's size and SHA-256 before the deep LMDB walk. A missing or corrupted shard
+is refused with a typed `missing_artifact`, `size_mismatch`, or `hash_mismatch`
+error that names the entry and shard, for example
+`hash_mismatch entry=default shard=docs/shard-0007 path=...`.
 
 ```text
 manifest: source=./data created_at_ms=... size=... sha256=...
@@ -692,14 +898,19 @@ collections: 2
   settings: 12
 ```
 
-With a multi-database instance root, add `--db` or pass the database directory
-directly (for example `./data/app1`). Without `--db`, the command resolves the
-legacy root or `default/`.
+`inspect` also walks a mixed root without a daemon: every
+`<root>/<database>/data.mdb`, every database-scoped
+`<root>/<database>/<collection>/catalog.json`, and every top-level
+`<root>/<collection>/catalog.json`. It prints one row per collection, sums the
+real logical row count across all shards, and ends with
+`total: <N> docs across <entries> entries`. Add `--db` or pass the database
+directory directly (for example `./data/app1`) to inspect only one environment.
 
 If a collection is given, only that collection is printed. The command opens
-the environment read-only with room for all named databases. The daemon should
-normally be stopped, or at least not writing, while inspecting; LMDB still
-provides a consistent read snapshot.
+the environment read-only with room for all named databases and discovers
+nested catalogs on disk even if the daemon registry has not reconciled them
+yet. The daemon should normally be stopped, or at least not writing, while
+inspecting; LMDB still provides a consistent read snapshot.
 
 ## restore
 
@@ -732,6 +943,15 @@ Rules and warnings:
 - If the backup directory has `manifest.json`, its size and SHA-256 are checked
   before copying.
 - `--verify` deep-checks the restored directory after the copy.
+- `--repair` validates every restored sharded catalog after the copy and clears
+  a stale `catalog.json.tmp` or interrupted restore marker. A missing, failed or
+  extra shard is refused with a typed error naming the collection.
+- An age-encrypted whole-root archive is decrypted to a temporary file with the
+  identity named by `NONODB_BACKUP_IDENTITY_FILE` and removed after the restore
+  (success or failure). A missing variable or unreadable file is refused with
+  `missing_identity`; an identity that does not open the archive is refused with
+  `decrypt_failed kind=wrong_identity`. Neither refusal creates or changes the
+  target root, so no partial sharded restore is left behind.
 - Start the daemon after the restore and verify counts and indexes.
 
 ### Restore from a timestamped snapshot

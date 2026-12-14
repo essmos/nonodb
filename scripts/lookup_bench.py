@@ -16,6 +16,7 @@ import os
 import random
 import sys
 import time
+from pathlib import Path
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "client"))
@@ -56,13 +57,13 @@ def run_case(name, fn, keys_per_req, warm, reps):
     return summarize(name, lat, keys_per_req * reps)
 
 
-def values_for(kind, n, docs, missing_rate, rng):
+def values_for(kind, n, docs, missing_rate, rng, id_prefix="u", id_width=7):
     present = int(round(n * (1.0 - missing_rate)))
     idxs = rng.sample(range(docs), present)
     if kind == "id":
-        values = [f"u{i:07d}" for i in idxs]
+        values = [f"{id_prefix}{i:0{id_width}d}" for i in idxs]
     else:
-        values = [f"user{i:07d}@example.com" for i in idxs]
+        values = [f"{id_prefix}{i:0{id_width}d}@example.com" for i in idxs]
     for j in range(n - present):
         values.append(f"missing-{kind}-{rng.randrange(1_000_000_000)}-{j}")
     rng.shuffle(values)
@@ -75,43 +76,71 @@ def main():
     ap.add_argument("--batch", type=int, default=1000)
     ap.add_argument("--missing", type=float, default=0.20)
     ap.add_argument("--seed", type=int, default=42)
+    default_fixture = Path(ROOT) / "data" / "lookup-single-1m"
+    ap.add_argument(
+        "--fixture",
+        type=Path,
+        default=default_fixture if default_fixture.exists() else None,
+    )
+    ap.add_argument("--collection", default="lookup_bench")
+    ap.add_argument("--id-prefix", default="u")
+    ap.add_argument("--id-width", type=int, default=7)
+    ap.add_argument("--id-only", action="store_true")
+    ap.add_argument("--rebuild", action="store_true")
     args = ap.parse_args()
     rng = random.Random(args.seed)
 
     db = NonoDB(os.environ["NONODB_SOCK"], cache_ttl=0.0)
-    c = db.collection("lookup_bench")
-    c.delete({}, multi=True)
+    c = db.collection(args.collection)
+    reused = bool(args.fixture and args.fixture.exists() and not args.rebuild)
+    if reused:
+        have = c.count({})
+        if have < args.docs:
+            raise SystemExit(
+                f"fixture {args.fixture} collection {args.collection} has {have} docs, expected {args.docs}; use --rebuild"
+            )
+        load_s = index_s = 0.0
+        print(
+            f"fixture: reused {args.fixture} collection={args.collection} docs={have} inserts=0",
+            flush=True,
+        )
+    else:
+        c.delete({}, multi=True)
 
-    t0 = time.perf_counter()
-    for start in range(0, args.docs, args.batch):
-        end = min(args.docs, start + args.batch)
-        docs = [
-            {
-                "_id": f"u{i:07d}",
-                "email": f"user{i:07d}@example.com",
-                "name": f"User {i}",
-                "status": "active" if i % 3 else "inactive",
-                "tenant": i % 1000,
-                "n": i,
-                "blob": "x" * 80,
-            }
-            for i in range(start, end)
-        ]
-        c.insert_many(docs)
-    load_s = time.perf_counter() - t0
-    print(f"LOAD {args.docs} docs in {load_s:.2f}s = {args.docs/load_s:.0f} docs/s", flush=True)
+        t0 = time.perf_counter()
+        for start in range(0, args.docs, args.batch):
+            end = min(args.docs, start + args.batch)
+            docs = [
+                {
+                    "_id": f"u{i:07d}",
+                    "email": f"user{i:07d}@example.com",
+                    "name": f"User {i}",
+                    "status": "active" if i % 3 else "inactive",
+                    "tenant": i % 1000,
+                    "n": i,
+                    "blob": "x" * 80,
+                }
+                for i in range(start, end)
+            ]
+            c.insert_many(docs)
+        load_s = time.perf_counter() - t0
+        print(f"LOAD {args.docs} docs in {load_s:.2f}s = {args.docs/load_s:.0f} docs/s", flush=True)
 
-    t0 = time.perf_counter()
-    c.create_index("email", unique=True, include=["name", "status"])
-    index_s = time.perf_counter() - t0
-    print(f"INDEX unique(email) include(name,status) in {index_s:.2f}s = {args.docs/index_s:.0f} docs/s", flush=True)
+        t0 = time.perf_counter()
+        c.create_index("email", unique=True, include=["name", "status"])
+        index_s = time.perf_counter() - t0
+        print(f"INDEX unique(email) include(name,status) in {index_s:.2f}s = {args.docs/index_s:.0f} docs/s", flush=True)
 
     sizes = [1, 100, 1000]
     cases = []
     value_sets = {}
     for n in sizes:
-        value_sets[("id", n)] = values_for("id", n, args.docs, args.missing, rng)
-        value_sets[("email", n)] = values_for("email", n, args.docs, args.missing, rng)
+        value_sets[("id", n)] = values_for(
+            "id", n, args.docs, args.missing, rng, args.id_prefix, args.id_width
+        )
+        value_sets[("email", n)] = values_for(
+            "email", n, args.docs, args.missing, rng, args.id_prefix, args.id_width
+        )
 
     for n in sizes:
         idv = value_sets[("id", n)]
@@ -120,12 +149,13 @@ def main():
         cases.append(run_case(
             f"lookup _id full n={n}", lambda v=idv: c.lookup("_id", v), n, 30, reps
         ))
-        cases.append(run_case(
-            f"lookup email covering n={n}", lambda v=emailv: c.lookup("email", v, fields=["name", "status"]), n, 30, reps
-        ))
-        cases.append(run_case(
-            f"lookup email full n={n}", lambda v=emailv: c.lookup("email", v), n, 20, reps
-        ))
+        if not args.id_only:
+            cases.append(run_case(
+                f"lookup email covering n={n}", lambda v=emailv: c.lookup("email", v, fields=["name", "status"]), n, 30, reps
+            ))
+            cases.append(run_case(
+                f"lookup email full n={n}", lambda v=emailv: c.lookup("email", v), n, 20, reps
+            ))
         if n in (100, 1000):
             cases.append(run_case(
                 f"batch find_one _id n={n}",

@@ -1,0 +1,43 @@
+{
+  "artifact": "data/coverage/contract-paired-probe.json",
+  "status": "pass",
+  "probe_scope": "Appendix-B golden rows supported on both single and sharded sides",
+  "daemon_sha256": "053ec7cae9cb4f6a53afa8e9ae6138f0ae9559d1dbe36a0e09d663b20afc4106",
+  "golden_sha256": "05b4be4445a10691f0b7d3e8e742fe76b385c1aa89b68c876f32256659cbdfef",
+  "harness": "data/coverage/contract-live.json",
+  "harness_exit_code": 1,
+  "checked_rows": 69,
+  "checked_result": "pass; drift=[]",
+  "excluded_rows": [
+    {
+      "id": "s02-008",
+      "mode": "expected_error",
+      "error": "sharded: watch not supported (no_global_sequence)"
+    },
+    {
+      "id": "s03-004",
+      "mode": "expected_error",
+      "error": "sharded: $lookup not supported (stage is not mergeable across shards)"
+    },
+    {
+      "id": "s03-005",
+      "mode": "expected_error",
+      "error": "sharded: create_collection not supported (profile `timeseries` cannot be sharded in P0; use `columnar`)"
+    },
+    {
+      "id": "s06-005",
+      "mode": "expected_error",
+      "error": "sharded: create_collection not supported (profile `timeseries` cannot be sharded in P0; use `columnar`)"
+    },
+    {
+      "id": "s13-009",
+      "mode": "mongo_expected_error",
+      "error": "sharded: commitTransaction is not supported (cross-shard wire transactions are not supported)"
+    }
+  ],
+  "excluded_count": 5,
+  "pending_rows": 31,
+  "pending_note": "s15/s16/s17 suite rows are not implemented in the 500-row harness; they are neither checked nor excluded by this probe.",
+  "drift": [],
+  "note": "Same frozen release daemon as the measurement build. Probe passes on every supported golden row; typed-unsupported rows are excluded by name and exact error, not counted as checked."
+}

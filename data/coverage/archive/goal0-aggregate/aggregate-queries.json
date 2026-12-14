@@ -1,0 +1,1623 @@
+{
+  "version": 1,
+  "description": "Four-lane aggregate contract: A=routed/indexed, B=materialized/sidecar or metadata, C=raw full scan (no ratio), D=unsupported/declined. Coverage is complete; not every row is a pass.",
+  "proof_ids": [
+    "u0000002",
+    "gh-34495359374-s00"
+  ],
+  "cases": [
+    {
+      "id": "agg-routed-group",
+      "lane": "A",
+      "stages": [
+        "$match",
+        "$group"
+      ],
+      "pipeline": [
+        {
+          "$match": {
+            "_id": {
+              "$in": [
+                "u0000002",
+                "gh-34495359374-s00"
+              ]
+            }
+          }
+        },
+        {
+          "$group": {
+            "_id": "$status",
+            "n": {
+              "$sum": 1
+            }
+          }
+        }
+      ],
+      "proof_ids": [
+        "u0000002",
+        "gh-34495359374-s00"
+      ],
+      "budget_ms": 3000,
+      "owner": "T7",
+      "reason": "PASS: measured contract row; cold decides, warm diagnostic"
+    },
+    {
+      "id": "agg-routed-group-accum",
+      "lane": "A",
+      "stages": [
+        "$match",
+        "$group"
+      ],
+      "pipeline": [
+        {
+          "$match": {
+            "_id": {
+              "$in": [
+                "u0000002",
+                "gh-34495359374-s00"
+              ]
+            }
+          }
+        },
+        {
+          "$group": {
+            "_id": null,
+            "n": {
+              "$sum": 1
+            },
+            "avg_len": {
+              "$avg": {
+                "$strLenCP": "$_id"
+              }
+            },
+            "min_id": {
+              "$min": "$_id"
+            },
+            "max_id": {
+              "$max": "$_id"
+            },
+            "first_status": {
+              "$first": "$status"
+            },
+            "last_status": {
+              "$last": "$status"
+            },
+            "statuses": {
+              "$push": "$status"
+            }
+          }
+        }
+      ],
+      "proof_ids": [
+        "u0000002",
+        "gh-34495359374-s00"
+      ],
+      "budget_ms": 3000,
+      "owner": "T7",
+      "reason": "PASS: measured contract row; cold decides, warm diagnostic"
+    },
+    {
+      "id": "agg-routed-project",
+      "lane": "A",
+      "stages": [
+        "$match",
+        "$project"
+      ],
+      "pipeline": [
+        {
+          "$match": {
+            "_id": {
+              "$in": [
+                "u0000002",
+                "gh-34495359374-s00"
+              ]
+            }
+          }
+        },
+        {
+          "$project": {
+            "_id": 1,
+            "status": 1,
+            "id_len": {
+              "$strLenCP": "$_id"
+            }
+          }
+        }
+      ],
+      "proof_ids": [
+        "u0000002",
+        "gh-34495359374-s00"
+      ],
+      "budget_ms": 3000,
+      "owner": "T7",
+      "reason": "PASS: measured contract row; cold decides, warm diagnostic"
+    },
+    {
+      "id": "agg-routed-addfields",
+      "lane": "A",
+      "stages": [
+        "$match",
+        "$addFields",
+        "$unset"
+      ],
+      "pipeline": [
+        {
+          "$match": {
+            "_id": {
+              "$in": [
+                "u0000002",
+                "gh-34495359374-s00"
+              ]
+            }
+          }
+        },
+        {
+          "$addFields": {
+            "label": {
+              "$toUpper": [
+                "$status"
+              ]
+            },
+            "arr": [
+              1,
+              2
+            ]
+          }
+        },
+        {
+          "$unset": [
+            "email",
+            "blob"
+          ]
+        }
+      ],
+      "proof_ids": [
+        "u0000002",
+        "gh-34495359374-s00"
+      ],
+      "budget_ms": 3000,
+      "parity_keys": [
+        "_id",
+        "label",
+        "arr"
+      ],
+      "owner": "T7",
+      "reason": "PASS: measured contract row; cold decides, warm diagnostic"
+    },
+    {
+      "id": "agg-routed-set",
+      "lane": "A",
+      "stages": [
+        "$match",
+        "$set"
+      ],
+      "pipeline": [
+        {
+          "$match": {
+            "_id": {
+              "$in": [
+                "u0000002",
+                "gh-34495359374-s00"
+              ]
+            }
+          }
+        },
+        {
+          "$set": {
+            "label": {
+              "$toUpper": [
+                "$status"
+              ]
+            }
+          }
+        }
+      ],
+      "proof_ids": [
+        "u0000002",
+        "gh-34495359374-s00"
+      ],
+      "budget_ms": 3000,
+      "parity_keys": [
+        "_id",
+        "label"
+      ],
+      "owner": "T7",
+      "reason": "PASS: measured contract row; cold decides, warm diagnostic"
+    },
+    {
+      "id": "agg-routed-group-stats",
+      "lane": "A",
+      "stages": [
+        "$match",
+        "$group"
+      ],
+      "accumulators": [
+        "$addToSet",
+        "$count",
+        "$median",
+        "$percentile",
+        "$stdDevPop",
+        "$stdDevSamp",
+        "$sum",
+        "$avg",
+        "$min",
+        "$max",
+        "$first",
+        "$last",
+        "$push"
+      ],
+      "pipeline": [
+        {
+          "$match": {
+            "_id": {
+              "$in": [
+                "u0000002",
+                "gh-34495359374-s00"
+              ]
+            }
+          }
+        },
+        {
+          "$group": {
+            "_id": null,
+            "sum": {
+              "$sum": {
+                "$strLenCP": "$_id"
+              }
+            },
+            "avg": {
+              "$avg": {
+                "$strLenCP": "$_id"
+              }
+            },
+            "min": {
+              "$min": "$_id"
+            },
+            "max": {
+              "$max": "$_id"
+            },
+            "first": {
+              "$first": "$_id"
+            },
+            "last": {
+              "$last": "$_id"
+            },
+            "push": {
+              "$push": "$status"
+            },
+            "add": {
+              "$addToSet": "$status"
+            },
+            "cnt": {
+              "$count": {}
+            },
+            "sdpop": {
+              "$stdDevPop": {
+                "$strLenCP": "$_id"
+              }
+            },
+            "sdsamp": {
+              "$stdDevSamp": {
+                "$strLenCP": "$_id"
+              }
+            },
+            "med": {
+              "$median": {
+                "input": {
+                  "$strLenCP": "$_id"
+                },
+                "method": "approximate"
+              }
+            },
+            "pct": {
+              "$percentile": {
+                "input": {
+                  "$strLenCP": "$_id"
+                },
+                "p": [
+                  0.5
+                ],
+                "method": "approximate"
+              }
+            }
+          }
+        }
+      ],
+      "proof_ids": [
+        "u0000002",
+        "gh-34495359374-s00"
+      ],
+      "budget_ms": 3000,
+      "owner": "T7",
+      "reason": "PASS: measured contract row; cold decides, warm diagnostic"
+    },
+    {
+      "id": "agg-routed-unwind",
+      "lane": "A",
+      "stages": [
+        "$match",
+        "$unwind",
+        "$group"
+      ],
+      "pipeline": [
+        {
+          "$match": {
+            "_id": {
+              "$in": [
+                "u0000002",
+                "gh-34495359374-s00"
+              ]
+            }
+          }
+        },
+        {
+          "$addFields": {
+            "arr": [
+              1,
+              2
+            ]
+          }
+        },
+        {
+          "$unwind": "$arr"
+        },
+        {
+          "$group": {
+            "_id": "$_id",
+            "n": {
+              "$sum": 1
+            }
+          }
+        }
+      ],
+      "proof_ids": [
+        "u0000002",
+        "gh-34495359374-s00"
+      ],
+      "budget_ms": 3000,
+      "owner": "T7",
+      "reason": "PASS: measured contract row; cold decides, warm diagnostic"
+    },
+    {
+      "id": "agg-routed-sort",
+      "lane": "A",
+      "stages": [
+        "$match",
+        "$sort",
+        "$skip",
+        "$limit"
+      ],
+      "pipeline": [
+        {
+          "$match": {
+            "_id": {
+              "$in": [
+                "u0000002",
+                "gh-34495359374-s00"
+              ]
+            }
+          }
+        },
+        {
+          "$sort": {
+            "_id": 1
+          }
+        },
+        {
+          "$skip": 0
+        },
+        {
+          "$limit": 1
+        }
+      ],
+      "proof_ids": [
+        "u0000002",
+        "gh-34495359374-s00"
+      ],
+      "budget_ms": 3000,
+      "parity_keys": [
+        "_id"
+      ],
+      "owner": "T7",
+      "reason": "PASS: measured contract row; cold decides, warm diagnostic"
+    },
+    {
+      "id": "agg-routed-facet",
+      "lane": "A",
+      "stages": [
+        "$match",
+        "$facet"
+      ],
+      "pipeline": [
+        {
+          "$match": {
+            "_id": {
+              "$in": [
+                "u0000002",
+                "gh-34495359374-s00"
+              ]
+            }
+          }
+        },
+        {
+          "$facet": {
+            "by_status": [
+              {
+                "$group": {
+                  "_id": "$status",
+                  "n": {
+                    "$sum": 1
+                  }
+                }
+              }
+            ],
+            "ids": [
+              {
+                "$project": {
+                  "_id": 1
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "proof_ids": [
+        "u0000002",
+        "gh-34495359374-s00"
+      ],
+      "budget_ms": 3000,
+      "owner": "T7",
+      "reason": "PASS: measured contract row; cold decides, warm diagnostic"
+    },
+    {
+      "id": "agg-routed-bucket",
+      "lane": "A",
+      "stages": [
+        "$match",
+        "$bucket"
+      ],
+      "pipeline": [
+        {
+          "$match": {
+            "_id": {
+              "$in": [
+                "u0000002",
+                "gh-34495359374-s00"
+              ]
+            }
+          }
+        },
+        {
+          "$bucket": {
+            "groupBy": {
+              "$strLenCP": "$_id"
+            },
+            "boundaries": [
+              0,
+              20,
+              40
+            ],
+            "default": "other",
+            "output": {
+              "n": {
+                "$sum": 1
+              }
+            }
+          }
+        }
+      ],
+      "proof_ids": [
+        "u0000002",
+        "gh-34495359374-s00"
+      ],
+      "budget_ms": 3000,
+      "owner": "T7",
+      "reason": "PASS: measured contract row; cold decides, warm diagnostic"
+    },
+    {
+      "id": "agg-routed-bucket-auto",
+      "lane": "A",
+      "stages": [
+        "$match",
+        "$bucketAuto"
+      ],
+      "pipeline": [
+        {
+          "$match": {
+            "_id": {
+              "$in": [
+                "u0000002",
+                "gh-34495359374-s00"
+              ]
+            }
+          }
+        },
+        {
+          "$bucketAuto": {
+            "groupBy": {
+              "$strLenCP": "$_id"
+            },
+            "buckets": 2
+          }
+        }
+      ],
+      "proof_ids": [
+        "u0000002",
+        "gh-34495359374-s00"
+      ],
+      "budget_ms": 3000,
+      "owner": "T7",
+      "reason": "PASS: measured contract row; cold decides, warm diagnostic"
+    },
+    {
+      "id": "agg-routed-sort-by-count",
+      "lane": "A",
+      "stages": [
+        "$match",
+        "$sortByCount"
+      ],
+      "pipeline": [
+        {
+          "$match": {
+            "_id": {
+              "$in": [
+                "u0000002",
+                "gh-34495359374-s00"
+              ]
+            }
+          }
+        },
+        {
+          "$sortByCount": "$status"
+        }
+      ],
+      "proof_ids": [
+        "u0000002",
+        "gh-34495359374-s00"
+      ],
+      "budget_ms": 3000,
+      "owner": "T7",
+      "reason": "PASS: measured contract row; cold decides, warm diagnostic"
+    },
+    {
+      "id": "agg-routed-count",
+      "lane": "A",
+      "stages": [
+        "$match",
+        "$count"
+      ],
+      "pipeline": [
+        {
+          "$match": {
+            "_id": {
+              "$in": [
+                "u0000002",
+                "gh-34495359374-s00"
+              ]
+            }
+          }
+        },
+        {
+          "$count": "n"
+        }
+      ],
+      "proof_ids": [
+        "u0000002",
+        "gh-34495359374-s00"
+      ],
+      "budget_ms": 3000,
+      "owner": "T7",
+      "reason": "PASS: measured contract row; cold decides, warm diagnostic"
+    },
+    {
+      "id": "agg-routed-window",
+      "lane": "A",
+      "stages": [
+        "$match",
+        "$setWindowFields"
+      ],
+      "pipeline": [
+        {
+          "$match": {
+            "_id": {
+              "$in": [
+                "u0000002",
+                "gh-34495359374-s00"
+              ]
+            }
+          }
+        },
+        {
+          "$setWindowFields": {
+            "partitionBy": "$status",
+            "sortBy": {
+              "_id": 1
+            },
+            "output": {
+              "row": {
+                "$documentNumber": {}
+              }
+            }
+          }
+        }
+      ],
+      "proof_ids": [
+        "u0000002",
+        "gh-34495359374-s00"
+      ],
+      "budget_ms": 3000,
+      "parity_keys": [
+        "_id",
+        "row"
+      ],
+      "owner": "T7",
+      "reason": "PASS: measured contract row; cold decides, warm diagnostic"
+    },
+    {
+      "id": "agg-routed-replace-root",
+      "lane": "A",
+      "stages": [
+        "$match",
+        "$replaceRoot"
+      ],
+      "pipeline": [
+        {
+          "$match": {
+            "_id": {
+              "$in": [
+                "u0000002",
+                "gh-34495359374-s00"
+              ]
+            }
+          }
+        },
+        {
+          "$replaceRoot": {
+            "newRoot": {
+              "id": "$_id",
+              "status": "$status"
+            }
+          }
+        }
+      ],
+      "proof_ids": [
+        "u0000002",
+        "gh-34495359374-s00"
+      ],
+      "budget_ms": 3000,
+      "owner": "T7",
+      "reason": "PASS: measured contract row; cold decides, warm diagnostic"
+    },
+    {
+      "id": "agg-routed-replace-with",
+      "lane": "A",
+      "stages": [
+        "$match",
+        "$replaceWith"
+      ],
+      "pipeline": [
+        {
+          "$match": {
+            "_id": {
+              "$in": [
+                "u0000002",
+                "gh-34495359374-s00"
+              ]
+            }
+          }
+        },
+        {
+          "$replaceWith": {
+            "id": "$_id",
+            "status": "$status"
+          }
+        }
+      ],
+      "proof_ids": [
+        "u0000002",
+        "gh-34495359374-s00"
+      ],
+      "budget_ms": 3000,
+      "owner": "T7",
+      "reason": "PASS: measured contract row; cold decides, warm diagnostic"
+    },
+    {
+      "id": "agg-routed-sample",
+      "lane": "A",
+      "stages": [
+        "$match",
+        "$sample"
+      ],
+      "pipeline": [
+        {
+          "$match": {
+            "_id": {
+              "$in": [
+                "u0000002",
+                "gh-34495359374-s00"
+              ]
+            }
+          }
+        },
+        {
+          "$sample": {
+            "size": 1
+          }
+        }
+      ],
+      "proof_ids": [
+        "u0000002",
+        "gh-34495359374-s00"
+      ],
+      "budget_ms": 3000,
+      "parity_keys": [
+        "_id"
+      ],
+      "owner": "T7",
+      "reason": "PASS: measured contract row; cold decides, warm diagnostic"
+    },
+    {
+      "id": "agg-routed-lookup",
+      "lane": "D",
+      "stages": [
+        "$match",
+        "$lookup"
+      ],
+      "pipeline": [
+        {
+          "$match": {
+            "_id": {
+              "$in": [
+                "u0000002",
+                "gh-34495359374-s00"
+              ]
+            }
+          }
+        },
+        {
+          "$lookup": {
+            "from": "docs",
+            "localField": "status",
+            "foreignField": "status",
+            "as": "matches"
+          }
+        }
+      ],
+      "proof_ids": [
+        "u0000002",
+        "gh-34495359374-s00"
+      ],
+      "budget_ms": 3000,
+      "reason": "cross-shard $lookup is not supported; expected_error backlog",
+      "expected_error": "invalid_query",
+      "kind": "expected_error",
+      "not_measured_reason": "cross-shard $lookup is not supported; expected_error backlog",
+      "owner": "T7"
+    },
+    {
+      "id": "agg-routed-union-with",
+      "lane": "D",
+      "stages": [
+        "$match",
+        "$unionWith"
+      ],
+      "pipeline": [
+        {
+          "$match": {
+            "_id": {
+              "$in": [
+                "u0000002",
+                "gh-34495359374-s00"
+              ]
+            }
+          }
+        },
+        {
+          "$unionWith": {
+            "coll": "docs",
+            "pipeline": [
+              {
+                "$limit": 1
+              }
+            ]
+          }
+        }
+      ],
+      "proof_ids": [
+        "u0000002",
+        "gh-34495359374-s00"
+      ],
+      "budget_ms": 3000,
+      "reason": "cross-shard $unionWith is not supported; expected_error backlog",
+      "expected_error": "invalid_query",
+      "kind": "expected_error",
+      "not_measured_reason": "cross-shard $unionWith is not supported; expected_error backlog",
+      "owner": "T7"
+    },
+    {
+      "id": "agg-routed-graph-lookup",
+      "lane": "D",
+      "stages": [
+        "$match",
+        "$graphLookup"
+      ],
+      "pipeline": [
+        {
+          "$match": {
+            "_id": {
+              "$in": [
+                "u0000002",
+                "gh-34495359374-s00"
+              ]
+            }
+          }
+        },
+        {
+          "$graphLookup": {
+            "from": "docs",
+            "startWith": "$_id",
+            "connectFromField": "status",
+            "connectToField": "status",
+            "as": "graph"
+          }
+        }
+      ],
+      "proof_ids": [
+        "u0000002",
+        "gh-34495359374-s00"
+      ],
+      "budget_ms": 3000,
+      "reason": "cross-shard $graphLookup is not supported; expected_error backlog",
+      "expected_error": "invalid_query",
+      "kind": "expected_error",
+      "not_measured_reason": "cross-shard $graphLookup is not supported; expected_error backlog",
+      "owner": "T7"
+    },
+    {
+      "id": "agg-routed-densify",
+      "lane": "A",
+      "stages": [
+        "$match",
+        "$densify"
+      ],
+      "pipeline": [
+        {
+          "$match": {
+            "_id": {
+              "$in": [
+                "u0000002",
+                "gh-34495359374-s00"
+              ]
+            }
+          }
+        },
+        {
+          "$densify": {
+            "field": "n",
+            "range": {
+              "step": 1,
+              "bounds": "full"
+            }
+          }
+        }
+      ],
+      "proof_ids": [
+        "u0000002",
+        "gh-34495359374-s00"
+      ],
+      "budget_ms": 3000,
+      "parity_keys": [
+        "_id"
+      ],
+      "owner": "T7",
+      "reason": "PASS: measured contract row; cold decides, warm diagnostic"
+    },
+    {
+      "id": "agg-routed-fill",
+      "lane": "A",
+      "stages": [
+        "$match",
+        "$fill"
+      ],
+      "pipeline": [
+        {
+          "$match": {
+            "_id": {
+              "$in": [
+                "u0000002",
+                "gh-34495359374-s00"
+              ]
+            }
+          }
+        },
+        {
+          "$fill": {
+            "output": {
+              "status": {
+                "value": "unknown"
+              }
+            }
+          }
+        }
+      ],
+      "proof_ids": [
+        "u0000002",
+        "gh-34495359374-s00"
+      ],
+      "budget_ms": 3000,
+      "parity_keys": [
+        "_id"
+      ],
+      "owner": "T7",
+      "reason": "PASS: measured contract row; cold decides, warm diagnostic"
+    },
+    {
+      "id": "agg-routed-out",
+      "lane": "D",
+      "stages": [
+        "$match",
+        "$out"
+      ],
+      "pipeline": [
+        {
+          "$match": {
+            "_id": {
+              "$in": [
+                "u0000002",
+                "gh-34495359374-s00"
+              ]
+            }
+          }
+        },
+        {
+          "$out": "contract-gap-out"
+        }
+      ],
+      "proof_ids": [],
+      "budget_ms": 3000,
+      "reason": "$out writes outside the disposable contract-gap collection; out of scope",
+      "kind": "declined",
+      "not_measured_reason": "$out writes outside the disposable contract-gap collection; out of scope",
+      "owner": "T19d"
+    },
+    {
+      "id": "agg-routed-merge",
+      "lane": "D",
+      "stages": [
+        "$match",
+        "$merge"
+      ],
+      "pipeline": [
+        {
+          "$match": {
+            "_id": {
+              "$in": [
+                "u0000002",
+                "gh-34495359374-s00"
+              ]
+            }
+          }
+        },
+        {
+          "$merge": {
+            "into": "contract-gap-merge",
+            "whenMatched": "replace"
+          }
+        }
+      ],
+      "proof_ids": [],
+      "budget_ms": 3000,
+      "reason": "$merge writes outside the disposable contract-gap collection; out of scope",
+      "kind": "declined",
+      "not_measured_reason": "$merge writes outside the disposable contract-gap collection; out of scope",
+      "owner": "T19d"
+    },
+    {
+      "id": "agg-full-group",
+      "lane": "B",
+      "stages": [
+        "$group"
+      ],
+      "pipeline": [
+        {
+          "$group": {
+            "_id": "$status",
+            "n": {
+              "$sum": 1
+            },
+            "total": {
+              "$sum": "$amount"
+            }
+          }
+        }
+      ],
+      "proof_ids": [
+        "u0000002",
+        "gh-34495359374-s00"
+      ],
+      "budget_ms": 10000,
+      "kind": "sidecar",
+      "owner": "T7",
+      "reason": "PASS: measured contract row; cold decides, warm diagnostic"
+    },
+    {
+      "id": "agg-full-count",
+      "lane": "B",
+      "stages": [
+        "$count"
+      ],
+      "pipeline": [
+        {
+          "$count": "n"
+        }
+      ],
+      "proof_ids": [
+        "u0000002",
+        "gh-34495359374-s00"
+      ],
+      "budget_ms": 10000,
+      "kind": "metadata",
+      "owner": "T7",
+      "reason": "PASS: measured contract row; cold decides, warm diagnostic"
+    },
+    {
+      "id": "agg-full-match-group",
+      "lane": "D",
+      "stages": [
+        "$match",
+        "$group"
+      ],
+      "pipeline": [
+        {
+          "$match": {
+            "status": {
+              "$in": [
+                "active",
+                "paid",
+                "done",
+                "error"
+              ]
+            }
+          }
+        },
+        {
+          "$group": {
+            "_id": "$status",
+            "n": {
+              "$sum": 1
+            }
+          }
+        }
+      ],
+      "proof_ids": [
+        "u0000002",
+        "gh-34495359374-s00"
+      ],
+      "budget_ms": null,
+      "reason": "filtered full-scan $group cannot use the materialized group sidecar without an index; named T19d scan backlog, excluded from the 10s budget",
+      "kind": "declined",
+      "not_measured_reason": "filtered full-scan $group cannot use the materialized group sidecar without an index; named T19d scan backlog, excluded from the 10s budget",
+      "owner": "T19d"
+    },
+    {
+      "id": "agg-full-project-limit",
+      "lane": "D",
+      "stages": [
+        "$project",
+        "$limit"
+      ],
+      "pipeline": [
+        {
+          "$project": {
+            "_id": 1,
+            "status": 1
+          }
+        },
+        {
+          "$limit": 10
+        }
+      ],
+      "proof_ids": [
+        "u0000002",
+        "gh-34495359374-s00"
+      ],
+      "budget_ms": null,
+      "reason": "$project+$limit is not a full aggregate scan; $project is covered by routed cases, so this duplicate scan is excluded",
+      "kind": "declined",
+      "not_measured_reason": "$project+$limit is not a full aggregate scan; $project is covered by routed cases, so this duplicate scan is excluded",
+      "owner": "T19d"
+    },
+    {
+      "id": "agg-routed-time-bucket-gapfill",
+      "lane": "D",
+      "stages": [
+        "$match",
+        "$timeBucketGapfill"
+      ],
+      "pipeline": [
+        {
+          "$match": {
+            "_id": {
+              "$in": [
+                "u0000002",
+                "gh-34495359374-s00"
+              ]
+            }
+          }
+        },
+        {
+          "$timeBucketGapfill": {
+            "field": "ts",
+            "unit": "1h",
+            "output": {
+              "n": {
+                "$sum": 1
+              }
+            }
+          }
+        }
+      ],
+      "reason": "$timeBucketGapfill needs a time-series bucket profile and shared time bounds; not a sharded columnar aggregate in this build",
+      "budget_ms": null,
+      "kind": "declined",
+      "not_measured_reason": "$timeBucketGapfill needs a time-series bucket profile and shared time bounds; not a sharded columnar aggregate in this build",
+      "owner": "T19d"
+    },
+    {
+      "id": "agg-routed-market-session",
+      "lane": "D",
+      "stages": [
+        "$match",
+        "$marketSession"
+      ],
+      "pipeline": [
+        {
+          "$match": {
+            "_id": {
+              "$in": [
+                "u0000002",
+                "gh-34495359374-s00"
+              ]
+            }
+          }
+        },
+        {
+          "$marketSession": {
+            "field": "ts",
+            "timezone": "UTC"
+          }
+        }
+      ],
+      "reason": "$marketSession needs exchange-session config unavailable on the sharded fixtures; not counted as a pass",
+      "budget_ms": null,
+      "kind": "declined",
+      "not_measured_reason": "$marketSession needs exchange-session config unavailable on the sharded fixtures; not counted as a pass",
+      "owner": "T19d"
+    },
+    {
+      "id": "raw-full-sort",
+      "lane": "C",
+      "kind": "raw_scan",
+      "stages": [
+        "$sort",
+        "$limit"
+      ],
+      "pipeline": [
+        {
+          "$sort": {
+            "status": 1,
+            "_id": 1
+          }
+        },
+        {
+          "$limit": 10
+        }
+      ],
+      "budget_ms": 10000,
+      "timeout_ms": 180000,
+      "reason": "genuine raw 100M sort without an ordered index; no ratio; timeout/over-budget is FAIL",
+      "owner": "T19d",
+      "plan": "raw-scan"
+    },
+    {
+      "id": "acc-addtosetunordered",
+      "lane": "D",
+      "kind": "unsupported",
+      "stages": [
+        "$group"
+      ],
+      "accumulators": [
+        "$addToSetUnordered"
+      ],
+      "pipeline": [
+        {
+          "$group": {
+            "_id": "$status",
+            "x": {
+              "$addToSetUnordered": {}
+            }
+          }
+        }
+      ],
+      "reason": "`$addToSetUnordered` jest wspierany lokalnie, ale nie jest mergeable w sharded $group (tylko $sum/$count/$min/$max/$avg); brak wiersza merge => expected_error/unsupported",
+      "owner": "T7",
+      "not_measured_reason": "`$addToSetUnordered` jest wspierany lokalnie, ale nie jest mergeable w sharded $group (tylko $sum/$count/$min/$max/$avg); brak wiersza merge => expected_error/unsupported"
+    },
+    {
+      "id": "acc-histogram",
+      "lane": "D",
+      "kind": "unsupported",
+      "stages": [
+        "$group"
+      ],
+      "accumulators": [
+        "$histogram"
+      ],
+      "pipeline": [
+        {
+          "$group": {
+            "_id": "$status",
+            "x": {
+              "$histogram": {}
+            }
+          }
+        }
+      ],
+      "reason": "`$histogram` jest wspierany lokalnie, ale nie jest mergeable w sharded $group (tylko $sum/$count/$min/$max/$avg); brak wiersza merge => expected_error/unsupported",
+      "owner": "T7",
+      "not_measured_reason": "`$histogram` jest wspierany lokalnie, ale nie jest mergeable w sharded $group (tylko $sum/$count/$min/$max/$avg); brak wiersza merge => expected_error/unsupported"
+    },
+    {
+      "id": "acc-counteragg",
+      "lane": "D",
+      "kind": "unsupported",
+      "stages": [
+        "$group"
+      ],
+      "accumulators": [
+        "$counterAgg"
+      ],
+      "pipeline": [
+        {
+          "$group": {
+            "_id": "$status",
+            "x": {
+              "$counterAgg": {}
+            }
+          }
+        }
+      ],
+      "reason": "`$counterAgg` jest wspierany lokalnie, ale nie jest mergeable w sharded $group (tylko $sum/$count/$min/$max/$avg); brak wiersza merge => expected_error/unsupported",
+      "owner": "T7",
+      "not_measured_reason": "`$counterAgg` jest wspierany lokalnie, ale nie jest mergeable w sharded $group (tylko $sum/$count/$min/$max/$avg); brak wiersza merge => expected_error/unsupported"
+    },
+    {
+      "id": "acc-gaugeagg",
+      "lane": "D",
+      "kind": "unsupported",
+      "stages": [
+        "$group"
+      ],
+      "accumulators": [
+        "$gaugeAgg"
+      ],
+      "pipeline": [
+        {
+          "$group": {
+            "_id": "$status",
+            "x": {
+              "$gaugeAgg": {}
+            }
+          }
+        }
+      ],
+      "reason": "`$gaugeAgg` jest wspierany lokalnie, ale nie jest mergeable w sharded $group (tylko $sum/$count/$min/$max/$avg); brak wiersza merge => expected_error/unsupported",
+      "owner": "T7",
+      "not_measured_reason": "`$gaugeAgg` jest wspierany lokalnie, ale nie jest mergeable w sharded $group (tylko $sum/$count/$min/$max/$avg); brak wiersza merge => expected_error/unsupported"
+    },
+    {
+      "id": "acc-vwap",
+      "lane": "D",
+      "kind": "unsupported",
+      "stages": [
+        "$group"
+      ],
+      "accumulators": [
+        "$vwap"
+      ],
+      "pipeline": [
+        {
+          "$group": {
+            "_id": "$status",
+            "x": {
+              "$vwap": {}
+            }
+          }
+        }
+      ],
+      "reason": "`$vwap` jest wspierany lokalnie, ale nie jest mergeable w sharded $group (tylko $sum/$count/$min/$max/$avg); brak wiersza merge => expected_error/unsupported",
+      "owner": "T7",
+      "not_measured_reason": "`$vwap` jest wspierany lokalnie, ale nie jest mergeable w sharded $group (tylko $sum/$count/$min/$max/$avg); brak wiersza merge => expected_error/unsupported"
+    },
+    {
+      "id": "acc-corr",
+      "lane": "D",
+      "kind": "unsupported",
+      "stages": [
+        "$group"
+      ],
+      "accumulators": [
+        "$corr"
+      ],
+      "pipeline": [
+        {
+          "$group": {
+            "_id": "$status",
+            "x": {
+              "$corr": {}
+            }
+          }
+        }
+      ],
+      "reason": "`$corr` jest wspierany lokalnie, ale nie jest mergeable w sharded $group (tylko $sum/$count/$min/$max/$avg); brak wiersza merge => expected_error/unsupported",
+      "owner": "T7",
+      "not_measured_reason": "`$corr` jest wspierany lokalnie, ale nie jest mergeable w sharded $group (tylko $sum/$count/$min/$max/$avg); brak wiersza merge => expected_error/unsupported"
+    },
+    {
+      "id": "acc-covariance",
+      "lane": "D",
+      "kind": "unsupported",
+      "stages": [
+        "$group"
+      ],
+      "accumulators": [
+        "$covariance"
+      ],
+      "pipeline": [
+        {
+          "$group": {
+            "_id": "$status",
+            "x": {
+              "$covariance": {}
+            }
+          }
+        }
+      ],
+      "reason": "`$covariance` jest wspierany lokalnie, ale nie jest mergeable w sharded $group (tylko $sum/$count/$min/$max/$avg); brak wiersza merge => expected_error/unsupported",
+      "owner": "T7",
+      "not_measured_reason": "`$covariance` jest wspierany lokalnie, ale nie jest mergeable w sharded $group (tylko $sum/$count/$min/$max/$avg); brak wiersza merge => expected_error/unsupported"
+    },
+    {
+      "id": "acc-regression",
+      "lane": "D",
+      "kind": "unsupported",
+      "stages": [
+        "$group"
+      ],
+      "accumulators": [
+        "$regression"
+      ],
+      "pipeline": [
+        {
+          "$group": {
+            "_id": "$status",
+            "x": {
+              "$regression": {}
+            }
+          }
+        }
+      ],
+      "reason": "`$regression` jest wspierany lokalnie, ale nie jest mergeable w sharded $group (tylko $sum/$count/$min/$max/$avg); brak wiersza merge => expected_error/unsupported",
+      "owner": "T7",
+      "not_measured_reason": "`$regression` jest wspierany lokalnie, ale nie jest mergeable w sharded $group (tylko $sum/$count/$min/$max/$avg); brak wiersza merge => expected_error/unsupported"
+    },
+    {
+      "id": "stage-search",
+      "lane": "D",
+      "kind": "unsupported",
+      "stages": [
+        "$search"
+      ],
+      "pipeline": [
+        {
+          "$search": {}
+        }
+      ],
+      "reason": "sharded $search requires a text/search index absent on the 100M fixture; row is explicit unsupported, not a pass",
+      "owner": "T7",
+      "not_measured_reason": "sharded $search requires a text/search index absent on the 100M fixture; row is explicit unsupported, not a pass"
+    },
+    {
+      "id": "stage-searchmeta",
+      "lane": "D",
+      "kind": "unsupported",
+      "stages": [
+        "$searchMeta"
+      ],
+      "pipeline": [
+        {
+          "$searchMeta": {}
+        }
+      ],
+      "reason": "sharded $searchMeta requires a text/search index absent on the 100M fixture; row is explicit unsupported, not a pass",
+      "owner": "T7",
+      "not_measured_reason": "sharded $searchMeta requires a text/search index absent on the 100M fixture; row is explicit unsupported, not a pass"
+    },
+    {
+      "id": "stage-vectorsearch",
+      "lane": "D",
+      "kind": "unsupported",
+      "stages": [
+        "$vectorSearch"
+      ],
+      "pipeline": [
+        {
+          "$vectorSearch": {}
+        }
+      ],
+      "reason": "sharded $vectorSearch requires a vector index absent on the 100M fixture; row is explicit unsupported, not a pass",
+      "owner": "T7",
+      "not_measured_reason": "sharded $vectorSearch requires a vector index absent on the 100M fixture; row is explicit unsupported, not a pass"
+    },
+    {
+      "id": "merge-unsupported-accumulators",
+      "lane": "D",
+      "kind": "unsupported",
+      "stages": [
+        "$group"
+      ],
+      "pipeline": [
+        {
+          "$group": {
+            "_id": "$status",
+            "x": {
+              "$addToSet": "$status"
+            }
+          }
+        }
+      ],
+      "reason": "sharded merge path supports only $sum/$count/$min/$max/$avg; $addToSet and other accumulators return ShardedUnsupported even though a 1-doc routed case can execute locally",
+      "owner": "T7",
+      "not_measured_reason": "sharded merge path supports only $sum/$count/$min/$max/$avg; $addToSet and other accumulators return ShardedUnsupported even though a 1-doc routed case can execute locally"
+    },
+    {
+      "id": "raw-full-group",
+      "lane": "C",
+      "kind": "raw_scan",
+      "stages": [
+        "$group"
+      ],
+      "pipeline": [
+        {
+          "$group": {
+            "_id": "$status",
+            "n": {
+              "$sum": 1
+            }
+          }
+        }
+      ],
+      "budget_ms": 10000,
+      "timeout_ms": 900000,
+      "reason": "genuine raw 100M group with NONODB_AGGREGATE_ALLOW_SCAN=1; no ratio; timeout is explicit FAIL",
+      "owner": "T7",
+      "plan": "raw-scan"
+    }
+  ],
+  "stage_coverage": [
+    "$addFields",
+    "$bucket",
+    "$bucketAuto",
+    "$count",
+    "$densify",
+    "$facet",
+    "$fill",
+    "$graphLookup",
+    "$group",
+    "$limit",
+    "$lookup",
+    "$marketSession",
+    "$match",
+    "$merge",
+    "$out",
+    "$project",
+    "$replaceRoot",
+    "$replaceWith",
+    "$sample",
+    "$search",
+    "$searchMeta",
+    "$set",
+    "$setWindowFields",
+    "$skip",
+    "$sort",
+    "$sortByCount",
+    "$timeBucketGapfill",
+    "$unionWith",
+    "$unset",
+    "$unwind",
+    "$vectorSearch"
+  ],
+  "accumulator_coverage": [
+    "$addToSet",
+    "$addToSetUnordered",
+    "$avg",
+    "$corr",
+    "$count",
+    "$counterAgg",
+    "$covariance",
+    "$first",
+    "$gaugeAgg",
+    "$histogram",
+    "$last",
+    "$max",
+    "$median",
+    "$min",
+    "$percentile",
+    "$push",
+    "$regression",
+    "$stdDevPop",
+    "$stdDevSamp",
+    "$sum",
+    "$vwap"
+  ],
+  "coverage_owner": {
+    "stages": {
+      "$addFields": "agg-routed-addfields",
+      "$bucket": "agg-routed-bucket",
+      "$bucketAuto": "agg-routed-bucket-auto",
+      "$count": "agg-routed-count",
+      "$densify": "agg-routed-densify",
+      "$facet": "agg-routed-facet",
+      "$fill": "agg-routed-fill",
+      "$graphLookup": "agg-routed-graph-lookup",
+      "$group": "agg-routed-group",
+      "$limit": "agg-routed-sort",
+      "$lookup": "agg-routed-lookup",
+      "$marketSession": "agg-routed-market-session",
+      "$match": "agg-routed-group",
+      "$merge": "agg-routed-merge",
+      "$out": "agg-routed-out",
+      "$project": "agg-routed-project",
+      "$replaceRoot": "agg-routed-replace-root",
+      "$replaceWith": "agg-routed-replace-with",
+      "$sample": "agg-routed-sample",
+      "$search": "stage-search",
+      "$searchMeta": "stage-searchmeta",
+      "$set": "agg-routed-set",
+      "$setWindowFields": "agg-routed-window",
+      "$skip": "agg-routed-sort",
+      "$sort": "agg-routed-sort",
+      "$sortByCount": "agg-routed-sort-by-count",
+      "$timeBucketGapfill": "agg-routed-time-bucket-gapfill",
+      "$unionWith": "agg-routed-union-with",
+      "$unset": "agg-routed-addfields",
+      "$unwind": "agg-routed-unwind",
+      "$vectorSearch": "stage-vectorsearch"
+    },
+    "accumulators": {
+      "$addToSet": "agg-routed-group-stats",
+      "$addToSetUnordered": "acc-addtosetunordered",
+      "$avg": "agg-routed-group-stats",
+      "$corr": "acc-corr",
+      "$count": "agg-routed-group-stats",
+      "$counterAgg": "acc-counteragg",
+      "$covariance": "acc-covariance",
+      "$first": "agg-routed-group-stats",
+      "$gaugeAgg": "acc-gaugeagg",
+      "$histogram": "acc-histogram",
+      "$last": "agg-routed-group-stats",
+      "$max": "agg-routed-group-stats",
+      "$median": "agg-routed-group-stats",
+      "$min": "agg-routed-group-stats",
+      "$percentile": "agg-routed-group-stats",
+      "$push": "agg-routed-group-stats",
+      "$regression": "acc-regression",
+      "$stdDevPop": "agg-routed-group-stats",
+      "$stdDevSamp": "agg-routed-group-stats",
+      "$sum": "agg-routed-group-stats",
+      "$vwap": "acc-vwap"
+    }
+  },
+  "superseded_by": "data/coverage/sharded-parity-matrix.json",
+  "superseded_reason": "Goal 1 final expands all 21 accumulators, filtered $group and 24 stages; this 44-row file remains the previous-goal baseline only."
+}

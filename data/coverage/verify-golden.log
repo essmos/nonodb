@@ -1,0 +1,16 @@
+{
+  "artifact": "data/coverage/golden-live.json",
+  "golden": "data/golden/appendix-b-single.json",
+  "golden_sha256": "97a40f15ab051c8b21ddcd417c3194cc0704ae1af584904ceb81b526f04b163b",
+  "verdict_snapshot": "data/golden/appendix-b-single.verdicts.json",
+  "verdict_snapshot_sha256": "d7c8b9a27f010074eaf52df111bfbd297904d88c378ac122c610827673a11837",
+  "verdicts_unchanged": true,
+  "live_capture_sha256": "db546c0ddaed16684c3c6f4a8a235d34254adb0ccab06c2b018b0a807ce22a21",
+  "harness_exit_code": 1,
+  "golden_pass_rows": 60,
+  "checked_rows": 60,
+  "parity_rows_with_single_digest": 17,
+  "daemon_sha256": "f41bbf9836890d4d4f93b01d87ae6af032a04dce03c5c002862f6f3b872a5af2",
+  "drift": [],
+  "verdict": "pass"
+}

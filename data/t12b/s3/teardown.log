@@ -1,0 +1,6 @@
+# MinIO teardown after the drill (2026-12-13T02:12:57Z)
+# The S3 object used by the restore is recorded in evidence.json (s3.stat);
+# the bucket is disposable and removed with the drill container.
+t12b-minio
+t12b-minio-data
+--- remaining t12b containers:

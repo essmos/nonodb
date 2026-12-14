@@ -1,0 +1,84 @@
+{
+  "total": 219,
+  "counts": {
+    "not-run": 36,
+    "pass": 60,
+    "unsupported-by-design": 123
+  },
+  "golden_denominator": 183,
+  "per_surface": {
+    "api": {
+      "denominator": 144,
+      "pass": 45,
+      "unsupported": 99,
+      "fail": 0,
+      "covered": 144,
+      "coverage_percent": 100.0,
+      "meets_95_percent": true
+    },
+    "cli": {
+      "denominator": 44,
+      "pass": 18,
+      "unsupported": 26,
+      "fail": 0,
+      "covered": 44,
+      "coverage_percent": 100.0,
+      "meets_95_percent": true
+    },
+    "client": {
+      "denominator": 30,
+      "pass": 24,
+      "unsupported": 6,
+      "fail": 0,
+      "covered": 30,
+      "coverage_percent": 100.0,
+      "meets_95_percent": true
+    },
+    "cypher": {
+      "denominator": 1,
+      "pass": 0,
+      "unsupported": 1,
+      "fail": 0,
+      "covered": 1,
+      "coverage_percent": 100.0,
+      "meets_95_percent": true
+    },
+    "gui": {
+      "denominator": 30,
+      "pass": 14,
+      "unsupported": 16,
+      "fail": 0,
+      "covered": 30,
+      "coverage_percent": 100.0,
+      "meets_95_percent": true
+    },
+    "http": {
+      "denominator": 30,
+      "pass": 14,
+      "unsupported": 16,
+      "fail": 0,
+      "covered": 30,
+      "coverage_percent": 100.0,
+      "meets_95_percent": true
+    },
+    "sql": {
+      "denominator": 2,
+      "pass": 0,
+      "unsupported": 2,
+      "fail": 0,
+      "covered": 2,
+      "coverage_percent": 100.0,
+      "meets_95_percent": true
+    },
+    "wire": {
+      "denominator": 9,
+      "pass": 1,
+      "unsupported": 8,
+      "fail": 0,
+      "covered": 9,
+      "coverage_percent": 100.0,
+      "meets_95_percent": true
+    }
+  },
+  "delta_count": 0
+}

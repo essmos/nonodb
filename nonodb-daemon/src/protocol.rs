@@ -45,6 +45,14 @@ pub enum IndexFields {
 }
 
 impl IndexFields {
+    /// Field names only, dropping any MongoDB-style direction pairs.
+    pub fn into_names(self) -> Vec<String> {
+        match self {
+            Self::Names(fields) => fields,
+            Self::Pairs(pairs) => pairs.into_iter().map(|(field, _)| field).collect(),
+        }
+    }
+
     pub fn into_parts(self, directions: Vec<i8>) -> (Vec<String>, Vec<i8>) {
         match self {
             Self::Names(fields) => (fields, directions),
@@ -149,6 +157,12 @@ pub enum Request {
         ignore_duplicates: bool,
         #[serde(default)]
         durability: Option<Durability>,
+        /// Optional client request identity for idempotent retry of a sharded
+        /// insert that may span more than one shard. Ignored by the standard
+        /// single-environment path, which is atomic in one transaction.
+        /// `idempotency_key`/`idempotencyKey` are accepted as aliases.
+        #[serde(default, alias = "idempotency_key", alias = "idempotencyKey")]
+        request_id: Option<String>,
     },
     Find {
         coll: String,
@@ -262,6 +276,9 @@ pub enum Request {
     /// Read-only query plan and actual count diagnostics.
     Explain {
         coll: String,
+        /// When present, explain this aggregation pipeline instead of a find.
+        #[serde(default)]
+        pipeline: Option<Vec<Value>>,
         #[serde(default)]
         filter: Value,
         #[serde(default)]
@@ -402,12 +419,30 @@ pub enum Request {
         max_time_ms: Option<u64>,
     },
     GetMore {
+        #[serde(default)]
         cursor_id: u64,
+        #[serde(default)]
+        resume_token: Option<String>,
         #[serde(default)]
         batch_size: Option<usize>,
     },
     CloseCursor {
+        #[serde(default)]
         cursor_id: u64,
+        #[serde(default)]
+        resume_token: Option<String>,
+    },
+    /// Starts or observes materialized `$group` sidecars for a sharded collection.
+    GroupSidecar {
+        coll: String,
+        spec: Value,
+        #[serde(default)]
+        start: bool,
+    },
+    /// Returns the documented sharded capability for one operation name.
+    ShardingCapability {
+        coll: String,
+        operation: String,
     },
     CreateIndex {
         coll: String,
@@ -637,6 +672,11 @@ pub enum Request {
         ops: Vec<WriteOp>,
         #[serde(default)]
         durability: Option<Durability>,
+        /// Optional request identity for an idempotent single-shard
+        /// `insert_many` batch. Cross-shard batches remain rejected.
+        /// `idempotency_key`/`idempotencyKey` are accepted as aliases.
+        #[serde(default, alias = "idempotency_key", alias = "idempotencyKey")]
+        request_id: Option<String>,
     },
     // ---- Streams: durable offsets and consumer groups -------------------
     /// Define a stream over a collection. The collection name is the stream
@@ -773,9 +813,12 @@ pub enum Request {
     SetQuota {
         limits: crate::quota::QuotaLimits,
     },
-    /// Creates a collection explicitly. `profile` is `standard` (default),
-    /// `vault`, or `timeseries`; `timeseries` configures the time-series bucket
-    /// layout when the profile is `timeseries`.
+    /// Creates a collection explicitly. Omitting `profile` creates the
+    /// columnar default in one LMDB environment. `vault` and `timeseries`
+    /// remain explicit feature profiles; `standard` is legacy (read/write
+    /// only) and a legacy `"profile": "standard"` request is accepted as an
+    /// alias that still creates columnar. The response always reports the
+    /// profile that was actually created.
     CreateCollection {
         coll: String,
         #[serde(default)]
@@ -795,6 +838,13 @@ pub enum Request {
         /// typos instead of silently creating the wrong collection profile.
         #[serde(flatten)]
         extra: std::collections::BTreeMap<String, Value>,
+        /// General-purpose columnar settings.
+        #[serde(default)]
+        columnar: Option<nonodb_core::columnar::Settings>,
+        /// Optional logical-sharding options. Absent preserves the unchanged
+        /// standard create path.
+        #[serde(default)]
+        sharded: Option<crate::sharding::ShardedOptions>,
     },
     DropCollection {
         coll: String,
@@ -820,6 +870,15 @@ pub enum Request {
     #[serde(alias = "get_collection_timeseries")]
     GetCollectionTimeSeries {
         coll: String,
+    },
+    /// Reads the general-purpose columnar settings and bucket statistics.
+    GetCollectionColumnar {
+        coll: String,
+    },
+    /// Replaces the general-purpose columnar settings.
+    SetCollectionColumnar {
+        coll: String,
+        settings: nonodb_core::columnar::Settings,
     },
     /// Replaces the time-series settings of a collection.
     #[serde(alias = "set_collection_timeseries")]
@@ -904,8 +963,14 @@ pub enum Request {
         filter: Value,
         #[serde(default)]
         count: Option<nonodb_core::subscriptions::CountCondition>,
+        /// Read-only aggregation pipeline evaluated by the subscription worker.
+        #[serde(default)]
+        aggregate: Option<Vec<Value>>,
         #[serde(default)]
         once: bool,
+        /// Minimum seconds between emitted events. `0` means no cooldown.
+        #[serde(default)]
+        cooldown_seconds: Option<u64>,
         #[serde(default)]
         event_type: Option<String>,
         /// Client lease in seconds; default 600. The client must renew it.
@@ -957,6 +1022,12 @@ pub enum Request {
     Sync,
     /// Returns the current LMDB map size and high-water mark.
     MapInfo,
+    /// Per-shard statistics and the P25 index re-check for one sharded
+    /// collection. Never fabricates zeros: a shard that cannot be read is
+    /// reported with its typed state instead of a zero row.
+    ShardStats {
+        coll: String,
+    },
     /// Grows the LMDB map without restarting the daemon.
     ResizeMap {
         /// New map size in bytes; must be a multiple of 4096 and >= current.
@@ -1068,6 +1139,11 @@ pub enum WriteReq {
         ttl_seconds: Option<u64>,
         ttl_purge_history: Option<bool>,
         timeseries: Option<nonodb_core::timeseries::Settings>,
+        columnar: Option<nonodb_core::columnar::Settings>,
+    },
+    SetCollectionColumnar {
+        coll: String,
+        settings: nonodb_core::columnar::Settings,
     },
     DropCollection {
         coll: String,
@@ -1221,6 +1297,10 @@ pub enum WriteReq {
     PruneHistory {
         limit: usize,
     },
+    /// Bounded background re-encode of a columnar collection's sealed buckets.
+    MaintainColumnar {
+        coll: String,
+    },
     CreateIndex {
         coll: String,
         fields: Vec<String>,
@@ -1314,48 +1394,54 @@ pub enum WriteReq {
     },
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct ApiError {
     pub code: String,
     pub message: String,
+    /// Structured, additive error context. Serialized only when present so
+    /// existing clients see byte-identical errors for today's codes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub details: Option<Value>,
 }
 
 impl ApiError {
-    pub fn internal(message: impl Into<String>) -> Self {
+    pub fn new(code: impl Into<String>, message: impl Into<String>) -> Self {
         Self {
-            code: "internal".to_string(),
+            code: code.into(),
             message: message.into(),
+            details: None,
         }
+    }
+
+    pub fn with_details(mut self, details: Value) -> Self {
+        self.details = Some(details);
+        self
+    }
+
+    pub fn internal(message: impl Into<String>) -> Self {
+        Self::new("internal", message)
     }
 
     pub fn timeout() -> Self {
-        Self {
-            code: "timeout".to_string(),
-            message: "request timed out".to_string(),
-        }
+        Self::new("timeout", "request timed out")
     }
 
     pub fn unauthorized() -> Self {
-        Self {
-            code: "unauthorized".to_string(),
-            message: "missing or invalid credentials".to_string(),
-        }
+        Self::new("unauthorized", "missing or invalid credentials")
     }
 
     pub fn forbidden() -> Self {
-        Self {
-            code: "forbidden".to_string(),
-            message: "principal is not allowed to perform this operation".to_string(),
-        }
+        Self::new(
+            "forbidden",
+            "principal is not allowed to perform this operation",
+        )
     }
 
     pub fn rate_limited(retry_after_secs: u64) -> Self {
-        Self {
-            code: "rate_limited".to_string(),
-            message: format!(
-                "too many failed authentication attempts; retry after {retry_after_secs} s"
-            ),
-        }
+        Self::new(
+            "rate_limited",
+            format!("too many failed authentication attempts; retry after {retry_after_secs} s"),
+        )
     }
 }
 
@@ -1382,6 +1468,8 @@ impl Request {
             Self::CursorAggregate { .. } => "cursor_aggregate",
             Self::GetMore { .. } => "get_more",
             Self::CloseCursor { .. } => "close_cursor",
+            Self::GroupSidecar { .. } => "group_sidecar",
+            Self::ShardingCapability { .. } => "sharding_capability",
             Self::RotateVaultKey { .. } => "rotate_vault_key",
             Self::CreateIndex { .. } => "create_index",
             Self::CreateIndexes { .. } => "create_indexes",
@@ -1433,6 +1521,8 @@ impl Request {
             Self::DropCollection { .. } => "drop_collection",
             Self::DescribeCollection { .. } => "describe_collection",
             Self::GetCollectionTimeSeries { .. } => "get_collection_timeseries",
+            Self::GetCollectionColumnar { .. } => "get_collection_columnar",
+            Self::SetCollectionColumnar { .. } => "set_collection_columnar",
             Self::SetCollectionTimeSeries { .. } => "set_collection_timeseries",
             Self::SetCollectionTtl { .. } => "set_collection_ttl",
             Self::SetCollectionTtlAfter { .. } => "set_collection_ttl_after",
@@ -1477,6 +1567,7 @@ impl Request {
             Self::DropDatabase { .. } => "drop_database",
             Self::Sync => "sync",
             Self::MapInfo => "map_info",
+            Self::ShardStats { .. } => "shard_stats",
             Self::ResizeMap { .. } => "resize_map",
         }
     }
@@ -1511,6 +1602,8 @@ impl Request {
             | Self::CursorAggregate { .. }
             | Self::GetMore { .. }
             | Self::CloseCursor { .. }
+            | Self::GroupSidecar { start: false, .. }
+            | Self::ShardingCapability { .. }
             | Self::ListIndexes { .. }
             | Self::ListTextIndexes { .. }
             | Self::IndexStatus { .. }
@@ -1540,6 +1633,8 @@ impl Request {
             | Self::DatabaseStats
             | Self::GetQuota
             | Self::GetCollectionTtl { .. }
+            | Self::GetCollectionTimeSeries { .. }
+            | Self::GetCollectionColumnar { .. }
             | Self::GetCollectionHistory { .. }
             | Self::GetCollectionEvents { .. }
             | Self::GetCollectionMetrics { .. }
@@ -1579,6 +1674,8 @@ impl Request {
             | Self::Count { coll, .. }
             | Self::CursorFind { coll, .. }
             | Self::CursorAggregate { coll, .. }
+            | Self::GroupSidecar { coll, .. }
+            | Self::ShardingCapability { coll, .. }
             | Self::CreateIndex { coll, .. }
             | Self::CreateIndexes { coll, .. }
             | Self::DropIndex { coll, .. }
@@ -1618,6 +1715,8 @@ impl Request {
             | Self::DescribeCollection { coll }
             | Self::GetCollectionTimeSeries { coll }
             | Self::SetCollectionTimeSeries { coll, .. }
+            | Self::GetCollectionColumnar { coll }
+            | Self::SetCollectionColumnar { coll, .. }
             | Self::SetCollectionTtl { coll, .. }
             | Self::SetCollectionTtlAfter { coll, .. }
             | Self::RetainTimeSeries { coll, .. }
@@ -1676,9 +1775,7 @@ impl Request {
                 out
             }
             Self::Sql { query, .. } | Self::ExplainSql { query, .. } => {
-                nonodb_core::sql::collection_name(query)
-                    .map(|coll| vec![coll])
-                    .unwrap_or_default()
+                nonodb_core::sql::referenced_collections(query).unwrap_or_default()
             }
             Self::Batch { ops } => {
                 let mut out = Vec::new();
@@ -1703,6 +1800,7 @@ impl Request {
             | Self::DropDatabase { .. }
             | Self::Sync
             | Self::MapInfo
+            | Self::ShardStats { .. }
             | Self::ResizeMap { .. } => Vec::new(),
         }
     }
@@ -1802,35 +1900,103 @@ impl From<WriteOp> for WriteReq {
 impl From<nonodb_core::Error> for ApiError {
     fn from(e: nonodb_core::Error) -> Self {
         use nonodb_core::Error as E;
-        let code = match &e {
-            E::DuplicateKey(_) => "duplicate_key",
-            E::InvalidId => "invalid_id",
-            E::Query(_) => "invalid_query",
-            E::Timeout(_) => "timeout",
-            E::Sql(_) => "invalid_sql",
-            E::InvalidCollectionName(_) => "invalid_collection",
-            E::DocumentTooLarge(_, _) => "document_too_large",
-            E::ResultTooLarge(_, _) => "result_too_large",
-            E::ResourceExhausted(_) => "resource_exhausted",
-            E::InvalidTtl(_) => "invalid_ttl",
-            E::InvalidDate(_) => "invalid_date",
-            E::InvalidNumeric(_) => "invalid_numeric",
-            E::InvalidBinary(_) => "invalid_binary",
-            E::InvalidObjectId(_) => "invalid_object_id",
-            E::InvalidTimestamp(_) => "invalid_timestamp",
-            E::InvalidRegex(_) => "invalid_regex",
-            E::Json(_) | E::JsonFast(_) => "invalid_json",
-            E::Lmdb(_) => "storage",
-            E::Io(_) => "io",
-            E::Vault { code, .. } => *code,
-            E::StreamTruncated(_) => "stream_truncated",
-            E::StaleLease(_) => "stale_lease",
-            E::CommitOutOfOrder(_) => "commit_out_of_order",
-            E::StreamPaused(_) => "stream_paused",
+        // One source of truth: the core error owns its stable public code.
+        let code = e.code();
+        let details = match &e {
+            E::CrossShard(reason) => Some(serde_json::json!({
+                "operation": "cross_shard",
+                "reason": reason,
+            })),
+            E::ShardedUnsupported { operation, reason } => Some(serde_json::json!({
+                "operation": operation,
+                "group": "sharded",
+                "reason": reason,
+                "alternatives": [],
+            })),
+            E::UnsupportedOperation {
+                operation,
+                group,
+                reason,
+                alternatives,
+            } => Some(serde_json::json!({
+                "operation": operation,
+                "group": group,
+                "reason": reason,
+                "alternatives": alternatives,
+            })),
+            E::CatalogBusy {
+                name,
+                catalog_version,
+                state,
+            } => Some(serde_json::json!({
+                "name": name,
+                "catalog_version": catalog_version,
+                "state": state,
+            })),
+            E::UnavailableShard {
+                shard,
+                shard_count,
+                catalog_version,
+                health,
+            } => Some(serde_json::json!({
+                "shard": shard,
+                "shard_count": shard_count,
+                "catalog_version": catalog_version,
+                "health": health,
+            })),
+            E::PartialCommit(details) => Some(serde_json::json!({
+                "operation": details.operation,
+                "catalog_version": details.catalog_version,
+                "committed_shards": details.committed_shards,
+                "written": details.written.iter().map(|report| serde_json::json!({
+                    "shard": report.shard,
+                    "ids": report.ids,
+                    "rows": report.rows,
+                })).collect::<Vec<_>>(),
+                "failed_shards": details.failed_shards.iter().map(|failure| serde_json::json!({
+                    "shard": failure.shard,
+                    "code": failure.code,
+                    "message": failure.message,
+                })).collect::<Vec<_>>(),
+                "retry_safe": details.retry_safe,
+                "retry_hint": details.retry_hint,
+            })),
+            E::StorageFull {
+                collection,
+                shard,
+                reason,
+                map_size,
+                used_bytes,
+            } => Some(serde_json::json!({
+                "operation": "storage",
+                "collection": collection,
+                "shard": shard,
+                "reason": reason,
+                "map_size": map_size,
+                "used_bytes": used_bytes,
+                "hint": "call map_info for per-shard headroom, then resize_map or drop unused indexes",
+            })),
+            E::RegistryMismatch {
+                name,
+                reason,
+                registry_version,
+                registry_epoch,
+                catalog_version,
+                catalog_epoch,
+            } => Some(serde_json::json!({
+                "name": name,
+                "reason": reason,
+                "registry_catalog_version": registry_version,
+                "registry_routing_epoch": registry_epoch,
+                "catalog_version": catalog_version,
+                "catalog_routing_epoch": catalog_epoch,
+            })),
+            _ => None,
         };
         Self {
             code: code.to_string(),
             message: e.to_string(),
+            details,
         }
     }
 }
@@ -1895,6 +2061,32 @@ impl ApiResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn idempotency_key_is_an_alias_for_request_id() {
+        for key in ["idempotency_key", "idempotencyKey"] {
+            let insert: Request = serde_json::from_value(serde_json::json!({
+                "op": "insert_many",
+                "coll": "docs",
+                "docs": [{"_id": "a"}],
+                key: "req-alias",
+            }))
+            .unwrap();
+            assert!(
+                matches!(insert, Request::InsertMany { request_id: Some(id), .. } if id == "req-alias")
+            );
+
+            let batch: Request = serde_json::from_value(serde_json::json!({
+                "op": "write_batch",
+                "ops": [{"op": "insert", "coll": "docs", "doc": {"_id": "a"}}],
+                key: "req-alias",
+            }))
+            .unwrap();
+            assert!(
+                matches!(batch, Request::WriteBatch { request_id: Some(id), .. } if id == "req-alias")
+            );
+        }
+    }
 
     #[test]
     fn time_series_aliases_deserialize() {
@@ -1966,6 +2158,82 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&response).unwrap(),
             r#"{"ok":true,"result":[{"_id":"a","n":1}]}"#
+        );
+    }
+
+    #[test]
+    fn sharding_core_errors_map_to_stable_codes_and_details() {
+        let cross = ApiError::from(nonodb_core::Error::CrossShard("no exact _id".into()));
+        assert_eq!(cross.code, "cross_shard");
+        assert_eq!(
+            cross.details.as_ref().and_then(|value| value.get("reason")),
+            Some(&serde_json::json!("no exact _id"))
+        );
+
+        let exhausted = ApiError::from(nonodb_core::Error::ResourceExhausted(
+            "sharded_find: requested 10 bytes, used 20, limit 30".into(),
+        ));
+        assert_eq!(exhausted.code, "resource_exhausted");
+        assert!(exhausted.message.contains("limit 30"));
+        assert!(exhausted.details.is_none());
+
+        let unsupported = ApiError::from(nonodb_core::Error::UnsupportedOperation {
+            operation: "watch".into(),
+            group: "events".into(),
+            reason: "no_global_sequence".into(),
+            alternatives: vec!["poll find by _id".into()],
+        });
+        assert_eq!(unsupported.code, "unsupported_operation");
+        assert_eq!(
+            unsupported
+                .details
+                .as_ref()
+                .and_then(|value| value.get("group")),
+            Some(&serde_json::json!("events"))
+        );
+
+        let unavailable =
+            ApiError::from(nonodb_core::Error::unavailable_shard(2, 10, 7, "degraded"));
+        assert_eq!(unavailable.code, "unavailable_shard");
+        assert_eq!(
+            unavailable
+                .details
+                .as_ref()
+                .and_then(|value| value.get("shard")),
+            Some(&serde_json::json!(2))
+        );
+
+        let partial = ApiError::from(nonodb_core::Error::PartialCommit(Box::new(
+            nonodb_core::error::PartialCommitDetails {
+                operation: "insert_many".into(),
+                catalog_version: 7,
+                committed_shards: vec![0, 1],
+                written: vec![nonodb_core::error::ShardWritten::ids(0, vec!["a".into()])],
+                failed_shards: vec![nonodb_core::error::ShardFailure::new(
+                    2,
+                    "unavailable_shard",
+                    "shard 2 is closed",
+                )],
+                retry_safe: true,
+                retry_hint: "retry with the same request_id".into(),
+            },
+        )));
+        assert_eq!(partial.code, "partial_commit");
+        assert_eq!(
+            partial
+                .details
+                .as_ref()
+                .and_then(|value| value.get("committed_shards")),
+            Some(&serde_json::json!([0, 1]))
+        );
+    }
+
+    #[test]
+    fn absent_details_are_not_serialized() {
+        let error = ApiError::new("invalid_query", "bad");
+        assert_eq!(
+            serde_json::to_string(&error).unwrap(),
+            r#"{"code":"invalid_query","message":"bad"}"#
         );
     }
 }

@@ -1,0 +1,462 @@
+{
+  "schema": "nono.shard_parity_gate.v1",
+  "generated_at": "2026-12-06T13:02:22.481229+00:00",
+  "started_at": "2026-12-06T13:02:20.717206+00:00",
+  "status": "pass",
+  "config": {
+    "work_root": "/home/docker/nono-ts-general/data/perf-1m",
+    "collection": "docs",
+    "collection_root": "/home/docker/nono-ts-general/data/perf-1m/docs",
+    "ingest_mode": "none",
+    "source": null,
+    "attach_shards": [],
+    "import_shards": 10,
+    "expected_shards": null,
+    "expected_docs": null,
+    "batch": 10000,
+    "sample": 10,
+    "runs": 3,
+    "map_size": "34359738368",
+    "trusted": false,
+    "shard_key": "hash",
+    "shard_filter": null,
+    "timeout": 0.0,
+    "binaries": {
+      "shard_bench": "/home/docker/nono-ts-general/target/release/examples/shard_bench",
+      "shard_import": "/home/docker/nono-ts-general/target/release/examples/shard_import",
+      "shard_attach": "/home/docker/nono-ts-general/target/release/examples/shard_attach",
+      "measure_run": "/home/docker/nono-ts-general/scripts/measure_run.py"
+    },
+    "use_measure": true,
+    "phase0": [
+      "/home/docker/nono-ts-general/data/perf-baseline/baseline-warm.json"
+    ],
+    "baseline": "/home/docker/nono-ts-general/data/appendix-b/shard-baseline-1m.json",
+    "report_json": "/home/docker/nono-ts-general/data/appendix-b/shard-gate-1m.json",
+    "report_md": "/home/docker/nono-ts-general/data/appendix-b/shard-gate-1m.md",
+    "log_dir": "/home/docker/nono-ts-general/data/appendix-b/shard-gate-logs",
+    "thresholds": {
+      "targeted": 1.1,
+      "scatter": 1.25,
+      "fail": 2.0
+    }
+  },
+  "environment": {
+    "python": "3.13.5",
+    "platform": "Linux-7.0.14-29-pve-x86_64-with-glibc2.41",
+    "cwd": "/home/docker/nono-ts-general"
+  },
+  "ingest": {
+    "mode": "none",
+    "command": null,
+    "exit_code": 0
+  },
+  "bench": {
+    "runs": [
+      {
+        "run": 1,
+        "exit_code": 0,
+        "timed_out": false,
+        "wall_seconds": 0.578,
+        "log": "/home/docker/nono-ts-general/data/appendix-b/shard-gate-logs/bench-run-01.log",
+        "command_text": "/home/docker/nono-ts-general/target/release/examples/shard_bench /home/docker/nono-ts-general/data/perf-1m docs 10",
+        "metrics": {
+          "count_ms": 0.131,
+          "count_rows": 1000000.0,
+          "find_limit_ms": 0.19,
+          "find_limit_rows": 10.0,
+          "find_filter_sort_ms": 444.898,
+          "find_filter_sort_rows": 100.0,
+          "stats_rows": 1000000.0,
+          "stats_shards": 10.0,
+          "stats_buckets": 1959.0,
+          "stats_data_bytes": 265746512.0,
+          "stats_id_bytes": 55960000.0,
+          "stats_open_bytes": 2410513.0,
+          "stats_sealed_bytes": 263335999.0,
+          "point_p50_ms": 0.04,
+          "point_p95_ms": 15.808,
+          "point_n": 10.0
+        }
+      },
+      {
+        "run": 2,
+        "exit_code": 0,
+        "timed_out": false,
+        "wall_seconds": 0.57,
+        "log": "/home/docker/nono-ts-general/data/appendix-b/shard-gate-logs/bench-run-02.log",
+        "command_text": "/home/docker/nono-ts-general/target/release/examples/shard_bench /home/docker/nono-ts-general/data/perf-1m docs 10",
+        "metrics": {
+          "count_ms": 0.119,
+          "count_rows": 1000000.0,
+          "find_limit_ms": 0.195,
+          "find_limit_rows": 10.0,
+          "find_filter_sort_ms": 440.43,
+          "find_filter_sort_rows": 100.0,
+          "stats_rows": 1000000.0,
+          "stats_shards": 10.0,
+          "stats_buckets": 1959.0,
+          "stats_data_bytes": 265746512.0,
+          "stats_id_bytes": 55960000.0,
+          "stats_open_bytes": 2410513.0,
+          "stats_sealed_bytes": 263335999.0,
+          "point_p50_ms": 0.02,
+          "point_p95_ms": 15.973,
+          "point_n": 10.0
+        }
+      },
+      {
+        "run": 3,
+        "exit_code": 0,
+        "timed_out": false,
+        "wall_seconds": 0.613,
+        "log": "/home/docker/nono-ts-general/data/appendix-b/shard-gate-logs/bench-run-03.log",
+        "command_text": "/home/docker/nono-ts-general/target/release/examples/shard_bench /home/docker/nono-ts-general/data/perf-1m docs 10",
+        "metrics": {
+          "count_ms": 0.131,
+          "count_rows": 1000000.0,
+          "find_limit_ms": 0.225,
+          "find_limit_rows": 10.0,
+          "find_filter_sort_ms": 468.649,
+          "find_filter_sort_rows": 100.0,
+          "stats_rows": 1000000.0,
+          "stats_shards": 10.0,
+          "stats_buckets": 1959.0,
+          "stats_data_bytes": 265746512.0,
+          "stats_id_bytes": 55960000.0,
+          "stats_open_bytes": 2410513.0,
+          "stats_sealed_bytes": 263335999.0,
+          "point_p50_ms": 0.032,
+          "point_p95_ms": 18.609,
+          "point_n": 10.0
+        }
+      }
+    ],
+    "metrics": {
+      "count_ms": {
+        "value": 0.131,
+        "unit": "ms",
+        "class": "scatter",
+        "gated": true,
+        "samples": [
+          0.131,
+          0.119,
+          0.131
+        ]
+      },
+      "count_rows": {
+        "value": 1000000.0,
+        "unit": "rows-or-bytes",
+        "class": null,
+        "gated": false,
+        "samples": [
+          1000000.0,
+          1000000.0,
+          1000000.0
+        ]
+      },
+      "find_limit_ms": {
+        "value": 0.195,
+        "unit": "ms",
+        "class": "scatter",
+        "gated": true,
+        "samples": [
+          0.19,
+          0.195,
+          0.225
+        ]
+      },
+      "find_limit_rows": {
+        "value": 10.0,
+        "unit": "rows-or-bytes",
+        "class": null,
+        "gated": false,
+        "samples": [
+          10.0,
+          10.0,
+          10.0
+        ]
+      },
+      "find_filter_sort_ms": {
+        "value": 444.898,
+        "unit": "ms",
+        "class": "scatter",
+        "gated": true,
+        "samples": [
+          444.898,
+          440.43,
+          468.649
+        ]
+      },
+      "find_filter_sort_rows": {
+        "value": 100.0,
+        "unit": "rows-or-bytes",
+        "class": null,
+        "gated": false,
+        "samples": [
+          100.0,
+          100.0,
+          100.0
+        ]
+      },
+      "stats_rows": {
+        "value": 1000000.0,
+        "unit": "rows-or-bytes",
+        "class": null,
+        "gated": false,
+        "samples": [
+          1000000.0,
+          1000000.0,
+          1000000.0
+        ]
+      },
+      "stats_shards": {
+        "value": 10.0,
+        "unit": "rows-or-bytes",
+        "class": null,
+        "gated": false,
+        "samples": [
+          10.0,
+          10.0,
+          10.0
+        ]
+      },
+      "stats_buckets": {
+        "value": 1959.0,
+        "unit": "rows-or-bytes",
+        "class": null,
+        "gated": false,
+        "samples": [
+          1959.0,
+          1959.0,
+          1959.0
+        ]
+      },
+      "stats_data_bytes": {
+        "value": 265746512.0,
+        "unit": "rows-or-bytes",
+        "class": null,
+        "gated": false,
+        "samples": [
+          265746512.0,
+          265746512.0,
+          265746512.0
+        ]
+      },
+      "stats_id_bytes": {
+        "value": 55960000.0,
+        "unit": "rows-or-bytes",
+        "class": null,
+        "gated": false,
+        "samples": [
+          55960000.0,
+          55960000.0,
+          55960000.0
+        ]
+      },
+      "stats_open_bytes": {
+        "value": 2410513.0,
+        "unit": "rows-or-bytes",
+        "class": null,
+        "gated": false,
+        "samples": [
+          2410513.0,
+          2410513.0,
+          2410513.0
+        ]
+      },
+      "stats_sealed_bytes": {
+        "value": 263335999.0,
+        "unit": "rows-or-bytes",
+        "class": null,
+        "gated": false,
+        "samples": [
+          263335999.0,
+          263335999.0,
+          263335999.0
+        ]
+      },
+      "point_p50_ms": {
+        "value": 0.032,
+        "unit": "ms",
+        "class": "targeted",
+        "gated": true,
+        "samples": [
+          0.04,
+          0.02,
+          0.032
+        ]
+      },
+      "point_p95_ms": {
+        "value": 15.973,
+        "unit": "ms",
+        "class": "targeted",
+        "gated": true,
+        "samples": [
+          15.808,
+          15.973,
+          18.609
+        ]
+      },
+      "point_n": {
+        "value": 10.0,
+        "unit": "rows-or-bytes",
+        "class": null,
+        "gated": false,
+        "samples": [
+          10.0,
+          10.0,
+          10.0
+        ]
+      }
+    },
+    "runs_parsed": 3
+  },
+  "phase0": {
+    "inputs": [
+      "/home/docker/nono-ts-general/data/perf-baseline/baseline-warm.json"
+    ],
+    "sources": [
+      {
+        "path": "/home/docker/nono-ts-general/data/perf-baseline/baseline-warm.json",
+        "records": 1,
+        "summary_import_wall_seconds": null
+      }
+    ],
+    "records": [
+      {
+        "label": "shard-100m-baseline-warm",
+        "category": "other",
+        "exit_code": 0,
+        "wall_seconds": 319.033,
+        "runner_wall_seconds": null,
+        "cpu_total_seconds": 476.765,
+        "cpu_percent": 149.44,
+        "peak_rss_mb": 5959.6,
+        "source": "/home/docker/nono-ts-general/data/perf-baseline/baseline-warm.json"
+      }
+    ],
+    "categories": {
+      "other": {
+        "records": 1,
+        "successes": 1,
+        "failures": 0,
+        "measured_wall": 1,
+        "total_wall_seconds": 319.033,
+        "median_wall_seconds": 319.033,
+        "min_wall_seconds": 319.033,
+        "max_wall_seconds": 319.033,
+        "total_cpu_seconds": 476.765,
+        "median_peak_rss_mb": 5959.6,
+        "max_peak_rss_mb": 5959.6
+      }
+    },
+    "duplicates": [],
+    "malformed": []
+  },
+  "baseline": {
+    "path": "/home/docker/nono-ts-general/data/appendix-b/shard-baseline-1m.json",
+    "comparisons": [
+      {
+        "metric": "point_p95_ms",
+        "class": "targeted",
+        "current": 15.973,
+        "baseline": 16.356712,
+        "ratio": 0.9765,
+        "status": "pass",
+        "limit": "p95",
+        "threshold": 1.5,
+        "detail": "ratio=0.977 limit=p95:1.50 class=targeted"
+      },
+      {
+        "metric": "find_filter_sort_ms",
+        "class": "scatter",
+        "current": 444.898,
+        "baseline": 963.837286,
+        "ratio": 0.4616,
+        "status": "pass",
+        "limit": "scatter",
+        "threshold": 1.25,
+        "detail": "ratio=0.462 limit=scatter:1.25 class=scatter"
+      },
+      {
+        "metric": "find_limit_ms",
+        "class": "scatter",
+        "current": 0.195,
+        "baseline": 1.632402,
+        "ratio": 0.1195,
+        "status": "pass",
+        "limit": "scatter",
+        "threshold": 1.25,
+        "detail": "ratio=0.119 limit=scatter:1.25 class=scatter"
+      },
+      {
+        "metric": "point_p50_ms",
+        "class": "targeted",
+        "current": 0.032,
+        "baseline": 0.351713,
+        "ratio": 0.091,
+        "status": "pass",
+        "limit": "median",
+        "threshold": 1.1,
+        "detail": "ratio=0.091 limit=median:1.10 class=targeted"
+      },
+      {
+        "metric": "count_ms",
+        "class": "scatter",
+        "current": 0.131,
+        "baseline": 11.545232,
+        "ratio": 0.0113,
+        "status": "pass",
+        "limit": "scatter",
+        "threshold": 1.25,
+        "detail": "ratio=0.011 limit=scatter:1.25 class=scatter"
+      }
+    ]
+  },
+  "checks": [
+    {
+      "id": "ingest.mode",
+      "status": "pass",
+      "detail": "reusing existing catalog"
+    },
+    {
+      "id": "phase0.records",
+      "status": "pass",
+      "detail": "1 record(s) from 1 JSON source(s)"
+    },
+    {
+      "id": "phase0.other.exit",
+      "status": "pass",
+      "detail": "1 other record(s) exited successfully"
+    },
+    {
+      "id": "bench.run.1.exit",
+      "status": "pass",
+      "detail": "exit=0 wall=0.578s log=/home/docker/nono-ts-general/data/appendix-b/shard-gate-logs/bench-run-01.log"
+    },
+    {
+      "id": "bench.run.2.exit",
+      "status": "pass",
+      "detail": "exit=0 wall=0.57s log=/home/docker/nono-ts-general/data/appendix-b/shard-gate-logs/bench-run-02.log"
+    },
+    {
+      "id": "bench.run.3.exit",
+      "status": "pass",
+      "detail": "exit=0 wall=0.613s log=/home/docker/nono-ts-general/data/appendix-b/shard-gate-logs/bench-run-03.log"
+    },
+    {
+      "id": "bench.metrics",
+      "status": "pass",
+      "detail": "parsed 3/3 benchmark run(s)"
+    },
+    {
+      "id": "count.consistency",
+      "status": "pass",
+      "detail": "manifest=1000000, bench.stats=1000000, bench.count=1000000"
+    }
+  ],
+  "failures": [],
+  "warnings": [],
+  "regressions": []
+}

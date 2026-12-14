@@ -1,0 +1,2043 @@
+{
+  "rows": 500,
+  "fixture": "/home/docker/nono-ts-general/data/lookup-single-1m",
+  "reused": true,
+  "inserts": 0,
+  "results": {
+    "s01-003": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "payload": {
+          "op": "find",
+          "filter": {
+            "v": {
+              "$gte": 100
+            }
+          },
+          "sort": [
+            [
+              "v",
+              1
+            ]
+          ],
+          "limit": 5000
+        },
+        "single_sha256": "07145774ec1a2f3adb6cad9f901368a85dab15ba8e35953346d930f78719331c",
+        "sharded_sha256": "07145774ec1a2f3adb6cad9f901368a85dab15ba8e35953346d930f78719331c"
+      }
+    },
+    "s01-004": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "payload": {
+          "op": "find_one",
+          "filter": {
+            "_id": "d0000100"
+          }
+        },
+        "single_sha256": "d28cf5f8ddd524a7714d39311bf1e3fc47b5d0e9dc629516d2455cd1c6a301fa",
+        "sharded_sha256": "d28cf5f8ddd524a7714d39311bf1e3fc47b5d0e9dc629516d2455cd1c6a301fa"
+      }
+    },
+    "s01-008": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "payload": {
+          "op": "count",
+          "filter": {
+            "status": "paid"
+          }
+        },
+        "single_sha256": "70ef3b84e78bbbc7ba44f92bedc1713f1d8f82df055a4c70eae51da08ddb9c0c",
+        "sharded_sha256": "70ef3b84e78bbbc7ba44f92bedc1713f1d8f82df055a4c70eae51da08ddb9c0c"
+      }
+    },
+    "s01-001": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "payload": {
+          "op": "find",
+          "filter": {
+            "_id": "mut-insert-2625089-1796728061532"
+          }
+        },
+        "single_sha256": "1c055e6b4096fc7100f75b1e0496fa3030f2fb9c5a7332795d05c7826e3b0a5d",
+        "sharded_sha256": "1c055e6b4096fc7100f75b1e0496fa3030f2fb9c5a7332795d05c7826e3b0a5d"
+      }
+    },
+    "s01-002": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "payload": {
+          "op": "find",
+          "filter": {
+            "_id": {
+              "$in": [
+                "mut-many-2625089-1796728061532-1",
+                "mut-many-2625089-1796728061532-2"
+              ]
+            }
+          }
+        },
+        "single_sha256": "de5f261a5751f375b6494464ef891ec02360386b04f28dc2a205be05e4d8c282",
+        "sharded_sha256": "de5f261a5751f375b6494464ef891ec02360386b04f28dc2a205be05e4d8c282"
+      }
+    },
+    "s01-005": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "payload": {
+          "op": "find",
+          "filter": {
+            "_id": "d0000200"
+          }
+        },
+        "single_sha256": "74ba0b28004af72c31726ede8aa9d2c0270249b2f41366d9dbd947ab5aa7878c",
+        "sharded_sha256": "74ba0b28004af72c31726ede8aa9d2c0270249b2f41366d9dbd947ab5aa7878c"
+      }
+    },
+    "s01-007": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "payload": {
+          "op": "find",
+          "filter": {
+            "_id": "d0000201"
+          }
+        },
+        "single_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "sharded_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    "s01-006": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "value": {
+          "_id": "d0000300",
+          "fam": true,
+          "g": "g11",
+          "status": "paid",
+          "ts": 1700000000300,
+          "v": 300
+        }
+      }
+    },
+    "s02-001": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "payload": {
+          "op": "lookup",
+          "values": [
+            "d0000001",
+            "d0000002",
+            "missing"
+          ]
+        },
+        "single_sha256": "a61b1031993830e0d116e1934fdd48ba5ed073c72e146013c4231d7b17ffedcc",
+        "sharded_sha256": "a61b1031993830e0d116e1934fdd48ba5ed073c72e146013c4231d7b17ffedcc"
+      }
+    },
+    "s02-002": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "selected_index": "_id_"
+      }
+    },
+    "s02-004": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "pages": 500
+      }
+    },
+    "s02-006": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "rows": 500
+      }
+    },
+    "s02-007": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "rows": 500
+      }
+    },
+    "s06-003": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "max_versions": 5
+      }
+    },
+    "s06-004": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "max_versions": 5
+      }
+    },
+    "s06-001": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "revisions": 1
+      }
+    },
+    "s06-002": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "rev": 1
+      }
+    },
+    "s03-001": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "payload": {
+          "op": "aggregate",
+          "pipeline": [
+            {
+              "$match": {}
+            },
+            {
+              "$group": {
+                "_id": "$g",
+                "n": {
+                  "$sum": 1
+                },
+                "total": {
+                  "$sum": "$v"
+                }
+              }
+            },
+            {
+              "$sort": {
+                "_id": 1
+              }
+            }
+          ]
+        },
+        "single_sha256": "3782d8246024fd427189179c7a331e061618c43769fabe7adc97913902151939",
+        "sharded_sha256": "cde5533c1e473dff5867488fc9be33010306c3ecc8a253d3176bbc19f1cb9101"
+      }
+    },
+    "s04-004": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "payload": {
+          "op": "list_indexes"
+        },
+        "single_sha256": "caba1a9baf09ec2899de0d7927fd200373b4e13f8cd8209af561a614f3a69c1b",
+        "sharded_sha256": "caba1a9baf09ec2899de0d7927fd200373b4e13f8cd8209af561a614f3a69c1b"
+      }
+    },
+    "s04-001": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "payload": {
+          "op": "list_indexes"
+        },
+        "single_sha256": "4e787b5d090ee344254b3284f8c9a44197debe74f7e12b13dd3a48b97b5c06f2",
+        "sharded_sha256": "4e787b5d090ee344254b3284f8c9a44197debe74f7e12b13dd3a48b97b5c06f2"
+      }
+    },
+    "s04-002": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "payload": {
+          "op": "list_indexes"
+        },
+        "single_sha256": "f66ee5d92a218b8658c6afb2135a2b84fce0d0f36cb7735c1269d3bfbc04b27b",
+        "sharded_sha256": "f66ee5d92a218b8658c6afb2135a2b84fce0d0f36cb7735c1269d3bfbc04b27b"
+      }
+    },
+    "s04-021": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "code": "unsupported_operation",
+        "message": "sharded: create_index not supported (unique index would be local per shard)"
+      }
+    },
+    "s04-003": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "payload": {
+          "op": "list_indexes"
+        },
+        "single_sha256": "caba1a9baf09ec2899de0d7927fd200373b4e13f8cd8209af561a614f3a69c1b",
+        "sharded_sha256": "caba1a9baf09ec2899de0d7927fd200373b4e13f8cd8209af561a614f3a69c1b"
+      }
+    },
+    "s03-002": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "sql",
+        "rows": 1,
+        "single_sha256": "c6a6615a2253a49db849dc8e9d870251495b9d0a0336452f0be8632616d6885a",
+        "sharded_sha256": "c6a6615a2253a49db849dc8e9d870251495b9d0a0336452f0be8632616d6885a"
+      }
+    },
+    "s03-003": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "explain_sql",
+        "sharded": true,
+        "shards": 3,
+        "single_sha256": "80b9f51dac43b85d5628070eb67b0080e6c885727ef47001ba55ca093ccf220d"
+      }
+    },
+    "s04-017": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "op": "search_all",
+        "rows": 6
+      }
+    },
+    "s04-005": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "indexes": [
+          "text",
+          "fuzzy",
+          "vector"
+        ],
+        "searches": [
+          "search",
+          "fuzzy",
+          "vector_search"
+        ]
+      }
+    },
+    "s04-006": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "indexes": [
+          "text",
+          "fuzzy",
+          "vector"
+        ],
+        "searches": [
+          "search",
+          "fuzzy",
+          "vector_search"
+        ]
+      }
+    },
+    "s04-007": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "indexes": [
+          "text",
+          "fuzzy",
+          "vector"
+        ],
+        "searches": [
+          "search",
+          "fuzzy",
+          "vector_search"
+        ]
+      }
+    },
+    "s04-009": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "indexes": [
+          "text",
+          "fuzzy",
+          "vector"
+        ],
+        "searches": [
+          "search",
+          "fuzzy",
+          "vector_search"
+        ]
+      }
+    },
+    "s04-010": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "indexes": [
+          "text",
+          "fuzzy",
+          "vector"
+        ],
+        "searches": [
+          "search",
+          "fuzzy",
+          "vector_search"
+        ]
+      }
+    },
+    "s04-011": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "indexes": [
+          "text",
+          "fuzzy",
+          "vector"
+        ],
+        "searches": [
+          "search",
+          "fuzzy",
+          "vector_search"
+        ]
+      }
+    },
+    "s04-012": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "indexes": [
+          "text",
+          "fuzzy",
+          "vector"
+        ],
+        "searches": [
+          "search",
+          "fuzzy",
+          "vector_search"
+        ]
+      }
+    },
+    "s04-013": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "indexes": [
+          "text",
+          "fuzzy",
+          "vector"
+        ],
+        "searches": [
+          "search",
+          "fuzzy",
+          "vector_search"
+        ]
+      }
+    },
+    "s04-014": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "indexes": [
+          "text",
+          "fuzzy",
+          "vector"
+        ],
+        "searches": [
+          "search",
+          "fuzzy",
+          "vector_search"
+        ]
+      }
+    },
+    "s04-015": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "indexes": [
+          "text",
+          "fuzzy",
+          "vector"
+        ],
+        "searches": [
+          "search",
+          "fuzzy",
+          "vector_search"
+        ]
+      }
+    },
+    "s04-016": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "indexes": [
+          "text",
+          "fuzzy",
+          "vector"
+        ],
+        "searches": [
+          "search",
+          "fuzzy",
+          "vector_search"
+        ]
+      }
+    },
+    "s04-018": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "indexes": [
+          "text",
+          "fuzzy",
+          "vector"
+        ],
+        "searches": [
+          "search",
+          "fuzzy",
+          "vector_search"
+        ]
+      }
+    },
+    "s04-020": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "indexes": [
+          "text",
+          "fuzzy",
+          "vector"
+        ],
+        "searches": [
+          "search",
+          "fuzzy",
+          "vector_search"
+        ]
+      }
+    },
+    "s08-001": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "stream definition",
+        "coll": "sharded"
+      }
+    },
+    "s08-002": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "stream definition",
+        "coll": "sharded"
+      }
+    },
+    "s08-003": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "stream definition",
+        "coll": "sharded"
+      }
+    },
+    "s08-004": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "stream definition",
+        "coll": "sharded"
+      }
+    },
+    "s08-016": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "stream definition",
+        "coll": "sharded"
+      }
+    },
+    "s08-005": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "stream group lifecycle"
+      }
+    },
+    "s08-006": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "stream group lifecycle"
+      }
+    },
+    "s08-007": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "stream group lifecycle"
+      }
+    },
+    "s08-008": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "stream group lifecycle"
+      }
+    },
+    "s08-009": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "stream group lifecycle"
+      }
+    },
+    "s08-010": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "stream group lifecycle"
+      }
+    },
+    "s08-011": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "stream group lifecycle"
+      }
+    },
+    "s08-012": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "stream group lifecycle"
+      }
+    },
+    "s08-013": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "stream group lifecycle"
+      }
+    },
+    "s08-014": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "stream group lifecycle"
+      }
+    },
+    "s08-015": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "stream group lifecycle"
+      }
+    },
+    "s07-010": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "set_collection_events"
+      }
+    },
+    "s07-011": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "get_collection_events"
+      }
+    },
+    "s09-001": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "subscription lifecycle"
+      }
+    },
+    "s09-002": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "subscription lifecycle"
+      }
+    },
+    "s09-003": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "subscription lifecycle"
+      }
+    },
+    "s09-004": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "subscription lifecycle"
+      }
+    },
+    "s09-010": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "subscription lifecycle"
+      }
+    },
+    "s09-005": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "webhook lifecycle"
+      }
+    },
+    "s09-006": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "webhook lifecycle"
+      }
+    },
+    "s09-007": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "webhook lifecycle"
+      }
+    },
+    "s09-008": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "webhook lifecycle"
+      }
+    },
+    "s09-009": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "webhook lifecycle"
+      }
+    },
+    "s05-004": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "cypher",
+        "rows": 12,
+        "gds_procedures": 7
+      }
+    },
+    "s05-019": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "cypher",
+        "rows": 12
+      }
+    },
+    "s04-019": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "op": "hybrid_search",
+        "items": 4,
+        "nodes": 12
+      }
+    },
+    "s05-001": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "get_graph",
+        "sharded": {
+          "graph": {
+            "directed": true,
+            "edge_collection": "sharded-graph",
+            "from_field": "from",
+            "generation": 0,
+            "label_field": "label",
+            "node_collection": "sharded-graph",
+            "to_field": "to",
+            "valid_from_field": "",
+            "valid_to_field": "",
+            "weight_field": "weight"
+          }
+        }
+      }
+    },
+    "s05-002": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "traverse",
+        "sharded": {
+          "edges": 0,
+          "items": [],
+          "nodes": 0,
+          "truncated": false
+        }
+      }
+    },
+    "s05-003": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "shortest_path",
+        "sharded": {
+          "found": false
+        }
+      }
+    },
+    "s05-005": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "all_shortest_paths",
+        "sharded": {
+          "found": false,
+          "path_count": 0,
+          "paths": [],
+          "truncated": false
+        }
+      }
+    },
+    "s05-006": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "graph_match",
+        "sharded": {
+          "matches": 0,
+          "paths": [],
+          "truncated": false
+        }
+      }
+    },
+    "s05-007": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "graph_algorithm",
+        "sharded": {
+          "edges": 0,
+          "items": [
+            {
+              "id": "edge-03",
+              "score": 0.25
+            },
+            {
+              "id": "edge-04",
+              "score": 0.25
+            },
+            {
+              "id": "edge-08",
+              "score": 0.25
+            },
+            {
+              "id": "edge-10",
+              "score": 0.25
+            },
+            {
+              "id": "edge-01",
+              "score": 0.25
+            },
+            {
+              "id": "edge-02",
+              "score": 0.25
+            },
+            {
+              "id": "edge-07",
+              "score": 0.25
+            },
+            {
+              "id": "edge-11",
+              "score": 0.25
+            },
+            {
+              "id": "edge-00",
+              "score": 0.25
+            },
+            {
+              "id": "edge-05",
+              "score": 0.25
+            },
+            {
+              "id": "edge-06",
+              "score": 0.25
+            },
+            {
+              "id": "edge-09",
+              "score": 0.25
+            }
+          ],
+          "nodes": 12,
+          "truncated": false
+        }
+      }
+    },
+    "s05-013": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "neighbors",
+        "sharded": {
+          "edges": [],
+          "missing": [
+            "d0000000"
+          ],
+          "node": "d0000000",
+          "nodes": 0,
+          "truncated": false
+        }
+      }
+    },
+    "s05-014": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "set_graph"
+      }
+    },
+    "s05-015": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "drop_graph"
+      }
+    },
+    "s05-008": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "start_graph_job",
+        "state": "completed"
+      }
+    },
+    "s05-009": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "graph_job_status",
+        "state": "completed"
+      }
+    },
+    "s05-010": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "graph_job_result",
+        "rows": 4
+      }
+    },
+    "s05-011": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "cancel_graph_job"
+      }
+    },
+    "s05-012": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "export_graph_job",
+        "exported": 12
+      }
+    },
+    "s05-016": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "reindex_graph"
+      }
+    },
+    "s10-001": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "sharded": {
+          "catalog_version": 1,
+          "columnar": {
+            "bucket_max_bytes": 65536,
+            "bucket_max_docs": 64,
+            "compression": "balanced",
+            "storage": "segment"
+          },
+          "health": {
+            "active_catalog_version": 1,
+            "repair_required": false,
+            "shards_failed": 0,
+            "shards_missing": 0,
+            "shards_open": 3,
+            "shards_total": 3,
+            "state": "ok"
+          },
+          "name": "sharded",
+          "profile": "columnar",
+          "shard_count": 3,
+          "shard_key": "hash",
+          "sharded": true,
+          "timeseries": null,
+          "ttl_field": null,
+          "ttl_purge_history": false,
+          "ttl_seconds": null,
+          "write_profile": "segment"
+        }
+      }
+    },
+    "s10-002": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "database_stats",
+        "collections": 9
+      }
+    },
+    "s10-003": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "get_quota"
+      }
+    },
+    "s10-004": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "set_quota"
+      }
+    },
+    "s10-005": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity"
+      }
+    },
+    "s10-006": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity"
+      }
+    },
+    "s10-007": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity"
+      }
+    },
+    "s10-008": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity"
+      }
+    },
+    "s10-009": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity"
+      }
+    },
+    "s10-010": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "sync"
+      }
+    },
+    "s10-011": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "map_info",
+        "map_size": 1073741824
+      }
+    },
+    "s10-012": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "resize_map",
+        "shards": 3
+      }
+    },
+    "s03-004": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "code": "unsupported_operation",
+        "message": "sharded: $lookup not supported (stage is not mergeable across shards)"
+      }
+    },
+    "s03-005": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "code": "unsupported_operation",
+        "message": "sharded: create_collection not supported (profile `timeseries` cannot be sharded in P0; use `columnar`)"
+      }
+    },
+    "s06-005": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "code": "unsupported_operation",
+        "message": "sharded: create_collection not supported (profile `timeseries` cannot be sharded in P0; use `columnar`)"
+      }
+    },
+    "s11-001": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "paths": [
+          "/healthz",
+          "/readyz",
+          "/readyz/write"
+        ]
+      }
+    },
+    "s11-002": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "sharded_metrics": {
+          "buckets": 3,
+          "collection": "sharded",
+          "data_bytes": 36286,
+          "id_bytes": 6379,
+          "open_bytes": 36286,
+          "rows": 508,
+          "sealed_bytes": 0,
+          "sharded": true,
+          "shards": 3
+        }
+      }
+    },
+    "s11-003": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "sharding": {
+          "aggregate": false,
+          "async_index_jobs": false,
+          "backup_includes_shards": false,
+          "bulk_by_ids": false,
+          "catalog_metadata": true,
+          "collection_settings": true,
+          "create_collection": true,
+          "cross_shard_writes": false,
+          "cursor_pagination": false,
+          "enabled": true,
+          "global_sort": true,
+          "global_unique_indexes": false,
+          "graph": false,
+          "max_shards": 64,
+          "offset_pagination": "unsupported_for_scatter",
+          "point_ops": true,
+          "profiles": [
+            "columnar"
+          ],
+          "replication_catalog_metadata": false,
+          "restore_validates_catalog": false,
+          "search": false,
+          "shard_keys": [
+            "hash"
+          ],
+          "sql": false,
+          "streams": false,
+          "ttl": true
+        }
+      }
+    },
+    "s11-004": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "paths": [
+          "/v1/server"
+        ]
+      }
+    },
+    "s11-005": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "paths": [
+          "/v1/network"
+        ]
+      }
+    },
+    "s11-006": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "path": "/v1/auth"
+      }
+    },
+    "s11-007": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http",
+        "path": "/v1/backups",
+        "status": 200
+      }
+    },
+    "s11-008": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http",
+        "path": "/v1/backups/jobs",
+        "status": 405
+      }
+    },
+    "s11-009": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http",
+        "path": "/v1/backups/jobs/:id/run",
+        "status": 405
+      }
+    },
+    "s11-010": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http",
+        "path": "/v1/backups/keygen",
+        "status": 405
+      }
+    },
+    "s11-011": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http",
+        "path": "/v1/import",
+        "status": 200
+      }
+    },
+    "s11-012": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http",
+        "path": "/v1/import/run",
+        "status": 405
+      }
+    },
+    "s11-013": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http",
+        "path": "/v1/restore/preflight",
+        "status": 405
+      }
+    },
+    "s11-014": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http",
+        "path": "/v1/restore",
+        "status": 405
+      }
+    },
+    "s12-001": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http",
+        "path": "/v1/replication/status",
+        "status": 200
+      }
+    },
+    "s12-002": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http",
+        "path": "/v1/replication/changes",
+        "status": 200
+      }
+    },
+    "s12-003": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http",
+        "path": "/v1/replication/snapshot",
+        "status": 200
+      }
+    },
+    "s12-004": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http",
+        "path": "/v1/replication/snapshot-sidecar",
+        "status": 400
+      }
+    },
+    "s12-005": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http",
+        "path": "/v1/replication/prune",
+        "status": 405
+      }
+    },
+    "s12-006": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http",
+        "path": "/v1/replication/acks",
+        "status": 400
+      }
+    },
+    "s12-007": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http",
+        "path": "/v1/replication/primary",
+        "status": 200
+      }
+    },
+    "s12-008": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http",
+        "path": "/v1/replication/pause",
+        "status": 405
+      }
+    },
+    "s12-009": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http",
+        "path": "/v1/replication/pair",
+        "status": 405
+      }
+    },
+    "s12-010": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http",
+        "path": "/v1/replication/status",
+        "status": 200
+      }
+    },
+    "s12-011": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http",
+        "path": "/v1/replication/status",
+        "status": 200
+      }
+    },
+    "s12-012": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http",
+        "path": "/v1/replication/status",
+        "status": 200
+      }
+    },
+    "s13-001": {
+      "status": "pass",
+      "evidence": {
+        "mode": "mongo_expected_error",
+        "command": "listCollections",
+        "message": "sharded: listCollections not supported, full error: {'ok': 0.0, 'errmsg': 'sharded: listCollections not supported', 'code': 1, 'codeName': 'InternalError'}"
+      }
+    },
+    "s13-002": {
+      "status": "pass",
+      "evidence": {
+        "mode": "mongo_expected_error",
+        "commands": [
+          "create",
+          "drop"
+        ],
+        "message": "sharded: create not supported, full error: {'ok': 0.0, 'errmsg': 'sharded: create not supported', 'code': 1, 'codeName': 'InternalError'}"
+      }
+    },
+    "s13-003": {
+      "status": "pass",
+      "evidence": {
+        "mode": "mongo_expected_error",
+        "command": "find",
+        "message": "sharded: find not supported, full error: {'ok': 0.0, 'errmsg': 'sharded: find not supported', 'code': 1, 'codeName': 'InternalError'}"
+      }
+    },
+    "s13-004": {
+      "status": "pass",
+      "evidence": {
+        "mode": "mongo_expected_error",
+        "commands": [
+          "insert",
+          "update",
+          "delete",
+          "findAndModify"
+        ],
+        "message": "sharded: insert not supported, full error: {'ok': 0.0, 'errmsg': 'sharded: insert not supported', 'code': 1, 'codeName': 'InternalError'}"
+      }
+    },
+    "s13-005": {
+      "status": "pass",
+      "evidence": {
+        "mode": "mongo_expected_error",
+        "commands": [
+          "count",
+          "distinct",
+          "aggregate"
+        ],
+        "message": "sharded: aggregate not supported, full error: {'ok': 0.0, 'errmsg': 'sharded: aggregate not supported', 'code': 1, 'codeName': 'InternalError'}"
+      }
+    },
+    "s13-006": {
+      "status": "pass",
+      "evidence": {
+        "mode": "mongo_expected_error",
+        "commands": [
+          "createIndexes",
+          "listIndexes",
+          "dropIndexes"
+        ],
+        "message": "sharded: createIndexes not supported, full error: {'ok': 0.0, 'errmsg': 'sharded: createIndexes not supported', 'code': 1, 'codeName': 'InternalError'}"
+      }
+    },
+    "s13-007": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "commands": [
+          "hello",
+          "buildInfo",
+          "getParameter"
+        ]
+      }
+    },
+    "s13-008": {
+      "status": "pass",
+      "evidence": {
+        "mode": "mongo_expected_error",
+        "commands": [
+          "listDatabases",
+          "dbStats",
+          "collStats"
+        ],
+        "message": "sharded: listDatabases not supported, full error: {'ok': 0.0, 'errmsg': 'sharded: listDatabases not supported', 'code': 1, 'codeName': 'InternalError'}"
+      }
+    },
+    "s13-009": {
+      "status": "pass",
+      "evidence": {
+        "mode": "mongo_expected_error",
+        "command": "commitTransaction",
+        "message": "sharded: commitTransaction not supported, full error: {'ok': 0.0, 'errmsg': 'sharded: commitTransaction not supported', 'code': 1, 'codeName': 'InternalError'}"
+      }
+    },
+    "s14-001": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "path": "/v1/server"
+      }
+    },
+    "s14-002": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "database_stats"
+      }
+    },
+    "s14-003": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "database_stats",
+        "surface": "storage"
+      }
+    },
+    "s14-004": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "path": "/v1/exec",
+        "op": "sql",
+        "rows": 5
+      }
+    },
+    "s14-005": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "payload": {
+          "op": "find",
+          "filter": {
+            "_id": "d0000001"
+          }
+        },
+        "single_sha256": "c6a6615a2253a49db849dc8e9d870251495b9d0a0336452f0be8632616d6885a",
+        "sharded_sha256": "c6a6615a2253a49db849dc8e9d870251495b9d0a0336452f0be8632616d6885a"
+      }
+    },
+    "s14-006": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "map_info"
+      }
+    },
+    "s14-007": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http",
+        "path": "/v1/import",
+        "status": 200
+      }
+    },
+    "s14-008": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http",
+        "path": "/v1/backups",
+        "status": 200
+      }
+    },
+    "s14-009": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http",
+        "path": "/v1/import",
+        "status": 200
+      }
+    },
+    "s14-010": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "get_collection_events"
+      }
+    },
+    "s14-011": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "list_streams"
+      }
+    },
+    "s14-012": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "get_graph"
+      }
+    },
+    "s14-013": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http",
+        "path": "/v1/replication/status",
+        "status": 200
+      }
+    },
+    "s14-014": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http",
+        "path": "/v1/replication/status",
+        "status": 200
+      }
+    },
+    "s14-015": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "path": "/v1/network"
+      }
+    },
+    "s14-016": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "path": "/v1/auth"
+      }
+    },
+    "s14-017": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "op": "list_collections"
+      }
+    },
+    "s14-018": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "create": "sharded",
+        "drop": true
+      }
+    },
+    "s14-019": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "payload": {
+          "op": "find",
+          "filter": {
+            "_id": "d0000003"
+          }
+        },
+        "single_sha256": "780a1b5e2fd156632f5153242fc1889b15b35601cc4730709469ac1de5b1f55d",
+        "sharded_sha256": "780a1b5e2fd156632f5153242fc1889b15b35601cc4730709469ac1de5b1f55d"
+      }
+    },
+    "s14-020": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "payload": {
+          "op": "list_indexes"
+        },
+        "single_sha256": "caba1a9baf09ec2899de0d7927fd200373b4e13f8cd8209af561a614f3a69c1b",
+        "sharded_sha256": "caba1a9baf09ec2899de0d7927fd200373b4e13f8cd8209af561a614f3a69c1b"
+      }
+    },
+    "s14-021": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "get_collection_events"
+      }
+    },
+    "s14-022": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "search",
+        "rows": 6
+      }
+    },
+    "s14-023": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "payload": {
+          "op": "aggregate",
+          "pipeline": [
+            {
+              "$group": {
+                "_id": "$g",
+                "n": {
+                  "$sum": 1
+                }
+              }
+            },
+            {
+              "$sort": {
+                "_id": 1
+              }
+            }
+          ]
+        },
+        "single_sha256": "1f0cab81d100b5b2e78293208ce2523d4834dc992f950fb0e49660a3b5848a55",
+        "sharded_sha256": "4390dbb4ac3e07ba63b1d762d2ff40018792c075b73cde8819b45b3c41f4b6f2"
+      }
+    },
+    "s14-024": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "schema_fields": [
+          "_id",
+          "g",
+          "status",
+          "ts",
+          "v"
+        ]
+      }
+    },
+    "s14-025": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "op": "get_collection_metrics",
+        "shards": 3
+      }
+    },
+    "s14-026": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "op": "get_collection_columnar"
+      }
+    },
+    "s14-027": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "max_versions": 5
+      }
+    },
+    "s14-028": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "rows": 30,
+        "format": "json"
+      }
+    },
+    "s14-029": {
+      "status": "pass",
+      "evidence": {
+        "mode": "http",
+        "path": "/v1/import",
+        "status": 200
+      }
+    },
+    "s14-030": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "update",
+        "multi": true,
+        "updated": 30
+      }
+    },
+    "s07-002": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "op": "get_collection_columnar"
+      }
+    },
+    "s07-003": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "op": "set_collection_columnar"
+      }
+    },
+    "s07-004": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "op": "set_collection_timeseries"
+      }
+    },
+    "s07-001": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "op": "get_collection_timeseries"
+      }
+    },
+    "s07-005": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "op": "set_collection_ttl"
+      }
+    },
+    "s07-006": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "op": "set_collection_ttl_after"
+      }
+    },
+    "s07-008": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "op": "backfill_collection_ttl"
+      }
+    },
+    "s07-009": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "op": "get_collection_ttl"
+      }
+    },
+    "s07-007": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "retain_timeseries",
+        "dropped_rows": 2,
+        "before": 1000
+      }
+    },
+    "s07-012": {
+      "status": "pass",
+      "evidence": {
+        "mode": "parity",
+        "op": "get_collection_metrics",
+        "shards": 3
+      }
+    },
+    "s04-008": {
+      "status": "pass",
+      "evidence": {
+        "mode": "measured",
+        "op": "index_status",
+        "shards": 3,
+        "per_shard": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    "s01-009": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "code": "unsupported_operation",
+        "message": "sharded: batch not supported (single_read_txn_cannot_span_shards)"
+      }
+    },
+    "s01-010": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "code": "unsupported_operation",
+        "message": "sharded: write_batch not supported (cross_shard_atomicity_not_wired)"
+      }
+    },
+    "s02-003": {
+      "status": "pass",
+      "evidence": {
+        "mode": "single_executed_sharded_guard",
+        "op": "explain",
+        "code": "unsupported_operation",
+        "message": "sharded: explain not supported (no_global_plan)",
+        "single_status": "pass",
+        "single_sha256": "da9591c3127a3c242c35ce2f3d4cf183d75673b3d43bc0fb0808a7fc6d316491"
+      }
+    },
+    "s02-005": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "cursor_aggregate",
+        "code": "unsupported_operation",
+        "message": "sharded: cursor_aggregate not supported (aggregate_cursor_needs_catalog_resume_token)"
+      }
+    },
+    "s02-008": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "watch",
+        "code": "unsupported_operation",
+        "message": "sharded: watch not supported (no_global_sequence)"
+      }
+    },
+    "s05-017": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "graph_rebuild_status",
+        "code": "unsupported_operation",
+        "message": "sharded: graph_rebuild_status not supported (cross_shard_traversal)",
+        "single_status": "error",
+        "single_code": "invalid_query",
+        "single_message": "invalid query: graph is not configured for this collection"
+      }
+    },
+    "s05-018": {
+      "status": "pass",
+      "evidence": {
+        "mode": "expected_error",
+        "op": "cancel_graph_rebuild",
+        "code": "unsupported_operation",
+        "message": "sharded: cancel_graph_rebuild not supported (cross_shard_traversal)"
+      }
+    },
+    "s15-001": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s15-002": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s15-003": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s15-004": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s15-005": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s15-006": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s15-007": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s15-008": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s16-001": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s16-002": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s16-003": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s16-004": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s16-005": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s16-006": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s16-007": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s16-008": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s16-009": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s16-010": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s17-001": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s17-002": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s17-003": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s17-004": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s17-005": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s17-006": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s17-007": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s17-008": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s17-009": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s17-010": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s17-011": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s17-012": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    },
+    "s17-013": {
+      "status": "pending",
+      "evidence": {
+        "reason": "case not implemented"
+      }
+    }
+  }
+}

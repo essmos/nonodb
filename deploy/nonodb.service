@@ -10,10 +10,21 @@ RuntimeDirectory=nonodb
 Environment=NONODB_DATA=/var/lib/nonodb
 Environment=NONODB_SOCK=/run/nonodb/nonodb.sock
 Environment=RUST_LOG=info
+# T16a: refuse to start when the data root / backup staging / swap are not on
+# encrypted storage or the volume is not unlocked yet (exit 78, cause on stderr).
+# Set NONODB_VOLUME_ATTESTATION to the file written by
+# scripts/volume_lifecycle_check.py to also cover ZFS, cloud volumes and a
+# Docker named volume. See docs/volume-lifecycle.md.
+Environment=NONODB_VOLUME_POLICY=require
+#Environment=NONODB_VOLUME_ATTESTATION=/var/lib/nonodb/.volume-attestation.json
 # On a 512 MB-2 GB VM, uncomment the small-host profile:
 # Environment=NONODB_PROFILE=small
 # Required when NONODB_TCP is enabled:
 # Environment=NONODB_AUTH_FILE=/etc/nonodb/auth.json
+# The encrypted volume must be unlocked and mounted first. With a missing or
+# locked volume this unit is not started at all; if it is started anyway the
+# daemon's volume guard refuses with `data_root_unmounted` / `volume_*` (exit 78).
+RequiresMountsFor=/var/lib/nonodb
 ExecStart=/usr/local/bin/nonodb-daemon
 Restart=on-failure
 RestartSec=2

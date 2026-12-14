@@ -1,0 +1,58 @@
+{
+  "at": "2026-12-12T21:31:51.535717+00:00",
+  "gui": "http://127.0.0.1:51215",
+  "collections": {
+    "events": 10
+  },
+  "chrome": "159.0.8154.6",
+  "connect": {
+    "ok": true,
+    "via": "auto"
+  },
+  "existing": {
+    "badge": "S\u00b710",
+    "opened": true,
+    "docs": true
+  },
+  "per_shard_table": {
+    "rows": 10,
+    "first": [
+      "0",
+      "active",
+      "2",
+      "0",
+      "76 B",
+      "76 B / 0 B",
+      "48.00 KiB / 32.00 GiB",
+      "\u2014",
+      "v1"
+    ],
+    "has_positive_rows": true,
+    "totals_visible": true
+  },
+  "tabs": {
+    "Indexes": "Indexes",
+    "Changes": "Automatic change events",
+    "Search": "Run search",
+    "Aggregate": "Aggregate",
+    "Schema": "Schema",
+    "Metrics": "Metrics"
+  },
+  "typed_disabled": {
+    "control": "set_collection_events",
+    "reason": "set_collection_events is not available for sharded collections (sharded_events_not_wired; owner T10). No event request is sent for this collection. Use exact _id reads or the _events collection for inspection.",
+    "save_button_disabled": true
+  },
+  "create": {
+    "badge": "S\u00b74",
+    "shards": 4
+  },
+  "insert": {
+    "ok": true
+  },
+  "new_per_shard_rows": 4,
+  "screenshot": "data/t50/gui-e2e.png",
+  "js_errors": [],
+  "console_errors": [],
+  "typed_http_errors": []
+}

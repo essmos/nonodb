@@ -821,6 +821,32 @@ pub fn index_field(name: &str, policy: &Policy) -> Result<String> {
     policy.physical_field(name)
 }
 
+/// Index specifications implied by a policy: declared indexed/unique clear
+/// fields plus `bidx` equality indexes for encrypted fields.
+pub fn index_specs(policy: &Policy) -> Vec<crate::IndexSpec> {
+    let mut specs = Vec::new();
+    for (name, field) in &policy.fields {
+        let wanted = if field.encrypted {
+            field.search == SearchMode::Equality && (field.index || field.unique)
+        } else {
+            field.index || field.unique
+        };
+        if wanted {
+            specs.push(crate::IndexSpec {
+                fields: vec![name.clone()],
+                name: String::new(),
+                directions: Vec::new(),
+                unique: field.unique,
+                sparse: false,
+                partial_filter_expression: None,
+                include: Vec::new(),
+                geo: false,
+            });
+        }
+    }
+    specs
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

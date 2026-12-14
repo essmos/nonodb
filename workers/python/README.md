@@ -25,6 +25,14 @@ PYTHONPATH=client:workers/python:workers/python/examples \
 python3 -m nonodb_worker.events_worker --module events_handlers --consumer-id order-sync
 ```
 
+Subscription worker (evaluates logical `filter`/`count`/`aggregate` rules from
+the normal outbox; the daemon writer never evaluates them):
+
+```bash
+PYTHONPATH=client:workers/python \
+python3 -m nonodb_worker.subscriptions_worker --consumer-id order-subscriptions
+```
+
 Tests and smoke test:
 
 ```bash

@@ -1,0 +1,31 @@
+run 1: restore=653.6s counts_ok=True hashes_ok=False insert_many=17.893ms
+run 2: restore=633.8s counts_ok=True hashes_ok=False insert_many=17.348ms
+run 3: restore=651.7s counts_ok=True hashes_ok=False insert_many=18.555ms
+{
+  "restores_within_15min": true,
+  "counts_equal_source": true,
+  "data_mdb_identical_to_source": false,
+  "two_restores_identical": true,
+  "write_medians": {
+    "delete_single_p50_ms": 1.021,
+    "delete_single_p95_ms": 6.97,
+    "insert_many_per_batch_ms": 17.893,
+    "insert_many_total_ms": 17.893,
+    "insert_single_p50_ms": 1.117,
+    "insert_single_p95_ms": 7.976,
+    "update_single_p50_ms": 0.852,
+    "update_single_p95_ms": 1.136
+  },
+  "write_spreads": {
+    "delete_single_p50_ms": 0.022526934378060637,
+    "delete_single_p95_ms": 0.7847919655667145,
+    "insert_many_per_batch_ms": 0.03699770860112888,
+    "insert_many_total_ms": 0.03699770860112888,
+    "insert_single_p50_ms": 0.010743061772605202,
+    "insert_single_p95_ms": 0.267678034102307,
+    "update_single_p50_ms": 0.016431924882629123,
+    "update_single_p95_ms": 1.388204225352113
+  },
+  "primary_metric": "insert_many_total_ms",
+  "primary_spread_within_5pct": true
+}

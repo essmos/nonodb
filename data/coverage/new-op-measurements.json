@@ -1,0 +1,2662 @@
+{
+  "artifact": "data/coverage/new-op-measurements.json",
+  "build": {
+    "commit": "7da432ad11018ffcf87e934f18b16273bd40472b",
+    "daemon_sha256": "053ec7cae9cb4f6a53afa8e9ae6138f0ae9559d1dbe36a0e09d663b20afc4106"
+  },
+  "shape": {
+    "1m": "data/comparable-1m, 10 shards, 1,000,000 docs",
+    "100m": "data/shard-perf-write, 10 shards, 100,000,045 docs"
+  },
+  "operations": {
+    "s01-009": {
+      "id": "s01-009",
+      "name": "batch",
+      "1m": {
+        "ms": 1.315898,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.981785,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs/TEMP_COLL batch; not a full scan"
+    },
+    "s01-010": {
+      "id": "s01-010",
+      "name": "write_batch",
+      "1m": {
+        "ms": 2.153672,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.830606,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs/TEMP_COLL batch; not a full scan"
+    },
+    "s02-003": {
+      "id": "s02-003",
+      "name": "explain",
+      "1m": {
+        "ms": 0.981644,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 0.704086,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s02-005": {
+      "id": "s02-005",
+      "name": "cursor_aggregate",
+      "1m": {
+        "ms": 0.777787,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 0.733131,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s03-002": {
+      "id": "s03-002",
+      "name": "sql",
+      "1m": {
+        "ms": 1.113127,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.383242,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; _id predicate)"
+    },
+    "s03-003": {
+      "id": "s03-003",
+      "name": "explain_sql",
+      "1m": {
+        "ms": 0.941886,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.262007,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; _id predicate)"
+    },
+    "s04-005": {
+      "id": "s04-005",
+      "name": "create_text_index",
+      "1m": {
+        "ms": 0.683226,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 0.660651,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "new-ops-search disposable collection (50 docs)"
+    },
+    "s04-006": {
+      "id": "s04-006",
+      "name": "drop_text_index",
+      "1m": {
+        "ms": 0.79435,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.285589,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "new-ops-search disposable collection (50 docs)"
+    },
+    "s04-007": {
+      "id": "s04-007",
+      "name": "list_text_indexes",
+      "1m": {
+        "ms": 0.68556,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 0.638298,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "new-ops-search disposable collection (50 docs)"
+    },
+    "s04-009": {
+      "id": "s04-009",
+      "name": "create_fuzzy_index",
+      "1m": {
+        "ms": 0.674172,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 0.648273,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "new-ops-search disposable collection (50 docs)"
+    },
+    "s04-010": {
+      "id": "s04-010",
+      "name": "drop_fuzzy_index",
+      "1m": {
+        "ms": 0.673825,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 0.719745,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "new-ops-search disposable collection (50 docs)"
+    },
+    "s04-011": {
+      "id": "s04-011",
+      "name": "list_fuzzy_indexes",
+      "1m": {
+        "ms": 0.637405,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 0.661438,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "new-ops-search disposable collection (50 docs)"
+    },
+    "s04-012": {
+      "id": "s04-012",
+      "name": "create_vector_index",
+      "1m": {
+        "ms": 0.662738,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 0.688845,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "new-ops-search disposable collection (50 docs)"
+    },
+    "s04-013": {
+      "id": "s04-013",
+      "name": "drop_vector_index",
+      "1m": {
+        "ms": 0.691343,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 0.814653,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "new-ops-search disposable collection (50 docs)"
+    },
+    "s04-014": {
+      "id": "s04-014",
+      "name": "list_vector_indexes",
+      "1m": {
+        "ms": 0.836857,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 0.637944,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "new-ops-search disposable collection (50 docs)"
+    },
+    "s04-015": {
+      "id": "s04-015",
+      "name": "vector_search",
+      "1m": {
+        "ms": 1.079658,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.092995,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "new-ops-search disposable collection (50 docs)"
+    },
+    "s04-016": {
+      "id": "s04-016",
+      "name": "search",
+      "1m": {
+        "ms": 1.117322,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.148171,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "new-ops-search disposable collection (50 docs)"
+    },
+    "s04-017": {
+      "id": "s04-017",
+      "name": "search_all",
+      "1m": {
+        "ms": 1.044832,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.0209,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "new-ops-search disposable collection (50 docs)"
+    },
+    "s04-018": {
+      "id": "s04-018",
+      "name": "fuzzy",
+      "1m": {
+        "ms": 1.479033,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.241508,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "new-ops-search disposable collection (50 docs)"
+    },
+    "s04-019": {
+      "id": "s04-019",
+      "name": "hybrid_search",
+      "1m": {
+        "ms": 1.422724,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.3796,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "new-ops-search disposable collection (50 docs)"
+    },
+    "s04-020": {
+      "id": "s04-020",
+      "name": "reindex",
+      "1m": {
+        "ms": 21.252483,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 20.804488,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "new-ops-search disposable collection (50 docs)"
+    },
+    "s04-021": {
+      "id": "s04-021",
+      "name": "unique index",
+      "1m": {
+        "ms": 2.043221,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.697724,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "new-ops-search disposable collection (50 docs)"
+    },
+    "s05-001": {
+      "id": "s05-001",
+      "name": "get_graph",
+      "1m": {
+        "ms": 0.700728,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 0.647417,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "new-ops-graph disposable collection (12 docs)"
+    },
+    "s05-002": {
+      "id": "s05-002",
+      "name": "traverse",
+      "1m": {
+        "ms": 0.85029,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 0.680983,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "new-ops-graph disposable collection (12 docs)"
+    },
+    "s05-003": {
+      "id": "s05-003",
+      "name": "shortest_path",
+      "1m": {
+        "ms": 0.731522,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 0.777784,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "new-ops-graph disposable collection (12 docs)"
+    },
+    "s05-004": {
+      "id": "s05-004",
+      "name": "cypher",
+      "1m": {
+        "ms": 1.179619,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.167886,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "new-ops-graph disposable collection (12 docs)"
+    },
+    "s05-005": {
+      "id": "s05-005",
+      "name": "all_shortest_paths",
+      "1m": {
+        "ms": 0.858241,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 0.798159,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "new-ops-graph disposable collection (12 docs)"
+    },
+    "s05-006": {
+      "id": "s05-006",
+      "name": "graph_match",
+      "1m": {
+        "ms": 0.790829,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 0.749695,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "new-ops-graph disposable collection (12 docs)"
+    },
+    "s05-007": {
+      "id": "s05-007",
+      "name": "graph_algorithm",
+      "1m": {
+        "ms": 0.989091,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 0.83639,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "new-ops-graph disposable collection (12 docs)"
+    },
+    "s05-008": {
+      "id": "s05-008",
+      "name": "start_graph_job",
+      "1m": {
+        "ms": 1.73899,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.546078,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "new-ops-graph disposable collection (12 docs)"
+    },
+    "s05-009": {
+      "id": "s05-009",
+      "name": "graph_job_status",
+      "1m": {
+        "ms": 2.174876,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 2.015551,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "new-ops-graph disposable collection (12 docs)"
+    },
+    "s05-010": {
+      "id": "s05-010",
+      "name": "graph_job_result",
+      "1m": {
+        "ms": 3.10205,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.949394,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "new-ops-graph disposable collection (12 docs)"
+    },
+    "s05-011": {
+      "id": "s05-011",
+      "name": "cancel_graph_job",
+      "1m": {
+        "ms": 3.062967,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 2.848664,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "new-ops-graph disposable collection (12 docs)"
+    },
+    "s05-012": {
+      "id": "s05-012",
+      "name": "export_graph_job",
+      "1m": {
+        "ms": 3.631343,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 3.441709,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "new-ops-graph disposable collection (12 docs)"
+    },
+    "s05-013": {
+      "id": "s05-013",
+      "name": "neighbors",
+      "1m": {
+        "ms": 0.697372,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 0.727511,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "new-ops-graph disposable collection (12 docs)"
+    },
+    "s05-014": {
+      "id": "s05-014",
+      "name": "set_graph",
+      "1m": {
+        "ms": 5.036376,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 4.724623,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "new-ops-graph disposable collection (12 docs)"
+    },
+    "s05-015": {
+      "id": "s05-015",
+      "name": "drop_graph",
+      "1m": {
+        "ms": 1.002695,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.028233,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "new-ops-graph disposable collection (12 docs)"
+    },
+    "s05-016": {
+      "id": "s05-016",
+      "name": "reindex_graph",
+      "1m": {
+        "ms": 4.828186,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 4.513921,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "new-ops-graph disposable collection (12 docs)"
+    },
+    "s05-017": {
+      "id": "s05-017",
+      "name": "graph_rebuild_status",
+      "1m": {
+        "ms": 0.663537,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 0.658507,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "new-ops-graph disposable collection (12 docs)"
+    },
+    "s05-018": {
+      "id": "s05-018",
+      "name": "cancel_graph_rebuild",
+      "1m": {
+        "ms": 0.658677,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 0.674299,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "new-ops-graph disposable collection (12 docs)"
+    },
+    "s05-019": {
+      "id": "s05-019",
+      "name": "Decision: cross-shard graph supported or explicitly disabled",
+      "1m": {
+        "ms": 1.279419,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.278548,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "new-ops-graph disposable collection (12 docs)"
+    },
+    "s07-010": {
+      "id": "s07-010",
+      "name": "set_collection_events",
+      "1m": {
+        "ms": 1.877641,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.832593,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s07-011": {
+      "id": "s07-011",
+      "name": "get_collection_events",
+      "1m": {
+        "ms": 0.791942,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 0.780535,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s08-001": {
+      "id": "s08-001",
+      "name": "create_stream",
+      "1m": {
+        "ms": 8.882465,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 8.090496,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "one-document disposable TEMP_COLL"
+    },
+    "s08-002": {
+      "id": "s08-002",
+      "name": "drop_stream",
+      "1m": {
+        "ms": 10.094963,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 16.280918,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "one-document disposable TEMP_COLL"
+    },
+    "s08-003": {
+      "id": "s08-003",
+      "name": "get_stream",
+      "1m": {
+        "ms": 8.418304,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 8.143667,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "one-document disposable TEMP_COLL"
+    },
+    "s08-004": {
+      "id": "s08-004",
+      "name": "list_streams",
+      "1m": {
+        "ms": 9.303163,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 10.219629,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "one-document disposable TEMP_COLL"
+    },
+    "s08-005": {
+      "id": "s08-005",
+      "name": "create_stream_group",
+      "1m": {
+        "ms": 10.593069,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 10.010846,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "one-document disposable TEMP_COLL"
+    },
+    "s08-006": {
+      "id": "s08-006",
+      "name": "reset_stream_group",
+      "1m": {
+        "ms": 10.618806,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 16.792891,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "one-document disposable TEMP_COLL"
+    },
+    "s08-007": {
+      "id": "s08-007",
+      "name": "delete_stream_group",
+      "1m": {
+        "ms": 10.543137,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 9.904013,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "one-document disposable TEMP_COLL"
+    },
+    "s08-008": {
+      "id": "s08-008",
+      "name": "stream_stats",
+      "1m": {
+        "ms": 9.337159,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 8.926993,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "one-document disposable TEMP_COLL"
+    },
+    "s08-009": {
+      "id": "s08-009",
+      "name": "commit_stream_group",
+      "1m": {
+        "ms": 12.260975,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 19.848061,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "one-document disposable TEMP_COLL"
+    },
+    "s08-010": {
+      "id": "s08-010",
+      "name": "claim_stream_group",
+      "1m": {
+        "ms": 10.202454,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 9.744708,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "one-document disposable TEMP_COLL"
+    },
+    "s08-011": {
+      "id": "s08-011",
+      "name": "nack_stream_group",
+      "1m": {
+        "ms": 12.726302,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 18.161986,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "one-document disposable TEMP_COLL"
+    },
+    "s08-012": {
+      "id": "s08-012",
+      "name": "stream_dead",
+      "1m": {
+        "ms": 10.871182,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 12.437889,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "one-document disposable TEMP_COLL"
+    },
+    "s08-013": {
+      "id": "s08-013",
+      "name": "retry_stream_dead",
+      "1m": {
+        "ms": 11.274021,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 9.86612,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "one-document disposable TEMP_COLL"
+    },
+    "s08-014": {
+      "id": "s08-014",
+      "name": "prune_stream",
+      "1m": {
+        "ms": 9.421826,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 9.20852,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "one-document disposable TEMP_COLL"
+    },
+    "s08-015": {
+      "id": "s08-015",
+      "name": "drop_stream_dead",
+      "1m": {
+        "ms": 9.950038,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 16.153096,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "one-document disposable TEMP_COLL"
+    },
+    "s08-016": {
+      "id": "s08-016",
+      "name": "Decision: streams on a sharded collection supported or disabled",
+      "1m": {
+        "ms": 9.514104,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 9.468145,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "one-document disposable TEMP_COLL"
+    },
+    "s09-001": {
+      "id": "s09-001",
+      "name": "create_subscription",
+      "1m": {
+        "ms": 1.983528,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.833752,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s09-002": {
+      "id": "s09-002",
+      "name": "renew_subscription",
+      "1m": {
+        "ms": 2.141409,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.75684,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s09-003": {
+      "id": "s09-003",
+      "name": "delete_subscription",
+      "1m": {
+        "ms": 1.024925,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 0.960729,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s09-004": {
+      "id": "s09-004",
+      "name": "list_subscriptions",
+      "1m": {
+        "ms": 0.807406,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 0.687033,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s09-005": {
+      "id": "s09-005",
+      "name": "create_webhook",
+      "1m": {
+        "ms": 1.920008,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.924283,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s09-006": {
+      "id": "s09-006",
+      "name": "delete_webhook",
+      "1m": {
+        "ms": 0.787111,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 0.824069,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s09-007": {
+      "id": "s09-007",
+      "name": "list_webhooks",
+      "1m": {
+        "ms": 0.757846,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 0.780547,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s09-008": {
+      "id": "s09-008",
+      "name": "list_webhook_deliveries",
+      "1m": {
+        "ms": 0.671074,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 0.726027,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s09-009": {
+      "id": "s09-009",
+      "name": "retry_webhook_delivery",
+      "1m": {
+        "ms": 0.783568,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 0.852491,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s09-010": {
+      "id": "s09-010",
+      "name": "Decision: events from many shards",
+      "1m": {
+        "ms": 0.744148,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 0.809114,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s10-002": {
+      "id": "s10-002",
+      "name": "database_stats",
+      "1m": {
+        "ms": 0.837235,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 0.963943,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s10-003": {
+      "id": "s10-003",
+      "name": "get_quota",
+      "1m": {
+        "ms": 0.611033,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 0.63417,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s10-004": {
+      "id": "s10-004",
+      "name": "set_quota",
+      "1m": {
+        "ms": 1.269285,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.214651,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s10-010": {
+      "id": "s10-010",
+      "name": "sync",
+      "1m": {
+        "ms": 0.583035,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 0.628268,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s10-011": {
+      "id": "s10-011",
+      "name": "map_info",
+      "1m": {
+        "ms": 0.585161,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 0.644481,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s10-012": {
+      "id": "s10-012",
+      "name": "resize_map",
+      "1m": {
+        "ms": 0.811601,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.019911,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s11-007": {
+      "id": "s11-007",
+      "name": "/v1/backups",
+      "1m": {
+        "ms": 0.638056,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 0.781491,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s11-008": {
+      "id": "s11-008",
+      "name": "/v1/backups/jobs",
+      "1m": {
+        "ms": 0.485887,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 0.737542,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s11-009": {
+      "id": "s11-009",
+      "name": "/v1/backups/jobs/:id/run",
+      "1m": {
+        "ms": 0.479048,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 0.745962,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s11-010": {
+      "id": "s11-010",
+      "name": "/v1/backups/keygen, /secret",
+      "1m": {
+        "ms": 0.61255,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 0.832058,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s11-011": {
+      "id": "s11-011",
+      "name": "/v1/import",
+      "1m": {
+        "ms": 0.521952,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 0.751304,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s11-012": {
+      "id": "s11-012",
+      "name": "/v1/import/browse, /run, /status",
+      "1m": {
+        "ms": 0.501671,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 0.742663,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s11-013": {
+      "id": "s11-013",
+      "name": "/v1/restore/preflight, /v1/restore",
+      "1m": {
+        "ms": 0.564157,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 0.842036,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s11-014": {
+      "id": "s11-014",
+      "name": "Backup/restore verification: count, checksum, catalog, missing shards",
+      "1m": {
+        "ms": 0.532897,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 0.748631,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s12-001": {
+      "id": "s12-001",
+      "name": "/v1/replication/status",
+      "1m": {
+        "ms": 0.55883,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 0.815192,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s12-002": {
+      "id": "s12-002",
+      "name": "/v1/replication/changes",
+      "1m": {
+        "ms": 0.581495,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 0.751899,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s12-003": {
+      "id": "s12-003",
+      "name": "/v1/replication/snapshot",
+      "1m": {
+        "ms": 3.4003,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 4.586392,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s12-004": {
+      "id": "s12-004",
+      "name": "/v1/replication/snapshot-sidecar",
+      "1m": {
+        "ms": 0.609105,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 0.934053,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s12-005": {
+      "id": "s12-005",
+      "name": "/v1/replication/prune",
+      "1m": {
+        "ms": 0.743564,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 0.957591,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s12-006": {
+      "id": "s12-006",
+      "name": "/v1/replication/ack, /acks",
+      "1m": {
+        "ms": 0.546327,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 0.818813,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s12-007": {
+      "id": "s12-007",
+      "name": "/v1/replication/primary, /vote, /lease",
+      "1m": {
+        "ms": 0.508211,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 0.750296,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s12-008": {
+      "id": "s12-008",
+      "name": "/v1/replication/pause, /resume, /promote, /demote",
+      "1m": {
+        "ms": 1.565637,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.884124,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s12-009": {
+      "id": "s12-009",
+      "name": "/v1/replication/pair, /join, /disconnect, /source",
+      "1m": {
+        "ms": 1.546184,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.75822,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s12-010": {
+      "id": "s12-010",
+      "name": "/gui/cluster/status",
+      "1m": {
+        "ms": 0.803817,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 0.894956,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s12-011": {
+      "id": "s12-011",
+      "name": "Single-shard failover",
+      "1m": {
+        "ms": 789,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 652785,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s12-012": {
+      "id": "s12-012",
+      "name": "Split-brain, lag, read-your-writes",
+      "1m": {
+        "ms": 789,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 652785,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s13-001": {
+      "id": "s13-001",
+      "name": "listCollections",
+      "1m": {
+        "ms": 0.721617,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.204013,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s13-002": {
+      "id": "s13-002",
+      "name": "create, drop",
+      "1m": {
+        "ms": 2.060824,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 2.448452,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s13-003": {
+      "id": "s13-003",
+      "name": "find, getMore, killCursors",
+      "1m": {
+        "ms": 0.613928,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 0.675392,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s13-004": {
+      "id": "s13-004",
+      "name": "insert, update, delete, findAndModify",
+      "1m": {
+        "ms": 1.440278,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.564762,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s13-005": {
+      "id": "s13-005",
+      "name": "count, distinct, aggregate",
+      "1m": {
+        "ms": 0.836523,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 0.757664,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s13-006": {
+      "id": "s13-006",
+      "name": "createIndexes, listIndexes, dropIndexes",
+      "1m": {
+        "ms": 1.218938,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.248995,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s13-008": {
+      "id": "s13-008",
+      "name": "listDatabases, dbStats, collStats",
+      "1m": {
+        "ms": 0.244291,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 0.228115,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s14-002": {
+      "id": "s14-002",
+      "name": "Dashboard",
+      "1m": {
+        "ms": 1.378135,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.765468,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s14-003": {
+      "id": "s14-003",
+      "name": "Storage",
+      "1m": {
+        "ms": 1.259825,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.595617,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s14-004": {
+      "id": "s14-004",
+      "name": "Playground SQL",
+      "1m": {
+        "ms": 1.216138,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.539507,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s14-006": {
+      "id": "s14-006",
+      "name": "Database settings",
+      "1m": {
+        "ms": 1.043742,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.259101,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s14-007": {
+      "id": "s14-007",
+      "name": "Database export/import",
+      "1m": {
+        "ms": 1.127479,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.355159,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s14-008": {
+      "id": "s14-008",
+      "name": "Backups",
+      "1m": {
+        "ms": 1.21428,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.536519,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s14-009": {
+      "id": "s14-009",
+      "name": "Import",
+      "1m": {
+        "ms": 1.185137,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.192835,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s14-010": {
+      "id": "s14-010",
+      "name": "Eventing",
+      "1m": {
+        "ms": 1.238398,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.407926,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s14-011": {
+      "id": "s14-011",
+      "name": "Streams",
+      "1m": {
+        "ms": 1.169165,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.511433,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s14-012": {
+      "id": "s14-012",
+      "name": "Graph",
+      "1m": {
+        "ms": 1.168091,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.229393,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s14-013": {
+      "id": "s14-013",
+      "name": "Replication",
+      "1m": {
+        "ms": 1.069905,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.137573,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s14-014": {
+      "id": "s14-014",
+      "name": "Cluster",
+      "1m": {
+        "ms": 1.079093,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.111754,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s14-021": {
+      "id": "s14-021",
+      "name": "Collection Changes",
+      "1m": {
+        "ms": 1.243428,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.295435,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s14-022": {
+      "id": "s14-022",
+      "name": "Collection Search",
+      "1m": {
+        "ms": 1.526927,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.816081,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s14-029": {
+      "id": "s14-029",
+      "name": "Collection Import JSON/NDJSON/CSV",
+      "1m": {
+        "ms": 1.208241,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.229793,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "s14-030": {
+      "id": "s14-030",
+      "name": "Bulk delete / bulk set field",
+      "1m": {
+        "ms": 1.087767,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.194411,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "x-cypher-allshortestpaths": {
+      "id": "x-cypher-allshortestpaths",
+      "name": "cypher:allShortestPaths",
+      "1m": {
+        "ms": 1.343938,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.277473,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "new-ops-graph disposable collection (12 docs)"
+    },
+    "x-cypher-call": {
+      "id": "x-cypher-call",
+      "name": "cypher:CALL",
+      "1m": {
+        "ms": 1.553365,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.605902,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "new-ops-graph disposable collection (12 docs)"
+    },
+    "x-cypher-distinct": {
+      "id": "x-cypher-distinct",
+      "name": "cypher:DISTINCT",
+      "1m": {
+        "ms": 1.453974,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.466043,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "new-ops-graph disposable collection (12 docs)"
+    },
+    "x-cypher-gds-connectedcomponents-stream": {
+      "id": "x-cypher-gds-connectedcomponents-stream",
+      "name": "cypher:gds.connectedComponents.stream()",
+      "1m": {
+        "ms": 1.437485,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.643864,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "new-ops-graph disposable collection (12 docs)"
+    },
+    "x-cypher-gds-degree-stream": {
+      "id": "x-cypher-gds-degree-stream",
+      "name": "cypher:gds.degree.stream()",
+      "1m": {
+        "ms": 1.219107,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.22216,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "new-ops-graph disposable collection (12 docs)"
+    },
+    "x-cypher-gds-degreedistribution-stream": {
+      "id": "x-cypher-gds-degreedistribution-stream",
+      "name": "cypher:gds.degreeDistribution.stream()",
+      "1m": {
+        "ms": 1.14602,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.147355,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "new-ops-graph disposable collection (12 docs)"
+    },
+    "x-cypher-gds-kcore-stream": {
+      "id": "x-cypher-gds-kcore-stream",
+      "name": "cypher:gds.kCore.stream()",
+      "1m": {
+        "ms": 1.263728,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.236782,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "new-ops-graph disposable collection (12 docs)"
+    },
+    "x-cypher-gds-labelpropagation-stream": {
+      "id": "x-cypher-gds-labelpropagation-stream",
+      "name": "cypher:gds.labelPropagation.stream()",
+      "1m": {
+        "ms": 1.302352,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.377293,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "new-ops-graph disposable collection (12 docs)"
+    },
+    "x-cypher-gds-nodesimilarity-stream": {
+      "id": "x-cypher-gds-nodesimilarity-stream",
+      "name": "cypher:gds.nodeSimilarity.stream()",
+      "1m": {
+        "ms": 1.168314,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.550949,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "new-ops-graph disposable collection (12 docs)"
+    },
+    "x-cypher-gds-pagerank-stream": {
+      "id": "x-cypher-gds-pagerank-stream",
+      "name": "cypher:gds.pagerank.stream()",
+      "1m": {
+        "ms": 1.220006,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.591626,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "new-ops-graph disposable collection (12 docs)"
+    },
+    "x-cypher-limit": {
+      "id": "x-cypher-limit",
+      "name": "cypher:LIMIT",
+      "1m": {
+        "ms": 1.124754,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.475546,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "new-ops-graph disposable collection (12 docs)"
+    },
+    "x-cypher-match": {
+      "id": "x-cypher-match",
+      "name": "cypher:MATCH",
+      "1m": {
+        "ms": 1.136889,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.197522,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "new-ops-graph disposable collection (12 docs)"
+    },
+    "x-cypher-optional-match": {
+      "id": "x-cypher-optional-match",
+      "name": "cypher:OPTIONAL MATCH",
+      "1m": {
+        "ms": 1.736089,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.739913,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "new-ops-graph disposable collection (12 docs)"
+    },
+    "x-cypher-order-by": {
+      "id": "x-cypher-order-by",
+      "name": "cypher:ORDER BY",
+      "1m": {
+        "ms": 1.11976,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.256599,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "new-ops-graph disposable collection (12 docs)"
+    },
+    "x-cypher-return": {
+      "id": "x-cypher-return",
+      "name": "cypher:RETURN",
+      "1m": {
+        "ms": 1.255959,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.136399,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "new-ops-graph disposable collection (12 docs)"
+    },
+    "x-cypher-shortestpath": {
+      "id": "x-cypher-shortestpath",
+      "name": "cypher:shortestPath",
+      "1m": {
+        "ms": 1.241315,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.659503,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "new-ops-graph disposable collection (12 docs)"
+    },
+    "x-cypher-skip": {
+      "id": "x-cypher-skip",
+      "name": "cypher:SKIP",
+      "1m": {
+        "ms": 1.171535,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.156142,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "new-ops-graph disposable collection (12 docs)"
+    },
+    "x-cypher-unwind": {
+      "id": "x-cypher-unwind",
+      "name": "cypher:UNWIND",
+      "1m": {
+        "ms": 1.018013,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.033275,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "new-ops-graph disposable collection (12 docs)"
+    },
+    "x-cypher-where": {
+      "id": "x-cypher-where",
+      "name": "cypher:WHERE",
+      "1m": {
+        "ms": 1.229235,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.234167,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "new-ops-graph disposable collection (12 docs)"
+    },
+    "x-cypher-with": {
+      "id": "x-cypher-with",
+      "name": "cypher:WITH",
+      "1m": {
+        "ms": 1.21551,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.233533,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "new-ops-graph disposable collection (12 docs)"
+    },
+    "x-sql-delete": {
+      "id": "x-sql-delete",
+      "name": "sql:DELETE",
+      "1m": {
+        "ms": 4.969822,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 6.374576,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "x-sql-explain": {
+      "id": "x-sql-explain",
+      "name": "sql:EXPLAIN",
+      "1m": {
+        "ms": 0.921299,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 0.997691,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "x-sql-insert": {
+      "id": "x-sql-insert",
+      "name": "sql:INSERT",
+      "1m": {
+        "ms": 1.856384,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.558819,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "x-sql-select": {
+      "id": "x-sql-select",
+      "name": "sql:SELECT",
+      "1m": {
+        "ms": 1.088707,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.194941,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    },
+    "x-sql-update": {
+      "id": "x-sql-update",
+      "name": "sql:UPDATE",
+      "1m": {
+        "ms": 1.840942,
+        "status": "measured",
+        "root": "data/coverage-work/newops-1m",
+        "sample": "u0000002"
+      },
+      "100m": {
+        "ms": 1.808428,
+        "status": "measured",
+        "root": "data/coverage-work/tier-a-100m",
+        "sample": "gh-34495359374-s00"
+      },
+      "dataset_scope": "docs collection (1M/100M real rows; point predicate)"
+    }
+  },
+  "suite_rows": [
+    {
+      "id": "gate-001",
+      "name": "targeted single-shard: median <= 1.10x single-store baseline,",
+      "kind": "threshold",
+      "reason": "suite/threshold row, not a sharded operation"
+    },
+    {
+      "id": "gate-002",
+      "name": "scatter/merge: <= 1.25x the sum of the shard baselines,",
+      "kind": "threshold",
+      "reason": "suite/threshold row, not a sharded operation"
+    },
+    {
+      "id": "gate-003",
+      "name": "p95 > 1.50x or median > 1.25x = regression to explain,",
+      "kind": "threshold",
+      "reason": "suite/threshold row, not a sharded operation"
+    },
+    {
+      "id": "gate-004",
+      "name": "> 2.00x = fail, unless an environment band is explicitly accepted,",
+      "kind": "threshold",
+      "reason": "suite/threshold row, not a sharded operation"
+    },
+    {
+      "id": "gate-005",
+      "name": "any OOM, timeout, wrong result or silent partial commit = fail",
+      "kind": "threshold",
+      "reason": "suite/threshold row, not a sharded operation"
+    },
+    {
+      "id": "s15-001",
+      "name": "api_matrix_bench",
+      "kind": "suite",
+      "reason": "suite/threshold row, not a sharded operation"
+    },
+    {
+      "id": "s15-002",
+      "name": "parity_ops_bench",
+      "kind": "suite",
+      "reason": "suite/threshold row, not a sharded operation"
+    },
+    {
+      "id": "s15-003",
+      "name": "mutation_matrix",
+      "kind": "suite",
+      "reason": "suite/threshold row, not a sharded operation"
+    },
+    {
+      "id": "s15-004",
+      "name": "point_mutation_bench",
+      "kind": "suite",
+      "reason": "suite/threshold row, not a sharded operation"
+    },
+    {
+      "id": "s15-005",
+      "name": "find_filter_probe",
+      "kind": "suite",
+      "reason": "suite/threshold row, not a sharded operation"
+    },
+    {
+      "id": "s15-006",
+      "name": "parity_gate.py",
+      "kind": "suite",
+      "reason": "suite/threshold row, not a sharded operation"
+    },
+    {
+      "id": "s15-007",
+      "name": "646 lib and integration tests",
+      "kind": "suite",
+      "reason": "suite/threshold row, not a sharded operation"
+    },
+    {
+      "id": "s15-008",
+      "name": "Clippy -D warnings, cargo fmt --check",
+      "kind": "suite",
+      "reason": "suite/threshold row, not a sharded operation"
+    },
+    {
+      "id": "s16-001",
+      "name": "1 shard: everything like single",
+      "kind": "suite",
+      "reason": "suite/threshold row, not a sharded operation"
+    },
+    {
+      "id": "s16-002",
+      "name": "2 shards: routing, duplicate, cross-shard reject",
+      "kind": "suite",
+      "reason": "suite/threshold row, not a sharded operation"
+    },
+    {
+      "id": "s16-003",
+      "name": "10 shards: scatter, sort, limit, skip, cursor",
+      "kind": "suite",
+      "reason": "suite/threshold row, not a sharded operation"
+    },
+    {
+      "id": "s16-004",
+      "name": "Empty shards",
+      "kind": "suite",
+      "reason": "suite/threshold row, not a sharded operation"
+    },
+    {
+      "id": "s16-005",
+      "name": "One shard unavailable",
+      "kind": "suite",
+      "reason": "suite/threshold row, not a sharded operation"
+    },
+    {
+      "id": "s16-006",
+      "name": "Restart and catalog reopen",
+      "kind": "suite",
+      "reason": "suite/threshold row, not a sharded operation"
+    },
+    {
+      "id": "s16-007",
+      "name": "Interrupted and resumed import",
+      "kind": "suite",
+      "reason": "suite/threshold row, not a sharded operation"
+    },
+    {
+      "id": "s16-008",
+      "name": "Partial commit of insert_many and retry",
+      "kind": "suite",
+      "reason": "suite/threshold row, not a sharded operation"
+    },
+    {
+      "id": "s16-009",
+      "name": "Shard key change",
+      "kind": "suite",
+      "reason": "suite/threshold row, not a sharded operation"
+    },
+    {
+      "id": "s16-010",
+      "name": "Shard add/remove",
+      "kind": "suite",
+      "reason": "suite/threshold row, not a sharded operation"
+    },
+    {
+      "id": "s17-001",
+      "name": "point read p50/p95/p99",
+      "kind": "suite",
+      "reason": "suite/threshold row, not a sharded operation"
+    },
+    {
+      "id": "s17-002",
+      "name": "find with limit, sort and skip",
+      "kind": "suite",
+      "reason": "suite/threshold row, not a sharded operation"
+    },
+    {
+      "id": "s17-003",
+      "name": "cursor further pages",
+      "kind": "suite",
+      "reason": "suite/threshold row, not a sharded operation"
+    },
+    {
+      "id": "s17-004",
+      "name": "count and aggregate",
+      "kind": "suite",
+      "reason": "suite/threshold row, not a sharded operation"
+    },
+    {
+      "id": "s17-005",
+      "name": "insert and insert_many throughput",
+      "kind": "suite",
+      "reason": "suite/threshold row, not a sharded operation"
+    },
+    {
+      "id": "s17-006",
+      "name": "update/delete per _id and multi",
+      "kind": "suite",
+      "reason": "suite/threshold row, not a sharded operation"
+    },
+    {
+      "id": "s17-007",
+      "name": "index build time",
+      "kind": "suite",
+      "reason": "suite/threshold row, not a sharded operation"
+    },
+    {
+      "id": "s17-008",
+      "name": "search/fuzzy/vector TopK",
+      "kind": "suite",
+      "reason": "suite/threshold row, not a sharded operation"
+    },
+    {
+      "id": "s17-009",
+      "name": "backup/restore time and size",
+      "kind": "suite",
+      "reason": "suite/threshold row, not a sharded operation"
+    },
+    {
+      "id": "s17-010",
+      "name": "replication lag",
+      "kind": "suite",
+      "reason": "suite/threshold row, not a sharded operation"
+    },
+    {
+      "id": "s17-011",
+      "name": "CPU, peak RSS, I/O, disk",
+      "kind": "suite",
+      "reason": "suite/threshold row, not a sharded operation"
+    },
+    {
+      "id": "s17-012",
+      "name": "no OOM or timeouts",
+      "kind": "suite",
+      "reason": "suite/threshold row, not a sharded operation"
+    },
+    {
+      "id": "s17-013",
+      "name": "comparison with 10M single and 10x10M shard baseline",
+      "kind": "suite",
+      "reason": "suite/threshold row, not a sharded operation"
+    }
+  ]
+}

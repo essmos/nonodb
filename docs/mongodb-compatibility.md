@@ -43,9 +43,12 @@ typical application uses, not a conformance score.
 
 For an application that uses ordinary CRUD, secondary indexes, common
 aggregation stages, and either string or ObjectId `_id`, the practical fit is
-usually high through the NonoDB clients. An application that needs a full
-MongoDB driver surface, transactions, change streams, or collation is not yet a
-direct migration target.
+usually high through the NonoDB clients. `_id` is a string on a **sharded**
+collection (the MongoDB wire listener's implicit create path always creates one),
+so a driver-generated ObjectId `_id` is a typed refusal there; use a string id
+or the NonoDB clients for an ObjectId `_id` on a single-store collection.
+An application that needs a full MongoDB driver surface, transactions, change
+streams, or collation is not yet a direct migration target.
 
 ## Protocol and clients
 
@@ -101,6 +104,52 @@ limits.
 | SCRAM-SHA-256 / SHA-1 authentication / TLS | 🟡 | Optional username/password auth, auth-file principal scopes, authSource check, and server TLS; no MongoDB user database or client-certificate auth |
 | Sessions / transactions / change streams | ❌ |
 
+### Sharded collections on the wire
+
+A sharded collection is a logical collection with N physical shards behind it
+(see [Sharding backend contract](internal/sharding-backend-contract.md)). The wire
+listener serves it instead of falling back to a phantom single-store
+collection. Commands are checked per collection; a sharded collection in the
+database no longer rejects commands aimed at an ordinary collection.
+
+| Wire command | Sharded behavior |
+|---|---|
+| `hello` / `buildInfo` / `getParameter` / `ping` | unchanged (instance level) |
+| `listCollections` | `options.sharded`, `options.shard_count`, `options.shard_key`, `options.shard_key_field`, `options.catalog_version`, `options.write_profile`; `options.columnar` reports the shard catalog's effective default/configured settings (a sharded collection has no root single-store row); standard entries unchanged |
+| `find` / `getMore` / `killCursors` | real bounded cursors: `batchSize` bounds each batch, `_id`/natural order pages by keyset, other sorts page by skip, `killCursors` releases every shard's logical cursor |
+| `insert` | per-shard insert; `n` is the number of inserted documents; an explicit `request_id`/`requestId` makes a retried insert idempotent |
+| `update` / `delete` | exact-`_id` point writes; `multi: true`/`limit: 0` fan out to every shard and report the summed `n`. `multi: false`/`limit: 1` without an exact `_id` is a typed `BadValue` cross-shard rejection, not a silent one-shard mutation. An `upsert` with an exact `_id` is routed to that one shard; an `upsert` without an exact `_id` is the documented `BadValue` cross-shard refusal. `arrayFilters` is rejected with a typed error on sharded |
+| `findAndModify` | exact-`_id` (or upsert with `_id`) semantics; a non-exact query is a typed cross-shard rejection |
+| `count` / `distinct` | scatter-gather over all shards, same reply shape as standard |
+| `aggregate` | mergeable pipelines (`$match`/`$project`/`$group`/`$sort`/`$skip`/`$limit`, `$count`) and the documented blocking fallback; `cursor.batchSize`, live `getMore` paging, `batchSize: 0` and `killCursors` work on sharded collections. A `$group` that is the **first** stage (and `$group` without a filtered sidecar on unsealed buckets) stays subject to the columnar sidecar rule and returns the typed `group spec not materialized` error until the sidecar exists or `NONODB_AGGREGATE_ALLOW_SCAN=1` is set; `$match` + `$group` is served |
+| `createIndexes` / `listIndexes` / `dropIndexes` | fan out to every shard, name and key directions preserved; `expireAfterSeconds` sets the catalog TTL and backfills every shard, surviving restart; a unique index without `_id` routing is rejected; `text` and `2dsphere` keys are typed sharded-unsupported errors |
+| `create` / `drop` | `create` creates a columnar collection (the same default as HTTP `create_collection`; sharded creation needs the HTTP `create_collection` with `shards`); `drop` removes the catalog entry and every shard directory |
+| `listDatabases` / `collStats` | `collStats` reports the cross-shard `count` plus `sharded`/`shardCount`/`shardKey`/`shardKeyField`; `listDatabases` is unchanged |
+| `dbStats` | sums the single-store environment and every sharded collection in `$db`: `collections`, `objects`, `dataSize` and `storageSize` include cross-shard rows and bytes |
+| text indexes and `$text` in `find` / `count` / `distinct` / a leading aggregate `$match` | typed `unsupported_operation` with the same `sharded: <op> not supported (search)` message as the HTTP API - never a silent empty result. Use the native `search`/`search_all` API, or aggregate `$search`/`$searchMeta`/`$vectorSearch`, which use the native sharded search fan-out documented in [Search and Atlas compatibility](search.md) |
+| sessions / transactions / change streams | typed errors on sharded; no cross-shard transaction is silently half-committed |
+
+Sharded wire targeting resolves the command's `$db` before looking up the
+sharded catalog, so a sharded collection in a non-default database is served by
+all documented wire groups (CRUD, cursors, aggregate, index DDL, drop,
+`collStats`, `dbStats`) without going through the HTTP API.
+
+**Verification (2026-12-13, Docker lab).** These rows were re-run against a
+real 10-shard collection over the wire with PyMongo 4.10.1
+(21 PASS / 1 documented EXPECTED_ERROR / 0 FAIL) and with the real `mongosh`
+from the pinned `mongo:7.0.14` image (14 PASS / 0 FAIL). The EXPECTED_ERROR is
+the first-stage-`$group` sidecar rule above. A live `mongod` -> NonoDB
+migration with `--target-sharded 10` moved 125 documents in 3 collections with
+exact counts, matching `_id` sets and per-shard rows, and refused the unique
+non-`_id` index as designed. The openCypher TCK could not be bound to a
+sharded collection (the graph engine is store-backed); see
+`data/t18/t18-acceptance.md` for commands and artifacts. T18b made both lab
+findings fail closed: a cross-collection `set_graph` that names a sharded side
+is now a typed `unsupported_operation` (`sharded_graph_unsupported`) naming the
+collection before success, and `drop_database` closes every cached shard
+environment and removes the shard catalogs/directories, so recreating the
+database and the sharded collection serves only the new topology.
+
 `dropDatabase` cannot remove the built-in `default` database. The `count`
 command honors `query`, `skip`, `limit`, and `maxTimeMS`; `distinct` honors
 `maxTimeMS`. Wire `find` supports arbitrary sort keys; `_id`/natural order uses
@@ -114,14 +163,18 @@ and `getMore`. Pipelines
 with an optional leading `$match` followed only by `$project`, `$addFields`,
 `$set`, or `$unset` stream pages from the collection; blocking pipelines are
 evaluated once and then paged from a materialized result. Without a `cursor`
-option the full result is returned in the first batch. Upserts without an `_id`
-in the filter receive a driver-style ObjectId, matching MongoDB.
+option the full result is returned in the first batch. On a sharded collection
+an upsert needs an exact `_id` in the filter (otherwise it is the documented
+`BadValue` cross-shard refusal); `findAndModify` with `upsert` generates a
+string id first. A single-store collection keeps MongoDB's generate-an-id
+upsert behavior.
 
 MongoDB-style text search is available through `createIndexes` with `key`
-values of `"text"`. A collection can have one text index, and that index covers
-exactly one field; multi-field text keys and non-default weights are not
-supported. `default_language` must be absent or `"none"`. `listIndexes` and
-`dropIndexes` understand text keys and names. `$text` is accepted by `find`,
+values of `"text"` on a **single-store** collection. A collection can have one
+text index, and that index covers exactly one field; multi-field text keys and
+non-default weights are not supported. `default_language` must be absent or
+`"none"`. `listIndexes` and `dropIndexes` understand text keys and names.
+`$text` is accepted by `find`,
 `count`, `distinct`, and a leading aggregate `$match`. Positive terms and
 quoted phrases must all match (AND), `-term` and `"-phrase"` exclude matches,
 and at least one positive clause is required. This differs from MongoDB, which
@@ -132,9 +185,17 @@ analyzer is lowercase/diacritic-folding tokenization without stemming or
 stop-word removal,
 so ranking and language behavior are approximate rather than MongoDB-identical.
 
+### Columnar collections
+
+The wire `create` command also accepts a NonoDB `columnar` extension alongside
+the standard MongoDB options. `columnar` and `timeseries` are mutually
+exclusive, and `listCollections` reports `options.columnar`. This is a NonoDB
+profile extension; MongoDB drivers that do not send it create the columnar
+default with default settings. See [Columnar collections](columnar.md).
+
 ### Tenant IDs and encryption
 
-`tenant_id` is a normal field in a standard collection. It provides logical
+`tenant_id` is a normal field in an ordinary (columnar) collection. It provides logical
 partitioning and can be indexed, but it does not encrypt documents:
 
 ```python
@@ -143,20 +204,20 @@ db.orders.find({"tenant_id": "acme"})
 ```
 
 NonoDB vault collections (`profile: "vault"`) are different. They encrypt
-declared fields and require three per-request headers:
-`X-NonoDB-Tenant`, `X-NonoDB-Key-Id`, and `X-NonoDB-Key`. The MongoDB wire
-protocol and SCRAM handshake have no place to carry a per-request tenant key.
-MongoDB URI options, `authSource`, and SCRAM credentials are not vault keys.
-Use the Mongo wire listener only with standard collections. Do not use it
-against vault collections: writes are rejected, reads do not decrypt vault
-envelopes, and encrypted fields are not available through the wire listener.
+individual fields under a declared policy and require three per-request
+headers: `X-NonoDB-Tenant`, `X-NonoDB-Key-Id`, and `X-NonoDB-Key`. The MongoDB
+wire protocol and SCRAM handshake have no place to carry a per-request tenant
+key; MongoDB URI options, `authSource`, and SCRAM credentials are not vault keys.
+Use the Mongo wire listener only with standard collections: a request that
+resolves to a vault collection cannot supply a key, so it is refused with
+`vault_key_required` instead of returning ciphertext or plaintext.
 
 | Goal | Supported path |
 |---|---|
 | Plain `tenant_id` partitioning through a MongoDB driver | ✅ Standard collection; create a compound index beginning with `tenant_id` |
-| NonoDB-managed field-level encryption | ✅ Native NonoDB client or HTTP/JSON API with the three vault headers; see [Vault collections](vault.md) |
+| NonoDB-managed per-field encryption | ✅ Native NonoDB client or HTTP/JSON API with the three vault headers; see [Vault collections](vault.md) |
 | One MongoDB driver and encrypted sensitive fields | ✅ Encrypt payloads in the application before `insert`, update, or replace |
-| MongoDB driver talking directly to a `profile: "vault"` collection | ❌ The wire listener does not carry vault headers |
+| MongoDB driver talking directly to a `profile: "vault"` collection | ❌ The wire listener does not carry vault headers; the request fails with `vault_key_required` |
 
 For application-level encryption, keep the tenant key outside the database and
 store only ciphertext plus plaintext routing metadata:
@@ -208,7 +269,8 @@ scripts/mongo_drivers_test.sh
 
 The checks cover insert/find/update/delete, filters, sort, projection,
 distinct, count, index creation/listing, streamed and blocking aggregation with
-`batchSize`, MongoDB-style text indexes and `$text`, and BSON ObjectId, Date,
+`batchSize`, exact-`_id` upserts, typed sharded refusals for text indexes and
+`$text`, and BSON ObjectId, Date,
 Decimal128, Binary, Timestamp, MinKey, and MaxKey round-trips. Node.js uses the official `mongodb` 6.x package and Go uses
 `go.mongodb.org/mongo-driver` 1.17.x.
 
@@ -235,6 +297,14 @@ mongoimport --uri='mongodb://127.0.0.1:27017/?directConnection=true' \
 mongorestore --uri='mongodb://127.0.0.1:27017/?directConnection=true' \
   --nsFrom='app.*' --nsTo='app_restored.*' dump/
 ```
+
+A database migration into a **sharded** NonoDB target uses the same NDJSON +
+manifest pipeline with a `sharded` entry (`scripts/import_manifest.py`), or
+`scripts/nonodb-migrate.py --target-sharded N` from a quiesced MongoDB source.
+Documents are routed by `_id` on the target, so a source ObjectId `_id` is
+imported as its 24-hex string, and a unique index on a field other than `_id`
+is rejected (it could only be enforced per shard). See
+[Migrating and importing data](migration.md#sharded-targets).
 
 `scripts/mongo_export_test.py` checks this path end to end: `mongoexport` in both
 JSON modes, `mongodump`/`bsondump`, `mongoimport`, `mongorestore`, and index-key
@@ -332,10 +402,15 @@ service container.
 | Multi-document transaction | ❌ | Use a single atomic `write_batch` where applicable |
 | Server-side JavaScript | ❌ | No JS execution |
 
-NonoDB `_id` values may be strings or ObjectIds. Existing string IDs remain
-unchanged; ObjectIds are stored with an internal UTF-8 key prefix and are
-returned as BSON ObjectIds on the wire. Mixed string/ObjectId collections are
-allowed. Other BSON types are not accepted as `_id`.
+NonoDB `_id` values may be strings or ObjectIds on a single-store collection.
+Existing string IDs remain unchanged; ObjectIds are stored with an internal
+UTF-8 key prefix and are returned as BSON ObjectIds on the wire. Mixed
+string/ObjectId collections are allowed. A **sharded** collection (including
+every collection implicitly created by the MongoDB wire listener) requires a
+string `_id`: an explicit or driver-generated ObjectId `_id` insert is refused
+with MongoDB code 2 (`BadValue`) and the message document `_id` must be a
+string. Other
+BSON types are not accepted as `_id`.
 
 ## Query filters
 
@@ -518,7 +593,7 @@ per-index/per-query collation remain unsupported.
 | Date | ✅ | BSON-compatible instants, indexed ranges, sorting |
 | Binary / UUID | ✅ | `$binary` and `$uuid` |
 | ObjectId field value | ✅ | `$oid`; indexed and `$type`-aware |
-| ObjectId `_id` | ✅ | Accepted from drivers and stored without converting to a string |
+| ObjectId `_id` | 🟡 | Single-store collections accept it. A sharded collection (the wire listener's implicit create path) requires a string `_id` and refuses an ObjectId `_id` with code 2 (`BadValue`). |
 | Timestamp | ✅ | Extended JSON `$timestamp`; indexed and `$type`-aware |
 | MinKey / MaxKey | ✅ | Sentinel values with BSON ordering and `$type` support |
 | Regular-expression value | ✅ | Stored, returned, `$type`/`$eq`, migration; direct literals remain string predicates; not indexed |
@@ -530,7 +605,7 @@ per-index/per-query collation remain unsupported.
 | Area | NonoDB | MongoDB |
 |---|---|---|
 | Deployment model | Embedded-style daemon, one writer, LMDB | Server/cluster with multiple engines |
-| Scaling | Primary/replica/standby, no sharding | Replica sets and sharding |
+| Scaling | Primary/replica/standby; sharded collections on a single node (hash/suffix routing, N shards). No chunk split, rebalance, or cross-node distribution | Replica sets and sharding across nodes |
 | Transactions | Atomic single operation and `write_batch` | Multi-document transactions and sessions |
 | Change notifications | Outbox events, `watch`, subscriptions | Change streams |
 | Durability | Writer group commit and optional per-request durability | Journaling and write concern |
@@ -541,14 +616,38 @@ per-index/per-query collation remain unsupported.
 
 A migration from MongoDB to NonoDB should check these items first:
 
-1. **ObjectId `_id`** — supported, including default driver-generated ObjectIds.
+1. **ObjectId `_id`** — supported on a single-store collection, including
+default driver-generated ObjectIds. A sharded collection (including the wire
+listener's implicit create path) requires a string `_id`; supply a string id or
+the canonical 24-hex form. Sharded routing hashes the `_id` string, so "last N
+documents by `_id`" is a full scatter over every shard, not a single-shard
+range scan; keep a dedicated timestamp field and index it if that query matters.
 2. **Drivers** — the documented MongoDB-compatible wire listener covers CRUD,
    cursors, count, distinct, aggregate, index DDL, and collection DDL; use a
    NonoDB client for native search, vault, replication, and server
    administration.
 3. **Transactions and sessions** — redesign around atomic `write_batch`,
-   idempotent operations, or application-level compensation.
+   idempotent operations, or application-level compensation. On a **sharded**
+   collection a one-shard catalog accepts a multi-operation `write_batch`
+   atomically; a multi-shard catalog accepts only a single `insert`/
+   `insert_many` confined to one shard. Any other multi-shard shape is refused
+   before any write (`cross_shard_atomicity_not_wired`,
+   `single_op_write_batch_not_wired`, or `atomic_across_shards`), so use the
+   compensation pattern and read `partial_commit` / per-shard `failed_shards`
+   from write replies; do not rely on a single logical transaction spanning
+   shards.
 4. **Change streams** — replace with outbox events, `watch`, or subscriptions.
+   On a sharded collection non-live `watch` follows the single-store
+   document-watch contract unless automatic events are explicitly enabled, in
+   which case it is served from those events. Live `watch` (`mode: "live"`) is
+   served from the automatic-event outbox (see `streams.md`).
+   Subscription operations are
+   supported: the rule is pinned logical metadata and the external subscription
+   worker evaluates it through the normal logical-collection API. Check
+   `sharding_capability` (or the capabilities operations table) before relying
+   on a control; `prune_stream` remains the only operation-table refusal.
+   Live `watch` and request-shape guards such as a cross-shard `write_batch`
+   are separate refusals, not entries in that table.
 5. **Atlas Search** — use the native `search_all` API, or the documented `$search`/`$searchMeta`/`$vectorSearch` compatibility subset. See [Search and Atlas compatibility](search.md). MongoDB `$text` is supported only for the documented lexical subset.
 6. **Collation** — normalize strings or enforce ordering in the application.
 7. **Sparse/partial/TTL indexes** — sparse indexes omit documents without the

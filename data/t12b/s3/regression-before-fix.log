@@ -1,0 +1,23 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.85s
+warning: the following packages contain code that will be rejected by a future version of Rust: proc-macro-error2 v2.0.1
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+     Running tests/backup_verify.rs (target/debug/build/nonodb-core/7e448ef2066569cf/out/backup_verify-7e448ef2066569cf)
+
+running 1 test
+test nested_sharded_database_capture_and_verify_skip_registered_shards ... FAILED
+
+failures:
+
+---- nested_sharded_database_capture_and_verify_skip_registered_shards stdout ----
+
+thread 'nested_sharded_database_capture_and_verify_skip_registered_shards' (2007419) panicked at nonodb-core/tests/backup_verify.rs:265:6:
+called `Result::unwrap()` on an `Err` value: "lmdb: Permission denied (os error 13)"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    nested_sharded_database_capture_and_verify_skip_registered_shards
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.11s
+
+error: test failed, to rerun pass `-p nonodb-core --test backup_verify`

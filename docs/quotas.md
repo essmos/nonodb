@@ -15,7 +15,9 @@ usable.
 
 Usage is the reported stored size, not the size of the JSON payload. Values are
 in bytes. A limit applies only to its own resource; setting a data limit does
-not restrict index creation.
+not restrict index creation. For a sharded collection, usage is the sum over
+every shard and the quota is checked before any shard write, so one request
+never leaves a partial fan-out behind.
 
 Search and vector sidecars are counted separately from indexes because they are
 stored as immutable files. WAL and PITR snapshots have their own retention

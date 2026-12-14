@@ -1,0 +1,809 @@
+{
+  "acceptance": {
+    "inserts_100000_zero_divergence": {
+      "diverged_shards": 0,
+      "equal": true,
+      "per_shard": [
+        {
+          "equal": true,
+          "left_checksum": "5e410265d0079a3fd6e63e1719d5dce08fcaacd44677e395cbb272c55c0a0651",
+          "left_rows": 10006,
+          "right_checksum": "5e410265d0079a3fd6e63e1719d5dce08fcaacd44677e395cbb272c55c0a0651",
+          "right_rows": 10006,
+          "shard": 0
+        },
+        {
+          "equal": true,
+          "left_checksum": "b56d38cbcf244a42447fb1b615ace0bf7362041bf9e15c74493ba54df6abb83c",
+          "left_rows": 10006,
+          "right_checksum": "b56d38cbcf244a42447fb1b615ace0bf7362041bf9e15c74493ba54df6abb83c",
+          "right_rows": 10006,
+          "shard": 1
+        },
+        {
+          "equal": true,
+          "left_checksum": "1955b2fd25135e289be787954625fbf7722a298c8f076af30735547366bd39bd",
+          "left_rows": 10013,
+          "right_checksum": "1955b2fd25135e289be787954625fbf7722a298c8f076af30735547366bd39bd",
+          "right_rows": 10013,
+          "shard": 2
+        },
+        {
+          "equal": true,
+          "left_checksum": "4832ae747e55fa1930cad2eaf9260caa7da15f29cba9b27154d2b6eab6409705",
+          "left_rows": 10013,
+          "right_checksum": "4832ae747e55fa1930cad2eaf9260caa7da15f29cba9b27154d2b6eab6409705",
+          "right_rows": 10013,
+          "shard": 3
+        },
+        {
+          "equal": true,
+          "left_checksum": "f4a1ffee66d343914323deda0b6bc55df08dc3dbeabc1057f4a9c56229317068",
+          "left_rows": 9997,
+          "right_checksum": "f4a1ffee66d343914323deda0b6bc55df08dc3dbeabc1057f4a9c56229317068",
+          "right_rows": 9997,
+          "shard": 4
+        },
+        {
+          "equal": true,
+          "left_checksum": "248b46bd6314c93b9e87f964d1a0e5a09cb323ab36e88febbf91180c7cea03e9",
+          "left_rows": 9997,
+          "right_checksum": "248b46bd6314c93b9e87f964d1a0e5a09cb323ab36e88febbf91180c7cea03e9",
+          "right_rows": 9997,
+          "shard": 5
+        },
+        {
+          "equal": true,
+          "left_checksum": "d72934a56578bc6bb0c42de0716525ebc55f447a3ae9cea9cf7df56232a8e274",
+          "left_rows": 10012,
+          "right_checksum": "d72934a56578bc6bb0c42de0716525ebc55f447a3ae9cea9cf7df56232a8e274",
+          "right_rows": 10012,
+          "shard": 6
+        },
+        {
+          "equal": true,
+          "left_checksum": "343332a78af4bf08a4505a5ee21aef53aa18a17500603f269b0c096be5cc73e4",
+          "left_rows": 10012,
+          "right_checksum": "343332a78af4bf08a4505a5ee21aef53aa18a17500603f269b0c096be5cc73e4",
+          "right_rows": 10012,
+          "shard": 7
+        },
+        {
+          "equal": true,
+          "left_checksum": "ea1a7cd396c95bf8ab6920c7f543b663aeaf51ef17d4b6c2fb5086008300ace0",
+          "left_rows": 9972,
+          "right_checksum": "ea1a7cd396c95bf8ab6920c7f543b663aeaf51ef17d4b6c2fb5086008300ace0",
+          "right_rows": 9972,
+          "shard": 8
+        },
+        {
+          "equal": true,
+          "left_checksum": "28f723e452ae5a68b8b490a37725a105026fc55f7bf3a0fa63222815ba5be37e",
+          "left_rows": 9972,
+          "right_checksum": "28f723e452ae5a68b8b490a37725a105026fc55f7bf3a0fa63222815ba5be37e",
+          "right_rows": 9972,
+          "shard": 9
+        }
+      ],
+      "replica_total_rows": 100000,
+      "replicated_auth_registry": true,
+      "replicated_webhooks_state": true,
+      "rows": 100000,
+      "source_total_rows": 100000
+    },
+    "lag_per_shard_and_max": {
+      "after_catch_up_max_lag": 0,
+      "after_refusal_max_lag": 1,
+      "after_sync_max_lag": 0,
+      "before": {
+        "caught_up": false,
+        "generated_at_ms": 1796733571255,
+        "max_lag": 50,
+        "shards": [
+          {
+            "applied": 0,
+            "collection": "docs",
+            "database": "default",
+            "epoch": 0,
+            "head": 50,
+            "lag": 50,
+            "origin": "node-a",
+            "relative": "docs/shard-0000",
+            "replica_present": false,
+            "shard": 0
+          },
+          {
+            "applied": 0,
+            "collection": "docs",
+            "database": "default",
+            "epoch": 0,
+            "head": 50,
+            "lag": 50,
+            "origin": "node-a",
+            "relative": "docs/shard-0001",
+            "replica_present": false,
+            "shard": 1
+          },
+          {
+            "applied": 0,
+            "collection": "docs",
+            "database": "default",
+            "epoch": 0,
+            "head": 50,
+            "lag": 50,
+            "origin": "node-a",
+            "relative": "docs/shard-0002",
+            "replica_present": false,
+            "shard": 2
+          },
+          {
+            "applied": 0,
+            "collection": "docs",
+            "database": "default",
+            "epoch": 0,
+            "head": 50,
+            "lag": 50,
+            "origin": "node-a",
+            "relative": "docs/shard-0003",
+            "replica_present": false,
+            "shard": 3
+          },
+          {
+            "applied": 0,
+            "collection": "docs",
+            "database": "default",
+            "epoch": 0,
+            "head": 50,
+            "lag": 50,
+            "origin": "node-a",
+            "relative": "docs/shard-0004",
+            "replica_present": false,
+            "shard": 4
+          },
+          {
+            "applied": 0,
+            "collection": "docs",
+            "database": "default",
+            "epoch": 0,
+            "head": 50,
+            "lag": 50,
+            "origin": "node-a",
+            "relative": "docs/shard-0005",
+            "replica_present": false,
+            "shard": 5
+          },
+          {
+            "applied": 0,
+            "collection": "docs",
+            "database": "default",
+            "epoch": 0,
+            "head": 50,
+            "lag": 50,
+            "origin": "node-a",
+            "relative": "docs/shard-0006",
+            "replica_present": false,
+            "shard": 6
+          },
+          {
+            "applied": 0,
+            "collection": "docs",
+            "database": "default",
+            "epoch": 0,
+            "head": 50,
+            "lag": 50,
+            "origin": "node-a",
+            "relative": "docs/shard-0007",
+            "replica_present": false,
+            "shard": 7
+          },
+          {
+            "applied": 0,
+            "collection": "docs",
+            "database": "default",
+            "epoch": 0,
+            "head": 50,
+            "lag": 50,
+            "origin": "node-a",
+            "relative": "docs/shard-0008",
+            "replica_present": false,
+            "shard": 8
+          },
+          {
+            "applied": 0,
+            "collection": "docs",
+            "database": "default",
+            "epoch": 0,
+            "head": 50,
+            "lag": 50,
+            "origin": "node-a",
+            "relative": "docs/shard-0009",
+            "replica_present": false,
+            "shard": 9
+          }
+        ],
+        "watermark": 0
+      },
+      "max_lag_before": 50
+    },
+    "promotion_and_zero_lost_writes": {
+      "actual_rows_after_post_writes": 100101,
+      "expected_rows_after_post_writes": 100101,
+      "lost_writes": 0,
+      "pre_promotion_rows_preserved": true,
+      "promotion": {
+        "epoch": 1,
+        "fencing": {
+          "fenced_at_ms": 1796733572814,
+          "method": "peer_token_rotation",
+          "peer_token_sha256": "04ba4ff14931b04689182bf908f76efa5f9efa4ea0c3fa496a2d78a1b5b61c8e"
+        },
+        "max_lag": 0,
+        "node_id": "node-b",
+        "origin": "node-a",
+        "promoted": true,
+        "role": "primary",
+        "shards": [
+          {
+            "applied": 50,
+            "collection": "docs",
+            "database": "default",
+            "epoch": 1,
+            "head": 50,
+            "lag": 0,
+            "origin": "node-a",
+            "relative": "docs/shard-0000",
+            "replica_present": true,
+            "shard": 0
+          },
+          {
+            "applied": 50,
+            "collection": "docs",
+            "database": "default",
+            "epoch": 1,
+            "head": 50,
+            "lag": 0,
+            "origin": "node-a",
+            "relative": "docs/shard-0001",
+            "replica_present": true,
+            "shard": 1
+          },
+          {
+            "applied": 50,
+            "collection": "docs",
+            "database": "default",
+            "epoch": 1,
+            "head": 50,
+            "lag": 0,
+            "origin": "node-a",
+            "relative": "docs/shard-0002",
+            "replica_present": true,
+            "shard": 2
+          },
+          {
+            "applied": 50,
+            "collection": "docs",
+            "database": "default",
+            "epoch": 1,
+            "head": 50,
+            "lag": 0,
+            "origin": "node-a",
+            "relative": "docs/shard-0003",
+            "replica_present": true,
+            "shard": 3
+          },
+          {
+            "applied": 50,
+            "collection": "docs",
+            "database": "default",
+            "epoch": 1,
+            "head": 50,
+            "lag": 0,
+            "origin": "node-a",
+            "relative": "docs/shard-0004",
+            "replica_present": true,
+            "shard": 4
+          },
+          {
+            "applied": 50,
+            "collection": "docs",
+            "database": "default",
+            "epoch": 1,
+            "head": 50,
+            "lag": 0,
+            "origin": "node-a",
+            "relative": "docs/shard-0005",
+            "replica_present": true,
+            "shard": 5
+          },
+          {
+            "applied": 50,
+            "collection": "docs",
+            "database": "default",
+            "epoch": 1,
+            "head": 50,
+            "lag": 0,
+            "origin": "node-a",
+            "relative": "docs/shard-0006",
+            "replica_present": true,
+            "shard": 6
+          },
+          {
+            "applied": 50,
+            "collection": "docs",
+            "database": "default",
+            "epoch": 1,
+            "head": 50,
+            "lag": 0,
+            "origin": "node-a",
+            "relative": "docs/shard-0007",
+            "replica_present": true,
+            "shard": 7
+          },
+          {
+            "applied": 50,
+            "collection": "docs",
+            "database": "default",
+            "epoch": 1,
+            "head": 50,
+            "lag": 0,
+            "origin": "node-a",
+            "relative": "docs/shard-0008",
+            "replica_present": true,
+            "shard": 8
+          },
+          {
+            "applied": 51,
+            "collection": "docs",
+            "database": "default",
+            "epoch": 1,
+            "head": 51,
+            "lag": 0,
+            "origin": "node-a",
+            "relative": "docs/shard-0009",
+            "replica_present": true,
+            "shard": 9
+          }
+        ],
+        "watermark": 50
+      },
+      "replica_catalog": {
+        "epoch": 1,
+        "fenced": true,
+        "node_id": "node-b",
+        "origin": "node-a",
+        "peer_token_sha256": "04ba4ff14931b04689182bf908f76efa5f9efa4ea0c3fa496a2d78a1b5b61c8e",
+        "promoted_at_ms": 1796733572817,
+        "role": "primary",
+        "shards": {
+          "default/docs/0": {
+            "applied": 50,
+            "epoch": 1,
+            "head": 50,
+            "lag": 0
+          },
+          "default/docs/1": {
+            "applied": 50,
+            "epoch": 1,
+            "head": 50,
+            "lag": 0
+          },
+          "default/docs/2": {
+            "applied": 50,
+            "epoch": 1,
+            "head": 50,
+            "lag": 0
+          },
+          "default/docs/3": {
+            "applied": 50,
+            "epoch": 1,
+            "head": 50,
+            "lag": 0
+          },
+          "default/docs/4": {
+            "applied": 50,
+            "epoch": 1,
+            "head": 50,
+            "lag": 0
+          },
+          "default/docs/5": {
+            "applied": 50,
+            "epoch": 1,
+            "head": 50,
+            "lag": 0
+          },
+          "default/docs/6": {
+            "applied": 50,
+            "epoch": 1,
+            "head": 50,
+            "lag": 0
+          },
+          "default/docs/7": {
+            "applied": 50,
+            "epoch": 1,
+            "head": 50,
+            "lag": 0
+          },
+          "default/docs/8": {
+            "applied": 50,
+            "epoch": 1,
+            "head": 50,
+            "lag": 0
+          },
+          "default/docs/9": {
+            "applied": 51,
+            "epoch": 1,
+            "head": 51,
+            "lag": 0
+          }
+        },
+        "version": 1,
+        "watermark": 50
+      }
+    },
+    "refused_promotion_names_lagging_shard": {
+      "applied": 50,
+      "code": "replication_lag",
+      "head": 51,
+      "lag": 1,
+      "lagging_shard": "default/docs/9",
+      "named_in_error": true,
+      "promoted": false
+    },
+    "sync_timing_ms": 136
+  },
+  "design": "per-shard local _replication sequence; one LMDB txn per shard write",
+  "generated_at_ms": 1796733574676,
+  "insert_elapsed_ms": 564489,
+  "origin": "node-a",
+  "post_promotion_snapshot": {
+    "shards": [
+      {
+        "applied": 50,
+        "collection": "docs",
+        "database": "default",
+        "epoch": 1,
+        "head": 51,
+        "id_checksum": "a23bfb6fe084888d0db1ba6abb56e2c04fc3d60b941fa2d36fdb62b7167135ac",
+        "relative": "docs/shard-0000",
+        "rows": 10015,
+        "shard": 0
+      },
+      {
+        "applied": 50,
+        "collection": "docs",
+        "database": "default",
+        "epoch": 1,
+        "head": 51,
+        "id_checksum": "623b2fd4a21d5ade96d296fc4bb0ab76991977feba46968b387c64bfde3103a3",
+        "relative": "docs/shard-0001",
+        "rows": 10015,
+        "shard": 1
+      },
+      {
+        "applied": 50,
+        "collection": "docs",
+        "database": "default",
+        "epoch": 1,
+        "head": 51,
+        "id_checksum": "653c25bf0456a7f9f519358b273def504070735785793425cc6c04cc563cd1dc",
+        "relative": "docs/shard-0002",
+        "rows": 10024,
+        "shard": 2
+      },
+      {
+        "applied": 50,
+        "collection": "docs",
+        "database": "default",
+        "epoch": 1,
+        "head": 51,
+        "id_checksum": "fd2855a7bdf6ee2bac1a6e8313f920a5121ef4a4ef855c4526fa9c67ecd0bdec",
+        "relative": "docs/shard-0003",
+        "rows": 10024,
+        "shard": 3
+      },
+      {
+        "applied": 50,
+        "collection": "docs",
+        "database": "default",
+        "epoch": 1,
+        "head": 51,
+        "id_checksum": "044963826518dcd6436b9c9fe05eaa418a281b808df6b7a7e183b64b4fd6ca7d",
+        "relative": "docs/shard-0004",
+        "rows": 10008,
+        "shard": 4
+      },
+      {
+        "applied": 50,
+        "collection": "docs",
+        "database": "default",
+        "epoch": 1,
+        "head": 51,
+        "id_checksum": "6b90c89dab642790fc484f6d3139924dbb96d042baee7f66afcd947785cdfaac",
+        "relative": "docs/shard-0005",
+        "rows": 10008,
+        "shard": 5
+      },
+      {
+        "applied": 50,
+        "collection": "docs",
+        "database": "default",
+        "epoch": 1,
+        "head": 51,
+        "id_checksum": "0b7e0ca690c1b1dac4b367ef3bf9e7872f5ea11d00c310f57aa20f7b9f3b3f3e",
+        "relative": "docs/shard-0006",
+        "rows": 10021,
+        "shard": 6
+      },
+      {
+        "applied": 50,
+        "collection": "docs",
+        "database": "default",
+        "epoch": 1,
+        "head": 51,
+        "id_checksum": "fbad60ce2152a9066a0b0e9f8eabada160669b7fc71552ebf15d14fbe8dc99e7",
+        "relative": "docs/shard-0007",
+        "rows": 10021,
+        "shard": 7
+      },
+      {
+        "applied": 50,
+        "collection": "docs",
+        "database": "default",
+        "epoch": 1,
+        "head": 51,
+        "id_checksum": "cf132e48bcc64a49ab642a558eed67ebdd9f4b13a2298cfe847620c703caa44f",
+        "relative": "docs/shard-0008",
+        "rows": 9982,
+        "shard": 8
+      },
+      {
+        "applied": 51,
+        "collection": "docs",
+        "database": "default",
+        "epoch": 1,
+        "head": 52,
+        "id_checksum": "8522f409550e6c00e9756504ff61bf6248f4ef42b4ec51dcaddbaec6f0f11704",
+        "relative": "docs/shard-0009",
+        "rows": 9983,
+        "shard": 9
+      }
+    ],
+    "total_rows": 100101
+  },
+  "replica": "data/coverage/replication/work/replica",
+  "replica_snapshot": {
+    "shards": [
+      {
+        "applied": 50,
+        "collection": "docs",
+        "database": "default",
+        "epoch": 1,
+        "head": 50,
+        "id_checksum": "5e410265d0079a3fd6e63e1719d5dce08fcaacd44677e395cbb272c55c0a0651",
+        "relative": "docs/shard-0000",
+        "rows": 10006,
+        "shard": 0
+      },
+      {
+        "applied": 50,
+        "collection": "docs",
+        "database": "default",
+        "epoch": 1,
+        "head": 50,
+        "id_checksum": "b56d38cbcf244a42447fb1b615ace0bf7362041bf9e15c74493ba54df6abb83c",
+        "relative": "docs/shard-0001",
+        "rows": 10006,
+        "shard": 1
+      },
+      {
+        "applied": 50,
+        "collection": "docs",
+        "database": "default",
+        "epoch": 1,
+        "head": 50,
+        "id_checksum": "1955b2fd25135e289be787954625fbf7722a298c8f076af30735547366bd39bd",
+        "relative": "docs/shard-0002",
+        "rows": 10013,
+        "shard": 2
+      },
+      {
+        "applied": 50,
+        "collection": "docs",
+        "database": "default",
+        "epoch": 1,
+        "head": 50,
+        "id_checksum": "4832ae747e55fa1930cad2eaf9260caa7da15f29cba9b27154d2b6eab6409705",
+        "relative": "docs/shard-0003",
+        "rows": 10013,
+        "shard": 3
+      },
+      {
+        "applied": 50,
+        "collection": "docs",
+        "database": "default",
+        "epoch": 1,
+        "head": 50,
+        "id_checksum": "f4a1ffee66d343914323deda0b6bc55df08dc3dbeabc1057f4a9c56229317068",
+        "relative": "docs/shard-0004",
+        "rows": 9997,
+        "shard": 4
+      },
+      {
+        "applied": 50,
+        "collection": "docs",
+        "database": "default",
+        "epoch": 1,
+        "head": 50,
+        "id_checksum": "248b46bd6314c93b9e87f964d1a0e5a09cb323ab36e88febbf91180c7cea03e9",
+        "relative": "docs/shard-0005",
+        "rows": 9997,
+        "shard": 5
+      },
+      {
+        "applied": 50,
+        "collection": "docs",
+        "database": "default",
+        "epoch": 1,
+        "head": 50,
+        "id_checksum": "d72934a56578bc6bb0c42de0716525ebc55f447a3ae9cea9cf7df56232a8e274",
+        "relative": "docs/shard-0006",
+        "rows": 10012,
+        "shard": 6
+      },
+      {
+        "applied": 50,
+        "collection": "docs",
+        "database": "default",
+        "epoch": 1,
+        "head": 50,
+        "id_checksum": "343332a78af4bf08a4505a5ee21aef53aa18a17500603f269b0c096be5cc73e4",
+        "relative": "docs/shard-0007",
+        "rows": 10012,
+        "shard": 7
+      },
+      {
+        "applied": 50,
+        "collection": "docs",
+        "database": "default",
+        "epoch": 1,
+        "head": 50,
+        "id_checksum": "ea1a7cd396c95bf8ab6920c7f543b663aeaf51ef17d4b6c2fb5086008300ace0",
+        "relative": "docs/shard-0008",
+        "rows": 9972,
+        "shard": 8
+      },
+      {
+        "applied": 50,
+        "collection": "docs",
+        "database": "default",
+        "epoch": 1,
+        "head": 50,
+        "id_checksum": "28f723e452ae5a68b8b490a37725a105026fc55f7bf3a0fa63222815ba5be37e",
+        "relative": "docs/shard-0009",
+        "rows": 9972,
+        "shard": 9
+      }
+    ],
+    "total_rows": 100000
+  },
+  "rows_inserted": 100000,
+  "rows_requested": 100000,
+  "shards": 10,
+  "source": "data/coverage/replication/work/primary",
+  "source_snapshot": {
+    "shards": [
+      {
+        "applied": 0,
+        "collection": "docs",
+        "database": "default",
+        "epoch": 0,
+        "head": 50,
+        "id_checksum": "5e410265d0079a3fd6e63e1719d5dce08fcaacd44677e395cbb272c55c0a0651",
+        "relative": "docs/shard-0000",
+        "rows": 10006,
+        "shard": 0
+      },
+      {
+        "applied": 0,
+        "collection": "docs",
+        "database": "default",
+        "epoch": 0,
+        "head": 50,
+        "id_checksum": "b56d38cbcf244a42447fb1b615ace0bf7362041bf9e15c74493ba54df6abb83c",
+        "relative": "docs/shard-0001",
+        "rows": 10006,
+        "shard": 1
+      },
+      {
+        "applied": 0,
+        "collection": "docs",
+        "database": "default",
+        "epoch": 0,
+        "head": 50,
+        "id_checksum": "1955b2fd25135e289be787954625fbf7722a298c8f076af30735547366bd39bd",
+        "relative": "docs/shard-0002",
+        "rows": 10013,
+        "shard": 2
+      },
+      {
+        "applied": 0,
+        "collection": "docs",
+        "database": "default",
+        "epoch": 0,
+        "head": 50,
+        "id_checksum": "4832ae747e55fa1930cad2eaf9260caa7da15f29cba9b27154d2b6eab6409705",
+        "relative": "docs/shard-0003",
+        "rows": 10013,
+        "shard": 3
+      },
+      {
+        "applied": 0,
+        "collection": "docs",
+        "database": "default",
+        "epoch": 0,
+        "head": 50,
+        "id_checksum": "f4a1ffee66d343914323deda0b6bc55df08dc3dbeabc1057f4a9c56229317068",
+        "relative": "docs/shard-0004",
+        "rows": 9997,
+        "shard": 4
+      },
+      {
+        "applied": 0,
+        "collection": "docs",
+        "database": "default",
+        "epoch": 0,
+        "head": 50,
+        "id_checksum": "248b46bd6314c93b9e87f964d1a0e5a09cb323ab36e88febbf91180c7cea03e9",
+        "relative": "docs/shard-0005",
+        "rows": 9997,
+        "shard": 5
+      },
+      {
+        "applied": 0,
+        "collection": "docs",
+        "database": "default",
+        "epoch": 0,
+        "head": 50,
+        "id_checksum": "d72934a56578bc6bb0c42de0716525ebc55f447a3ae9cea9cf7df56232a8e274",
+        "relative": "docs/shard-0006",
+        "rows": 10012,
+        "shard": 6
+      },
+      {
+        "applied": 0,
+        "collection": "docs",
+        "database": "default",
+        "epoch": 0,
+        "head": 50,
+        "id_checksum": "343332a78af4bf08a4505a5ee21aef53aa18a17500603f269b0c096be5cc73e4",
+        "relative": "docs/shard-0007",
+        "rows": 10012,
+        "shard": 7
+      },
+      {
+        "applied": 0,
+        "collection": "docs",
+        "database": "default",
+        "epoch": 0,
+        "head": 50,
+        "id_checksum": "ea1a7cd396c95bf8ab6920c7f543b663aeaf51ef17d4b6c2fb5086008300ace0",
+        "relative": "docs/shard-0008",
+        "rows": 9972,
+        "shard": 8
+      },
+      {
+        "applied": 0,
+        "collection": "docs",
+        "database": "default",
+        "epoch": 0,
+        "head": 50,
+        "id_checksum": "28f723e452ae5a68b8b490a37725a105026fc55f7bf3a0fa63222815ba5be37e",
+        "relative": "docs/shard-0009",
+        "rows": 9972,
+        "shard": 9
+      }
+    ],
+    "total_rows": 100000
+  },
+  "version": 1
+}

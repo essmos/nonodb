@@ -1,0 +1,17 @@
+ Container nonodb-t18-mongosh-run-b5ebf14ac081 Creating 
+ Container nonodb-t18-mongosh-run-b5ebf14ac081 Created 
+PASS hello/ping: hello ok=1 ping ok=1
+PASS listCollections(sharded metadata): shard_count=10 shard_key_field=_id
+PASS find().batchSize() over getMore: 40 documents in _id order through batchSize(5) getMores
+PASS count/distinct/aggregate: count=40 distinct=[0,1,2,3] aggregate=4 groups
+PASS cursor kill releases shards: killed=1, getMore after kill => code 43 CursorNotFound
+PASS 100 sharded cursors killed: 100/100 cursors killed
+PASS exact-_id point writes: update n=1 nModified=1; findAndModify returned the new image
+PASS multi-shard update/delete fan-out: update n=9, delete n=9 (count-based)
+PASS createIndexes/listIndexes/dropIndexes: indexes=["_id_","group_1","n_desc"] -> nIndexesWas=3 after drop
+PASS collStats/dbStats: collStats count=31 shardCount=10; dbStats objects=31 collections=2
+PASS typed error: cross-shard single update: MongoServerError: sharded: update not supported (without exact `_id` touches multiple shards (multi=false))
+PASS typed error: sharded upsert: MongoServerError: cross-shard operation unsupported: upsert needs an exact `_id` and a single shard
+PASS typed error: $text unsupported: MongoServerError: sharded: find not supported (search)
+PASS typed error: transaction: MongoCompatibilityError: Current topology does not support sessions
+=== mongosh smoke: 14 PASS / 0 FAIL / 14 total ===

@@ -167,11 +167,32 @@ with NonoDB("/run/nonodb/nonodb.sock") as db:
 
 ## Collections
 
-Standard collections are created on first write. Vault collections must be
-created explicitly:
+New collections are columnar and are created on first write; `create_collection`
+sends no storage profile, and its `profile` argument is only for the `vault` and
+`timeseries` features (legacy `standard`/`columnar` values are accepted but not
+sent). A vault collection must be
+created explicitly **with an `encryption` policy**: the server rejects
+`create_collection` with `profile: "vault"` and no policy. The Python
+`create_collection` accepts `encryption=` for this policy (shown below); the CLI
+and raw HTTP work too:
+
+```bash
+cat > /tmp/invoices-policy.json <<'JSON'
+{
+  "tenant_field": "tenant_id",
+  "fields": {
+    "tenant_id": {"encrypted": false, "type": "string", "index": true},
+    "notes": {"encrypted": true, "type": "string", "search": "equality"}
+  }
+}
+JSON
+nonodb-cli create-collection invoices --profile vault \
+  --encryption-policy /tmp/invoices-policy.json
+```
 
 ```python
-users = db.collection("users")  # standard
+users = db.collection("users")        # columnar (default)
+invoices = db.collection("invoices")  # still needs db.vault(...) for keys
 db.create_collection(
     "vault",
     "vault",
@@ -184,6 +205,31 @@ db.create_collection(
     },
 )
 ```
+
+Then use a tenant-bound handle for every vault request (`db.vault(...)` below).
+The policy reference is [Vault collections](vault.md).
+
+A logical sharded collection is created explicitly; the daemon routes every
+document by `_id`, so `insert_many` behaves like a normal collection:
+
+```python
+db.create_sharded_collection("events", shards=10, shard_key="hash")
+info = db.collection_info("events")   # sharded, shard_count, catalog_version
+assert info["sharded"] is True and info["shard_count"] == 10
+meta = db.sharded_info("events")      # sharded, shard_count, shard_key, catalog_version
+assert db.sharding_capability("events", "find")["supported"] is True
+```
+
+`create_collection(..., sharded={...})` is the lower-level form; the daemon
+routes every `_id` to one shard and merges reads, so the client keeps writing to
+one endpoint. An operation the daemon refuses on a sharded collection raises
+`NonoDBError` with code `unsupported_operation` (`exc.is_unsupported`), and
+`sharding_capability(coll, op)` returns that same typed refusal for a probe.
+
+`insert_many(docs, request_id="batch-1")` makes a sharded batch idempotent: a
+retry with the same id and documents returns the committed ids instead of
+duplicating rows after a partial commit. `list_collections()` returns the full
+`list_collections` result. A sharded `_id` must be a string.
 
 A `Collection` is a lightweight handle around the same `NonoDB` connection.
 
@@ -222,7 +268,7 @@ import os
 
 key = os.environ["ACME_VAULT_KEY"]
 vault = db.vault("acme", "acme:v1", key)
-docs = vault.collection("vault")
+docs = vault.collection("invoices")
 
 doc_id = docs.insert({
     "tenant_id": "acme",
@@ -239,6 +285,14 @@ filters, ranges, sorting, aggregation, and indexes. Encrypted fields support
 equality through a blind index. Every request carries the tenant and key, and
 `lookup`, search, fuzzy, vector, graph, `batch`, and `write_batch` are not
 available. See [Vault collections](vault.md).
+With a `VaultDB` handle, the clear tenant field and clear fields keep their
+normal filters and sorting, an encrypted field matches by equality through its
+`bidx` blind index, and `update`/`delete` still work with a filter (the tenant
+predicate is injected on the server). `batch`, `write_batch`, and `lookup` raise
+`NonoDBError` with `unsupported_encrypted_operation`; range, sort, and
+full-text/fuzzy/vector queries on encrypted fields raise
+`unsupported_encrypted_operation` (or `encrypted_field_not_searchable` when the
+field has no equality index). See [Vault collections](vault.md).
 
 ## Inserting
 
@@ -492,7 +546,8 @@ cursor.close()
 
 `aggregate_cursor` also accepts `comment=` and `max_time_ms=`, applied to each
 page request. `next_batch()` returns the next list of documents and `close()`
-releases the server-side cursor. Iterating automatically fetches more batches and stops when
+releases the server-side cursor. `cursor.resume_token` is the daemon-minted page
+token (the same field on single-store and sharded collections). Iterating automatically fetches more batches and stops when
 `has_more` is false. Idle cursors expire after five minutes.
 
 ### Filters

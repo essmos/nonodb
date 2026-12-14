@@ -9,6 +9,15 @@ Semantics:
 - a lease token fences stale workers;
 - failed jobs retry with exponential backoff until ``max_attempts``;
 - handlers must be idempotent because delivery is at-least-once.
+
+Layout (see ``docs/workers.md`` §"Sharded databases"):
+- the job collection is **pinned** to the database root store and must not be
+  created with ``sharded``; claim, lease, fencing and the index range all live in
+  one environment, so one poll is one index range and one ``now``;
+- enqueue and the claim scan are independent of how application collections are
+  sharded, so a job is claimable no matter which shard holds its payload data;
+- index creation is idempotent in the daemon and reports ``unchanged`` instead of
+  rebuilding, so ``--create-indexes`` can run from every worker.
 """
 
 from __future__ import annotations
@@ -36,6 +45,10 @@ def backoff_seconds(attempt: int, *, base: float = 1.0, cap: float = 3600.0) -> 
     if attempt <= 0:
         return 0.0
     return min(cap, base * (2 ** (attempt - 1)))
+
+
+class JobQueueLayoutError(RuntimeError):
+    """The job collection is sharded, which the queue contract does not allow."""
 
 
 def _job_id(value: Any) -> str:
@@ -72,23 +85,73 @@ class Job:
 class JobQueue:
     """Job operations over a NonoDB collection."""
 
+    INDEXES = (
+        {"fields": ["status", "due_at"]},
+        {"fields": ["status", "lease_until"]},
+    )
+
     def __init__(self, collection: Any, *, clock: Callable[[], int] = now_ms):
         self.collection = collection
         self._clock = clock
+        # Last `{"created": [...], "unchanged": [...]}` from `ensure_indexes`.
+        self.last_index_report: dict[str, list[str]] = {
+            "created": [],
+            "unchanged": [],
+        }
+
+    def check_layout(self) -> dict[str, Any]:
+        """Verify the job collection is pinned (not sharded).
+
+        A sharded queue would make every idle poll a fan-out over shards, give
+        every shard its own clock for ``due_at`` and let two environments hold
+        the same job under different leases. The layout is therefore a contract,
+        not a tuning option: the daemon refuses ``create_collection`` with
+        ``sharded`` for ``_jobs``/``_webhook_deliveries``, and this check also
+        catches a custom queue name that was created sharded.
+
+        Returns the `list_collections` entry, or an empty dict when the daemon
+        does not expose collection metadata.
+        """
+        db = getattr(self.collection, "_db", None)
+        if db is None or not hasattr(db, "exec"):
+            return {}
+        listing = db.exec({"op": "list_collections"})
+        entries = listing.get("collection_info") if isinstance(listing, dict) else None
+        for entry in entries or []:
+            if entry.get("name") != self.collection.name:
+                continue
+            if entry.get("sharded"):
+                raise JobQueueLayoutError(
+                    f"job collection `{self.collection.name}` is sharded; the claim, "
+                    "lease and fencing contract requires a pinned (non-sharded) "
+                    "collection in the root store (docs/workers.md#sharded-databases-_jobs-is-pinned)"
+                )
+            return entry
+        return {}
 
     def ensure_indexes(self) -> list[str]:
         """Create the indexes used by claim and expired-lease recovery.
 
-        This is optional and normally run once by an administrator. Creating an
-        index rebuilds it, so do not call it on every worker start in large
-        deployments.
+        Optional, but safe to run from every worker start: the daemon skips an
+        index whose stored definition is identical and reports it as
+        ``unchanged``, so N workers produce one build per environment and no
+        rebuild storm. The full report is kept in ``last_index_report``.
         """
-        return self.collection.create_indexes(
-            [
-                {"fields": ["status", "due_at"]},
-                {"fields": ["status", "lease_until"]},
-            ]
-        )
+        self.check_layout()
+        specs = [dict(spec) for spec in self.INDEXES]
+        report_method = getattr(self.collection, "create_indexes_report", None)
+        if callable(report_method):
+            report = report_method(specs)
+        else:
+            report = {
+                "created": list(self.collection.create_indexes(specs)),
+                "unchanged": [],
+            }
+        self.last_index_report = {
+            "created": list(report.get("created", [])),
+            "unchanged": list(report.get("unchanged", [])),
+        }
+        return self.last_index_report["created"]
 
     def enqueue(
         self,
@@ -136,7 +199,13 @@ class JobQueue:
         worker_id: str,
         lease_seconds: int = DEFAULT_LEASE_SECONDS,
     ) -> Optional[Job]:
-        """Atomically claim one due pending job."""
+        """Atomically claim one due pending job.
+
+        One call reads the clock exactly once and performs exactly one claim on
+        the pinned queue environment: there is no per-shard ``now`` and no
+        first-shard-wins race. The queue being pinned is what makes that true
+        even when application data is spread over ten shards.
+        """
         if lease_seconds < 1:
             raise ValueError("lease_seconds must be at least 1")
         now = self._clock()

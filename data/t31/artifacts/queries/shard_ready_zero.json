@@ -1,0 +1,22 @@
+{
+  "data": {
+    "result": [
+      {
+        "metric": {
+          "__name__": "nonodb_shard_ready",
+          "collection": "docs",
+          "database": "default",
+          "instance": "nonodb",
+          "job": "nonodb",
+          "shard": "1"
+        },
+        "value": [
+          1797125045.545,
+          "0"
+        ]
+      }
+    ],
+    "resultType": "vector"
+  },
+  "status": "success"
+}

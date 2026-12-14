@@ -1,0 +1,453 @@
+{
+  "artifact": "data/coverage/accumulator-before-after.json",
+  "case": "same 1M $group per operator, _id=$status, default memory, fresh daemon per side",
+  "before_build": {
+    "commit": "0f00111",
+    "binary": "data/coverage/binaries/nonodb-daemon-0f00111",
+    "sha256": "2c431bdbf9a72d3d2937493d10b1bf8afc0f64c2829ae6204562272789618a7d",
+    "log": "data/coverage/accumulator-before-after/before-0f00111.log"
+  },
+  "after_build": {
+    "commit": "c6a184c",
+    "binary": "data/coverage/binaries/nonodb-daemon-c6a184c",
+    "sha256": "0b6383aefc1860b1cd6326c8a57336f4d32597a6db5329b7be15267c37c53573",
+    "log": "data/coverage/accumulator-before-after/after-c6a184c.log"
+  },
+  "traceability": "The sidecar mechanism was genuinely implemented as one shared engine commit, 2b0c612; the later 2d2c92a..c6a184c commits only toggle an enable list and are not claimed as per-accumulator fixes. $median additionally has the object-input fix 3c2ed21. Per-operator measurements and binaries above are the evidence.",
+  "rows": [
+    {
+      "operator": "first",
+      "before": {
+        "ms": 6585.957117844373,
+        "ok": true,
+        "sample": [
+          {
+            "_id": "active",
+            "_rows": 666666,
+            "first": "u0000001"
+          }
+        ],
+        "error": null
+      },
+      "after": {
+        "build_ms": 4043.114478001371,
+        "read_ms": 12.467925902456045,
+        "ok": true,
+        "documents_examined": 1958,
+        "sample": [
+          {
+            "_id": "active",
+            "_rows": 666666,
+            "first": "u0000001"
+          }
+        ]
+      },
+      "observation": "identical",
+      "fix_commit": "2b0c612"
+    },
+    {
+      "operator": "last",
+      "before": {
+        "ms": 6292.994201881811,
+        "ok": true,
+        "sample": [
+          {
+            "_id": "active",
+            "_rows": 666666,
+            "last": "u0999998"
+          }
+        ],
+        "error": null
+      },
+      "after": {
+        "build_ms": 3837.066270876676,
+        "read_ms": 11.776513885706663,
+        "ok": true,
+        "documents_examined": 1958,
+        "sample": [
+          {
+            "_id": "active",
+            "_rows": 666666,
+            "last": "u0999998"
+          }
+        ]
+      },
+      "observation": "identical",
+      "fix_commit": "2b0c612"
+    },
+    {
+      "operator": "p50",
+      "before": {
+        "ms": 6267.97289098613,
+        "ok": true,
+        "sample": [
+          {
+            "_id": "active",
+            "_rows": 666666,
+            "p50": [
+              8
+            ]
+          }
+        ],
+        "error": null
+      },
+      "after": {
+        "build_ms": 4043.2986421510577,
+        "read_ms": 3297.307213069871,
+        "ok": true,
+        "documents_examined": 1958,
+        "sample": [
+          {
+            "_id": "active",
+            "_rows": 666666,
+            "p50": [
+              8
+            ]
+          }
+        ]
+      },
+      "observation": "identical",
+      "fix_commit": "2b0c612"
+    },
+    {
+      "operator": "median",
+      "before": {
+        "ms": 8122.589010046795,
+        "ok": true,
+        "sample": [
+          {
+            "_id": "active",
+            "_rows": 666666,
+            "median": null
+          }
+        ],
+        "error": null
+      },
+      "after": {
+        "build_ms": 4036.028267117217,
+        "read_ms": 1200.940600829199,
+        "ok": true,
+        "documents_examined": 1958,
+        "sample": [
+          {
+            "_id": "active",
+            "_rows": 666666,
+            "median": 8
+          }
+        ]
+      },
+      "observation": "changed: null -> 8",
+      "fix_commit": "3c2ed21"
+    },
+    {
+      "operator": "sd_pop",
+      "before": {
+        "ms": 5205.504868878052,
+        "ok": true,
+        "sample": [
+          {
+            "_id": "active",
+            "_rows": 666666,
+            "sd_pop": 0
+          }
+        ],
+        "error": null
+      },
+      "after": {
+        "build_ms": 4248.723471071571,
+        "read_ms": 7.412110920995474,
+        "ok": true,
+        "documents_examined": 1958,
+        "sample": [
+          {
+            "_id": "active",
+            "_rows": 666666,
+            "sd_pop": 0
+          }
+        ]
+      },
+      "observation": "identical",
+      "fix_commit": "2b0c612"
+    },
+    {
+      "operator": "sd_samp",
+      "before": {
+        "ms": 7079.67187394388,
+        "ok": true,
+        "sample": [
+          {
+            "_id": "active",
+            "_rows": 666666,
+            "sd_samp": 0
+          }
+        ],
+        "error": null
+      },
+      "after": {
+        "build_ms": 4255.81269687973,
+        "read_ms": 6.960710976272821,
+        "ok": true,
+        "documents_examined": 1958,
+        "sample": [
+          {
+            "_id": "active",
+            "_rows": 666666,
+            "sd_samp": 0
+          }
+        ]
+      },
+      "observation": "identical",
+      "fix_commit": "2b0c612"
+    },
+    {
+      "operator": "hist",
+      "before": {
+        "ms": 4438.145860098302,
+        "ok": true,
+        "sample": [
+          {
+            "_id": "active",
+            "_rows": 666666,
+            "hist": [
+              666666,
+              0,
+              0
+            ]
+          }
+        ],
+        "error": null
+      },
+      "after": {
+        "build_ms": 4239.944527158514,
+        "read_ms": 7.384544936940074,
+        "ok": true,
+        "documents_examined": 1958,
+        "sample": [
+          {
+            "_id": "active",
+            "_rows": 666666,
+            "hist": [
+              666666,
+              0,
+              0
+            ]
+          }
+        ]
+      },
+      "observation": "identical",
+      "fix_commit": "2b0c612"
+    },
+    {
+      "operator": "counter",
+      "before": {
+        "ms": 10015.664998907596,
+        "ok": true,
+        "sample": [
+          {
+            "_id": "active",
+            "_rows": 666666,
+            "counter": {
+              "delta": 0,
+              "irate": 0,
+              "last": 8,
+              "last_time": 999998,
+              "rate": 0,
+              "resets": 0
+            }
+          }
+        ],
+        "error": null
+      },
+      "after": {
+        "build_ms": 7263.932968955487,
+        "read_ms": 1615.694954060018,
+        "ok": true,
+        "documents_examined": 1958,
+        "sample": [
+          {
+            "_id": "active",
+            "_rows": 666666,
+            "counter": {
+              "delta": 0,
+              "irate": 0,
+              "last": 8,
+              "last_time": 999998,
+              "rate": 0,
+              "resets": 0
+            }
+          }
+        ]
+      },
+      "observation": "identical",
+      "fix_commit": "2b0c612"
+    },
+    {
+      "operator": "gauge",
+      "before": {
+        "ms": 10115.959374932572,
+        "ok": true,
+        "sample": [
+          {
+            "_id": "active",
+            "_rows": 666666,
+            "gauge": {
+              "average": 7.999999999902985,
+              "delta": 0,
+              "first": 8,
+              "integral": 7999.975999902985,
+              "last": 8
+            }
+          }
+        ],
+        "error": null
+      },
+      "after": {
+        "build_ms": 7271.443863864988,
+        "read_ms": 1746.0387770552188,
+        "ok": true,
+        "documents_examined": 1958,
+        "sample": [
+          {
+            "_id": "active",
+            "_rows": 666666,
+            "gauge": {
+              "average": 7.999999999902985,
+              "delta": 0,
+              "first": 8,
+              "integral": 7999.975999902985,
+              "last": 8
+            }
+          }
+        ]
+      },
+      "observation": "identical",
+      "fix_commit": "2b0c612"
+    },
+    {
+      "operator": "vwap",
+      "before": {
+        "ms": 11340.197555022314,
+        "ok": true,
+        "sample": [
+          {
+            "_id": "active",
+            "_rows": 666666,
+            "vwap": 8
+          }
+        ],
+        "error": null
+      },
+      "after": {
+        "build_ms": 4644.407214131206,
+        "read_ms": 6.5316930413246155,
+        "ok": true,
+        "documents_examined": 1958,
+        "sample": [
+          {
+            "_id": "active",
+            "_rows": 666666,
+            "vwap": 8
+          }
+        ]
+      },
+      "observation": "identical",
+      "fix_commit": "2b0c612"
+    },
+    {
+      "operator": "corr",
+      "before": {
+        "ms": 10322.42690003477,
+        "ok": true,
+        "sample": [
+          {
+            "_id": "active",
+            "_rows": 666666,
+            "corr": null
+          }
+        ],
+        "error": null
+      },
+      "after": {
+        "build_ms": 4441.7510910425335,
+        "read_ms": 7.951045176014304,
+        "ok": true,
+        "documents_examined": 1958,
+        "sample": [
+          {
+            "_id": "active",
+            "_rows": 666666,
+            "corr": null
+          }
+        ]
+      },
+      "observation": "identical",
+      "fix_commit": "2b0c612"
+    },
+    {
+      "operator": "cov",
+      "before": {
+        "ms": 9836.174438009039,
+        "ok": true,
+        "sample": [
+          {
+            "_id": "active",
+            "_rows": 666666,
+            "cov": 0
+          }
+        ],
+        "error": null
+      },
+      "after": {
+        "build_ms": 4439.9533059913665,
+        "read_ms": 7.856609998270869,
+        "ok": true,
+        "documents_examined": 1958,
+        "sample": [
+          {
+            "_id": "active",
+            "_rows": 666666,
+            "cov": 0
+          }
+        ]
+      },
+      "observation": "identical",
+      "fix_commit": "2b0c612"
+    },
+    {
+      "operator": "reg",
+      "before": {
+        "ms": 10135.873361025006,
+        "ok": true,
+        "sample": [
+          {
+            "_id": "active",
+            "_rows": 666666,
+            "reg": {
+              "intercept": null,
+              "slope": null
+            }
+          }
+        ],
+        "error": null
+      },
+      "after": {
+        "build_ms": 4640.89426305145,
+        "read_ms": 15.129240928217769,
+        "ok": true,
+        "documents_examined": 1958,
+        "sample": [
+          {
+            "_id": "active",
+            "_rows": 666666,
+            "reg": {
+              "intercept": null,
+              "slope": null
+            }
+          }
+        ]
+      },
+      "observation": "identical",
+      "fix_commit": "2b0c612"
+    }
+  ]
+}

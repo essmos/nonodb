@@ -263,9 +263,16 @@ back up the database first if a copy is needed. See
 - document history viewer with previous-revision comparison and restore;
 - import/export as JSON, NDJSON, or CSV, with optional upsert on import;
 - saved per-collection views for filter, sort, projection, and limit;
-- **New collection** supports the `timeseries` profile: `timeField` is required,
-  and `metaField`, granularity, compression, and `expireAfterSeconds` are
-  optional.
+- **New collection** has no storage profile selector: every new collection is
+  columnar automatically. The feature selector offers a plain standard
+  collection, `vault` (encrypted fields), or `timeseries`; for time-series,
+  `timeField` is required and `metaField`, granularity, compression, and
+  `expireAfterSeconds` are optional. Existing standard collections open and
+  behave exactly as before.
+- **Collection settings** reads `get_collection_columnar` for columnar
+  collections and displays the active bucket limits, compression, row/bucket
+  counts, id-map entries, and bucket bytes. Saving updates the settings through
+  `set_collection_columnar`; TTL and history remain editable on the same panel.
 - credential-free JSON export and import of saved views.
 
 ### Saved views
@@ -771,7 +778,7 @@ edit compression, bucket limits, and expiry. `timeField`, `metaField`, and
 granularity are read-only after creation because changing them would require
 rewriting every bucket; the API rejects those changes on a non-empty
 collection. Creating a time-series collection from the GUI requires a time
-field; the profile selector defaults to `standard`.
+field. The New collection dialog no longer offers a storage profile.
 
 ## Collection settings
 
@@ -783,6 +790,63 @@ Settings are edited in a focused dialog:
 
 Automatic collection events are configured in the collection's **Changes** tab,
 not in this dialog.
+
+## Sharded collections
+
+The console is sharding-aware only when the daemon advertises
+`features.sharding` in `/v1/capabilities`. If the block is missing or
+`enabled` is false, no sharding controls are shown.
+
+When enabled:
+
+- the sidebar marks sharded collections with an `S·<shards>` badge, and the
+  collection footer shows the daemon `/healthz` status;
+- the collection header and a **Shards** panel show `shard_count`,
+  `shard_key`, `catalog_version`, `health`, row/byte totals, skew, and a real
+  per-shard table. The panel calls the documented `shard_stats` op for the
+  open collection (one row per shard with rows, buckets, data/id/open/sealed
+  bytes, map usage, state and indexes) and never derives shard rows from
+  collection totals. The explicit "did not return per-shard statistics" notice
+  appears only when the daemon returns no rows. The panel also renders the
+  P25 `index_recheck` findings: a `index_missing` / `index_stale` code with the
+  shard id and the affected index names;
+- the console does not probe `get_collection_timeseries` on a non-timeseries
+  collection, so a healthy collection produces no typed 400 and no browser
+  console error. The browser E2E (`scripts/gui_e2e.py`) fails on any console
+  error or typed HTTP error;
+- **New collection** offers a beta sharded option for new collections
+  with a shard count (bounded by `max_shards`, default 64) and optional per-shard
+  map size. It sends `create_sharded_collection`. A TTL or history value entered
+  in the same dialog is applied to every shard with `set_collection_ttl` /
+  `set_collection_history` immediately after creation, exactly like the
+  collection Settings panel; the sharded create request itself carries only the
+  shard layout and columnar storage settings;
+- every sharded control is gated by `features.sharding.operations.<op>`:
+  **Search**, **Aggregation**, **change events**, **subscriptions**, and
+  `watch` are enabled when the daemon reports `supported: true` (all are
+  supported today, live `watch` included — it is served from the logical
+  `_events` outbox), and `prune_stream` is the only capability
+  row that reports `supported: false` and shows the daemon's typed `reason`
+  plus the owning task (`owner`, e.g. `T10`). A missing verdict is treated as
+  unsupported, never as implicit support;
+- `unique` is rendered from `features.sharding.global_unique_indexes`: it reads
+  `unique` only when the daemon says uniqueness is global, otherwise
+  `unique / shard`. The label is never a surface-local string;
+- Documents still use offset pagination. Offset pages on sharded collections
+  are scatter reads and are not safe beyond the first page until the daemon
+  exposes cursor pagination; the GUI does not change the single-collection
+  path.
+
+The **Replication** page also renders the sharded block returned by
+`/v1/replication/status`: catalog version and routing epoch per collection,
+per-shard head/applied/lag, missing or failed shards, and per-index coverage
+(`shards_present` / `shard_total`). A missing shard is shown as `missing` and
+marks the collection and reload status degraded; it is never hidden as
+"caught up". `/readyz` exposes the same missing/failed counters.
+
+`list_collections` metadata uses the flat `sharded: true` +
+`shard_count`/`shard_key`/`catalog_version`/`health` shape defined in the
+[sharding design contract](internal/sharding-backend-contract.md).
 
 ## Multiple databases
 

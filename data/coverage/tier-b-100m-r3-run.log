@@ -1,0 +1,94 @@
+100m run 1: restore+measure
+{
+  "100m": {
+    "runs": [
+      {
+        "run": 1,
+        "restore_seconds": 0.0,
+        "documents_before": 100000045,
+        "free_before_gib": 86.02,
+        "ms": {
+          "insert_200_single": 754.557,
+          "insert_800_batch": 14.047,
+          "insert_1000_total": 768.604,
+          "update_1000_total": 2081.746,
+          "find_and_modify_200_total": 548.247,
+          "delete_1000_total": 2475.613,
+          "create_index": null,
+          "set_collection_ttl": 11.576
+        },
+        "not_measured": {
+          "create_index": "create_index attempt failed after 30.002s: timeout: request timed out"
+        },
+        "attempted": {
+          "create_index": true
+        }
+      }
+    ],
+    "medians": {
+      "insert_200_single": {
+        "median": 754.557,
+        "min": 754.557,
+        "max": 754.557,
+        "runs": [
+          754.557
+        ]
+      },
+      "insert_800_batch": {
+        "median": 14.047,
+        "min": 14.047,
+        "max": 14.047,
+        "runs": [
+          14.047
+        ]
+      },
+      "insert_1000_total": {
+        "median": 768.604,
+        "min": 768.604,
+        "max": 768.604,
+        "runs": [
+          768.604
+        ]
+      },
+      "update_1000_total": {
+        "median": 2081.746,
+        "min": 2081.746,
+        "max": 2081.746,
+        "runs": [
+          2081.746
+        ]
+      },
+      "find_and_modify_200_total": {
+        "median": 548.247,
+        "min": 548.247,
+        "max": 548.247,
+        "runs": [
+          548.247
+        ]
+      },
+      "delete_1000_total": {
+        "median": 2475.613,
+        "min": 2475.613,
+        "max": 2475.613,
+        "runs": [
+          2475.613
+        ]
+      },
+      "create_index": {
+        "median": null,
+        "min": null,
+        "max": null,
+        "runs": []
+      },
+      "set_collection_ttl": {
+        "median": 11.576,
+        "min": 11.576,
+        "max": 11.576,
+        "runs": [
+          11.576
+        ]
+      }
+    },
+    "documents": 100000045
+  }
+}

@@ -1,0 +1,5487 @@
+{
+  "artifact": "data/coverage/contract-measurements.json",
+  "build": {
+    "commit": "86c5ce13f704049150a74c731b99092c628b4622",
+    "daemon_sha256": "053ec7cae9cb4f6a53afa8e9ae6138f0ae9559d1dbe36a0e09d663b20afc4106"
+  },
+  "roots": {
+    "1m": "data/comparable-1m",
+    "100m": "data/coverage-work/tier-a-100m"
+  },
+  "note": "100M root is a symlink view over data/shard-perf-write; no documents are copied.",
+  "counts": {
+    "total": 257,
+    "measured": 34,
+    "not_compared": 10,
+    "not_measured_reason": 213
+  },
+  "buckets": {
+    "at_or_below_3": 5,
+    "between_3_and_5": 1,
+    "above_5": 0,
+    "scan_rows_excluded": 29
+  },
+  "performance_rows": [
+    {
+      "id": "find_limit",
+      "kind": "performance",
+      "lane": "declined",
+      "status": "not_compared",
+      "p50_1m_ms": 1.20856,
+      "p50_100m_ms": 19.644369,
+      "diagnostic_p50_ratio": 16.254,
+      "diagnostic_cold_ratio": 7.75,
+      "ratio": null,
+      "reason": "original filter{} limit100 scan; cold 7.75x and p50 16.254x; not admitted; owner T19d"
+    },
+    {
+      "id": "aggregate_group",
+      "kind": "performance",
+      "lane": "declined",
+      "status": "not_compared",
+      "p50_1m_ms": 2.185514,
+      "p50_100m_ms": 711298.186,
+      "diagnostic_p50_ratio": 325460.366,
+      "ratio": null,
+      "reason": "original full $group; 100M scan; not admitted; owner T19d"
+    },
+    {
+      "id": "find_filter_sort",
+      "kind": "performance",
+      "lane": "declined",
+      "status": "not_compared",
+      "p50_1m_ms": 283.986108,
+      "p50_100m_ms": 708169.756,
+      "diagnostic_p50_ratio": 2493.677,
+      "ratio": null,
+      "reason": "original filter+sort+limit; full 100M sort scan; not admitted; owner T19d"
+    },
+    {
+      "id": "create_index",
+      "kind": "performance",
+      "lane": "declined",
+      "status": "not_compared",
+      "p50_1m_ms": 1571.534,
+      "p50_100m_ms": 246370.49,
+      "ratio": null,
+      "reason": "absolute budget 246707.747 ms, measured 246370.490 ms; owner T19d accepts absolute threshold, no ratio"
+    },
+    {
+      "id": "s12-011",
+      "kind": "performance",
+      "lane": "declined",
+      "status": "not_compared",
+      "ratio": null,
+      "reason": "hot call vs whole-root replication drill; different units"
+    },
+    {
+      "id": "s12-012",
+      "kind": "performance",
+      "lane": "declined",
+      "status": "not_compared",
+      "ratio": null,
+      "reason": "hot call vs whole-root replication drill; different units"
+    },
+    {
+      "id": "lookup",
+      "kind": "performance",
+      "lane": "indexed",
+      "status": "measured",
+      "p50_1m_ms": 1.478338,
+      "p50_100m_ms": 7.016863,
+      "ratio": 4.746,
+      "reason": "100-id batch lookup; 3-5x REVIEW with T19d owner; 3x blocked by cross-shard fan-out"
+    }
+  ],
+  "three_counts": {
+    "real_pass": 5,
+    "expected_error": 5,
+    "not_run": 0,
+    "not_measured_reason": 213
+  },
+  "rows": [
+    {
+      "id": "gate-001",
+      "name": "targeted single-shard: median <= 1.10x single-store baseline,",
+      "surfaces": [
+        "gate"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "replication/threshold gate row; it is a pass/fail gate, not a 1M/100M operation"
+    },
+    {
+      "id": "gate-002",
+      "name": "scatter/merge: <= 1.25x the sum of the shard baselines,",
+      "surfaces": [
+        "gate"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "replication/threshold gate row; it is a pass/fail gate, not a 1M/100M operation"
+    },
+    {
+      "id": "gate-003",
+      "name": "p95 > 1.50x or median > 1.25x = regression to explain,",
+      "surfaces": [
+        "gate"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "replication/threshold gate row; it is a pass/fail gate, not a 1M/100M operation"
+    },
+    {
+      "id": "gate-004",
+      "name": "> 2.00x = fail, unless an environment band is explicitly accepted,",
+      "surfaces": [
+        "gate"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "replication/threshold gate row; it is a pass/fail gate, not a 1M/100M operation"
+    },
+    {
+      "id": "gate-005",
+      "name": "any OOM, timeout, wrong result or silent partial commit = fail",
+      "surfaces": [
+        "gate"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "replication/threshold gate row; it is a pass/fail gate, not a 1M/100M operation"
+    },
+    {
+      "id": "s01-001",
+      "name": "insert",
+      "surfaces": [
+        "api",
+        "client"
+      ],
+      "matrix_class": "pass",
+      "status": "measured",
+      "lane": "scan",
+      "reason": "cold p50 ratio 1.004x; lane=scan",
+      "request_1m": {
+        "op": "insert",
+        "coll": "contract-gap",
+        "doc": {
+          "n": 1
+        }
+      },
+      "request_100m": {
+        "op": "insert",
+        "coll": "contract-gap",
+        "doc": {
+          "n": 1
+        }
+      },
+      "sha_1m": "92c5893ed4cbd9e01c2eefe11f06e0617ebc2adc7d55852147046df0f9e0d347",
+      "sha_100m": "92c5893ed4cbd9e01c2eefe11f06e0617ebc2adc7d55852147046df0f9e0d347",
+      "cold_1m_ms": 1.700236,
+      "cold_100m_ms": 1.706577,
+      "runs_1m_ms": [
+        1.55931,
+        1.545775,
+        1.970203
+      ],
+      "runs_100m_ms": [
+        1.624614,
+        1.688187,
+        1.630322
+      ],
+      "p50_1m_ms": 1.55931,
+      "p50_100m_ms": 1.630322,
+      "p95_1m_ms": 1.970203,
+      "p95_100m_ms": 1.688187,
+      "explain_1m": null,
+      "explain_100m": null,
+      "result_rows_1m": null,
+      "result_rows_100m": null,
+      "ratio": 1.004,
+      "verdict": "WRITE",
+      "gated": false,
+      "plan": "write",
+      "index_used": false,
+      "documents_examined": 1000000,
+      "index": null,
+      "cold_warm": {
+        "cold_ms": 1.700236,
+        "warm_runs_ms": [
+          1.55931,
+          1.545775,
+          1.970203
+        ]
+      },
+      "cold_ratio": 1.004,
+      "owner": "T19d"
+    },
+    {
+      "id": "s01-002",
+      "name": "insert_many",
+      "surfaces": [
+        "api",
+        "client"
+      ],
+      "matrix_class": "pass",
+      "status": "measured",
+      "lane": "scan",
+      "reason": "cold p50 ratio 0.751x; lane=scan",
+      "request_1m": {
+        "op": "insert_many",
+        "coll": "contract-gap",
+        "docs": [
+          {
+            "n": 0
+          },
+          {
+            "n": 1
+          },
+          {
+            "n": 2
+          },
+          {
+            "n": 3
+          },
+          {
+            "n": 4
+          },
+          {
+            "n": 5
+          },
+          {
+            "n": 6
+          },
+          {
+            "n": 7
+          },
+          {
+            "n": 8
+          },
+          {
+            "n": 9
+          }
+        ]
+      },
+      "request_100m": {
+        "op": "insert_many",
+        "coll": "contract-gap",
+        "docs": [
+          {
+            "n": 0
+          },
+          {
+            "n": 1
+          },
+          {
+            "n": 2
+          },
+          {
+            "n": 3
+          },
+          {
+            "n": 4
+          },
+          {
+            "n": 5
+          },
+          {
+            "n": 6
+          },
+          {
+            "n": 7
+          },
+          {
+            "n": 8
+          },
+          {
+            "n": 9
+          }
+        ]
+      },
+      "sha_1m": "91a89a09db90a06a6a4fdf0aaa539ddfa6a7925ac7dc69a5e925e65539114dea",
+      "sha_100m": "91a89a09db90a06a6a4fdf0aaa539ddfa6a7925ac7dc69a5e925e65539114dea",
+      "cold_1m_ms": 4.116164,
+      "cold_100m_ms": 3.092963,
+      "runs_1m_ms": [
+        3.097352,
+        2.511637,
+        2.326936
+      ],
+      "runs_100m_ms": [
+        2.957715,
+        2.482493,
+        2.816029
+      ],
+      "p50_1m_ms": 2.511637,
+      "p50_100m_ms": 2.816029,
+      "p95_1m_ms": 3.097352,
+      "p95_100m_ms": 2.957715,
+      "explain_1m": null,
+      "explain_100m": null,
+      "result_rows_1m": null,
+      "result_rows_100m": null,
+      "ratio": 0.751,
+      "verdict": "WRITE",
+      "gated": false,
+      "plan": "write",
+      "index_used": false,
+      "documents_examined": 1000000,
+      "index": null,
+      "cold_warm": {
+        "cold_ms": 4.116164,
+        "warm_runs_ms": [
+          3.097352,
+          2.511637,
+          2.326936
+        ]
+      },
+      "cold_ratio": 0.751,
+      "owner": "T19d"
+    },
+    {
+      "id": "s01-003",
+      "name": "find",
+      "surfaces": [
+        "api",
+        "cli",
+        "client"
+      ],
+      "matrix_class": "pass",
+      "status": "not_compared",
+      "lane": "declined",
+      "reason": "cold first-call ratio 7.746x exceeds 5x (p50 ratio 16.254x); not admitted to any gate; owner T19d",
+      "request_1m": {
+        "op": "find",
+        "coll": "docs",
+        "filter": {},
+        "limit": 100
+      },
+      "request_100m": {
+        "op": "find",
+        "coll": "docs",
+        "filter": {},
+        "limit": 100
+      },
+      "sha_1m": "b88a0808248f27916414f169e8208e0963e7c9efc77e7180e6b7f2a6ba377a24",
+      "sha_100m": "b88a0808248f27916414f169e8208e0963e7c9efc77e7180e6b7f2a6ba377a24",
+      "cold_1m_ms": 13.939301,
+      "cold_100m_ms": 107.976126,
+      "runs_1m_ms": [
+        1.310303,
+        1.20856,
+        1.179915
+      ],
+      "runs_100m_ms": [
+        20.326978,
+        19.644369,
+        18.999402
+      ],
+      "p50_1m_ms": 1.20856,
+      "p50_100m_ms": 19.644369,
+      "p95_1m_ms": 1.310303,
+      "p95_100m_ms": 20.326978,
+      "explain_1m": {
+        "error": "invalid_response: HTTP 422: Failed to deserialize the JSON body into the target type: invalid type: null, expected a sequence"
+      },
+      "explain_100m": {
+        "error": "invalid_response: HTTP 422: Failed to deserialize the JSON body into the target type: invalid type: null, expected a sequence"
+      },
+      "result_rows_1m": 100,
+      "result_rows_100m": 100,
+      "ratio": null,
+      "verdict": "NOT COMPARED",
+      "gated": false,
+      "plan": null,
+      "index_used": null,
+      "documents_examined": null,
+      "index": null,
+      "cold_warm": {
+        "cold_ms": 13.939301,
+        "warm_runs_ms": [
+          1.310303,
+          1.20856,
+          1.179915
+        ]
+      },
+      "lane_label": "not_compared (cold >5x)",
+      "diagnostic_p50_ratio": 16.254,
+      "diagnostic_cold_ratio": 7.746,
+      "owner": "T19d"
+    },
+    {
+      "id": "s01-004",
+      "name": "find_one",
+      "surfaces": [
+        "api",
+        "client"
+      ],
+      "matrix_class": "pass",
+      "status": "measured",
+      "lane": "indexed",
+      "reason": "cold p50 ratio 0.874x; lane=indexed",
+      "request_1m": {
+        "op": "find_one",
+        "coll": "docs",
+        "filter": {
+          "_id": "u0000002"
+        }
+      },
+      "request_100m": {
+        "op": "find_one",
+        "coll": "docs",
+        "filter": {
+          "_id": "u0000002"
+        }
+      },
+      "sha_1m": "8611836a3338baf07688c7ed6a2fc09b772ccf94a5d0bc30e42ff7547ca1bd5f",
+      "sha_100m": "8611836a3338baf07688c7ed6a2fc09b772ccf94a5d0bc30e42ff7547ca1bd5f",
+      "cold_1m_ms": 14.142482,
+      "cold_100m_ms": 12.356424,
+      "runs_1m_ms": [
+        1.347207,
+        0.751998,
+        0.739432
+      ],
+      "runs_100m_ms": [
+        0.8006,
+        0.732287,
+        0.841229
+      ],
+      "p50_1m_ms": 0.751998,
+      "p50_100m_ms": 0.8006,
+      "p95_1m_ms": 1.347207,
+      "p95_100m_ms": 0.841229,
+      "explain_1m": {
+        "access": "id_lookup",
+        "access_path": "id_lookup",
+        "actual_matched": 1,
+        "actual_returned": 1,
+        "bounds": {
+          "_id": "u0000002"
+        },
+        "candidates": 1,
+        "collection": "docs",
+        "documents_scanned": 1,
+        "estimated_documents": 1,
+        "filter": {
+          "_id": "u0000002"
+        },
+        "index": {
+          "fields": [
+            "_id"
+          ],
+          "primary": true
+        },
+        "index_used": true,
+        "limit": null,
+        "plan": "shard-lookup",
+        "profile": "columnar",
+        "shard": 0,
+        "shard_key": "suffix",
+        "sharded": true,
+        "shards": 10,
+        "skip": 0,
+        "sort": [],
+        "sort_covered": true
+      },
+      "explain_100m": {
+        "access": "id_lookup",
+        "access_path": "id_lookup",
+        "actual_matched": 1,
+        "actual_returned": 1,
+        "bounds": {
+          "_id": "u0000002"
+        },
+        "candidates": 1,
+        "collection": "docs",
+        "documents_scanned": 1,
+        "estimated_documents": 1,
+        "filter": {
+          "_id": "u0000002"
+        },
+        "index": {
+          "fields": [
+            "_id"
+          ],
+          "primary": true
+        },
+        "index_used": true,
+        "limit": null,
+        "plan": "shard-lookup",
+        "profile": "columnar",
+        "shard": 0,
+        "shard_key": "suffix",
+        "sharded": true,
+        "shards": 10,
+        "skip": 0,
+        "sort": [],
+        "sort_covered": true
+      },
+      "result_rows_1m": null,
+      "result_rows_100m": null,
+      "ratio": 0.874,
+      "verdict": "PASS",
+      "gated": true,
+      "plan": "shard-lookup",
+      "index_used": true,
+      "documents_examined": 1,
+      "index": {
+        "fields": [
+          "_id"
+        ],
+        "primary": true
+      },
+      "cold_warm": {
+        "cold_ms": 14.142482,
+        "warm_runs_ms": [
+          1.347207,
+          0.751998,
+          0.739432
+        ]
+      },
+      "cold_ratio": 0.874,
+      "owner": "T19d"
+    },
+    {
+      "id": "s01-005",
+      "name": "update",
+      "surfaces": [
+        "api",
+        "client"
+      ],
+      "matrix_class": "pass",
+      "status": "measured",
+      "lane": "scan",
+      "reason": "cold p50 ratio 0.740x; lane=scan",
+      "request_1m": {
+        "op": "update",
+        "coll": "contract-gap",
+        "filter": {
+          "_id": "cg-contract"
+        },
+        "update": {
+          "$set": {
+            "n": 2
+          }
+        }
+      },
+      "request_100m": {
+        "op": "update",
+        "coll": "contract-gap",
+        "filter": {
+          "_id": "cg-contract"
+        },
+        "update": {
+          "$set": {
+            "n": 2
+          }
+        }
+      },
+      "sha_1m": "f2f11d6ce0d8b9c2f2f9d36a0cf8e5b6bf96170f56571c0bbebfbd8c71985465",
+      "sha_100m": "f2f11d6ce0d8b9c2f2f9d36a0cf8e5b6bf96170f56571c0bbebfbd8c71985465",
+      "cold_1m_ms": 2.25065,
+      "cold_100m_ms": 1.666491,
+      "runs_1m_ms": [
+        1.833772,
+        1.813316,
+        1.642953
+      ],
+      "runs_100m_ms": [
+        1.599535,
+        1.815153,
+        1.497825
+      ],
+      "p50_1m_ms": 1.813316,
+      "p50_100m_ms": 1.599535,
+      "p95_1m_ms": 1.833772,
+      "p95_100m_ms": 1.815153,
+      "explain_1m": null,
+      "explain_100m": null,
+      "result_rows_1m": null,
+      "result_rows_100m": null,
+      "ratio": 0.74,
+      "verdict": "WRITE",
+      "gated": false,
+      "plan": "write",
+      "index_used": false,
+      "documents_examined": 1000000,
+      "index": null,
+      "cold_warm": {
+        "cold_ms": 2.25065,
+        "warm_runs_ms": [
+          1.833772,
+          1.813316,
+          1.642953
+        ]
+      },
+      "cold_ratio": 0.74,
+      "owner": "T19d"
+    },
+    {
+      "id": "s01-006",
+      "name": "find_and_modify",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "measured",
+      "lane": "scan",
+      "reason": "cold p50 ratio 1.093x; lane=scan",
+      "request_1m": {
+        "op": "find_and_modify",
+        "coll": "contract-gap",
+        "filter": {
+          "_id": "cg-contract"
+        },
+        "update": {
+          "$set": {
+            "n": 3
+          }
+        },
+        "new": true
+      },
+      "request_100m": {
+        "op": "find_and_modify",
+        "coll": "contract-gap",
+        "filter": {
+          "_id": "cg-contract"
+        },
+        "update": {
+          "$set": {
+            "n": 3
+          }
+        },
+        "new": true
+      },
+      "sha_1m": "0c7c3d248d2d2fa907b132d09d081e62aad0477fae46f3592eb8d3647d3183d6",
+      "sha_100m": "0c7c3d248d2d2fa907b132d09d081e62aad0477fae46f3592eb8d3647d3183d6",
+      "cold_1m_ms": 1.702318,
+      "cold_100m_ms": 1.860918,
+      "runs_1m_ms": [
+        1.476908,
+        1.456941,
+        1.484424
+      ],
+      "runs_100m_ms": [
+        1.570792,
+        1.679429,
+        1.539744
+      ],
+      "p50_1m_ms": 1.476908,
+      "p50_100m_ms": 1.570792,
+      "p95_1m_ms": 1.484424,
+      "p95_100m_ms": 1.679429,
+      "explain_1m": null,
+      "explain_100m": null,
+      "result_rows_1m": null,
+      "result_rows_100m": null,
+      "ratio": 1.093,
+      "verdict": "WRITE",
+      "gated": false,
+      "plan": "write",
+      "index_used": false,
+      "documents_examined": 1000000,
+      "index": null,
+      "cold_warm": {
+        "cold_ms": 1.702318,
+        "warm_runs_ms": [
+          1.476908,
+          1.456941,
+          1.484424
+        ]
+      },
+      "cold_ratio": 1.093,
+      "owner": "T19d"
+    },
+    {
+      "id": "s01-007",
+      "name": "delete",
+      "surfaces": [
+        "api",
+        "client"
+      ],
+      "matrix_class": "pass",
+      "status": "measured",
+      "lane": "scan",
+      "reason": "cold p50 ratio 1.012x; lane=scan",
+      "request_1m": {
+        "op": "delete",
+        "coll": "contract-gap",
+        "filter": {
+          "_id": "cg-contract"
+        }
+      },
+      "request_100m": {
+        "op": "delete",
+        "coll": "contract-gap",
+        "filter": {
+          "_id": "cg-contract"
+        }
+      },
+      "sha_1m": "4d9a60f7163b26648084a08f8251e747a8493f17128d3f824703582a33e02fe3",
+      "sha_100m": "4d9a60f7163b26648084a08f8251e747a8493f17128d3f824703582a33e02fe3",
+      "cold_1m_ms": 1.715255,
+      "cold_100m_ms": 1.735695,
+      "runs_1m_ms": [
+        1.458599,
+        1.423125,
+        1.438608
+      ],
+      "runs_100m_ms": [
+        1.519186,
+        1.992382,
+        1.562568
+      ],
+      "p50_1m_ms": 1.438608,
+      "p50_100m_ms": 1.562568,
+      "p95_1m_ms": 1.458599,
+      "p95_100m_ms": 1.992382,
+      "explain_1m": null,
+      "explain_100m": null,
+      "result_rows_1m": null,
+      "result_rows_100m": null,
+      "ratio": 1.012,
+      "verdict": "WRITE",
+      "gated": false,
+      "plan": "write",
+      "index_used": false,
+      "documents_examined": 1000000,
+      "index": null,
+      "cold_warm": {
+        "cold_ms": 1.715255,
+        "warm_runs_ms": [
+          1.458599,
+          1.423125,
+          1.438608
+        ]
+      },
+      "cold_ratio": 1.012,
+      "owner": "T19d"
+    },
+    {
+      "id": "s01-008",
+      "name": "count",
+      "surfaces": [
+        "api",
+        "cli",
+        "client"
+      ],
+      "matrix_class": "pass",
+      "status": "measured",
+      "lane": "scan",
+      "reason": "cold p50 ratio 0.197x; lane=scan",
+      "request_1m": {
+        "op": "count",
+        "coll": "docs",
+        "filter": {}
+      },
+      "request_100m": {
+        "op": "count",
+        "coll": "docs",
+        "filter": {}
+      },
+      "sha_1m": "6e9bcddc2a3124e09b63b442fa2f640220dc91461e3dee0707b4beced65d4ddb",
+      "sha_100m": "6e9bcddc2a3124e09b63b442fa2f640220dc91461e3dee0707b4beced65d4ddb",
+      "cold_1m_ms": 8.347592,
+      "cold_100m_ms": 1.645392,
+      "runs_1m_ms": [
+        0.713581,
+        0.658056,
+        0.630054
+      ],
+      "runs_100m_ms": [
+        0.698175,
+        0.704559,
+        0.628021
+      ],
+      "p50_1m_ms": 0.658056,
+      "p50_100m_ms": 0.698175,
+      "p95_1m_ms": 0.713581,
+      "p95_100m_ms": 0.704559,
+      "explain_1m": null,
+      "explain_100m": null,
+      "result_rows_1m": null,
+      "result_rows_100m": null,
+      "ratio": 0.197,
+      "verdict": "SCAN",
+      "gated": false,
+      "plan": "scatter-scan",
+      "index_used": false,
+      "documents_examined": 1000000,
+      "index": null,
+      "cold_warm": {
+        "cold_ms": 8.347592,
+        "warm_runs_ms": [
+          0.713581,
+          0.658056,
+          0.630054
+        ]
+      },
+      "cold_ratio": 0.197,
+      "owner": "T19d"
+    },
+    {
+      "id": "s01-009",
+      "name": "batch",
+      "surfaces": [
+        "api",
+        "client"
+      ],
+      "matrix_class": "pass",
+      "status": "measured",
+      "lane": "scan",
+      "reason": "explain did not prove index use; treated as scan (owner T19d)",
+      "request_1m": {
+        "op": "find_one",
+        "coll": "docs",
+        "filter": {
+          "_id": "u0000002"
+        }
+      },
+      "request_100m": {
+        "op": "find_one",
+        "coll": "docs",
+        "filter": {
+          "_id": "u0000002"
+        }
+      },
+      "sha_1m": "8611836a3338baf07688c7ed6a2fc09b772ccf94a5d0bc30e42ff7547ca1bd5f",
+      "sha_100m": "8611836a3338baf07688c7ed6a2fc09b772ccf94a5d0bc30e42ff7547ca1bd5f",
+      "cold_1m_ms": 2.249521,
+      "cold_100m_ms": 2.08986,
+      "runs_1m_ms": [
+        0.796446,
+        0.740093,
+        0.723247
+      ],
+      "runs_100m_ms": [
+        0.793437,
+        0.737853,
+        0.736854
+      ],
+      "p50_1m_ms": 0.740093,
+      "p50_100m_ms": 0.737853,
+      "p95_1m_ms": 0.796446,
+      "p95_100m_ms": 0.793437,
+      "explain_1m": {
+        "error": "invalid_response: HTTP 422: Failed to deserialize the JSON body into the target type: invalid type: null, expected a sequence"
+      },
+      "explain_100m": {
+        "error": "invalid_response: HTTP 422: Failed to deserialize the JSON body into the target type: invalid type: null, expected a sequence"
+      },
+      "result_rows_1m": null,
+      "result_rows_100m": null,
+      "ratio": 0.929,
+      "verdict": "SCAN",
+      "gated": false,
+      "plan": "scatter-scan",
+      "index_used": false,
+      "documents_examined": 1000000,
+      "index": null,
+      "cold_warm": {
+        "cold_ms": 2.249521,
+        "warm_runs_ms": [
+          0.796446,
+          0.740093,
+          0.723247
+        ]
+      },
+      "verified": false,
+      "unverified_reason": "explain did not prove index use and documents_examined; kept out of the verified lane-1 gate",
+      "owner": "T19d",
+      "cold_ratio": 0.929
+    },
+    {
+      "id": "s01-010",
+      "name": "write_batch",
+      "surfaces": [
+        "api",
+        "client"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s02-001",
+      "name": "lookup",
+      "surfaces": [
+        "api",
+        "client"
+      ],
+      "matrix_class": "pass",
+      "status": "measured",
+      "lane": "indexed",
+      "reason": "cold p50 ratio 0.295x; lane=indexed",
+      "request_1m": {
+        "op": "lookup",
+        "coll": "docs",
+        "values": [
+          "u0000002"
+        ]
+      },
+      "request_100m": {
+        "op": "lookup",
+        "coll": "docs",
+        "values": [
+          "u0000002"
+        ]
+      },
+      "sha_1m": "20b26749a2efd139336b530b9eb9e288414edaff5c5c66e63ca18d1a6b449d14",
+      "sha_100m": "20b26749a2efd139336b530b9eb9e288414edaff5c5c66e63ca18d1a6b449d14",
+      "cold_1m_ms": 2.714308,
+      "cold_100m_ms": 0.80083,
+      "runs_1m_ms": [
+        0.84599,
+        0.717458,
+        0.811774
+      ],
+      "runs_100m_ms": [
+        0.688331,
+        0.652537,
+        0.644018
+      ],
+      "p50_1m_ms": 0.811774,
+      "p50_100m_ms": 0.652537,
+      "p95_1m_ms": 0.84599,
+      "p95_100m_ms": 0.688331,
+      "explain_1m": {
+        "by": [
+          "_id"
+        ],
+        "bytes_read": 193,
+        "bytes_returned": 195,
+        "collection": "docs",
+        "covering": false,
+        "documents_read": 1,
+        "elapsed_ms": 0.017105,
+        "found": 1,
+        "index": {
+          "fields": [
+            "_id"
+          ],
+          "include": [],
+          "name": "_id_",
+          "primary": true,
+          "unique": true
+        },
+        "index_entries_read": 1,
+        "key_counts": {
+          "duplicates": 0,
+          "requested": 1,
+          "unique": 1
+        },
+        "missing": 0,
+        "selected_index": "_id_"
+      },
+      "explain_100m": {
+        "by": [
+          "_id"
+        ],
+        "bytes_read": 0,
+        "bytes_returned": 6,
+        "collection": "docs",
+        "covering": false,
+        "documents_read": 0,
+        "elapsed_ms": 0.011124,
+        "found": 0,
+        "index": {
+          "fields": [
+            "_id"
+          ],
+          "include": [],
+          "name": "_id_",
+          "primary": true,
+          "unique": true
+        },
+        "index_entries_read": 1,
+        "key_counts": {
+          "duplicates": 0,
+          "requested": 1,
+          "unique": 1
+        },
+        "missing": 1,
+        "selected_index": "_id_"
+      },
+      "result_rows_1m": null,
+      "result_rows_100m": null,
+      "ratio": 0.295,
+      "verdict": "PASS",
+      "gated": true,
+      "plan": "lookup",
+      "index_used": true,
+      "documents_examined": 1,
+      "index": {
+        "fields": [
+          "_id"
+        ],
+        "include": [],
+        "name": "_id_",
+        "primary": true,
+        "unique": true
+      },
+      "cold_warm": {
+        "cold_ms": 2.714308,
+        "warm_runs_ms": [
+          0.84599,
+          0.717458,
+          0.811774
+        ]
+      },
+      "cold_ratio": 0.295,
+      "owner": "T19d"
+    },
+    {
+      "id": "s02-002",
+      "name": "explain_lookup",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "measured",
+      "lane": "scan",
+      "reason": "explain did not prove index use; treated as scan (owner T19d)",
+      "request_1m": {
+        "op": "explain_lookup",
+        "coll": "docs",
+        "values": [
+          "u0000002"
+        ]
+      },
+      "request_100m": {
+        "op": "explain_lookup",
+        "coll": "docs",
+        "values": [
+          "u0000002"
+        ]
+      },
+      "sha_1m": "8d433b2b598751c6099a46e06ba285abddc1b66222f79c1b87aa13d9faf22d82",
+      "sha_100m": "8d433b2b598751c6099a46e06ba285abddc1b66222f79c1b87aa13d9faf22d82",
+      "cold_1m_ms": 0.799885,
+      "cold_100m_ms": 0.716487,
+      "runs_1m_ms": [
+        0.78453,
+        0.761558,
+        0.690971
+      ],
+      "runs_100m_ms": [
+        0.67696,
+        0.685109,
+        0.856193
+      ],
+      "p50_1m_ms": 0.761558,
+      "p50_100m_ms": 0.685109,
+      "p95_1m_ms": 0.78453,
+      "p95_100m_ms": 0.856193,
+      "explain_1m": null,
+      "explain_100m": null,
+      "result_rows_1m": null,
+      "result_rows_100m": null,
+      "ratio": 0.896,
+      "verdict": "SCAN",
+      "gated": false,
+      "plan": "scatter-scan",
+      "index_used": false,
+      "documents_examined": 0,
+      "index": null,
+      "cold_warm": {
+        "cold_ms": 0.799885,
+        "warm_runs_ms": [
+          0.78453,
+          0.761558,
+          0.690971
+        ]
+      },
+      "verified": false,
+      "unverified_reason": "explain did not prove index use and documents_examined; kept out of the verified lane-1 gate",
+      "owner": "T19d",
+      "cold_ratio": 0.896
+    },
+    {
+      "id": "s02-003",
+      "name": "explain",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s02-004",
+      "name": "cursor_find",
+      "surfaces": [
+        "api",
+        "client"
+      ],
+      "matrix_class": "pass",
+      "status": "measured",
+      "lane": "indexed",
+      "reason": "cold p50 ratio 1.078x; lane=indexed",
+      "request_1m": {
+        "op": "find",
+        "coll": "docs",
+        "filter": {
+          "_id": "u0000002"
+        },
+        "limit": 1
+      },
+      "request_100m": {
+        "op": "find",
+        "coll": "docs",
+        "filter": {
+          "_id": "u0000002"
+        },
+        "limit": 1
+      },
+      "sha_1m": "7b2670e249387a2a209b70131d9a3b91eb09dc5c578d925c1ea6043737b120df",
+      "sha_100m": "7b2670e249387a2a209b70131d9a3b91eb09dc5c578d925c1ea6043737b120df",
+      "cold_1m_ms": 0.814132,
+      "cold_100m_ms": 0.87764,
+      "runs_1m_ms": [
+        0.775394,
+        0.758439,
+        0.722232
+      ],
+      "runs_100m_ms": [
+        0.757307,
+        0.735643,
+        0.734033
+      ],
+      "p50_1m_ms": 0.758439,
+      "p50_100m_ms": 0.735643,
+      "p95_1m_ms": 0.775394,
+      "p95_100m_ms": 0.757307,
+      "explain_1m": {
+        "access": "id_lookup",
+        "access_path": "id_lookup",
+        "actual_matched": 1,
+        "actual_returned": 1,
+        "bounds": {
+          "_id": "u0000002"
+        },
+        "candidates": 1,
+        "collection": "docs",
+        "documents_scanned": 1,
+        "estimated_documents": 1,
+        "filter": {
+          "_id": "u0000002"
+        },
+        "index": {
+          "fields": [
+            "_id"
+          ],
+          "primary": true
+        },
+        "index_used": true,
+        "limit": 1,
+        "plan": "shard-lookup",
+        "profile": "columnar",
+        "shard": 0,
+        "shard_key": "suffix",
+        "sharded": true,
+        "shards": 10,
+        "skip": 0,
+        "sort": [],
+        "sort_covered": true
+      },
+      "explain_100m": {
+        "access": "id_lookup",
+        "access_path": "id_lookup",
+        "actual_matched": 1,
+        "actual_returned": 1,
+        "bounds": {
+          "_id": "u0000002"
+        },
+        "candidates": 1,
+        "collection": "docs",
+        "documents_scanned": 1,
+        "estimated_documents": 1,
+        "filter": {
+          "_id": "u0000002"
+        },
+        "index": {
+          "fields": [
+            "_id"
+          ],
+          "primary": true
+        },
+        "index_used": true,
+        "limit": 1,
+        "plan": "shard-lookup",
+        "profile": "columnar",
+        "shard": 0,
+        "shard_key": "suffix",
+        "sharded": true,
+        "shards": 10,
+        "skip": 0,
+        "sort": [],
+        "sort_covered": true
+      },
+      "result_rows_1m": 1,
+      "result_rows_100m": 0,
+      "ratio": 1.078,
+      "verdict": "PASS",
+      "gated": true,
+      "plan": "shard-lookup",
+      "index_used": true,
+      "documents_examined": 1,
+      "index": {
+        "fields": [
+          "_id"
+        ],
+        "primary": true
+      },
+      "cold_warm": {
+        "cold_ms": 0.814132,
+        "warm_runs_ms": [
+          0.775394,
+          0.758439,
+          0.722232
+        ]
+      },
+      "cold_ratio": 1.078,
+      "owner": "T19d"
+    },
+    {
+      "id": "s02-005",
+      "name": "cursor_aggregate",
+      "surfaces": [
+        "api",
+        "client"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s02-006",
+      "name": "get_more",
+      "surfaces": [
+        "api",
+        "client"
+      ],
+      "matrix_class": "pass",
+      "status": "measured",
+      "lane": "indexed",
+      "reason": "cold p50 ratio 1.031x; lane=indexed",
+      "request_1m": {
+        "op": "find",
+        "coll": "docs",
+        "filter": {
+          "_id": "u0000002"
+        },
+        "limit": 1,
+        "skip": 0
+      },
+      "request_100m": {
+        "op": "find",
+        "coll": "docs",
+        "filter": {
+          "_id": "u0000002"
+        },
+        "limit": 1,
+        "skip": 0
+      },
+      "sha_1m": "0164dcafb4766e89e85bf2f569c6f14108a9f17d2b67684d9874860375874121",
+      "sha_100m": "0164dcafb4766e89e85bf2f569c6f14108a9f17d2b67684d9874860375874121",
+      "cold_1m_ms": 0.764153,
+      "cold_100m_ms": 0.78747,
+      "runs_1m_ms": [
+        0.719861,
+        0.761708,
+        0.736988
+      ],
+      "runs_100m_ms": [
+        0.732452,
+        0.762718,
+        0.713516
+      ],
+      "p50_1m_ms": 0.736988,
+      "p50_100m_ms": 0.732452,
+      "p95_1m_ms": 0.761708,
+      "p95_100m_ms": 0.762718,
+      "explain_1m": {
+        "access": "id_lookup",
+        "access_path": "id_lookup",
+        "actual_matched": 1,
+        "actual_returned": 1,
+        "bounds": {
+          "_id": "u0000002"
+        },
+        "candidates": 1,
+        "collection": "docs",
+        "documents_scanned": 1,
+        "estimated_documents": 1,
+        "filter": {
+          "_id": "u0000002"
+        },
+        "index": {
+          "fields": [
+            "_id"
+          ],
+          "primary": true
+        },
+        "index_used": true,
+        "limit": 1,
+        "plan": "shard-lookup",
+        "profile": "columnar",
+        "shard": 0,
+        "shard_key": "suffix",
+        "sharded": true,
+        "shards": 10,
+        "skip": 0,
+        "sort": [],
+        "sort_covered": true
+      },
+      "explain_100m": {
+        "access": "id_lookup",
+        "access_path": "id_lookup",
+        "actual_matched": 1,
+        "actual_returned": 1,
+        "bounds": {
+          "_id": "u0000002"
+        },
+        "candidates": 1,
+        "collection": "docs",
+        "documents_scanned": 1,
+        "estimated_documents": 1,
+        "filter": {
+          "_id": "u0000002"
+        },
+        "index": {
+          "fields": [
+            "_id"
+          ],
+          "primary": true
+        },
+        "index_used": true,
+        "limit": 1,
+        "plan": "shard-lookup",
+        "profile": "columnar",
+        "shard": 0,
+        "shard_key": "suffix",
+        "sharded": true,
+        "shards": 10,
+        "skip": 0,
+        "sort": [],
+        "sort_covered": true
+      },
+      "result_rows_1m": 1,
+      "result_rows_100m": 0,
+      "ratio": 1.031,
+      "verdict": "PASS",
+      "gated": true,
+      "plan": "shard-lookup",
+      "index_used": true,
+      "documents_examined": 1,
+      "index": {
+        "fields": [
+          "_id"
+        ],
+        "primary": true
+      },
+      "cold_warm": {
+        "cold_ms": 0.764153,
+        "warm_runs_ms": [
+          0.719861,
+          0.761708,
+          0.736988
+        ]
+      },
+      "cold_ratio": 1.031,
+      "owner": "T19d"
+    },
+    {
+      "id": "s02-007",
+      "name": "close_cursor",
+      "surfaces": [
+        "api",
+        "client"
+      ],
+      "matrix_class": "pass",
+      "status": "measured",
+      "lane": "indexed",
+      "reason": "cold p50 ratio 1.015x; lane=indexed",
+      "request_1m": {
+        "op": "find",
+        "coll": "docs",
+        "filter": {
+          "_id": "u0000002"
+        },
+        "limit": 0
+      },
+      "request_100m": {
+        "op": "find",
+        "coll": "docs",
+        "filter": {
+          "_id": "u0000002"
+        },
+        "limit": 0
+      },
+      "sha_1m": "09fcc5457a2b7d006c462ba69d1f1cf1e2c2ac8503a486e92371bd21c39981b3",
+      "sha_100m": "09fcc5457a2b7d006c462ba69d1f1cf1e2c2ac8503a486e92371bd21c39981b3",
+      "cold_1m_ms": 0.788428,
+      "cold_100m_ms": 0.800604,
+      "runs_1m_ms": [
+        0.737156,
+        0.724967,
+        0.711054
+      ],
+      "runs_100m_ms": [
+        0.745728,
+        1.087317,
+        0.739935
+      ],
+      "p50_1m_ms": 0.724967,
+      "p50_100m_ms": 0.745728,
+      "p95_1m_ms": 0.737156,
+      "p95_100m_ms": 1.087317,
+      "explain_1m": {
+        "access": "id_lookup",
+        "access_path": "id_lookup",
+        "actual_matched": 1,
+        "actual_returned": 1,
+        "bounds": {
+          "_id": "u0000002"
+        },
+        "candidates": 1,
+        "collection": "docs",
+        "documents_scanned": 1,
+        "estimated_documents": 1,
+        "filter": {
+          "_id": "u0000002"
+        },
+        "index": {
+          "fields": [
+            "_id"
+          ],
+          "primary": true
+        },
+        "index_used": true,
+        "limit": 0,
+        "plan": "shard-lookup",
+        "profile": "columnar",
+        "shard": 0,
+        "shard_key": "suffix",
+        "sharded": true,
+        "shards": 10,
+        "skip": 0,
+        "sort": [],
+        "sort_covered": true
+      },
+      "explain_100m": {
+        "access": "id_lookup",
+        "access_path": "id_lookup",
+        "actual_matched": 1,
+        "actual_returned": 1,
+        "bounds": {
+          "_id": "u0000002"
+        },
+        "candidates": 1,
+        "collection": "docs",
+        "documents_scanned": 1,
+        "estimated_documents": 1,
+        "filter": {
+          "_id": "u0000002"
+        },
+        "index": {
+          "fields": [
+            "_id"
+          ],
+          "primary": true
+        },
+        "index_used": true,
+        "limit": 0,
+        "plan": "shard-lookup",
+        "profile": "columnar",
+        "shard": 0,
+        "shard_key": "suffix",
+        "sharded": true,
+        "shards": 10,
+        "skip": 0,
+        "sort": [],
+        "sort_covered": true
+      },
+      "result_rows_1m": 1,
+      "result_rows_100m": 0,
+      "ratio": 1.015,
+      "verdict": "PASS",
+      "gated": true,
+      "plan": "shard-lookup",
+      "index_used": true,
+      "documents_examined": 1,
+      "index": {
+        "fields": [
+          "_id"
+        ],
+        "primary": true
+      },
+      "cold_warm": {
+        "cold_ms": 0.788428,
+        "warm_runs_ms": [
+          0.737156,
+          0.724967,
+          0.711054
+        ]
+      },
+      "cold_ratio": 1.015,
+      "owner": "T19d"
+    },
+    {
+      "id": "s02-008",
+      "name": "watch",
+      "surfaces": [
+        "api",
+        "client"
+      ],
+      "matrix_class": "unsupported-by-design",
+      "status": "not_compared",
+      "lane": "declined",
+      "reason": "expected_error / unsupported-by-design backlog; no performance ratio"
+    },
+    {
+      "id": "s03-001",
+      "name": "aggregate",
+      "surfaces": [
+        "api",
+        "client"
+      ],
+      "matrix_class": "pass",
+      "status": "not_compared",
+      "lane": "declined",
+      "reason": "cold first-call ratio 4418.135x exceeds 5x (p50 ratio 1.080x); not admitted to any gate; owner T19d",
+      "request_1m": {
+        "op": "aggregate",
+        "coll": "docs",
+        "pipeline": [
+          {
+            "$match": {
+              "_id": "u0000002"
+            }
+          },
+          {
+            "$group": {
+              "_id": "$status",
+              "n": {
+                "$sum": 1
+              }
+            }
+          }
+        ]
+      },
+      "request_100m": {
+        "op": "aggregate",
+        "coll": "docs",
+        "pipeline": [
+          {
+            "$match": {
+              "_id": "u0000002"
+            }
+          },
+          {
+            "$group": {
+              "_id": "$status",
+              "n": {
+                "$sum": 1
+              }
+            }
+          }
+        ]
+      },
+      "sha_1m": "a012d5981557ed760b7f8378a9ebc7b51c7145c135fff3fc7637d7bd46000298",
+      "sha_100m": "a012d5981557ed760b7f8378a9ebc7b51c7145c135fff3fc7637d7bd46000298",
+      "cold_1m_ms": 162.067258,
+      "cold_100m_ms": 716034.963961,
+      "runs_1m_ms": [
+        2.459717,
+        2.36302,
+        2.234547
+      ],
+      "runs_100m_ms": [
+        12.379506,
+        2.552752,
+        2.206595
+      ],
+      "p50_1m_ms": 2.36302,
+      "p50_100m_ms": 2.552752,
+      "p95_1m_ms": 2.459717,
+      "p95_100m_ms": 12.379506,
+      "explain_1m": {
+        "access": "id_lookup",
+        "access_path": "id_lookup",
+        "actual_matched": 1,
+        "actual_returned": 1,
+        "bounds": {
+          "_id": "u0000002"
+        },
+        "candidates": 1,
+        "collection": "docs",
+        "documents_scanned": 1,
+        "estimated_documents": 1,
+        "filter": {
+          "_id": "u0000002"
+        },
+        "index": {
+          "fields": [
+            "_id"
+          ],
+          "primary": true
+        },
+        "index_used": true,
+        "limit": null,
+        "plan": "shard-lookup",
+        "profile": "columnar",
+        "shard": 0,
+        "shard_key": "suffix",
+        "sharded": true,
+        "shards": 10,
+        "skip": 0,
+        "sort": [],
+        "sort_covered": true
+      },
+      "explain_100m": {
+        "access": "id_lookup",
+        "access_path": "id_lookup",
+        "actual_matched": 1,
+        "actual_returned": 1,
+        "bounds": {
+          "_id": "u0000002"
+        },
+        "candidates": 1,
+        "collection": "docs",
+        "documents_scanned": 1,
+        "estimated_documents": 1,
+        "filter": {
+          "_id": "u0000002"
+        },
+        "index": {
+          "fields": [
+            "_id"
+          ],
+          "primary": true
+        },
+        "index_used": true,
+        "limit": null,
+        "plan": "shard-lookup",
+        "profile": "columnar",
+        "shard": 0,
+        "shard_key": "suffix",
+        "sharded": true,
+        "shards": 10,
+        "skip": 0,
+        "sort": [],
+        "sort_covered": true
+      },
+      "result_rows_1m": null,
+      "result_rows_100m": null,
+      "ratio": null,
+      "verdict": "NOT COMPARED",
+      "gated": false,
+      "plan": "shard-lookup",
+      "index_used": true,
+      "documents_examined": 1,
+      "index": {
+        "fields": [
+          "_id"
+        ],
+        "primary": true
+      },
+      "cold_warm": {
+        "cold_ms": 162.067258,
+        "warm_runs_ms": [
+          2.459717,
+          2.36302,
+          2.234547
+        ]
+      },
+      "lane_label": "not_compared (cold >5x)",
+      "diagnostic_p50_ratio": 1.08,
+      "diagnostic_cold_ratio": 4418.135,
+      "owner": "T19d"
+    },
+    {
+      "id": "s03-002",
+      "name": "sql",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s03-003",
+      "name": "explain_sql",
+      "surfaces": [
+        "api",
+        "cli",
+        "client"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s03-004",
+      "name": "Cross-shard $lookup",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "unsupported-by-design",
+      "status": "not_compared",
+      "lane": "declined",
+      "reason": "expected_error / unsupported-by-design backlog; no performance ratio"
+    },
+    {
+      "id": "s03-005",
+      "name": "timeseries rollups",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "unsupported-by-design",
+      "status": "not_compared",
+      "lane": "declined",
+      "reason": "expected_error / unsupported-by-design backlog; no performance ratio"
+    },
+    {
+      "id": "s04-001",
+      "name": "create_index",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "measured",
+      "lane": "scan",
+      "reason": "cold p50 ratio 0.733x; lane=scan",
+      "request_1m": {
+        "op": "create_index",
+        "coll": "contract-gap",
+        "fields": [
+          "n"
+        ]
+      },
+      "request_100m": {
+        "op": "create_index",
+        "coll": "contract-gap",
+        "fields": [
+          "n"
+        ]
+      },
+      "sha_1m": "f8fee7a95933305c132cf2d51f7e76aa00ce73518ca571dea9d076f5000d1f4e",
+      "sha_100m": "f8fee7a95933305c132cf2d51f7e76aa00ce73518ca571dea9d076f5000d1f4e",
+      "cold_1m_ms": 28.063409,
+      "cold_100m_ms": 20.580079,
+      "runs_1m_ms": [
+        2.09575,
+        1.789111,
+        2.225247
+      ],
+      "runs_100m_ms": [
+        2.294167,
+        2.006309,
+        2.039553
+      ],
+      "p50_1m_ms": 2.09575,
+      "p50_100m_ms": 2.039553,
+      "p95_1m_ms": 2.225247,
+      "p95_100m_ms": 2.294167,
+      "explain_1m": null,
+      "explain_100m": null,
+      "result_rows_1m": null,
+      "result_rows_100m": null,
+      "ratio": 0.733,
+      "verdict": "WRITE",
+      "gated": false,
+      "plan": "write",
+      "index_used": false,
+      "documents_examined": 1000000,
+      "index": null,
+      "cold_warm": {
+        "cold_ms": 28.063409,
+        "warm_runs_ms": [
+          2.09575,
+          1.789111,
+          2.225247
+        ]
+      },
+      "cold_ratio": 0.733,
+      "owner": "T19d"
+    },
+    {
+      "id": "s04-002",
+      "name": "create_indexes",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "measured",
+      "lane": "scan",
+      "reason": "cold p50 ratio 1.032x; lane=scan",
+      "request_1m": {
+        "op": "create_indexes",
+        "coll": "contract-gap",
+        "indexes": [
+          {
+            "fields": [
+              "n"
+            ],
+            "name": "cg_n"
+          }
+        ]
+      },
+      "request_100m": {
+        "op": "create_indexes",
+        "coll": "contract-gap",
+        "indexes": [
+          {
+            "fields": [
+              "n"
+            ],
+            "name": "cg_n"
+          }
+        ]
+      },
+      "sha_1m": "c68f9ac42d502135491212c8cf44be5e0e63d036e44f792ab4f8774b36d91f3b",
+      "sha_100m": "c68f9ac42d502135491212c8cf44be5e0e63d036e44f792ab4f8774b36d91f3b",
+      "cold_1m_ms": 14.905009,
+      "cold_100m_ms": 15.388576,
+      "runs_1m_ms": [
+        1.885917,
+        1.724479,
+        2.378638
+      ],
+      "runs_100m_ms": [
+        1.823802,
+        1.703446,
+        1.713893
+      ],
+      "p50_1m_ms": 1.885917,
+      "p50_100m_ms": 1.713893,
+      "p95_1m_ms": 2.378638,
+      "p95_100m_ms": 1.823802,
+      "explain_1m": null,
+      "explain_100m": null,
+      "result_rows_1m": null,
+      "result_rows_100m": null,
+      "ratio": 1.032,
+      "verdict": "WRITE",
+      "gated": false,
+      "plan": "write",
+      "index_used": false,
+      "documents_examined": 1000000,
+      "index": null,
+      "cold_warm": {
+        "cold_ms": 14.905009,
+        "warm_runs_ms": [
+          1.885917,
+          1.724479,
+          2.378638
+        ]
+      },
+      "cold_ratio": 1.032,
+      "owner": "T19d"
+    },
+    {
+      "id": "s04-003",
+      "name": "drop_index",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "measured",
+      "lane": "scan",
+      "reason": "cold p50 ratio 0.979x; lane=scan",
+      "request_1m": {
+        "op": "drop_index",
+        "coll": "contract-gap",
+        "field": "cg_n"
+      },
+      "request_100m": {
+        "op": "drop_index",
+        "coll": "contract-gap",
+        "field": "cg_n"
+      },
+      "sha_1m": "30e8a2c976cb1b8da6524f7058ebb0c56834adc7de595f056d80321c04488c97",
+      "sha_100m": "30e8a2c976cb1b8da6524f7058ebb0c56834adc7de595f056d80321c04488c97",
+      "cold_1m_ms": 10.663824,
+      "cold_100m_ms": 10.439767,
+      "runs_1m_ms": [
+        1.0484,
+        0.877775,
+        0.743083
+      ],
+      "runs_100m_ms": [
+        1.142106,
+        0.994848,
+        0.930662
+      ],
+      "p50_1m_ms": 0.877775,
+      "p50_100m_ms": 0.994848,
+      "p95_1m_ms": 1.0484,
+      "p95_100m_ms": 1.142106,
+      "explain_1m": null,
+      "explain_100m": null,
+      "result_rows_1m": null,
+      "result_rows_100m": null,
+      "ratio": 0.979,
+      "verdict": "WRITE",
+      "gated": false,
+      "plan": "write",
+      "index_used": false,
+      "documents_examined": 1000000,
+      "index": null,
+      "cold_warm": {
+        "cold_ms": 10.663824,
+        "warm_runs_ms": [
+          1.0484,
+          0.877775,
+          0.743083
+        ]
+      },
+      "cold_ratio": 0.979,
+      "owner": "T19d"
+    },
+    {
+      "id": "s04-004",
+      "name": "list_indexes",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "matrix_class": "pass",
+      "status": "measured",
+      "lane": "scan",
+      "reason": "cold p50 ratio 0.412x; lane=scan",
+      "request_1m": {
+        "op": "list_indexes",
+        "coll": "docs"
+      },
+      "request_100m": {
+        "op": "list_indexes",
+        "coll": "docs"
+      },
+      "sha_1m": "c4de2fe34875e4bb3fcaa597490ed520f6efea1007f7ba7d7f2c94e594c54054",
+      "sha_100m": "c4de2fe34875e4bb3fcaa597490ed520f6efea1007f7ba7d7f2c94e594c54054",
+      "cold_1m_ms": 9.157273,
+      "cold_100m_ms": 3.769191,
+      "runs_1m_ms": [
+        0.879834,
+        0.719874,
+        0.715834
+      ],
+      "runs_100m_ms": [
+        0.848096,
+        0.777144,
+        0.729333
+      ],
+      "p50_1m_ms": 0.719874,
+      "p50_100m_ms": 0.777144,
+      "p95_1m_ms": 0.879834,
+      "p95_100m_ms": 0.848096,
+      "explain_1m": null,
+      "explain_100m": null,
+      "result_rows_1m": null,
+      "result_rows_100m": null,
+      "ratio": 0.412,
+      "verdict": "SCAN",
+      "gated": false,
+      "plan": "scatter-scan",
+      "index_used": false,
+      "documents_examined": 1000000,
+      "index": null,
+      "cold_warm": {
+        "cold_ms": 9.157273,
+        "warm_runs_ms": [
+          0.879834,
+          0.719874,
+          0.715834
+        ]
+      },
+      "cold_ratio": 0.412,
+      "owner": "T19d"
+    },
+    {
+      "id": "s04-005",
+      "name": "create_text_index",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s04-006",
+      "name": "drop_text_index",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s04-007",
+      "name": "list_text_indexes",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s04-008",
+      "name": "index_status",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "measured",
+      "lane": "scan",
+      "reason": "cold p50 ratio 0.709x; lane=scan",
+      "request_1m": {
+        "op": "index_status",
+        "coll": "docs"
+      },
+      "request_100m": {
+        "op": "index_status",
+        "coll": "docs"
+      },
+      "sha_1m": "218a212c8aec52a0e7b610a3a958c9b7a60c1dff58b008b98be74b5cb0b10298",
+      "sha_100m": "218a212c8aec52a0e7b610a3a958c9b7a60c1dff58b008b98be74b5cb0b10298",
+      "cold_1m_ms": 1.805108,
+      "cold_100m_ms": 1.279443,
+      "runs_1m_ms": [
+        1.195883,
+        1.389225,
+        1.315468
+      ],
+      "runs_100m_ms": [
+        0.990009,
+        1.094856,
+        0.979833
+      ],
+      "p50_1m_ms": 1.315468,
+      "p50_100m_ms": 0.990009,
+      "p95_1m_ms": 1.389225,
+      "p95_100m_ms": 1.094856,
+      "explain_1m": null,
+      "explain_100m": null,
+      "result_rows_1m": null,
+      "result_rows_100m": null,
+      "ratio": 0.709,
+      "verdict": "SCAN",
+      "gated": false,
+      "plan": "scatter-scan",
+      "index_used": false,
+      "documents_examined": 1000000,
+      "index": null,
+      "cold_warm": {
+        "cold_ms": 1.805108,
+        "warm_runs_ms": [
+          1.195883,
+          1.389225,
+          1.315468
+        ]
+      },
+      "cold_ratio": 0.709,
+      "owner": "T19d"
+    },
+    {
+      "id": "s04-009",
+      "name": "create_fuzzy_index",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s04-010",
+      "name": "drop_fuzzy_index",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s04-011",
+      "name": "list_fuzzy_indexes",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s04-012",
+      "name": "create_vector_index",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s04-013",
+      "name": "drop_vector_index",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s04-014",
+      "name": "list_vector_indexes",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s04-015",
+      "name": "vector_search",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s04-016",
+      "name": "search",
+      "surfaces": [
+        "api",
+        "client"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s04-017",
+      "name": "search_all",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s04-018",
+      "name": "fuzzy",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s04-019",
+      "name": "hybrid_search",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s04-020",
+      "name": "reindex",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s04-021",
+      "name": "unique index",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s05-001",
+      "name": "get_graph",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s05-002",
+      "name": "traverse",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s05-003",
+      "name": "shortest_path",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s05-004",
+      "name": "cypher",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s05-005",
+      "name": "all_shortest_paths",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s05-006",
+      "name": "graph_match",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s05-007",
+      "name": "graph_algorithm",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s05-008",
+      "name": "start_graph_job",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s05-009",
+      "name": "graph_job_status",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s05-010",
+      "name": "graph_job_result",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s05-011",
+      "name": "cancel_graph_job",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s05-012",
+      "name": "export_graph_job",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s05-013",
+      "name": "neighbors",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s05-014",
+      "name": "set_graph",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s05-015",
+      "name": "drop_graph",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s05-016",
+      "name": "reindex_graph",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s05-017",
+      "name": "graph_rebuild_status",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s05-018",
+      "name": "cancel_graph_rebuild",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s05-019",
+      "name": "Decision: cross-shard graph supported or explicitly disabled",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s06-001",
+      "name": "history",
+      "surfaces": [
+        "api",
+        "cli",
+        "client"
+      ],
+      "matrix_class": "pass",
+      "status": "measured",
+      "lane": "scan",
+      "reason": "cold p50 ratio 0.950x; lane=scan",
+      "request_1m": {
+        "op": "history",
+        "coll": "docs",
+        "id": "u0000002",
+        "include_docs": true
+      },
+      "request_100m": {
+        "op": "history",
+        "coll": "docs",
+        "id": "u0000002",
+        "include_docs": true
+      },
+      "sha_1m": "4a132198d49755d8c014fac95d63e717b7ca59809abd8d78ee354584ae7c7397",
+      "sha_100m": "4a132198d49755d8c014fac95d63e717b7ca59809abd8d78ee354584ae7c7397",
+      "cold_1m_ms": 0.853385,
+      "cold_100m_ms": 0.810484,
+      "runs_1m_ms": [
+        0.680775,
+        0.651476,
+        0.819671
+      ],
+      "runs_100m_ms": [
+        0.716126,
+        0.726114,
+        0.695729
+      ],
+      "p50_1m_ms": 0.680775,
+      "p50_100m_ms": 0.716126,
+      "p95_1m_ms": 0.819671,
+      "p95_100m_ms": 0.726114,
+      "explain_1m": null,
+      "explain_100m": null,
+      "result_rows_1m": null,
+      "result_rows_100m": null,
+      "ratio": 0.95,
+      "verdict": "SCAN",
+      "gated": false,
+      "plan": "scatter-scan",
+      "index_used": false,
+      "documents_examined": 1000000,
+      "index": null,
+      "cold_warm": {
+        "cold_ms": 0.853385,
+        "warm_runs_ms": [
+          0.680775,
+          0.651476,
+          0.819671
+        ]
+      },
+      "cold_ratio": 0.95,
+      "owner": "T19d"
+    },
+    {
+      "id": "s06-002",
+      "name": "get_version",
+      "surfaces": [
+        "api",
+        "cli",
+        "client"
+      ],
+      "matrix_class": "pass",
+      "status": "measured",
+      "lane": "scan",
+      "reason": "cold p50 ratio 0.992x; lane=scan",
+      "request_1m": {
+        "op": "get_collection_history",
+        "coll": "docs"
+      },
+      "request_100m": {
+        "op": "get_collection_history",
+        "coll": "docs"
+      },
+      "sha_1m": "d83216476a0eb88f489de64ed5a8ca43104b7acbc872660e4a86538fb289c8ff",
+      "sha_100m": "d83216476a0eb88f489de64ed5a8ca43104b7acbc872660e4a86538fb289c8ff",
+      "cold_1m_ms": 0.733675,
+      "cold_100m_ms": 0.727576,
+      "runs_1m_ms": [
+        0.648205,
+        0.664438,
+        0.662962
+      ],
+      "runs_100m_ms": [
+        0.667569,
+        0.663055,
+        0.655339
+      ],
+      "p50_1m_ms": 0.662962,
+      "p50_100m_ms": 0.663055,
+      "p95_1m_ms": 0.664438,
+      "p95_100m_ms": 0.667569,
+      "explain_1m": null,
+      "explain_100m": null,
+      "result_rows_1m": null,
+      "result_rows_100m": null,
+      "ratio": 0.992,
+      "verdict": "SCAN",
+      "gated": false,
+      "plan": "scatter-scan",
+      "index_used": false,
+      "documents_examined": 1000000,
+      "index": null,
+      "cold_warm": {
+        "cold_ms": 0.733675,
+        "warm_runs_ms": [
+          0.648205,
+          0.664438,
+          0.662962
+        ]
+      },
+      "cold_ratio": 0.992,
+      "owner": "T19d"
+    },
+    {
+      "id": "s06-003",
+      "name": "set_collection_history",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "measured",
+      "lane": "scan",
+      "reason": "cold p50 ratio 0.877x; lane=scan",
+      "request_1m": {
+        "op": "set_collection_history",
+        "coll": "contract-gap",
+        "max_versions": 5
+      },
+      "request_100m": {
+        "op": "set_collection_history",
+        "coll": "contract-gap",
+        "max_versions": 5
+      },
+      "sha_1m": "fae72eda8a9d41664c4687ecc2c2c1b9c90cb6ad7100f456eea2181a99c81b2d",
+      "sha_100m": "fae72eda8a9d41664c4687ecc2c2c1b9c90cb6ad7100f456eea2181a99c81b2d",
+      "cold_1m_ms": 12.368795,
+      "cold_100m_ms": 10.851691,
+      "runs_1m_ms": [
+        2.983475,
+        3.093813,
+        2.870171
+      ],
+      "runs_100m_ms": [
+        2.906315,
+        2.954191,
+        2.916181
+      ],
+      "p50_1m_ms": 2.983475,
+      "p50_100m_ms": 2.916181,
+      "p95_1m_ms": 3.093813,
+      "p95_100m_ms": 2.954191,
+      "explain_1m": null,
+      "explain_100m": null,
+      "result_rows_1m": null,
+      "result_rows_100m": null,
+      "ratio": 0.877,
+      "verdict": "WRITE",
+      "gated": false,
+      "plan": "write",
+      "index_used": false,
+      "documents_examined": 1000000,
+      "index": null,
+      "cold_warm": {
+        "cold_ms": 12.368795,
+        "warm_runs_ms": [
+          2.983475,
+          3.093813,
+          2.870171
+        ]
+      },
+      "cold_ratio": 0.877,
+      "owner": "T19d"
+    },
+    {
+      "id": "s06-004",
+      "name": "get_collection_history",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "measured",
+      "lane": "scan",
+      "reason": "cold p50 ratio 1.096x; lane=scan",
+      "request_1m": {
+        "op": "get_collection_history",
+        "coll": "docs"
+      },
+      "request_100m": {
+        "op": "get_collection_history",
+        "coll": "docs"
+      },
+      "sha_1m": "d83216476a0eb88f489de64ed5a8ca43104b7acbc872660e4a86538fb289c8ff",
+      "sha_100m": "d83216476a0eb88f489de64ed5a8ca43104b7acbc872660e4a86538fb289c8ff",
+      "cold_1m_ms": 0.768342,
+      "cold_100m_ms": 0.84181,
+      "runs_1m_ms": [
+        0.795917,
+        0.718004,
+        0.707492
+      ],
+      "runs_100m_ms": [
+        0.808481,
+        0.672351,
+        0.67091
+      ],
+      "p50_1m_ms": 0.718004,
+      "p50_100m_ms": 0.672351,
+      "p95_1m_ms": 0.795917,
+      "p95_100m_ms": 0.808481,
+      "explain_1m": null,
+      "explain_100m": null,
+      "result_rows_1m": null,
+      "result_rows_100m": null,
+      "ratio": 1.096,
+      "verdict": "SCAN",
+      "gated": false,
+      "plan": "scatter-scan",
+      "index_used": false,
+      "documents_examined": 1000000,
+      "index": null,
+      "cold_warm": {
+        "cold_ms": 0.768342,
+        "warm_runs_ms": [
+          0.795917,
+          0.718004,
+          0.707492
+        ]
+      },
+      "cold_ratio": 1.096,
+      "owner": "T19d"
+    },
+    {
+      "id": "s06-005",
+      "name": "History after a metaField/time change in timeseries",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "unsupported-by-design",
+      "status": "not_compared",
+      "lane": "declined",
+      "reason": "expected_error / unsupported-by-design backlog; no performance ratio"
+    },
+    {
+      "id": "s07-001",
+      "name": "get_collection_timeseries",
+      "surfaces": [
+        "api",
+        "cli",
+        "client"
+      ],
+      "matrix_class": "pass",
+      "status": "measured",
+      "lane": "scan",
+      "reason": "cold p50 ratio 1.064x; lane=scan",
+      "request_1m": {
+        "op": "get_collection_timeseries",
+        "coll": "contract-gap"
+      },
+      "request_100m": {
+        "op": "get_collection_timeseries",
+        "coll": "contract-gap"
+      },
+      "sha_1m": "76826a665b760a6ef4495f532c28835ebce295d384a081a281c16c6cd6ff8002",
+      "sha_100m": "76826a665b760a6ef4495f532c28835ebce295d384a081a281c16c6cd6ff8002",
+      "cold_1m_ms": 1.235643,
+      "cold_100m_ms": 1.314775,
+      "runs_1m_ms": [
+        0.690142,
+        0.677813,
+        0.665953
+      ],
+      "runs_100m_ms": [
+        0.769797,
+        0.787002,
+        0.698881
+      ],
+      "p50_1m_ms": 0.677813,
+      "p50_100m_ms": 0.769797,
+      "p95_1m_ms": 0.690142,
+      "p95_100m_ms": 0.787002,
+      "explain_1m": null,
+      "explain_100m": null,
+      "result_rows_1m": null,
+      "result_rows_100m": null,
+      "ratio": 1.064,
+      "verdict": "SCAN",
+      "gated": false,
+      "plan": "scatter-scan",
+      "index_used": false,
+      "documents_examined": 1000000,
+      "index": null,
+      "cold_warm": {
+        "cold_ms": 1.235643,
+        "warm_runs_ms": [
+          0.690142,
+          0.677813,
+          0.665953
+        ]
+      },
+      "cold_ratio": 1.064,
+      "owner": "T19d"
+    },
+    {
+      "id": "s07-002",
+      "name": "get_collection_columnar",
+      "surfaces": [
+        "api",
+        "cli",
+        "client"
+      ],
+      "matrix_class": "pass",
+      "status": "not_compared",
+      "lane": "declined",
+      "reason": "cold first-call ratio 6.974x exceeds 5x (p50 ratio 1.111x); not admitted to any gate; owner T19d",
+      "request_1m": {
+        "op": "get_collection_columnar",
+        "coll": "docs"
+      },
+      "request_100m": {
+        "op": "get_collection_columnar",
+        "coll": "docs"
+      },
+      "sha_1m": "4e878039cf6801ab3b7d2b35433bfefa0a982ab88b211b59d1cba67a8c9b58bd",
+      "sha_100m": "4e878039cf6801ab3b7d2b35433bfefa0a982ab88b211b59d1cba67a8c9b58bd",
+      "cold_1m_ms": 1.114175,
+      "cold_100m_ms": 7.770211,
+      "runs_1m_ms": [
+        0.786664,
+        0.742188,
+        0.78751
+      ],
+      "runs_100m_ms": [
+        0.920501,
+        0.79201,
+        0.874283
+      ],
+      "p50_1m_ms": 0.786664,
+      "p50_100m_ms": 0.874283,
+      "p95_1m_ms": 0.78751,
+      "p95_100m_ms": 0.920501,
+      "explain_1m": null,
+      "explain_100m": null,
+      "result_rows_1m": null,
+      "result_rows_100m": null,
+      "ratio": null,
+      "verdict": "NOT COMPARED",
+      "gated": false,
+      "plan": null,
+      "index_used": null,
+      "documents_examined": null,
+      "index": null,
+      "cold_warm": {
+        "cold_ms": 1.114175,
+        "warm_runs_ms": [
+          0.786664,
+          0.742188,
+          0.78751
+        ]
+      },
+      "lane_label": "not_compared (cold >5x)",
+      "diagnostic_p50_ratio": 1.111,
+      "diagnostic_cold_ratio": 6.974,
+      "owner": "T19d"
+    },
+    {
+      "id": "s07-003",
+      "name": "set_collection_columnar",
+      "surfaces": [
+        "api",
+        "cli",
+        "client"
+      ],
+      "matrix_class": "pass",
+      "status": "measured",
+      "lane": "scan",
+      "reason": "cold p50 ratio 0.928x; lane=scan",
+      "request_1m": {
+        "op": "set_collection_columnar",
+        "coll": "contract-gap",
+        "settings": {
+          "bucketMaxDocs": 64,
+          "bucketMaxBytes": 65536
+        }
+      },
+      "request_100m": {
+        "op": "set_collection_columnar",
+        "coll": "contract-gap",
+        "settings": {
+          "bucketMaxDocs": 64,
+          "bucketMaxBytes": 65536
+        }
+      },
+      "sha_1m": "d669beb31fb1efb93263f6933499e3318de4b1e91ce7f9adf2c9b3338fd9c086",
+      "sha_100m": "d669beb31fb1efb93263f6933499e3318de4b1e91ce7f9adf2c9b3338fd9c086",
+      "cold_1m_ms": 12.032929,
+      "cold_100m_ms": 11.16536,
+      "runs_1m_ms": [
+        3.1403,
+        2.860724,
+        2.898129
+      ],
+      "runs_100m_ms": [
+        3.009011,
+        2.860899,
+        2.919538
+      ],
+      "p50_1m_ms": 2.898129,
+      "p50_100m_ms": 2.919538,
+      "p95_1m_ms": 3.1403,
+      "p95_100m_ms": 3.009011,
+      "explain_1m": null,
+      "explain_100m": null,
+      "result_rows_1m": null,
+      "result_rows_100m": null,
+      "ratio": 0.928,
+      "verdict": "WRITE",
+      "gated": false,
+      "plan": "write",
+      "index_used": false,
+      "documents_examined": 1000000,
+      "index": null,
+      "cold_warm": {
+        "cold_ms": 12.032929,
+        "warm_runs_ms": [
+          3.1403,
+          2.860724,
+          2.898129
+        ]
+      },
+      "cold_ratio": 0.928,
+      "owner": "T19d"
+    },
+    {
+      "id": "s07-004",
+      "name": "set_collection_timeseries",
+      "surfaces": [
+        "api",
+        "cli",
+        "client"
+      ],
+      "matrix_class": "pass",
+      "status": "measured",
+      "lane": "scan",
+      "reason": "cold p50 ratio 0.998x; lane=scan",
+      "request_1m": {
+        "op": "set_collection_timeseries",
+        "coll": "contract-gap",
+        "settings": {
+          "timeField": "ts"
+        }
+      },
+      "request_100m": {
+        "op": "set_collection_timeseries",
+        "coll": "contract-gap",
+        "settings": {
+          "timeField": "ts"
+        }
+      },
+      "sha_1m": "54eebcf56ff50e9998d7991d488911aed4604c397e8ee1768fb09bbd94862863",
+      "sha_100m": "54eebcf56ff50e9998d7991d488911aed4604c397e8ee1768fb09bbd94862863",
+      "cold_1m_ms": 2.926967,
+      "cold_100m_ms": 2.920738,
+      "runs_1m_ms": [
+        2.812435,
+        3.20009,
+        3.133948
+      ],
+      "runs_100m_ms": [
+        2.83565,
+        2.770447,
+        2.986932
+      ],
+      "p50_1m_ms": 3.133948,
+      "p50_100m_ms": 2.83565,
+      "p95_1m_ms": 3.20009,
+      "p95_100m_ms": 2.986932,
+      "explain_1m": null,
+      "explain_100m": null,
+      "result_rows_1m": null,
+      "result_rows_100m": null,
+      "ratio": 0.998,
+      "verdict": "WRITE",
+      "gated": false,
+      "plan": "write",
+      "index_used": false,
+      "documents_examined": 1000000,
+      "index": null,
+      "cold_warm": {
+        "cold_ms": 2.926967,
+        "warm_runs_ms": [
+          2.812435,
+          3.20009,
+          3.133948
+        ]
+      },
+      "cold_ratio": 0.998,
+      "owner": "T19d"
+    },
+    {
+      "id": "s07-005",
+      "name": "set_collection_ttl",
+      "surfaces": [
+        "api",
+        "client"
+      ],
+      "matrix_class": "pass",
+      "status": "measured",
+      "lane": "scan",
+      "reason": "cold p50 ratio 0.665x; lane=scan",
+      "request_1m": {
+        "op": "set_collection_ttl",
+        "coll": "contract-gap",
+        "ttl_seconds": 3600
+      },
+      "request_100m": {
+        "op": "set_collection_ttl",
+        "coll": "contract-gap",
+        "ttl_seconds": 3600
+      },
+      "sha_1m": "f6f9e6f155c140152d2813a344540d4a004ddd10506a3e022f373d2e692452ac",
+      "sha_100m": "f6f9e6f155c140152d2813a344540d4a004ddd10506a3e022f373d2e692452ac",
+      "cold_1m_ms": 16.984901,
+      "cold_100m_ms": 11.288094,
+      "runs_1m_ms": [
+        2.806529,
+        2.76701,
+        2.908553
+      ],
+      "runs_100m_ms": [
+        2.75657,
+        2.872631,
+        3.030233
+      ],
+      "p50_1m_ms": 2.806529,
+      "p50_100m_ms": 2.872631,
+      "p95_1m_ms": 2.908553,
+      "p95_100m_ms": 3.030233,
+      "explain_1m": null,
+      "explain_100m": null,
+      "result_rows_1m": null,
+      "result_rows_100m": null,
+      "ratio": 0.665,
+      "verdict": "WRITE",
+      "gated": false,
+      "plan": "write",
+      "index_used": false,
+      "documents_examined": 1000000,
+      "index": null,
+      "cold_warm": {
+        "cold_ms": 16.984901,
+        "warm_runs_ms": [
+          2.806529,
+          2.76701,
+          2.908553
+        ]
+      },
+      "cold_ratio": 0.665,
+      "owner": "T19d"
+    },
+    {
+      "id": "s07-006",
+      "name": "set_collection_ttl_after",
+      "surfaces": [
+        "api",
+        "client"
+      ],
+      "matrix_class": "pass",
+      "status": "measured",
+      "lane": "scan",
+      "reason": "cold p50 ratio 0.966x; lane=scan",
+      "request_1m": {
+        "op": "set_collection_ttl_after",
+        "coll": "contract-gap",
+        "ttl_seconds": 3600,
+        "field": "n"
+      },
+      "request_100m": {
+        "op": "set_collection_ttl_after",
+        "coll": "contract-gap",
+        "ttl_seconds": 3600,
+        "field": "n"
+      },
+      "sha_1m": "f0df9ece8d420d65c1403fa1bb248da68dbfe35823ea945f92808212cba81aea",
+      "sha_100m": "f0df9ece8d420d65c1403fa1bb248da68dbfe35823ea945f92808212cba81aea",
+      "cold_1m_ms": 11.892598,
+      "cold_100m_ms": 11.482759,
+      "runs_1m_ms": [
+        2.927709,
+        2.756551,
+        2.964083
+      ],
+      "runs_100m_ms": [
+        3.091512,
+        2.831797,
+        3.04958
+      ],
+      "p50_1m_ms": 2.927709,
+      "p50_100m_ms": 3.04958,
+      "p95_1m_ms": 2.964083,
+      "p95_100m_ms": 3.091512,
+      "explain_1m": null,
+      "explain_100m": null,
+      "result_rows_1m": null,
+      "result_rows_100m": null,
+      "ratio": 0.966,
+      "verdict": "WRITE",
+      "gated": false,
+      "plan": "write",
+      "index_used": false,
+      "documents_examined": 1000000,
+      "index": null,
+      "cold_warm": {
+        "cold_ms": 11.892598,
+        "warm_runs_ms": [
+          2.927709,
+          2.756551,
+          2.964083
+        ]
+      },
+      "cold_ratio": 0.966,
+      "owner": "T19d"
+    },
+    {
+      "id": "s07-007",
+      "name": "retain_timeseries",
+      "surfaces": [
+        "api",
+        "client"
+      ],
+      "matrix_class": "pass",
+      "status": "measured",
+      "lane": "scan",
+      "reason": "cold p50 ratio 0.865x; lane=scan",
+      "request_1m": {
+        "op": "retain_timeseries",
+        "coll": "contract-gap",
+        "before": 0
+      },
+      "request_100m": {
+        "op": "retain_timeseries",
+        "coll": "contract-gap",
+        "before": 0
+      },
+      "sha_1m": "f567f457cbd1bd201d023e5fa9a1b434a7f0ba5f165db01f8203c68d8e4a50c4",
+      "sha_100m": "f567f457cbd1bd201d023e5fa9a1b434a7f0ba5f165db01f8203c68d8e4a50c4",
+      "cold_1m_ms": 2.024886,
+      "cold_100m_ms": 1.751882,
+      "runs_1m_ms": [
+        1.719421,
+        1.638326,
+        1.715692
+      ],
+      "runs_100m_ms": [
+        1.705054,
+        1.77072,
+        1.711068
+      ],
+      "p50_1m_ms": 1.715692,
+      "p50_100m_ms": 1.711068,
+      "p95_1m_ms": 1.719421,
+      "p95_100m_ms": 1.77072,
+      "explain_1m": null,
+      "explain_100m": null,
+      "result_rows_1m": null,
+      "result_rows_100m": null,
+      "ratio": 0.865,
+      "verdict": "WRITE",
+      "gated": false,
+      "plan": "write",
+      "index_used": false,
+      "documents_examined": 1000000,
+      "index": null,
+      "cold_warm": {
+        "cold_ms": 2.024886,
+        "warm_runs_ms": [
+          1.719421,
+          1.638326,
+          1.715692
+        ]
+      },
+      "cold_ratio": 0.865,
+      "owner": "T19d"
+    },
+    {
+      "id": "s07-008",
+      "name": "backfill_collection_ttl",
+      "surfaces": [
+        "api",
+        "client"
+      ],
+      "matrix_class": "pass",
+      "status": "measured",
+      "lane": "scan",
+      "reason": "cold p50 ratio 0.944x; lane=scan",
+      "request_1m": {
+        "op": "backfill_collection_ttl",
+        "coll": "contract-gap",
+        "field": "n",
+        "ttl_seconds": 3600
+      },
+      "request_100m": {
+        "op": "backfill_collection_ttl",
+        "coll": "contract-gap",
+        "field": "n",
+        "ttl_seconds": 3600
+      },
+      "sha_1m": "7c8f800ce1cf5b69f8009bae558aacf0a8bd9b4b37ed32bcb1d711255a7398db",
+      "sha_100m": "7c8f800ce1cf5b69f8009bae558aacf0a8bd9b4b37ed32bcb1d711255a7398db",
+      "cold_1m_ms": 2.659291,
+      "cold_100m_ms": 2.511491,
+      "runs_1m_ms": [
+        2.423463,
+        2.716737,
+        2.144393
+      ],
+      "runs_100m_ms": [
+        2.514505,
+        2.319086,
+        2.232455
+      ],
+      "p50_1m_ms": 2.423463,
+      "p50_100m_ms": 2.319086,
+      "p95_1m_ms": 2.716737,
+      "p95_100m_ms": 2.514505,
+      "explain_1m": null,
+      "explain_100m": null,
+      "result_rows_1m": null,
+      "result_rows_100m": null,
+      "ratio": 0.944,
+      "verdict": "WRITE",
+      "gated": false,
+      "plan": "write",
+      "index_used": false,
+      "documents_examined": 1000000,
+      "index": null,
+      "cold_warm": {
+        "cold_ms": 2.659291,
+        "warm_runs_ms": [
+          2.423463,
+          2.716737,
+          2.144393
+        ]
+      },
+      "cold_ratio": 0.944,
+      "owner": "T19d"
+    },
+    {
+      "id": "s07-009",
+      "name": "get_collection_ttl",
+      "surfaces": [
+        "api",
+        "client"
+      ],
+      "matrix_class": "pass",
+      "status": "measured",
+      "lane": "scan",
+      "reason": "cold p50 ratio 0.906x; lane=scan",
+      "request_1m": {
+        "op": "get_collection_ttl",
+        "coll": "contract-gap"
+      },
+      "request_100m": {
+        "op": "get_collection_ttl",
+        "coll": "contract-gap"
+      },
+      "sha_1m": "b4cfc2931979fb2fb77998d0a90f7612b22b6dfd7751ce24dcddbe5d62ba3d3f",
+      "sha_100m": "b4cfc2931979fb2fb77998d0a90f7612b22b6dfd7751ce24dcddbe5d62ba3d3f",
+      "cold_1m_ms": 0.79089,
+      "cold_100m_ms": 0.716269,
+      "runs_1m_ms": [
+        0.755571,
+        0.80337,
+        0.707489
+      ],
+      "runs_100m_ms": [
+        0.643207,
+        0.667949,
+        0.674156
+      ],
+      "p50_1m_ms": 0.755571,
+      "p50_100m_ms": 0.667949,
+      "p95_1m_ms": 0.80337,
+      "p95_100m_ms": 0.674156,
+      "explain_1m": null,
+      "explain_100m": null,
+      "result_rows_1m": null,
+      "result_rows_100m": null,
+      "ratio": 0.906,
+      "verdict": "SCAN",
+      "gated": false,
+      "plan": "scatter-scan",
+      "index_used": false,
+      "documents_examined": 1000000,
+      "index": null,
+      "cold_warm": {
+        "cold_ms": 0.79089,
+        "warm_runs_ms": [
+          0.755571,
+          0.80337,
+          0.707489
+        ]
+      },
+      "cold_ratio": 0.906,
+      "owner": "T19d"
+    },
+    {
+      "id": "s07-010",
+      "name": "set_collection_events",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s07-011",
+      "name": "get_collection_events",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s07-012",
+      "name": "get_collection_metrics",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "measured",
+      "lane": "scan",
+      "reason": "cold p50 ratio 0.451x; lane=scan",
+      "request_1m": {
+        "op": "get_collection_metrics",
+        "coll": "docs"
+      },
+      "request_100m": {
+        "op": "get_collection_metrics",
+        "coll": "docs"
+      },
+      "sha_1m": "00bfc5b13809d3235f1e5723009e1e85d82610f8683ce6ab441e744c07bfada0",
+      "sha_100m": "00bfc5b13809d3235f1e5723009e1e85d82610f8683ce6ab441e744c07bfada0",
+      "cold_1m_ms": 2.444419,
+      "cold_100m_ms": 1.102475,
+      "runs_1m_ms": [
+        1.165242,
+        0.937231,
+        0.915785
+      ],
+      "runs_100m_ms": [
+        0.762013,
+        1.302496,
+        0.701409
+      ],
+      "p50_1m_ms": 0.937231,
+      "p50_100m_ms": 0.762013,
+      "p95_1m_ms": 1.165242,
+      "p95_100m_ms": 1.302496,
+      "explain_1m": null,
+      "explain_100m": null,
+      "result_rows_1m": null,
+      "result_rows_100m": null,
+      "ratio": 0.451,
+      "verdict": "SCAN",
+      "gated": false,
+      "plan": "scatter-scan",
+      "index_used": false,
+      "documents_examined": 0,
+      "index": null,
+      "cold_warm": {
+        "cold_ms": 2.444419,
+        "warm_runs_ms": [
+          1.165242,
+          0.937231,
+          0.915785
+        ]
+      },
+      "cold_ratio": 0.451,
+      "owner": "T19d"
+    },
+    {
+      "id": "s08-001",
+      "name": "create_stream",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s08-002",
+      "name": "drop_stream",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s08-003",
+      "name": "get_stream",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s08-004",
+      "name": "list_streams",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s08-005",
+      "name": "create_stream_group",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s08-006",
+      "name": "reset_stream_group",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s08-007",
+      "name": "delete_stream_group",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s08-008",
+      "name": "stream_stats",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s08-009",
+      "name": "commit_stream_group",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s08-010",
+      "name": "claim_stream_group",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s08-011",
+      "name": "nack_stream_group",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s08-012",
+      "name": "stream_dead",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s08-013",
+      "name": "retry_stream_dead",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s08-014",
+      "name": "prune_stream",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s08-015",
+      "name": "drop_stream_dead",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s08-016",
+      "name": "Decision: streams on a sharded collection supported or disabled",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s09-001",
+      "name": "create_subscription",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s09-002",
+      "name": "renew_subscription",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s09-003",
+      "name": "delete_subscription",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s09-004",
+      "name": "list_subscriptions",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s09-005",
+      "name": "create_webhook",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s09-006",
+      "name": "delete_webhook",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s09-007",
+      "name": "list_webhooks",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s09-008",
+      "name": "list_webhook_deliveries",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s09-009",
+      "name": "retry_webhook_delivery",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s09-010",
+      "name": "Decision: events from many shards",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s10-001",
+      "name": "list_collections",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "matrix_class": "pass",
+      "status": "measured",
+      "lane": "scan",
+      "reason": "cold p50 ratio 0.993x; lane=scan",
+      "request_1m": {
+        "op": "list_collections"
+      },
+      "request_100m": {
+        "op": "list_collections"
+      },
+      "sha_1m": "aa7dfabc24ea0ade92e12be5d0e2bb94b1c358ff840783dbf70450014bf416a5",
+      "sha_100m": "aa7dfabc24ea0ade92e12be5d0e2bb94b1c358ff840783dbf70450014bf416a5",
+      "cold_1m_ms": 1.648248,
+      "cold_100m_ms": 1.637437,
+      "runs_1m_ms": [
+        1.349081,
+        1.286621,
+        1.277641
+      ],
+      "runs_100m_ms": [
+        1.42951,
+        1.386571,
+        1.491408
+      ],
+      "p50_1m_ms": 1.286621,
+      "p50_100m_ms": 1.42951,
+      "p95_1m_ms": 1.349081,
+      "p95_100m_ms": 1.491408,
+      "explain_1m": null,
+      "explain_100m": null,
+      "result_rows_1m": null,
+      "result_rows_100m": null,
+      "ratio": 0.993,
+      "verdict": "SCAN",
+      "gated": false,
+      "plan": "scatter-scan",
+      "index_used": false,
+      "documents_examined": 1000000,
+      "index": null,
+      "cold_warm": {
+        "cold_ms": 1.648248,
+        "warm_runs_ms": [
+          1.349081,
+          1.286621,
+          1.277641
+        ]
+      },
+      "cold_ratio": 0.993,
+      "owner": "T19d"
+    },
+    {
+      "id": "s10-002",
+      "name": "database_stats",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s10-003",
+      "name": "get_quota",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s10-004",
+      "name": "set_quota",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s10-005",
+      "name": "create_collection",
+      "surfaces": [
+        "api",
+        "cli",
+        "client"
+      ],
+      "matrix_class": "pass",
+      "status": "measured",
+      "lane": "scan",
+      "reason": "cold p50 ratio 0.972x; lane=scan",
+      "request_1m": {
+        "op": "create_collection",
+        "coll": "contract-tmp-v2",
+        "profile": "columnar",
+        "sharded": {
+          "shards": 3,
+          "shard_key": "suffix"
+        }
+      },
+      "request_100m": {
+        "op": "create_collection",
+        "coll": "contract-tmp-v2",
+        "profile": "columnar",
+        "sharded": {
+          "shards": 3,
+          "shard_key": "suffix"
+        }
+      },
+      "sha_1m": "77f6213de882a850f154889704aa0c28278ca286f34517e6b5b61f1dec62b72d",
+      "sha_100m": "77f6213de882a850f154889704aa0c28278ca286f34517e6b5b61f1dec62b72d",
+      "cold_1m_ms": 11.562154,
+      "cold_100m_ms": 11.234372,
+      "runs_1m_ms": [
+        4.547586,
+        4.317855,
+        4.300345
+      ],
+      "runs_100m_ms": [
+        4.602996,
+        4.196273,
+        4.441603
+      ],
+      "p50_1m_ms": 4.317855,
+      "p50_100m_ms": 4.441603,
+      "p95_1m_ms": 4.547586,
+      "p95_100m_ms": 4.602996,
+      "explain_1m": null,
+      "explain_100m": null,
+      "result_rows_1m": null,
+      "result_rows_100m": null,
+      "ratio": 0.972,
+      "verdict": "WRITE",
+      "gated": false,
+      "plan": "write",
+      "index_used": false,
+      "documents_examined": 1000000,
+      "index": null,
+      "cold_warm": {
+        "cold_ms": 11.562154,
+        "warm_runs_ms": [
+          4.547586,
+          4.317855,
+          4.300345
+        ]
+      },
+      "cold_ratio": 0.972,
+      "owner": "T19d"
+    },
+    {
+      "id": "s10-006",
+      "name": "drop_collection",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "measured",
+      "lane": "scan",
+      "reason": "cold p50 ratio 0.976x; lane=scan",
+      "request_1m": {
+        "op": "drop_collection",
+        "coll": "contract-tmp-v2"
+      },
+      "request_100m": {
+        "op": "drop_collection",
+        "coll": "contract-tmp-v2"
+      },
+      "sha_1m": "ee5e72589da82054cbdedda9e50353a3be86926d263ec6084a23bed2e32f38a5",
+      "sha_100m": "ee5e72589da82054cbdedda9e50353a3be86926d263ec6084a23bed2e32f38a5",
+      "cold_1m_ms": 2.043174,
+      "cold_100m_ms": 1.993496,
+      "runs_1m_ms": [
+        1.427474,
+        0.93441,
+        0.912641
+      ],
+      "runs_100m_ms": [
+        1.355146,
+        0.900071,
+        0.886186
+      ],
+      "p50_1m_ms": 0.93441,
+      "p50_100m_ms": 0.900071,
+      "p95_1m_ms": 1.427474,
+      "p95_100m_ms": 1.355146,
+      "explain_1m": null,
+      "explain_100m": null,
+      "result_rows_1m": null,
+      "result_rows_100m": null,
+      "ratio": 0.976,
+      "verdict": "WRITE",
+      "gated": false,
+      "plan": "write",
+      "index_used": false,
+      "documents_examined": 1000000,
+      "index": null,
+      "cold_warm": {
+        "cold_ms": 2.043174,
+        "warm_runs_ms": [
+          1.427474,
+          0.93441,
+          0.912641
+        ]
+      },
+      "cold_ratio": 0.976,
+      "owner": "T19d"
+    },
+    {
+      "id": "s10-007",
+      "name": "list_databases",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s10-008",
+      "name": "create_database",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s10-009",
+      "name": "drop_database",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s10-010",
+      "name": "sync",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s10-011",
+      "name": "map_info",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s10-012",
+      "name": "resize_map",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s11-001",
+      "name": "/healthz, /readyz, /readyz/write",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s11-002",
+      "name": "/metrics, /metrics/prometheus",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s11-003",
+      "name": "/v1/capabilities",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s11-004",
+      "name": "/v1/server",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s11-005",
+      "name": "/v1/network, firewall",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s11-006",
+      "name": "/v1/auth",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s11-007",
+      "name": "/v1/backups",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s11-008",
+      "name": "/v1/backups/jobs",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s11-009",
+      "name": "/v1/backups/jobs/:id/run",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s11-010",
+      "name": "/v1/backups/keygen, /secret",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s11-011",
+      "name": "/v1/import",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s11-012",
+      "name": "/v1/import/browse, /run, /status",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s11-013",
+      "name": "/v1/restore/preflight, /v1/restore",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s11-014",
+      "name": "Backup/restore verification: count, checksum, catalog, missing shards",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s12-001",
+      "name": "/v1/replication/status",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s12-002",
+      "name": "/v1/replication/changes",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s12-003",
+      "name": "/v1/replication/snapshot",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s12-004",
+      "name": "/v1/replication/snapshot-sidecar",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s12-005",
+      "name": "/v1/replication/prune",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s12-006",
+      "name": "/v1/replication/ack, /acks",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s12-007",
+      "name": "/v1/replication/primary, /vote, /lease",
+      "surfaces": [
+        "api",
+        "cli"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s12-008",
+      "name": "/v1/replication/pause, /resume, /promote, /demote",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s12-009",
+      "name": "/v1/replication/pair, /join, /disconnect, /source",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s12-010",
+      "name": "/gui/cluster/status",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s12-011",
+      "name": "Single-shard failover",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_compared",
+      "lane": "declined",
+      "reason": "hot call vs whole-root replication drill; different units; not a performance ratio",
+      "lane_label": "not_compared",
+      "ratio": null,
+      "verdict": "NOT COMPARED",
+      "gated": false,
+      "owner": "T19d"
+    },
+    {
+      "id": "s12-012",
+      "name": "Split-brain, lag, read-your-writes",
+      "surfaces": [
+        "api"
+      ],
+      "matrix_class": "pass",
+      "status": "not_compared",
+      "lane": "declined",
+      "reason": "hot call vs whole-root replication drill; different units; not a performance ratio",
+      "lane_label": "not_compared",
+      "ratio": null,
+      "verdict": "NOT COMPARED",
+      "gated": false,
+      "owner": "T19d"
+    },
+    {
+      "id": "s13-001",
+      "name": "listCollections",
+      "surfaces": [
+        "wire"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s13-002",
+      "name": "create, drop",
+      "surfaces": [
+        "wire"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s13-003",
+      "name": "find, getMore, killCursors",
+      "surfaces": [
+        "wire"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s13-004",
+      "name": "insert, update, delete, findAndModify",
+      "surfaces": [
+        "wire"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s13-005",
+      "name": "count, distinct, aggregate",
+      "surfaces": [
+        "wire"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s13-006",
+      "name": "createIndexes, listIndexes, dropIndexes",
+      "surfaces": [
+        "wire"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s13-007",
+      "name": "hello, buildInfo, getParameter",
+      "surfaces": [
+        "wire"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s13-008",
+      "name": "listDatabases, dbStats, collStats",
+      "surfaces": [
+        "wire"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "s13-009",
+      "name": "Cross-shard transactions",
+      "surfaces": [
+        "wire"
+      ],
+      "matrix_class": "unsupported-by-design",
+      "status": "not_compared",
+      "lane": "declined",
+      "reason": "expected_error / unsupported-by-design backlog; no performance ratio"
+    },
+    {
+      "id": "s14-001",
+      "name": "Connect / profile / server info",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "GUI/desktop row; no daemon 1M/100M client operation is defined"
+    },
+    {
+      "id": "s14-002",
+      "name": "Dashboard",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "GUI/desktop row; no daemon 1M/100M client operation is defined"
+    },
+    {
+      "id": "s14-003",
+      "name": "Storage",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "GUI/desktop row; no daemon 1M/100M client operation is defined"
+    },
+    {
+      "id": "s14-004",
+      "name": "Playground SQL",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "GUI/desktop row; no daemon 1M/100M client operation is defined"
+    },
+    {
+      "id": "s14-005",
+      "name": "Playground JSON",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "GUI/desktop row; no daemon 1M/100M client operation is defined"
+    },
+    {
+      "id": "s14-006",
+      "name": "Database settings",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "GUI/desktop row; no daemon 1M/100M client operation is defined"
+    },
+    {
+      "id": "s14-007",
+      "name": "Database export/import",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "GUI/desktop row; no daemon 1M/100M client operation is defined"
+    },
+    {
+      "id": "s14-008",
+      "name": "Backups",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "GUI/desktop row; no daemon 1M/100M client operation is defined"
+    },
+    {
+      "id": "s14-009",
+      "name": "Import",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "GUI/desktop row; no daemon 1M/100M client operation is defined"
+    },
+    {
+      "id": "s14-010",
+      "name": "Eventing",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "GUI/desktop row; no daemon 1M/100M client operation is defined"
+    },
+    {
+      "id": "s14-011",
+      "name": "Streams",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "GUI/desktop row; no daemon 1M/100M client operation is defined"
+    },
+    {
+      "id": "s14-012",
+      "name": "Graph",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "GUI/desktop row; no daemon 1M/100M client operation is defined"
+    },
+    {
+      "id": "s14-013",
+      "name": "Replication",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "GUI/desktop row; no daemon 1M/100M client operation is defined"
+    },
+    {
+      "id": "s14-014",
+      "name": "Cluster",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "GUI/desktop row; no daemon 1M/100M client operation is defined"
+    },
+    {
+      "id": "s14-015",
+      "name": "Network",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "GUI/desktop row; no daemon 1M/100M client operation is defined"
+    },
+    {
+      "id": "s14-016",
+      "name": "Authorization",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "GUI/desktop row; no daemon 1M/100M client operation is defined"
+    },
+    {
+      "id": "s14-017",
+      "name": "Sidebar / collection list / command palette",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "GUI/desktop row; no daemon 1M/100M client operation is defined"
+    },
+    {
+      "id": "s14-018",
+      "name": "New collection modal",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "GUI/desktop row; no daemon 1M/100M client operation is defined"
+    },
+    {
+      "id": "s14-019",
+      "name": "Collection Documents",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "GUI/desktop row; no daemon 1M/100M client operation is defined"
+    },
+    {
+      "id": "s14-020",
+      "name": "Collection Indexes",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "GUI/desktop row; no daemon 1M/100M client operation is defined"
+    },
+    {
+      "id": "s14-021",
+      "name": "Collection Changes",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "GUI/desktop row; no daemon 1M/100M client operation is defined"
+    },
+    {
+      "id": "s14-022",
+      "name": "Collection Search",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "GUI/desktop row; no daemon 1M/100M client operation is defined"
+    },
+    {
+      "id": "s14-023",
+      "name": "Collection Aggregate",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "GUI/desktop row; no daemon 1M/100M client operation is defined"
+    },
+    {
+      "id": "s14-024",
+      "name": "Collection Schema",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "GUI/desktop row; no daemon 1M/100M client operation is defined"
+    },
+    {
+      "id": "s14-025",
+      "name": "Collection Metrics",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "GUI/desktop row; no daemon 1M/100M client operation is defined"
+    },
+    {
+      "id": "s14-026",
+      "name": "Collection Settings",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "GUI/desktop row; no daemon 1M/100M client operation is defined"
+    },
+    {
+      "id": "s14-027",
+      "name": "Collection History",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "GUI/desktop row; no daemon 1M/100M client operation is defined"
+    },
+    {
+      "id": "s14-028",
+      "name": "Collection Export JSON/CSV",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "GUI/desktop row; no daemon 1M/100M client operation is defined"
+    },
+    {
+      "id": "s14-029",
+      "name": "Collection Import JSON/NDJSON/CSV",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "GUI/desktop row; no daemon 1M/100M client operation is defined"
+    },
+    {
+      "id": "s14-030",
+      "name": "Bulk delete / bulk set field",
+      "surfaces": [
+        "http",
+        "gui"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "GUI/desktop row; no daemon 1M/100M client operation is defined"
+    },
+    {
+      "id": "s15-001",
+      "name": "api_matrix_bench",
+      "surfaces": [
+        "regression"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "whole benchmark-suite row; the individual operations have their own timing rows"
+    },
+    {
+      "id": "s15-002",
+      "name": "parity_ops_bench",
+      "surfaces": [
+        "regression"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "whole benchmark-suite row; the individual operations have their own timing rows"
+    },
+    {
+      "id": "s15-003",
+      "name": "mutation_matrix",
+      "surfaces": [
+        "regression"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "whole benchmark-suite row; the individual operations have their own timing rows"
+    },
+    {
+      "id": "s15-004",
+      "name": "point_mutation_bench",
+      "surfaces": [
+        "regression"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "whole benchmark-suite row; the individual operations have their own timing rows"
+    },
+    {
+      "id": "s15-005",
+      "name": "find_filter_probe",
+      "surfaces": [
+        "regression"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "whole benchmark-suite row; the individual operations have their own timing rows"
+    },
+    {
+      "id": "s15-006",
+      "name": "parity_gate.py",
+      "surfaces": [
+        "regression"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "whole benchmark-suite row; the individual operations have their own timing rows"
+    },
+    {
+      "id": "s15-007",
+      "name": "646 lib and integration tests",
+      "surfaces": [
+        "regression"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "whole benchmark-suite row; the individual operations have their own timing rows"
+    },
+    {
+      "id": "s15-008",
+      "name": "Clippy -D warnings, cargo fmt --check",
+      "surfaces": [
+        "regression"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "whole benchmark-suite row; the individual operations have their own timing rows"
+    },
+    {
+      "id": "s16-001",
+      "name": "1 shard: everything like single",
+      "surfaces": [
+        "regression"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "shard test-suite row; the shard binary test is not a client operation timing"
+    },
+    {
+      "id": "s16-002",
+      "name": "2 shards: routing, duplicate, cross-shard reject",
+      "surfaces": [
+        "regression"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "shard test-suite row; the shard binary test is not a client operation timing"
+    },
+    {
+      "id": "s16-003",
+      "name": "10 shards: scatter, sort, limit, skip, cursor",
+      "surfaces": [
+        "regression"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "shard test-suite row; the shard binary test is not a client operation timing"
+    },
+    {
+      "id": "s16-004",
+      "name": "Empty shards",
+      "surfaces": [
+        "regression"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "shard test-suite row; the shard binary test is not a client operation timing"
+    },
+    {
+      "id": "s16-005",
+      "name": "One shard unavailable",
+      "surfaces": [
+        "regression"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "shard test-suite row; the shard binary test is not a client operation timing"
+    },
+    {
+      "id": "s16-006",
+      "name": "Restart and catalog reopen",
+      "surfaces": [
+        "regression"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "shard test-suite row; the shard binary test is not a client operation timing"
+    },
+    {
+      "id": "s16-007",
+      "name": "Interrupted and resumed import",
+      "surfaces": [
+        "regression"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "shard test-suite row; the shard binary test is not a client operation timing"
+    },
+    {
+      "id": "s16-008",
+      "name": "Partial commit of insert_many and retry",
+      "surfaces": [
+        "regression"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "shard test-suite row; the shard binary test is not a client operation timing"
+    },
+    {
+      "id": "s16-009",
+      "name": "Shard key change",
+      "surfaces": [
+        "regression"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "shard test-suite row; the shard binary test is not a client operation timing"
+    },
+    {
+      "id": "s16-010",
+      "name": "Shard add/remove",
+      "surfaces": [
+        "regression"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "shard test-suite row; the shard binary test is not a client operation timing"
+    },
+    {
+      "id": "s17-001",
+      "name": "point read p50/p95/p99",
+      "surfaces": [
+        "performance"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "performance suite row; it needs its own 1M/100M suite run, not a generic operation timing"
+    },
+    {
+      "id": "s17-002",
+      "name": "find with limit, sort and skip",
+      "surfaces": [
+        "performance"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "performance suite row; it needs its own 1M/100M suite run, not a generic operation timing"
+    },
+    {
+      "id": "s17-003",
+      "name": "cursor further pages",
+      "surfaces": [
+        "performance"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "performance suite row; it needs its own 1M/100M suite run, not a generic operation timing"
+    },
+    {
+      "id": "s17-004",
+      "name": "count and aggregate",
+      "surfaces": [
+        "performance"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "performance suite row; it needs its own 1M/100M suite run, not a generic operation timing"
+    },
+    {
+      "id": "s17-005",
+      "name": "insert and insert_many throughput",
+      "surfaces": [
+        "performance"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "performance suite row; it needs its own 1M/100M suite run, not a generic operation timing"
+    },
+    {
+      "id": "s17-006",
+      "name": "update/delete per _id and multi",
+      "surfaces": [
+        "performance"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "performance suite row; it needs its own 1M/100M suite run, not a generic operation timing"
+    },
+    {
+      "id": "s17-007",
+      "name": "index build time",
+      "surfaces": [
+        "performance"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "performance suite row; it needs its own 1M/100M suite run, not a generic operation timing"
+    },
+    {
+      "id": "s17-008",
+      "name": "search/fuzzy/vector TopK",
+      "surfaces": [
+        "performance"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "performance suite row; it needs its own 1M/100M suite run, not a generic operation timing"
+    },
+    {
+      "id": "s17-009",
+      "name": "backup/restore time and size",
+      "surfaces": [
+        "performance"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "performance suite row; it needs its own 1M/100M suite run, not a generic operation timing"
+    },
+    {
+      "id": "s17-010",
+      "name": "replication lag",
+      "surfaces": [
+        "performance"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "performance suite row; it needs its own 1M/100M suite run, not a generic operation timing"
+    },
+    {
+      "id": "s17-011",
+      "name": "CPU, peak RSS, I/O, disk",
+      "surfaces": [
+        "performance"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "performance suite row; it needs its own 1M/100M suite run, not a generic operation timing"
+    },
+    {
+      "id": "s17-012",
+      "name": "no OOM or timeouts",
+      "surfaces": [
+        "performance"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "performance suite row; it needs its own 1M/100M suite run, not a generic operation timing"
+    },
+    {
+      "id": "s17-013",
+      "name": "comparison with 10M single and 10x10M shard baseline",
+      "surfaces": [
+        "performance"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "performance suite row; it needs its own 1M/100M suite run, not a generic operation timing"
+    },
+    {
+      "id": "x-cli-backup",
+      "name": "cli:backup",
+      "surfaces": [
+        "cli"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "whole-system CLI row (backup/import/restore/compact); separate Tier C session required"
+    },
+    {
+      "id": "x-cli-compact",
+      "name": "cli:compact",
+      "surfaces": [
+        "cli"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "whole-system CLI row (backup/import/restore/compact); separate Tier C session required"
+    },
+    {
+      "id": "x-cli-import",
+      "name": "cli:import",
+      "surfaces": [
+        "cli"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "whole-system CLI row (backup/import/restore/compact); separate Tier C session required"
+    },
+    {
+      "id": "x-cli-inspect",
+      "name": "cli:inspect",
+      "surfaces": [
+        "cli"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "whole-system CLI row (backup/import/restore/compact); separate Tier C session required"
+    },
+    {
+      "id": "x-cli-restore",
+      "name": "cli:restore",
+      "surfaces": [
+        "cli"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "whole-system CLI row (backup/import/restore/compact); separate Tier C session required"
+    },
+    {
+      "id": "x-cli-verify",
+      "name": "cli:verify",
+      "surfaces": [
+        "cli"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "whole-system CLI row (backup/import/restore/compact); separate Tier C session required"
+    },
+    {
+      "id": "x-cypher-allshortestpaths",
+      "name": "cypher:allShortestPaths",
+      "surfaces": [
+        "cypher"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "x-cypher-call",
+      "name": "cypher:CALL",
+      "surfaces": [
+        "cypher"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "x-cypher-distinct",
+      "name": "cypher:DISTINCT",
+      "surfaces": [
+        "cypher"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "x-cypher-gds-connectedcomponents-stream",
+      "name": "cypher:gds.connectedComponents.stream()",
+      "surfaces": [
+        "cypher"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "x-cypher-gds-degree-stream",
+      "name": "cypher:gds.degree.stream()",
+      "surfaces": [
+        "cypher"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "x-cypher-gds-degreedistribution-stream",
+      "name": "cypher:gds.degreeDistribution.stream()",
+      "surfaces": [
+        "cypher"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "x-cypher-gds-kcore-stream",
+      "name": "cypher:gds.kCore.stream()",
+      "surfaces": [
+        "cypher"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "x-cypher-gds-labelpropagation-stream",
+      "name": "cypher:gds.labelPropagation.stream()",
+      "surfaces": [
+        "cypher"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "x-cypher-gds-nodesimilarity-stream",
+      "name": "cypher:gds.nodeSimilarity.stream()",
+      "surfaces": [
+        "cypher"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "x-cypher-gds-pagerank-stream",
+      "name": "cypher:gds.pagerank.stream()",
+      "surfaces": [
+        "cypher"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "x-cypher-limit",
+      "name": "cypher:LIMIT",
+      "surfaces": [
+        "cypher"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "x-cypher-match",
+      "name": "cypher:MATCH",
+      "surfaces": [
+        "cypher"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "x-cypher-optional-match",
+      "name": "cypher:OPTIONAL MATCH",
+      "surfaces": [
+        "cypher"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "x-cypher-order-by",
+      "name": "cypher:ORDER BY",
+      "surfaces": [
+        "cypher"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "x-cypher-return",
+      "name": "cypher:RETURN",
+      "surfaces": [
+        "cypher"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "x-cypher-shortestpath",
+      "name": "cypher:shortestPath",
+      "surfaces": [
+        "cypher"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "x-cypher-skip",
+      "name": "cypher:SKIP",
+      "surfaces": [
+        "cypher"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "x-cypher-unwind",
+      "name": "cypher:UNWIND",
+      "surfaces": [
+        "cypher"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "x-cypher-where",
+      "name": "cypher:WHERE",
+      "surfaces": [
+        "cypher"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "x-cypher-with",
+      "name": "cypher:WITH",
+      "surfaces": [
+        "cypher"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "x-sql-delete",
+      "name": "sql:DELETE",
+      "surfaces": [
+        "sql"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "x-sql-explain",
+      "name": "sql:EXPLAIN",
+      "surfaces": [
+        "sql"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "x-sql-insert",
+      "name": "sql:INSERT",
+      "surfaces": [
+        "sql"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "x-sql-select",
+      "name": "sql:SELECT",
+      "surfaces": [
+        "sql"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "x-sql-update",
+      "name": "sql:UPDATE",
+      "surfaces": [
+        "sql"
+      ],
+      "matrix_class": "pass",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "no single 1M/100M client operation is defined for this matrix row"
+    },
+    {
+      "id": "x-vault-create-collection",
+      "name": "vault:create_collection",
+      "surfaces": [
+        "vault"
+      ],
+      "matrix_class": "unsupported-by-design",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "vault profile is out of scope for the sharded path (T5); no sharded timing"
+    },
+    {
+      "id": "x-vault-delete",
+      "name": "vault:delete",
+      "surfaces": [
+        "vault"
+      ],
+      "matrix_class": "unsupported-by-design",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "vault profile is out of scope for the sharded path (T5); no sharded timing"
+    },
+    {
+      "id": "x-vault-find",
+      "name": "vault:find",
+      "surfaces": [
+        "vault"
+      ],
+      "matrix_class": "unsupported-by-design",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "vault profile is out of scope for the sharded path (T5); no sharded timing"
+    },
+    {
+      "id": "x-vault-history",
+      "name": "vault:history",
+      "surfaces": [
+        "vault"
+      ],
+      "matrix_class": "unsupported-by-design",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "vault profile is out of scope for the sharded path (T5); no sharded timing"
+    },
+    {
+      "id": "x-vault-insert",
+      "name": "vault:insert",
+      "surfaces": [
+        "vault"
+      ],
+      "matrix_class": "unsupported-by-design",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "vault profile is out of scope for the sharded path (T5); no sharded timing"
+    },
+    {
+      "id": "x-vault-ttl",
+      "name": "vault:ttl",
+      "surfaces": [
+        "vault"
+      ],
+      "matrix_class": "unsupported-by-design",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "vault profile is out of scope for the sharded path (T5); no sharded timing"
+    },
+    {
+      "id": "x-vault-update",
+      "name": "vault:update",
+      "surfaces": [
+        "vault"
+      ],
+      "matrix_class": "unsupported-by-design",
+      "status": "not_measured_reason",
+      "lane": "declined",
+      "reason": "vault profile is out of scope for the sharded path (T5); no sharded timing"
+    }
+  ],
+  "lane_buckets": {
+    "lane1_verified": {
+      "at_or_below_3": 5,
+      "between_3_and_5": 1,
+      "above_5": 0
+    },
+    "lane1_unverified": {
+      "at_or_below_3": 0,
+      "between_3_and_5": 0,
+      "above_5": 0
+    },
+    "lane2_scan": {
+      "at_or_below_3": 29,
+      "between_3_and_5": 0,
+      "above_5": 0
+    }
+  }
+}

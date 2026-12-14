@@ -1,0 +1,88 @@
+{
+  "applied_transactions": 0,
+  "copied_shards": 3,
+  "elapsed_ms": 1635,
+  "full_root_copy": true,
+  "max_lag_after": 0,
+  "max_lag_before": 0,
+  "origin": "evidence-1m",
+  "replica": "data/coverage/replication/replica-lookup-sharded-1m",
+  "shards_after": [
+    {
+      "applied": 0,
+      "collection": "sharded",
+      "database": "default",
+      "epoch": 1,
+      "head": 0,
+      "lag": 0,
+      "origin": "evidence-1m",
+      "relative": "sharded/shard-0000",
+      "replica_present": true,
+      "shard": 0
+    },
+    {
+      "applied": 0,
+      "collection": "sharded",
+      "database": "default",
+      "epoch": 1,
+      "head": 0,
+      "lag": 0,
+      "origin": "evidence-1m",
+      "relative": "sharded/shard-0001",
+      "replica_present": true,
+      "shard": 1
+    },
+    {
+      "applied": 0,
+      "collection": "sharded",
+      "database": "default",
+      "epoch": 1,
+      "head": 0,
+      "lag": 0,
+      "origin": "evidence-1m",
+      "relative": "sharded/shard-0002",
+      "replica_present": true,
+      "shard": 2
+    }
+  ],
+  "shards_before": [
+    {
+      "applied": 0,
+      "collection": "sharded",
+      "database": "default",
+      "epoch": 0,
+      "head": 0,
+      "lag": 0,
+      "origin": "evidence-1m",
+      "relative": "sharded/shard-0000",
+      "replica_present": false,
+      "shard": 0
+    },
+    {
+      "applied": 0,
+      "collection": "sharded",
+      "database": "default",
+      "epoch": 0,
+      "head": 0,
+      "lag": 0,
+      "origin": "evidence-1m",
+      "relative": "sharded/shard-0001",
+      "replica_present": false,
+      "shard": 1
+    },
+    {
+      "applied": 0,
+      "collection": "sharded",
+      "database": "default",
+      "epoch": 0,
+      "head": 0,
+      "lag": 0,
+      "origin": "evidence-1m",
+      "relative": "sharded/shard-0002",
+      "replica_present": false,
+      "shard": 2
+    }
+  ],
+  "source": "data/lookup-sharded-1m",
+  "watermark": 0
+}

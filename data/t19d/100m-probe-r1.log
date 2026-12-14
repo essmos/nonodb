@@ -1,0 +1,19 @@
+probe root=data/shard-perf-write collection=docs shards=10 sample=1000 docs=100000045 filter={"status":"paid"} sort="ts"
+run1 route p50=0.000063ms p95=0.000161ms p99=0.000391ms mean=0.000094ms
+run1 collection p50=0.000099ms p95=0.000222ms p99=0.000244ms mean=0.000125ms
+run1 stat_precomputed p50=0.003103ms p95=0.004914ms p99=0.005317ms mean=0.003431ms
+run1 stat_join_docs p50=0.003290ms p95=0.004713ms p99=0.005488ms mean=0.003447ms
+run1 fstat_held p50=0.002621ms p95=0.003993ms p99=0.004797ms mean=0.002881ms
+run1 point_sharded p50=0.019200ms p95=0.035161ms p99=0.045545ms mean=0.049881ms
+run1 point_shard_direct p50=0.019477ms p95=0.022492ms p99=0.031759ms mean=0.019920ms
+run1 txn_open p50=0.001916ms p95=0.001984ms p99=0.002348ms mean=0.001940ms
+run1 memory_check p50=0.000065ms p95=0.000154ms p99=0.000193ms mean=0.000137ms
+run1 memory_check_estimate p50=0.000072ms p95=0.000143ms p99=0.000169ms mean=0.000077ms
+run1 count_sharded p50=0.000794ms p95=0.058107ms p99=0.058107ms mean=0.003661ms
+run1 count_shard_direct p50=0.000038ms p95=0.000300ms p99=0.000300ms mean=0.000052ms
+run1 find_limit_sharded p50=1.927326ms p95=2.615694ms p99=2.764510ms mean=2.001433ms
+run1 find_limit_shard_direct p50=2.058258ms p95=3.012298ms p99=3.141878ms mean=2.206487ms
+run1 filter_sort_sharded p50=10.589595ms p95=121.038624ms p99=121.038624ms mean=21.544987ms
+run1 filter_sort_shard_direct p50=1.697571ms p95=2.505766ms p99=2.505766ms mean=1.769033ms
+run1 filter_sort_rows=100
+run1 residual point=-0.000277ms (of 0.019200ms, -1.4%) count=0.000414ms find_limit=-0.130932ms filter_sort=8.892024ms route=0.000063ms

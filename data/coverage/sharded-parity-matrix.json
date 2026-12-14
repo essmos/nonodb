@@ -1,0 +1,625 @@
+{
+  "artifact": "data/coverage/sharded-parity-matrix.json",
+  "goal": "Goal 1 \u2014 full merge and all non-join/non-search aggregates",
+  "frozen_at_unix": 1796930173,
+  "build": {
+    "commit": "c6a184c3db56e527b39fd30a063b0e299061f18e",
+    "daemon_sha256": "0b6383aefc1860b1cd6326c8a57336f4d32597a6db5329b7be15267c37c53573"
+  },
+  "status_vocabulary": {
+    "supported": "works on scatter/multi-shard path",
+    "partial": "works only for a documented subset",
+    "routed_only": "works only when a leading _id predicate routes the whole pipeline to one shard",
+    "unsupported": "typed unsupported, no sharded implementation",
+    "declined": "explicit lane D product limitation with owner/reason"
+  },
+  "scope": {
+    "in": {
+      "stages": [
+        "$match",
+        "$project",
+        "$addFields",
+        "$set",
+        "$unset",
+        "$group",
+        "$sort",
+        "$skip",
+        "$limit",
+        "$count",
+        "$facet",
+        "$bucket",
+        "$bucketAuto",
+        "$sortByCount",
+        "$setWindowFields",
+        "$densify",
+        "$fill",
+        "$timeBucketGapfill",
+        "$sample",
+        "$unwind",
+        "$replaceRoot",
+        "$replaceWith",
+        "$out",
+        "$merge"
+      ],
+      "accumulators": [
+        "$sum",
+        "$count",
+        "$avg",
+        "$min",
+        "$max",
+        "$first",
+        "$last",
+        "$push",
+        "$addToSet",
+        "$addToSetUnordered",
+        "$percentile",
+        "$median",
+        "$stdDevPop",
+        "$stdDevSamp",
+        "$histogram",
+        "$counterAgg",
+        "$gaugeAgg",
+        "$vwap",
+        "$corr",
+        "$covariance",
+        "$regression"
+      ]
+    },
+    "out": [
+      {
+        "item": "$lookup",
+        "reason": "Goal 2"
+      },
+      {
+        "item": "$unionWith",
+        "reason": "Goal 2"
+      },
+      {
+        "item": "$graphLookup",
+        "reason": "Goal 2"
+      },
+      {
+        "item": "cursor_aggregate",
+        "reason": "Goal 2"
+      },
+      {
+        "item": "explain",
+        "reason": "Goal 2"
+      },
+      {
+        "item": "sql",
+        "reason": "Goal 2"
+      },
+      {
+        "item": "explain_sql",
+        "reason": "Goal 2"
+      },
+      {
+        "item": "$search",
+        "reason": "Goal 3"
+      },
+      {
+        "item": "$searchMeta",
+        "reason": "Goal 3"
+      },
+      {
+        "item": "$vectorSearch",
+        "reason": "Goal 3"
+      },
+      {
+        "item": "graph API",
+        "reason": "out of Goal 1"
+      },
+      {
+        "item": "streams",
+        "reason": "out of Goal 1"
+      },
+      {
+        "item": "CDC/watch",
+        "reason": "out of Goal 1"
+      },
+      {
+        "item": "replication",
+        "reason": "out of Goal 1"
+      },
+      {
+        "item": "admin",
+        "reason": "out of Goal 1"
+      },
+      {
+        "item": "$marketSession",
+        "reason": "not in the frozen Goal 1 stage list; separate product decision"
+      }
+    ]
+  },
+  "ordering": {
+    "global_order": "_id ascending by value order; sharded insert accepts string _ids, so ordering is lexicographic string order and is independent of physical shard scan order",
+    "order_sensitive": [
+      "$first",
+      "$last",
+      "$push",
+      "$addToSet",
+      "$addToSetUnordered",
+      "$counterAgg",
+      "$gaugeAgg"
+    ],
+    "implementation": "generic partial state stores {id,value}; coordinator sorts by value-aware id comparison before finalize",
+    "test": "sharded_order_sensitive_accumulators_are_repeatable_across_shard_boundaries"
+  },
+  "finalized_at_unix": 1796930173,
+  "final_evidence": {
+    "exact_parity_artifact": "data/coverage/sharded-parity.json",
+    "new_rows_measurement": "data/coverage/sharded-new-rows-measurements.json",
+    "filtered_group_1m_check": "data/coverage/filtered-group-1m-check.json",
+    "filtered_group_before_after": "data/coverage/filtered-group-1m-before-after.json",
+    "native_vs_sidecar": "data/coverage/native-vs-sidecar-before-after.json",
+    "accumulator_scale_classification": "data/coverage/accumulator-scale-classification.json",
+    "accumulator_before_after": "data/coverage/accumulator-before-after.json",
+    "report": "data/coverage/sharded-parity-report.md"
+  },
+  "summary": {
+    "stage_count": 24,
+    "accumulator_count": 21,
+    "total": 45,
+    "by_sharded_status": {
+      "supported": 42,
+      "declined": 3
+    },
+    "in_scope_gaps": 0,
+    "lane_d_declined": 3
+  },
+  "stages": [
+    {
+      "id": "stage:$match",
+      "name": "$match",
+      "kind": "stage",
+      "local": "supported",
+      "sharded": "supported",
+      "owner": "T7",
+      "decision": "keep_and_test",
+      "note": "leading _id routes; other filters are shard scans"
+    },
+    {
+      "id": "stage:$project",
+      "name": "$project",
+      "kind": "stage",
+      "local": "supported",
+      "sharded": "supported",
+      "owner": "T7",
+      "decision": "keep_and_test",
+      "note": "standalone projection supported; project-before-group uses exact global plan"
+    },
+    {
+      "id": "stage:$addFields",
+      "name": "$addFields",
+      "kind": "stage",
+      "local": "supported",
+      "sharded": "supported",
+      "owner": "T7",
+      "decision": "keep_and_test",
+      "note": "global fallback or routed mergeable parser"
+    },
+    {
+      "id": "stage:$set",
+      "name": "$set",
+      "kind": "stage",
+      "local": "supported",
+      "sharded": "supported",
+      "owner": "T7",
+      "decision": "keep_and_test",
+      "note": "alias of $addFields, global fallback or routed parser"
+    },
+    {
+      "id": "stage:$unset",
+      "name": "$unset",
+      "kind": "stage",
+      "local": "supported",
+      "sharded": "supported",
+      "owner": "T7",
+      "decision": "keep_and_test",
+      "note": "global fallback or routed parser"
+    },
+    {
+      "id": "stage:$group",
+      "name": "$group",
+      "kind": "stage",
+      "local": "supported",
+      "sharded": "supported",
+      "owner": "T7",
+      "decision": "keep_and_test",
+      "note": "mergeable accumulators plus generic envelope merge with typed resource limit"
+    },
+    {
+      "id": "stage:$sort",
+      "name": "$sort",
+      "kind": "stage",
+      "local": "supported",
+      "sharded": "supported",
+      "owner": "T7",
+      "decision": "keep_and_test",
+      "note": "global top-k merge"
+    },
+    {
+      "id": "stage:$skip",
+      "name": "$skip",
+      "kind": "stage",
+      "local": "supported",
+      "sharded": "supported",
+      "owner": "T7",
+      "decision": "keep_and_test",
+      "note": "applied after global merge"
+    },
+    {
+      "id": "stage:$limit",
+      "name": "$limit",
+      "kind": "stage",
+      "local": "supported",
+      "sharded": "supported",
+      "owner": "T7",
+      "decision": "keep_and_test",
+      "note": "applied after global merge"
+    },
+    {
+      "id": "stage:$count",
+      "name": "$count",
+      "kind": "stage",
+      "local": "supported",
+      "sharded": "supported",
+      "owner": "T7",
+      "decision": "keep_and_test",
+      "note": "sums shard counts"
+    },
+    {
+      "id": "stage:$facet",
+      "name": "$facet",
+      "kind": "stage",
+      "local": "supported",
+      "sharded": "supported",
+      "owner": "T19d",
+      "decision": "keep_and_test",
+      "note": "global plan evaluates facet over sorted shard rows"
+    },
+    {
+      "id": "stage:$bucket",
+      "name": "$bucket",
+      "kind": "stage",
+      "local": "supported",
+      "sharded": "supported",
+      "owner": "T19d",
+      "decision": "keep_and_test",
+      "note": "global plan evaluates bucket over sorted shard rows"
+    },
+    {
+      "id": "stage:$bucketAuto",
+      "name": "$bucketAuto",
+      "kind": "stage",
+      "local": "supported",
+      "sharded": "supported",
+      "owner": "T19d",
+      "decision": "keep_and_test",
+      "note": "global plan evaluates bucketAuto over sorted shard rows"
+    },
+    {
+      "id": "stage:$sortByCount",
+      "name": "$sortByCount",
+      "kind": "stage",
+      "local": "supported",
+      "sharded": "supported",
+      "owner": "T19d",
+      "decision": "keep_and_test",
+      "note": "global plan evaluates sortByCount over sorted shard rows"
+    },
+    {
+      "id": "stage:$setWindowFields",
+      "name": "$setWindowFields",
+      "kind": "stage",
+      "local": "supported",
+      "sharded": "supported",
+      "owner": "T19d",
+      "decision": "keep_and_test",
+      "note": "global plan evaluates partition/window over sorted shard rows"
+    },
+    {
+      "id": "stage:$densify",
+      "name": "$densify",
+      "kind": "stage",
+      "local": "supported",
+      "sharded": "supported",
+      "owner": "T19d",
+      "decision": "keep_and_test",
+      "note": "global plan evaluates densify over sorted shard rows"
+    },
+    {
+      "id": "stage:$fill",
+      "name": "$fill",
+      "kind": "stage",
+      "local": "supported",
+      "sharded": "supported",
+      "owner": "T19d",
+      "decision": "keep_and_test",
+      "note": "global plan evaluates fill over sorted shard rows"
+    },
+    {
+      "id": "stage:$timeBucketGapfill",
+      "name": "$timeBucketGapfill",
+      "kind": "stage",
+      "local": "supported",
+      "sharded": "supported",
+      "owner": "T19d",
+      "decision": "keep_and_test",
+      "note": "global plan evaluates timeBucketGapfill over sorted shard rows"
+    },
+    {
+      "id": "stage:$sample",
+      "name": "$sample",
+      "kind": "stage",
+      "local": "supported",
+      "sharded": "supported",
+      "owner": "T19d",
+      "decision": "keep_and_test",
+      "note": "global plan uses NONODB_SAMPLE_SEED for deterministic sample"
+    },
+    {
+      "id": "stage:$unwind",
+      "name": "$unwind",
+      "kind": "stage",
+      "local": "supported",
+      "sharded": "supported",
+      "owner": "T19d",
+      "decision": "keep_and_test",
+      "note": "global plan evaluates unwind over sorted shard rows"
+    },
+    {
+      "id": "stage:$replaceRoot",
+      "name": "$replaceRoot",
+      "kind": "stage",
+      "local": "supported",
+      "sharded": "supported",
+      "owner": "T7",
+      "decision": "keep_and_test",
+      "note": "global plan evaluates replaceRoot over sorted shard rows"
+    },
+    {
+      "id": "stage:$replaceWith",
+      "name": "$replaceWith",
+      "kind": "stage",
+      "local": "supported",
+      "sharded": "supported",
+      "owner": "T7",
+      "decision": "keep_and_test",
+      "note": "global plan evaluates replaceWith over sorted shard rows"
+    },
+    {
+      "id": "stage:$out",
+      "name": "$out",
+      "kind": "stage",
+      "local": "supported",
+      "sharded": "supported",
+      "owner": "T19d",
+      "decision": "keep_and_test",
+      "note": "write coordinator; rollback/idempotency tests and contract-gap measurement"
+    },
+    {
+      "id": "stage:$merge",
+      "name": "$merge",
+      "kind": "stage",
+      "local": "supported",
+      "sharded": "supported",
+      "owner": "T19d",
+      "decision": "keep_and_test",
+      "note": "write coordinator; replace/merge/keep/fail/pipeline modes and rollback tests"
+    }
+  ],
+  "accumulators": [
+    {
+      "id": "accumulator:$sum",
+      "name": "$sum",
+      "kind": "accumulator",
+      "local": "supported",
+      "sharded": "supported",
+      "owner": "T7",
+      "decision": "keep_and_test",
+      "note": "mergeable numeric sum"
+    },
+    {
+      "id": "accumulator:$count",
+      "name": "$count",
+      "kind": "accumulator",
+      "local": "supported",
+      "sharded": "supported",
+      "owner": "T7",
+      "decision": "keep_and_test",
+      "note": "mergeable count"
+    },
+    {
+      "id": "accumulator:$avg",
+      "name": "$avg",
+      "kind": "accumulator",
+      "local": "supported",
+      "sharded": "supported",
+      "owner": "T7",
+      "decision": "keep_and_test",
+      "note": "sum+count merge"
+    },
+    {
+      "id": "accumulator:$min",
+      "name": "$min",
+      "kind": "accumulator",
+      "local": "supported",
+      "sharded": "supported",
+      "owner": "T7",
+      "decision": "keep_and_test",
+      "note": "mergeable min"
+    },
+    {
+      "id": "accumulator:$max",
+      "name": "$max",
+      "kind": "accumulator",
+      "local": "supported",
+      "sharded": "supported",
+      "owner": "T7",
+      "decision": "keep_and_test",
+      "note": "mergeable max"
+    },
+    {
+      "id": "accumulator:$first",
+      "name": "$first",
+      "kind": "accumulator",
+      "local": "supported",
+      "sharded": "supported",
+      "owner": "T7",
+      "decision": "keep_and_test",
+      "note": "sharded native sidecar state; winning _id retained; merged in _id order"
+    },
+    {
+      "id": "accumulator:$last",
+      "name": "$last",
+      "kind": "accumulator",
+      "local": "supported",
+      "sharded": "supported",
+      "owner": "T7",
+      "decision": "keep_and_test",
+      "note": "sharded native sidecar state; winning _id retained; merged in _id order"
+    },
+    {
+      "id": "accumulator:$push",
+      "name": "$push",
+      "kind": "accumulator",
+      "local": "supported",
+      "sharded": "declined",
+      "owner": "T19d",
+      "decision": "decline",
+      "note": "lane D: exact result cardinality is O(number of input values); bounded-memory exact merge is impossible"
+    },
+    {
+      "id": "accumulator:$addToSet",
+      "name": "$addToSet",
+      "kind": "accumulator",
+      "local": "supported",
+      "sharded": "declined",
+      "owner": "T19d",
+      "decision": "decline",
+      "note": "lane D: exact result cardinality is O(number of input values); bounded-memory exact merge is impossible"
+    },
+    {
+      "id": "accumulator:$addToSetUnordered",
+      "name": "$addToSetUnordered",
+      "kind": "accumulator",
+      "local": "supported",
+      "sharded": "declined",
+      "owner": "T19d",
+      "decision": "decline",
+      "note": "lane D: exact result cardinality is O(number of input values); bounded-memory exact merge is impossible"
+    },
+    {
+      "id": "accumulator:$percentile",
+      "name": "$percentile",
+      "kind": "accumulator",
+      "local": "supported",
+      "sharded": "supported",
+      "owner": "T7",
+      "decision": "keep_and_test",
+      "note": "sharded native sidecar state; serialized Accumulator state merged on read; 1M measured"
+    },
+    {
+      "id": "accumulator:$median",
+      "name": "$median",
+      "kind": "accumulator",
+      "local": "supported",
+      "sharded": "supported",
+      "owner": "T7",
+      "decision": "keep_and_test",
+      "note": "sharded native sidecar state; serialized Accumulator state merged on read; 1M measured"
+    },
+    {
+      "id": "accumulator:$stdDevPop",
+      "name": "$stdDevPop",
+      "kind": "accumulator",
+      "local": "supported",
+      "sharded": "supported",
+      "owner": "T7",
+      "decision": "keep_and_test",
+      "note": "sharded native sidecar state; serialized Accumulator state merged on read; 1M measured"
+    },
+    {
+      "id": "accumulator:$stdDevSamp",
+      "name": "$stdDevSamp",
+      "kind": "accumulator",
+      "local": "supported",
+      "sharded": "supported",
+      "owner": "T7",
+      "decision": "keep_and_test",
+      "note": "sharded native sidecar state; serialized Accumulator state merged on read; 1M measured"
+    },
+    {
+      "id": "accumulator:$histogram",
+      "name": "$histogram",
+      "kind": "accumulator",
+      "local": "supported",
+      "sharded": "supported",
+      "owner": "T7",
+      "decision": "keep_and_test",
+      "note": "sharded native sidecar state; serialized Accumulator state merged on read; 1M measured"
+    },
+    {
+      "id": "accumulator:$counterAgg",
+      "name": "$counterAgg",
+      "kind": "accumulator",
+      "local": "supported",
+      "sharded": "supported",
+      "owner": "T7",
+      "decision": "keep_and_test",
+      "note": "sharded native sidecar state; serialized Accumulator state merged on read; 1M measured"
+    },
+    {
+      "id": "accumulator:$gaugeAgg",
+      "name": "$gaugeAgg",
+      "kind": "accumulator",
+      "local": "supported",
+      "sharded": "supported",
+      "owner": "T7",
+      "decision": "keep_and_test",
+      "note": "sharded native sidecar state; serialized Accumulator state merged on read; 1M measured"
+    },
+    {
+      "id": "accumulator:$vwap",
+      "name": "$vwap",
+      "kind": "accumulator",
+      "local": "supported",
+      "sharded": "supported",
+      "owner": "T7",
+      "decision": "keep_and_test",
+      "note": "sharded native sidecar state; serialized Accumulator state merged on read; 1M measured"
+    },
+    {
+      "id": "accumulator:$corr",
+      "name": "$corr",
+      "kind": "accumulator",
+      "local": "supported",
+      "sharded": "supported",
+      "owner": "T7",
+      "decision": "keep_and_test",
+      "note": "sharded native sidecar state; serialized Accumulator state merged on read; 1M measured"
+    },
+    {
+      "id": "accumulator:$covariance",
+      "name": "$covariance",
+      "kind": "accumulator",
+      "local": "supported",
+      "sharded": "supported",
+      "owner": "T7",
+      "decision": "keep_and_test",
+      "note": "sharded native sidecar state; serialized Accumulator state merged on read; 1M measured"
+    },
+    {
+      "id": "accumulator:$regression",
+      "name": "$regression",
+      "kind": "accumulator",
+      "local": "supported",
+      "sharded": "supported",
+      "owner": "T7",
+      "decision": "keep_and_test",
+      "note": "sharded native sidecar state; serialized Accumulator state merged on read; 1M measured"
+    }
+  ]
+}

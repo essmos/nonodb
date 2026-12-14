@@ -1,21 +1,29 @@
 # Conditional subscriptions
 
-Conditional subscriptions are persistent, server-side rules attached to one
-collection. They evaluate a **condition over collection data** on every write.
-They are not event-count thresholds and they do not run user code.
-
-Example: notify me whenever an `orders` document becomes `paid`, or whenever
-there are more than 100 high-value orders in the collection.
+Conditional subscriptions are persistent, logical rules attached to one
+collection. They evaluate a **condition over collection data**, but no part of
+that evaluation runs in the writer.
 
 ```text
 client write ──▶ writer transaction
                     ├── write document
-                    ├── evaluate subscriptions in Rust
-                    └── append matching event to _events
+                    └── append the normal change event to _events
+
+subscription worker ──▶ polls _events
+                         ├── matches rules
+                         ├── runs filter / count / aggregate via the client API
+                         └── appends subscription.<name> back to _events
 ```
 
-The subscription event is written in the same LMDB transaction as the data
-change. Delivery uses the normal outbox stream, `watch`, or `/v1/watch`.
+The daemon stores the rule, enables the collection outbox with complete
+`before`/`after` documents, and does nothing else. A separate worker process
+(under `workers/python`) consumes the outbox and evaluates the rule with the
+ordinary read API. Sharding is invisible: `count` and `aggregate` are the normal
+logical-collection operations, so they see every shard.
+
+Delivery is **at-least-once**. Consumers must be idempotent. The worker keeps a
+durable cursor in `_subscription_checkpoints` and durable `once`/cooldown state
+in `_subscription_state`, outside the writer and outside the rule itself.
 
 ## Create a subscription
 
@@ -30,22 +38,29 @@ change. Delivery uses the normal outbox stream, `watch`, or `/v1/watch`.
 }
 ```
 
-`create_subscription` creates or replaces the named subscription and requires
+`create_subscription` creates or replaces the named rule and requires
 `admin:orders`. `list_subscriptions` requires read access. `delete_subscription`
-requires `admin:orders`.
+requires `admin:orders`. The operations work on both standard and sharded
+collections.
 
 Fields:
 
 | Field | Meaning |
 |---|---|
-| `coll` | Collection to observe |
+| `coll` | Logical collection to observe |
 | `name` | Unique subscription name within the collection |
 | `ops` | `insert`, `update`, `delete`; empty means all three |
-| `filter` | MongoDB-style condition on the written document |
-| `count` | Optional condition on a count over collection state |
-| `once` | Optional flag; see [Emission modes](#emission-modes) |
+| `filter` | MongoDB-style condition on the changed document |
+| `count` | Optional condition on a global count over collection state |
+| `aggregate` | Optional read-only aggregation pipeline; a non-empty result matches |
+| `once` | Optional edge-triggered mode; see [Emission modes](#emission-modes) |
+| `cooldown_seconds` | Optional minimum interval between two emitted events |
 | `event_type` | Optional delivered event type; default `subscription.<name>` |
 | `lease_seconds` | Client lease in seconds, default `600`; the client must renew it |
+
+Creating a rule turns on the collection outbox (all operations, no field
+restriction, no projection, full `before`/`after`). A later worker restart or a
+different worker process still sees the data it needs.
 
 ### Document condition
 
@@ -61,8 +76,7 @@ against the **before** document for `delete`.
 }
 ```
 
-When a write satisfies the condition, the writer emits an event. By default
-**every matching write emits**, with no extra flag:
+By default **every matching write emits**:
 
 ```python
 db.create_subscription("orders", "paid", filter={"status": "paid"})
@@ -72,8 +86,9 @@ orders.update({"_id": "o1"}, {"$set": {"total": 12}})   # emits again
 
 ### Count condition
 
-`count` evaluates a count over current collection state after the write. It is
-index-backed through the normal query planner.
+`count` is evaluated by the worker through the normal `count` operation after
+the change event is consumed. On a sharded collection this is the global count
+across shards.
 
 ```json
 {
@@ -87,20 +102,42 @@ index-backed through the normal query planner.
 }
 ```
 
-This emits when the collection contains **more than 100 documents** matching
-`{"total": {"$gt": 100}}` after the write. Supported comparisons are `gt`,
-`gte`, `lt`, `lte`, and `eq`. If none is supplied, the default is `gt: 0`
-(any matching document).
+Supported comparisons are `gt`, `gte`, `lt`, `lte`, and `eq`. If none is
+supplied, the default is `gt: 0` (any matching document). `filter` and `count`
+may be combined; both must match.
 
-`filter` and `count` may be combined; both must match. The count is evaluated
-for every write to the collection, including writes that do not touch the
-matching documents, because the count is a state condition.
+### Aggregation condition
+
+`aggregate` is an arbitrary **read-only** aggregation pipeline over the logical
+collection. The same stages as normal `aggregate` are accepted; `$out` and
+`$merge` are rejected when the rule is created because a subscription must never
+write. A non-empty result matches the condition, and the result rows are carried
+in `payload.aggregation`.
+
+```json
+{
+  "op": "create_subscription",
+  "coll": "orders",
+  "name": "paid_totals",
+  "aggregate": [
+    {"$match": {"status": "paid"}},
+    {"$group": {"_id": null, "total": {"$sum": "$total"}, "n": {"$sum": 1}}}
+  ]
+}
+```
+
+The worker runs the pipeline through the ordinary API, so on a sharded
+collection the pipeline is the normal scatter-gather aggregation. Counting and
+aggregation are asynchronous: they happen after the write transaction commits,
+not inside it.
+
+`filter`, `count` and `aggregate` may be combined; all configured conditions
+must match.
 
 ## Client lease and expiry
 
-Persistent subscriptions are not eternal. Each subscription has a lease
-(`lease_seconds`, default **600 seconds / 10 minutes**). The client must renew it
-before it expires:
+Each rule has a lease (`lease_seconds`, default **600 seconds / 10 minutes**).
+The client must renew it before it expires:
 
 ```json
 {"op":"renew_subscription","coll":"orders","name":"paid","lease_seconds":600}
@@ -110,17 +147,15 @@ A typical keepalive runs every 5 minutes for a 10-minute lease.
 
 - `create_subscription` sets `expires_at = now + lease_seconds`.
 - `renew_subscription` extends `expires_at`.
-- The writer checks `expires_at` **before** evaluating `filter` or `count`.
-- An expired subscription performs no queries and emits no events.
-- The writer removes expired subscriptions on the next write to the collection.
-- A maintenance sweep also deletes expired subscriptions every 60 seconds, even
-  when the collection is idle.
-- `renew_subscription` returns `{"subscription": null}` if the subscription is
-  already gone.
+- The worker checks `expires_at` before evaluating any condition.
+- An expired rule performs no queries and emits no events.
+- The maintenance sweep also deletes expired rules every 60 seconds, even when
+  the collection is idle.
+- `renew_subscription` returns `{"subscription": null}` if the rule is already
+  gone.
 
-Expiry deletes the **subscription**, not events already stored in `_events`.
-Outbox retention is separate; use a TTL or checkpoint-based cleanup for
-`_events`.
+Expiry deletes the **rule**, not events already stored in `_events`. Outbox
+retention is separate; use a TTL or checkpoint-based cleanup for `_events`.
 
 Python:
 
@@ -164,12 +199,13 @@ nonodb-cli subscription-ping orders paid 600
 
 ## Emission modes
 
-Default: **level-triggered by condition**, no flag required. Every write that
-satisfies the condition emits an event.
+Default: **level-triggered by condition**. Every consumed change event that
+satisfies the condition emits a subscription event.
 
-Optional: send `once: true` to make the subscription **edge-triggered**. It emits
-only on a transition from `false` to `true`. Further matching writes do not emit
-until the condition becomes false again.
+Optional `once: true` makes the rule **edge-triggered**. It emits only on a
+transition from `false` to `true`. Further matching change events do not emit
+until the condition becomes false again. The `last_matched` edge state is stored
+in `_subscription_state`, so it survives a worker restart.
 
 ```python
 # Emit only when crossing from <=100 to >100.
@@ -181,8 +217,9 @@ db.create_subscription(
 )
 ```
 
-`last_matched` is persisted with the subscription and survives a restart. For
-`count`, the edge state is the combined result of `filter` and `count`.
+Optional `cooldown_seconds` suppresses emissions that arrive too soon after the
+previous emission for the same rule. Cooldown state is also durable in
+`_subscription_state`.
 
 ## Event shape
 
@@ -197,34 +234,71 @@ db.create_subscription(
     "op": "update",
     "before": {"_id": "o1", "status": "new", "total": 10},
     "after": {"_id": "o1", "status": "paid", "total": 10},
-    "count": null
+    "count": null,
+    "aggregation": null,
+    "source_event_id": "01J..."
   },
   "created_at": 1762800000000
 }
 ```
 
-For a count subscription, `payload.count` contains the evaluated count. The
-event remains an ordinary document in `_events`, so existing consumers,
-checkpoints, filters, projections, long-poll `watch`, and `/v1/watch` work
-unchanged.
+For a count rule, `payload.count` contains the evaluated global count. For an
+aggregation rule, `payload.aggregation` contains the result rows. The event is
+an ordinary document in `_events`, so existing consumers, checkpoints, filters,
+projections, long-poll `watch`, and `/v1/watch` work unchanged.
+
+The worker ignores its own `subscription.*` events and every event whose
+`payload.subscription` is set, so it cannot recursively subscribe to itself.
 
 ## API
 
 ```json
 {"op":"create_subscription","coll":"orders","name":"paid","filter":{"status":"paid"},"lease_seconds":600}
+{"op":"create_subscription","coll":"orders","name":"totals","aggregate":[{"$group":{"_id":null,"n":{"$sum":1}}}]}
 {"op":"renew_subscription","coll":"orders","name":"paid","lease_seconds":600}
 {"op":"list_subscriptions","coll":"orders"}
 {"op":"delete_subscription","coll":"orders","name":"paid"}
 ```
 
-`create_subscription` returns the normalized subscription with `lease_seconds`
-and `expires_at`. `renew_subscription` returns the renewed subscription or
+`create_subscription` returns the normalized rule with `lease_seconds`,
+`expires_at`, and `created_at`. `renew_subscription` returns the renewed rule or
 `null`. `delete_subscription` returns `{"deleted": true|false}`.
 `list_subscriptions` returns:
 
 ```json
-{"subscriptions": [{"name": "paid", "ops": [], "filter": {"status": "paid"}, "count": null, "once": false, "last_matched": false, "lease_seconds": 600, "expires_at": 1762800600000}]}
+{"subscriptions": [{"name": "paid", "ops": [], "filter": {"status": "paid"}, "count": null, "aggregate": null, "once": false, "cooldown_seconds": 0, "last_matched": false, "lease_seconds": 600, "expires_at": 1762800600000, "created_at": 1762800000000}]}
 ```
+
+## Running the worker
+
+The worker is a normal external client. It discovers rules from every
+collection by default, or you can restrict it:
+
+```bash
+PYTHONPATH=client:workers/python \
+NONODB_SOCK=/run/nonodb/nonodb.sock \
+python3 -m nonodb_worker.subscriptions_worker \
+  --consumer-id order-subscriptions \
+  --poll-interval 1
+```
+
+Useful options:
+
+| Option | Meaning |
+|---|---|
+| `--collections a,b` | Inspect only these collections; default discovers all |
+| `--events _events` | Outbox collection |
+| `--state _subscription_state` | Durable `once`/cooldown state |
+| `--checkpoints _subscription_checkpoints` | Durable outbox cursor |
+| `--consumer-id NAME` | Checkpoint identity; defaults to `hostname:pid`. Set it explicitly and keep it stable across restarts, otherwise a new process gets a new cursor and replays the outbox (at-least-once duplicates). |
+| `--module` | Optional Python module exporting `handle(event)` or `HANDLERS` |
+| `--once` | Process one batch and exit (tests and cron-style workers) |
+| `--reset` | Reset only the outbox cursor; once/cooldown state stays durable |
+
+Without `--module`, the worker appends `subscription.*` events back to `_events`.
+With a module, the handler receives the same event document instead and is
+responsible for delivery. In both cases, a handler/cursor failure stops the
+cursor before the failed event so it is retried (at-least-once).
 
 ## Clients
 
@@ -242,6 +316,14 @@ db.create_subscription(
     "orders",
     "many",
     count={"filter": {"total": {"$gt": 100}}, "gt": 100},
+)
+db.create_subscription(
+    "orders",
+    "totals",
+    aggregate=[
+        {"$match": {"status": "paid"}},
+        {"$group": {"_id": None, "total": {"$sum": "$total"}}},
+    ],
 )
 print(db.list_subscriptions("orders"))
 db.delete_subscription("orders", "paid")
@@ -293,30 +375,9 @@ for event in db.collection("_events").watch_stream(
 
 ## Connection-scoped live mode
 
-Persistent subscriptions above write to `_events` and are intended for durable,
-replayable consumers. For UI notifications and short-lived consumers, use live
-mode instead:
-
-```json
-{
-  "op": "watch",
-  "coll": "orders",
-  "mode": "live",
-  "filter": {"status": "paid"}
-}
-```
-
-Live mode:
-
-- registers an in-memory subscription when the SSE/NDJSON stream opens;
-- evaluates the same `filter`, `count`, `ops`, and `once` semantics in the writer;
-- sends matching events directly to the connection, never to `_events`;
-- removes the subscription immediately when the stream closes;
-- removes half-open connections after 30 seconds without a server heartbeat;
-- has no replay and no resume cursor;
-- disconnects slow consumers instead of growing an unbounded queue.
-
-Python:
+Connection-scoped live `watch` (`mode:"live"`) is a separate feature: it never
+writes `_events` and has no replay. Use it for UI notifications, not for durable
+subscription rules.
 
 ```python
 for event in db.collection("orders").watch_live(
@@ -326,22 +387,41 @@ for event in db.collection("orders").watch_live(
     print(event["payload"])
 ```
 
-Use a persistent `create_subscription` only when you need at-least-once delivery,
-checkpoints, or replay after a disconnect.
-
 ## Semantics and limits
 
-- Persistent subscriptions are server-side outbox producers; live subscriptions
-  are connection-scoped and never write to `_events`.
+- The writer never evaluates a subscription `filter`, `count`, or `aggregate`.
+  Insert/update/delete only append the normal change event.
+- The daemon stores one logical rule per `(collection, name)` and enables the
+  collection outbox; the rule is the same for standard and sharded collections.
+- `count` and `aggregate` run through the normal read API, so a sharded
+  collection gives a global result across shards.
+- `aggregate` is read-only; `$out` and `$merge` are rejected at rule creation.
 - This is **not** a general read trigger, stored procedure, or plugin host.
-- Conditions are evaluated in Rust by the single writer, inside the same
-  transaction as the write. There is no arbitrary user code.
-- Counting uses the collection's query planner and indexes. A count condition
-  without a suitable index can scan the collection on every write.
-- Vault collections and the `_events` collection cannot have subscriptions.
-- `once` controls edge vs level emission. It is optional; omit it to emit on
-  every matching write.
-- The older stream `threshold` option is different: it counts **delivered
-  events** per connection and window. Use a `count` subscription when the
-  condition is about collection state.
+- Conditions run asynchronously in the worker, not in the write transaction.
+  Event ordering is outbox `_id` order; count/aggregation observe collection
+  state at processing time, not exactly at write commit time.
+- Vault collections and the `_events` collection cannot have rules.
+- `once` controls edge vs level emission. Omit it to emit on every match.
 - Delivery is at-least-once. Consumers must be idempotent.
+- Run the worker as a supervised service if subscriptions must keep firing
+  without a human process. The daemon does not spawn or evaluate it.
+
+## Sharded collections
+
+A sharded collection is just a logical collection to the worker. Rules are
+stored once in the logical rule store and `filter`, `count` and `aggregate`
+run through the normal read API, so `count` and aggregation return global
+results across shards rather than one result per shard. The writer still only
+appends the change event; it never evaluates a rule. Both non-live and `live` `watch` on a
+sharded collection are views of its automatic events: `live` mode is rewritten
+onto the logical `_events` outbox (document filter mapped to
+`payload.after`/`payload.before`, `ops` to event types, cursor pinned at the
+current outbox head) and keeps the live ready frame and `subscription.*`
+event shape. It auto-enables the permissive automatic-event config when
+events are disabled, and refuses `once`/`projection`/restrictive event
+configs with a typed `unsupported_operation` instead of partial results.
+Because the outbox is the mechanism, change events for the collection are
+visible in `_events` while a sharded live watch has run.
+
+See [Sharding — events, watch and webhooks](sharding.md#events-watch-and-webhooks)
+and [Clients — sharded collections](clients.md#sharded-collections).

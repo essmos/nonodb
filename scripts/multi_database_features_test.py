@@ -18,8 +18,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "client"))
+sys.path.insert(0, str(ROOT / "workers" / "python"))
 
 from nonodb import NonoDB  # noqa: E402
+from nonodb_worker import SubscriptionWorker  # noqa: E402
 
 DAEMON = Path(os.environ.get("NONODB_DAEMON", ROOT / "target/debug/nonodb-daemon"))
 
@@ -187,6 +189,18 @@ def main() -> int:
             lambda: outbox.count({"type": "feat_events.insert"}) == 2,
             message="automatic events missing in app1",
         )
+        # The writer stores the rule but never evaluates it. Run the external
+        # subscription worker over app1's outbox before expecting the event.
+        worker = SubscriptionWorker(
+            db,
+            consumer_id="multi-database-features",
+            collections=["feat_events"],
+            refresh_seconds=0,
+        )
+        for _ in range(50):
+            if outbox.count({"type": "subscription.paid"}) == 1:
+                break
+            worker.run_once(limit=100)
         wait_for(
             lambda: outbox.count({"type": "subscription.paid"}) == 1,
             message="conditional subscription missing in app1",

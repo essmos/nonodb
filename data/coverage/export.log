@@ -1,0 +1,11 @@
+exported 100000/1000000
+exported 200000/1000000
+exported 300000/1000000
+exported 400000/1000000
+exported 500000/1000000
+exported 600000/1000000
+exported 700000/1000000
+exported 800000/1000000
+exported 900000/1000000
+exported 1000000/1000000
+wrote /home/docker/nono-ts-general/data/coverage-build/lookup-bench-1m.jsonl bytes=206334448

@@ -7,8 +7,43 @@ authorization state.
 
 ## What a backup contains
 
-A backup is scoped to one database or to a whole instance. A
-`nonodb-cli backup` produces one database backup:
+A backup is scoped to one database, a whole data root, or a whole instance.
+`nonodb-cli backup ROOT OUT` walks a mixed root and produces one tree:
+
+```text
+manifest.json                  tree with kind, counts, SHA-256 and catalog versions
+app/data.mdb                   one consistent copy per single-store environment
+lookup/catalog.json            rewritten with portable relative shard paths
+lookup/CATALOG.lock
+lookup/shard-0000/data.mdb     one consistent copy per shard
+lookup/shard-0000/seg/         segment sidecars
+lookup/shard-0000/colproj-*.bin
+```
+
+A sharded collection owned by a database environment
+(`ROOT/default/docs/catalog.json`) is captured inside a `database` entry. The
+entry contains the environment's `data.mdb` plus every nested sharded
+collection under its own relative path:
+
+```text
+default/data.mdb               one consistent copy of the database environment
+default/docs/catalog.json
+default/docs/CATALOG.lock
+default/docs/shard-0000/data.mdb
+default/docs/shard-0000/seg/
+default/docs/shard-0000/colproj-*.bin
+```
+
+Each manifest entry records `kind` (`single`, `sharded` or `database`),
+document counts for the environment and for every shard, SHA-256 per
+environment and per shard, and `catalog_version` for sharded collections. A
+`database` entry reports its nested collections under `sharded`, each with the
+catalog, lock file, shard list and per-shard checksums. `lock.mdb` and `.node/`
+are skipped whole and named under `manifest.internal`; they are never copied
+partially.
+
+If the source path is directly a single database directory containing
+`data.mdb`, the legacy one-database layout is still written:
 
 ```text
 data.mdb       consistent, compacted LMDB environment for one database
@@ -18,12 +53,20 @@ manifest.json  source, timestamp, size, and SHA-256
 A `nonodb-cli backup-all` produces an instance backup:
 
 ```text
-manifest.json           instance manifest listing every database and SHA-256
-default/data.mdb        one directory per database
+manifest.json                  instance manifest listing every database and SHA-256
+default/data.mdb               one directory per database
 default/manifest.json
+default/docs/catalog.json      database-scoped sharded collection
+default/docs/CATALOG.lock
+default/docs/shard-0000/data.mdb
+default/docs/shard-0000/seg/
 app1/data.mdb
 app1/manifest.json
 ```
+
+The instance manifest lists the nested sharded collection with its catalog
+version and the SHA-256 and document count of every shard, so `verify-backup`
+can check them without opening the database.
 
 Each database consists of an LMDB environment with documents, secondary
 indexes, vector index entries, history, TTL metadata, collection profiles, and
@@ -47,16 +90,22 @@ snapshots.
 
 | Task | Command |
 |---|---|
-| Online backup of one database | `nonodb-cli --db app1 backup ROOT OUT` |
+| Online backup of a whole data root | `nonodb-cli backup ROOT OUT` |
+| Online backup of one database (legacy) | `nonodb-cli --db app1 backup DATABASE_DIR OUT` |
 | Online backup of all databases | `nonodb-cli backup-all ROOT OUT` |
 | Inspect a database backup | `nonodb-cli inspect BACKUP` |
 | Verify one database backup | `nonodb-cli verify-backup BACKUP` |
 | Deep-check one database directory | `nonodb-cli --db app1 verify ROOT` |
+| Back up to one zstd archive | `nonodb-cli backup ROOT OUT.zst --compression zstd` |
+| Enforce an archive size/time budget | `nonodb-cli backup ROOT OUT.zst --compression zstd --max-bytes 21GB --max-seconds 7800` |
+| Restore a whole data root | `nonodb-cli restore IMAGE ROOT` |
+| Restore a subset of a whole root | `nonodb-cli restore IMAGE ROOT --only app,lookup` |
 | Restore one database | `nonodb-cli --db app1 restore BACKUP ROOT --force` |
 | Restore and verify one database | `nonodb-cli --db app1 restore BACKUP ROOT --force --verify` |
 | Restore all databases | `nonodb-cli restore-all BACKUP ROOT --force --verify` |
 | Restore newest snapshot at/before a time | `nonodb-cli --db app1 restore --to TIME SNAPSHOTS ROOT --wal WAL --force --verify` |
 | Automated drill | `python3 scripts/restore_drill.py` |
+| S3 drill against MinIO in Docker (10 shards) | `python3 scripts/t12b_s3_drill.py` |
 | Branch a snapshot for CI | `nonodb-cli branch NAME --from-snapshot SNAPSHOT --data ROOT --verify` |
 
 `ROOT` is the instance root (`NONODB_DATA`). Without `--db`, single-database
@@ -69,19 +118,21 @@ daemon to be stopped; `backup`, `inspect`, and `verify` are read-only.
 
 ## Online backup
 
-`nonodb-cli backup` opens one database read-only and writes a compacted copy.
-It is safe while the daemon is running:
+`nonodb-cli backup` opens every single-store environment and every shard
+read-only and writes consistent compacted copies. It is safe while the daemon
+serves reads:
 
 ```bash
 TS=$(date -u +%Y%m%dT%H%M%SZ)
-nonodb-cli --db app1 backup /var/lib/nonodb "/var/backups/nonodb/$TS/app1"
+nonodb-cli backup /var/lib/nonodb "/var/backups/nonodb/$TS"
 ```
 
 Typical output:
 
 ```text
-backup: /var/lib/nonodb/app1 -> /var/backups/nonodb/20261109T120000Z/app1/data.mdb
-manifest: /var/backups/nonodb/20261109T120000Z/app1/manifest.json (sha256 ...)
+single: app (3 collections, 9 documents)
+sharded: lookup (catalog v1, 10 shards, 25 documents)
+backup: 2 entries, 34 documents -> /var/backups/nonodb/20261109T120000Z/manifest.json
 ```
 
 To protect every database, use the instance command:
@@ -115,10 +166,79 @@ indexes. The manifest still covers `data.mdb`; sidecars are derived data and
 are not independently checksummed. `restore` copies sidecars automatically
 when they are present in the backup directory and replaces any existing
 sidecar tree. Age-encrypted native jobs encrypt each sidecar file with the same
-recipient as `data.mdb`; restic encrypts the whole repository.
+recipient as `data.mdb`; a database with nested sharded collections is instead
+written as one zstd archive (see **Scheduled backups of sharded databases**).
+Restic encrypts the whole repository.
 
 Do not run an external `backup` or `inspect` process at the same time as an
 online `resize_map` operation. Finish the resize first.
+
+## Single-file archives and filters
+
+`backup ROOT OUT --compression zstd` writes one `NOARCH01` archive instead of a
+directory tree. The archive contains a zstd stream of path records followed by a
+JSON footer report with archive size, uncompressed bytes, compression ratio, and
+backup/archive wall times; a copy is written to `OUT.report.json`.
+
+```bash
+nonodb-cli backup /var/lib/nonodb /var/backups/nonodb/root.zst --compression zstd
+nonodb-cli backup /var/lib/nonodb /var/backups/nonodb/app.zst --compression zstd --db app --collection users
+nonodb-cli restore /var/backups/nonodb/app.zst /var/lib/nonodb --db app --collection users
+```
+
+`--db NAME` selects a root entry (a single database or a sharded collection);
+`--collection NAME` selects a collection inside a single database or the
+logical collection of a sharded entry. Filters apply to both backup and
+restore. A non-archived backup writes `backup-report.json` next to
+`manifest.json`. Backup prints one progress line per shard. Restore reads the
+archive twice: the first pass validates every manifest size and SHA-256 before
+touching the target, and the second pass stages and swaps the selected entries,
+so the source tree and a full extracted image are not needed.
+
+`--max-bytes SIZE` (`--max-archive-bytes`) and `--max-seconds N` add a size and
+wall-time budget to an archived backup. The archive is always finished and kept
+for inspection; the footer report and `OUT.report.json` gain a `budget` block
+(`max_archive_bytes`, `max_seconds`, `archive_size_ok`, `wall_ok`,
+`within_budget`). A violated limit makes the command exit non-zero with a typed
+`over_budget field=archive_size_bytes actual=... limit=...` or
+`over_budget field=total_wall_seconds actual=... limit=...` error. Both flags
+require `--compression zstd`. Restore time is measured and reported, not
+enforced; a restore has already done its work when the wall clock is known.
+
+Filters that select nothing are typed refusals: backup fails with
+`no_entries_matched db=... collection=... root=...`, restore with
+`manifest_invalid error=no entries matched the filters`, and a partially
+copied root fails with `partial_backup entries_failed=... failed=kind/name,...`.
+A backup whose `--collection` names a database-nested sharded collection keeps
+that database's local collections whole, and restoring it with the same filter
+reproduces that shape; a filter that names a local collection drops the nested
+sharded catalogs.
+
+## Restoring a whole data root
+
+> **T17 regression (2026-12-12):** a sharded collection that lives inside a
+> database directory (`ROOT/default/docs/catalog.json`) is now captured as part
+> of the database entry, including `catalog.json`, `CATALOG.lock`, every shard
+> and sidecars. `verify` reports the logical collection with its real summed
+> rows and per-shard SHA-256 values, and `restore` reproduces the collection and
+> its counts. A missing or corrupted shard refuses the restore before the target
+> is touched.
+
+`nonodb-cli restore IMAGE ROOT` detects the `nonodb-root-backup` manifest and
+restores single-store environments, sharded catalogs, every shard, and the
+sidecars named in the manifest. It validates every size and SHA-256 before
+writing anything, stages all selected entries under the target, and swaps them
+in only after the complete copy succeeds. If a shard, `.seg`, or sidecar is
+missing or has a wrong hash, the command exits non-zero with a typed
+`missing_artifact`, `size_mismatch`, or `hash_mismatch` error naming the entry
+and shard; the target is untouched.
+
+`--only app,lookup` restores a subset. Restoring the same image twice is
+idempotent: the second run prints `0 changed files` and does not rewrite the
+data. If an existing entry differs, `--force` is required. `catalog.json` and
+`CATALOG.lock` are restored together, so `ShardedCollection::open` works without
+a repair pass. Whole-root restore does not accept `--to` or `--wal`; use the
+single-database restore for PITR.
 
 ## Disclaimer
 
@@ -307,6 +427,60 @@ databases in a run succeed.
 S3/R2 retention should use bucket lifecycle rules; scheduled jobs do not delete
 remote objects.
 
+### Scheduled backups of sharded databases
+
+A database directory that owns one or more nested sharded collections
+(`<database>/<collection>/catalog.json` plus `shard-NNNN/` directories) is no
+longer captured as `data.mdb` alone. Every such database in a job is staged as
+one whole-root image containing the environment's `data.mdb`, the catalog,
+`CATALOG.lock`, every shard directory and the sidecars of every shard, then
+archived with zstd. The archive embeds the same `nonodb-root-backup` manifest
+the offline CLI writes, so `nonodb-cli restore`/`restore-all` reads it with the
+usual per-shard validation.
+
+Local layout for a sharded database:
+
+```text
+<path>/<job-id>/<timestamp>/backup.zst[.age]              # single-database job
+<path>/<job-id>/<timestamp>/backup.zst[.age].report.json
+<path>/<job-id>/<timestamp>/<database>/backup.zst[.age]   # multi-database job
+<path>/<job-id>/<timestamp>/<database>/backup.zst[.age].report.json
+```
+
+The `.report.json` sidecar records the document and shard totals, the
+per-shard SHA-256 map (`shard_hashes`), the staged-tree verification and, when
+`verify` is on, the extracted-archive verification. It contains no key
+material. Age encryption wraps the finished archive exactly like the offline
+CLI: only the public recipient is read, the identity is never opened or
+written, and a recipient file inside the database root, staging root or job
+destination is refused typed. The archive and report never contain the
+identity or `AGE-SECRET-KEY`.
+
+Scheduled sharded jobs capture through the handles the daemon already holds
+(`Store::copy_to_file` plus a shared `ShardedCollection` per nested collection),
+so an online backup never opens an environment twice with conflicting options.
+Every staged image is verified before archiving: the catalog hash, every
+shard's path, SHA-256 and document count must match the manifest, and a missing
+shard is a refusal. With `verify: true` the archive is extracted into a
+temporary staging directory and deep-verified with `verify_data_dir`, including
+per-shard counts and hashes, before it is published.
+
+Fail-closed cases return a typed job error
+`sharded_backup_refused database=<name> collection=<name> reason=<kind>` and
+record the run as `last_status: "not_run"` with `last_error` starting
+`NOT_RUN`; no archive and no report are published for that database. Reasons
+are `missing_shard`, `shard_open_failed`, `shard_capture_failed`,
+`shard_verification_failed`, `archive_create_failed`, `archive_verify_failed`,
+`encrypt_failed`, `database_open_failed`, `missing_recipient`,
+`key_inside_source`, `key_inside_staging`, `key_inside_destination`,
+`exclude_collections_unsupported` (excluding a collection cannot drop whole
+shard directories safely), `compression_gzip_unsupported` (sharded images are
+zstd archives) and `restic_unsupported` (restic destinations do not carry
+sharded catalogs). A job with several databases stages all sharded databases
+before publishing any of them, so one refusal cannot leave a backup that looks
+complete for the rest. Plain databases in the same job keep the existing
+single-store layout.
+
 ### Backup keys in the GUI
 
 Native age backup keys can be generated once from the job form:
@@ -378,6 +552,39 @@ are never stored in `backups.json` or the GUI. The optional
 `session_token_env` supports temporary credentials. Native S3 upload uses a
 single PUT and is limited to 5 GiB. The restic engine supports larger
 repositories and multipart uploads through restic.
+
+#### Proving the S3 path against MinIO in Docker
+
+`scripts/t12b_s3_drill.py` exercises the real S3 destination without an
+external endpoint. It starts MinIO in Docker (`bitnamilegacy/minio`, because
+`minio/minio` is no longer published on Docker Hub), creates a bucket, builds a
+10-shard collection through a live daemon, creates and runs one S3 backup job
+with `verify: true`, fetches the two published objects, restores the archive
+into an empty root with `nonodb-cli restore --force --verify`, and compares the
+report's per-shard SHA-256 map and the per-shard document counts against the
+source. It then deletes the transient local download and proves that no local
+archive or staging copy remains: the only local payload is the restored target
+root and the only stored copy is the S3 object (`data/t12b/s3/evidence.json`).
+
+The drill found two defects in the scheduled/whole-root sharded capture, both
+fixed in `nonodb-core`:
+
+- `backup_tree::count_single` counted a nested sharded collection as a plain
+  LMDB database of its database environment. The name exists only in the META
+  registry, so `Store::collection` took its create path on the read-only staged
+  copy and the job failed typed
+  `sharded_backup_refused ... reason=shard_capture_failed detail=lmdb: Permission denied`.
+  Sharded names are now skipped; they are counted by their own `sharded` entry.
+- `verify::verify_data_dir` resolved the same registry name as a plain
+  collection and reported `collection `docs` is registered but missing` for a
+  valid nested sharded database. It now skips names registered as sharded and
+  merges every `<collection>/catalog.json` collection from disk.
+
+`s3_restore` remains local-carrier only: `nonodb-cli restore` reads a local
+path, so a restore from S3 still needs a download (the drill does this in a
+transient directory and deletes it). Restoring a scheduled sharded archive
+directly from the object store is **NOT_RUN**; it needs an S3 reader in the
+restore path, which the CLI does not have today.
 
 ### Restic engine
 
@@ -463,6 +670,24 @@ with the `age` CLI. `verify-backup` currently verifies unencrypted backups;
 scheduled encrypted jobs verify the plaintext staging copy before encryption,
 and restore checks the plaintext size and SHA-256 from the manifest after
 decryption.
+
+The offline whole-root path uses the same age recipient for a mixed or sharded
+root: `nonodb-cli backup ROOT OUT --compression zstd --encrypt RECIPIENT_FILE`
+writes one encrypted archive for the catalog, every `shard-NNNN` directory and
+all sidecars. The private identity stays outside the data root and outside the
+archive destination (a key in either place is refused), and it is never written
+into the archive or its `.report.json` sidecar. Restore with
+`NONODB_BACKUP_IDENTITY_FILE=<identity>`; a missing identity is refused with
+`missing_identity`, a wrong identity with `decrypt_failed kind=wrong_identity`,
+and neither refusal touches the target root. The decrypted temporary archive is
+removed after the restore. `verify-backup` refuses an encrypted archive with
+`encrypted_archive` because the manifest is inside the ciphertext.
+
+Scheduled (`nonodb-daemon`) jobs use the same per-database archive and key
+separation for databases that own nested sharded collections, including
+multi-environment jobs; see **Scheduled backups of sharded databases** above.
+Restore a scheduled sharded archive with the identity file, for example
+`NONODB_BACKUP_IDENTITY_FILE=<identity> nonodb-cli restore <backup>/backup.zst.age <data-root> --force --verify`.
 
 ### Operational notes
 
@@ -621,12 +846,24 @@ nonodb-cli verify-backup /var/backups/nonodb/20261109T120000Z --json
 This checks:
 
 - `manifest.json` version, source, timestamp, size, and SHA-256;
+- for a sharded collection, the catalog and `CATALOG.lock` SHA-256 and every
+  shard's size and SHA-256;
 - the LMDB schema and collection registry;
 - every document's JSON and `_id` consistency;
 - secondary index entries against their documents;
 - text and fuzzy segment manifests, files, and openable readers;
 - vector index entries against the stored document vectors;
 - history and TTL entry counts.
+
+A whole-root manifest (`kind: nonodb-root-backup`) and an instance manifest
+(`kind: nonodb-instance-backup`) are both accepted. For a sharded collection the
+command checks every shard before the deep walk and refuses a missing or
+corrupted shard with a typed `missing_artifact`, `size_mismatch`, or
+`hash_mismatch` error naming the entry and shard:
+
+```text
+hash_mismatch entry=default shard=docs/shard-0007 path=... expected=... actual=...
+```
 
 For one database directory without a manifest, use:
 
@@ -635,17 +872,21 @@ nonodb-cli --db app1 verify /var/lib/nonodb
 nonodb-cli --db app1 verify /var/lib/nonodb --json
 ```
 
-`inspect` gives a quick count-only check without deep verification:
+`inspect` gives a quick count-only check without deep verification. It walks a
+mixed root (single environments, database-scoped sharded collections, and
+top-level sharded catalogs) without starting the daemon and reports the summed
+logical row count per sharded collection:
 
 ```bash
+nonodb-cli inspect /var/backups/nonodb/20261109T120000Z
 nonodb-cli inspect /var/backups/nonodb/20261109T120000Z/app1
 nonodb-cli inspect /var/backups/nonodb/20261109T120000Z/app1 users
 ```
 
 An instance backup has one manifest per database plus `manifest.json` at its
-root. `verify-backup` validates a database directory, not the instance root, so
-verify each `<database>/` subdirectory (or restore with `restore-all
---verify`). There is no separate `verify-all` command yet.
+root. `verify-backup` accepts the instance root and verifies every database and
+every nested shard in one run; it also still accepts one `<database>/`
+subdirectory. `restore-all --verify` re-checks each restored database.
 
 A non-zero exit status from `verify-backup` or `verify` means the backup must
 not be used. For large databases, verification is I/O-heavy; schedule it like a
@@ -690,8 +931,20 @@ Rules:
   copying.
 - `--verify` deep-checks the restored database directory immediately after the
   copy.
+- `--repair` validates every restored sharded catalog and clears a stale
+  `catalog.json.tmp` or interrupted restore marker. A missing, failed or extra
+  shard is refused with a typed `missing_shard`/`failed_shard`/`extra_shard`
+  error naming the collection instead of leaving a silently degraded copy.
 - `restore-all` restores only databases listed in the instance manifest;
   unrelated database directories are left untouched.
+- **One shard only:** `nonodb-cli shard-restore <data-root> <collection>
+  <shard> <backup-shard-dir>` restores a single shard from that shard's own
+  backup without rewriting the others. It must run with the daemon stopped
+  (it takes the catalog lock), verifies the backup's `_id` key range against
+  the catalog routing before copying, then verifies the restored document count
+  and key-range SHA-256 in place. A failed verification rolls the previous file
+  back and exits non-zero. See
+  [Single-shard recovery](operations.md#single-shard-recovery).
 - Ensure the restored files are owned by the daemon user.
 - By default, backups include text/fuzzy segment files and vector ANN sidecars
   even though they are not part of `data.mdb`. Use `--without-search-sidecars`
@@ -810,14 +1063,15 @@ backup directory permissions compatible with that user.
 
 ## Vault collections
 
-Vault backups contain ciphertext plus `_id`, clear tenant/other clear fields,
-and `kid`. Encrypted values are not readable without the tenant keys:
+Vault backups contain the per-field ciphertext plus `_id`, the fields the policy
+declares `encrypted: false`, and `kid`. They are not readable without the tenant
+keys:
 
 - back up keys separately from the database;
 - use a secret manager and a documented recovery procedure;
 - test key recovery as part of the restore drill;
-- losing the key means losing encrypted values, although `_id`, the tenant
-  field, and other clear fields remain.
+- losing the key means losing every encrypted field, although `_id`, the clear
+  tenant field, and the other clear fields remain.
 
 See [Vault collections](vault.md#backup-restore-replication-and-pitr).
 

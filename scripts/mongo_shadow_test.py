@@ -5,6 +5,11 @@ The script starts a temporary NonoDB daemon, points its MongoDB wire listener at
 a real MongoDB, performs CRUD through PyMongo, and checks that writes reached
 both databases and that the shadow JSONL report was written.
 
+The spawned daemon sets `NONODB_AGGREGATE_ALLOW_SCAN=1` because PyMongo's
+`count_documents` is a leading `$group` and the implicit one-shard columnar
+collection has open row buckets. That is the documented general-scan escape
+hatch for this harness check, not a product default.
+
     MONGODB_SHADOW_URL=mongodb://127.0.0.1:27017/?directConnection=true \
     NONODB_DAEMON=target/debug/nonodb-daemon python3 scripts/mongo_shadow_test.py
 """
@@ -71,6 +76,11 @@ def main() -> int:
         "NONODB_MONGO_ADDR": f"127.0.0.1:{port}",
         "NONODB_MONGO_SHADOW_URL": mongodb_url,
         "NONODB_MONGO_SHADOW_LOG": str(log_path),
+        # PyMongo's count_documents compiles to a leading `$group`; the
+        # collection created by the first insert is a one-shard columnar
+        # catalog with open row buckets, so the documented general-scan
+        # escape hatch is required for that check.
+        "NONODB_AGGREGATE_ALLOW_SCAN": "1",
     }
     process = subprocess.Popen(
         [str(daemon)],

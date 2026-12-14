@@ -4,6 +4,78 @@ Full release notes: https://github.com/essmos/nonodb/releases
 
 ## Unreleased
 
+### Graph on sharded collections: online rebuild, jobs and replication
+
+**Added:** online (`"online":true`) `reindex_graph` on logical sharded
+collections, one shard and multi-shard. Each edge shard scans its own documents
+into the target adjacency generation with its own resumable cursor (a `kill -9`
+mid-scan resumes instead of rescanning), concurrent inserts/updates/deletes keep
+mirroring into both generations, and the generation swaps once after the last
+shard finished: shard metadata first, then the node catalog, then the previous
+slots are dropped. `graph_rebuild_status` sums the per-shard `scanned` count and
+`cancel_graph_rebuild` drops the partial target slots while keeping the active
+generation. Reads use each shard's active generation, so a swap observed shard by
+shard (for example a replica applying it) never answers from a dropped slot.
+
+**Fixed:** background graph-analytics jobs on sharded collections now report
+`phase`/`done`/`total` progress (the sharded view had no observer, so a job sat
+at `phase: "queued"`), and `export_graph_job` writes into a sharded target
+collection instead of materialising an empty root-store collection of the same
+name.
+
+**Fixed:** a fresh `set_graph` no longer mixes engines. Both named collections
+are materialised through the one-shard sharded default, so a bind on a database
+where the node collection did not exist yet is served instead of refused; the
+typed `sharded_graph_mixed_unsupported` refusal stays for a genuinely mixed
+(legacy root-store) catalog.
+
+**Fixed:** sharded replication of one-shard atomic writes. The one-shard
+`update` (and atomic `write_batch`) path runs on the shard environment and now
+appends the change to that shard's replication log in the same transaction, so
+a replica no longer misses edge updates and diverges the graph adjacency. The
+replica applier also stops force-closing a shard environment that the daemon
+keeps open, which had made later reads fail with "database is in a closing
+phase" and served stale adjacency.
+
+**CI:** the openCypher TCK gate now runs the standard, columnar (one-shard
+default) and sharded (`--shards 3`) profile; all three legs pass 859/874
+(98.28%) with zero known wrong results.
+
+### Conditional subscriptions run outside the writer
+
+**Breaking (behavioral):** the writer no longer evaluates subscription filters,
+counts, finds or aggregations. `insert`/`update`/`delete` only append the normal
+collection change event (or the lightweight trigger). `create_subscription`
+stores one logical rule, enables the collection outbox with complete
+before/after documents, and returns; `renew_subscription`,
+`delete_subscription` and `list_subscriptions` operate on that logical store.
+The old in-daemon/in-writer designs are not part of this behavior.
+
+**Added:** `workers/python/nonodb_worker.subscriptions_worker`, an external
+client that polls `_events`, matches logical rules, and evaluates `filter`,
+`count` and an arbitrary read-only `aggregate` pipeline through the normal
+client API. Cursors live in `_subscription_checkpoints`; durable `once` and
+`cooldown_seconds` state lives in `_subscription_state`. Delivery to `_events`
+(or a configured handler) is at-least-once and skips its own `subscription.*`
+events, so it cannot recurse. Sharding is invisible: global count and
+aggregation across shards use the ordinary logical collection.
+
+**Added:** subscription rules accept `aggregate` (supported read-only stages;
+`$out`/`$merge` are rejected), `cooldown_seconds`, and a persisted `created_at`
+so a new rule does not replay history.
+
+**Sharding:** `create_subscription`, `renew_subscription`,
+`delete_subscription` and `list_subscriptions` are now served on logical
+sharded collections and are no longer in the sharded unsupported matrix.
+
+Tests run locally with Rust 1.100.1:
+`cargo test -p nonodb-daemon --bin nonodb-daemon subscription -- --test-threads=1`
+(plus the sharded capability and time-series writer tests),
+`python3 -m unittest workers.python.tests.test_subscriptions`, and
+`python3 workers/python/tests/subscriptions_integration.py` against a freshly
+built `target/debug/nonodb-daemon` (one-shard and four-shard collections;
+filter, global count, aggregation, once, restart/replay, delete-stop and CLI).
+
 ### Find memory safety
 
 - **Bounded `find` memory.** `find` now estimates the result set against the
@@ -13,6 +85,342 @@ Full release notes: https://github.com/essmos/nonodb/releases
   pressure while they decode and sort.
 - **Capabilities and docs.** `/v1/capabilities` exposes `limits.find_docs`, and
   the new `NONODB_MEMORY_*` / `NONODB_FIND_MAX_DOCS` settings are documented.
+
+### Automatic shard growth (target v0.39)
+
+**Fixed:** offline `migrate-collection` now creates the target as a sharded
+catalog with exactly one columnar shard instead of a plain root-store columnar
+collection. This closes the gap where a migrated collection was not the new
+default and therefore lacked the one-shard shard routing surface. The standard
+source is still never modified; failures remove the target registration and
+shard directory; `--drop-source` still runs only after verification. Count,
+checksum, history, index and TTL verification is unchanged and now also asserts
+the target is a one-shard catalog.
+
+**Breaking (behavioral):** `create_collection` with no storage-profile choice now
+creates a columnar **sharded catalog with exactly one shard** instead of a plain
+single-store columnar collection. The HTTP/Mongo response still reports
+`profile: "columnar"`, and `list_collections` reports `sharded: true`,
+`shard_count: 1`. Read/write APIs and the public storage-profile choice are
+unchanged. Vault, time-series and pinned queue collections keep their existing
+handling. Implicit create-on-write (HTTP and MongoDB wire) takes the same path.
+
+**Added:** a one-shard atomic surface: multi-operation `write_batch`, upsert and
+unique indexes on a non-`_id` field now run in the shard's single LMDB
+transaction and keep the plain columnar contract. With more than one shard the
+old per-shard rules apply again.
+
+**Added:** daemon automatic shard growth, one shard at a time, from the
+maintenance loop. Defaults:
+
+| Variable | Default |
+|---|---|
+| `NONODB_AUTO_SHARD_GROW` | `1` |
+| `NONODB_AUTO_SHARD_TARGET_BYTES` | `8589934592` (8 GiB) |
+| `NONODB_AUTO_SHARD_GROW_PERCENT` | `70` (of the target, not the LMDB map) |
+| `NONODB_AUTO_SHARD_MIN_BYTES` | `1073741824` (1 GiB) |
+| `NONODB_AUTO_SHARD_COOLDOWN_SECS` | `3600` |
+| `NONODB_AUTO_SHARD_MAX_COUNT` | `16` |
+| `NONODB_AUTO_SHARD_INTERVAL_SECS` | `60` |
+
+Growth uses the existing durable `add_shard` journal, resumes after restart,
+backs off on failure, invalidates the daemon shard cache, pauses only that
+collection's writes with retryable `catalog_busy`, and emits
+`nonodb_auto_shard_*` metrics. The CLI `shard-add`/`shard-resume`/
+`shard-rollback` remains the offline fallback.
+
+**Limitations:** reads of the growing collection keep the old topology during
+the copy phase but return `catalog_busy` during the short delete phase before
+the atomic publish. Growth does not rebalance existing skew, split a key range,
+drain a shard, or place shards on another host. No cross-shard transactions.
+
+Tests run locally: `cargo test -p nonodb-daemon --bin nonodb-daemon
+default_one_shard_catalog_keeps_the_atomic_columnar_surface`,
+`... auto_grow -- --test-threads=1`, `... grow_gate -- --test-threads=1` and
+`cargo test -p nonodb-daemon --test auto_shard_grow -- --test-threads=1`.
+Backup/restore and replication smoke on one- and two-shard collections were
+NOT_RUN for this change.
+
+### Sharded automatic events, watch and webhooks (target v0.39)
+
+**Added:** `set_collection_events` / `get_collection_events` on a sharded
+collection. The setting is one catalog value, applied to every shard and kept
+across reopen, automatic grow and a copied database (backup/restore shape). A
+sharded vault collection still refuses automatic events.
+
+**Added:** sharded writes emit automatic change events for `insert`,
+`insert_many`, `update`, `delete`, `find_and_modify`, TTL expiry and SQL
+`INSERT`/`UPDATE`/`DELETE`. The event commits in the **same shard LMDB
+transaction** as the document; the daemon then drains it into the database's
+logical `_events` collection **at-least-once**, idempotent by event `_id`, and
+acknowledges the shard copy only after the root commit. `payload.coll` and
+`type` name the logical collection; `ops`, `fields`, `filter`, `projection`,
+`include_before` and `include_after` keep their single-store meaning. There is
+still no cross-shard data+event transaction, so multi-shard fan-out keeps its
+typed `partial_commit`.
+
+**Added:** `watch` and `/v1/watch` on a sharded data collection are served from
+its automatic events (logical `_events` scoped by `payload.coll`) with the event
+`_id` as the resume token. The collection's event setting must be enabled,
+otherwise the request returns `unsupported_operation` /
+`sharded_watch_requires_events`. `live` watch stays refused
+(`sharded_live_watch_not_wired`). Consumer groups over `_events` still work, and
+drained events receive a `_seq` from the pinned root counter.
+
+**Added:** webhook rules on a sharded collection observe drained events;
+threshold `count`/`sum`/`avg` bootstrap scans all shards once, and deliveries
+keep the pinned `_webhook_deliveries` retry/backoff/HMAC/dead-letter/manual-retry
+contract. The single writable-node worker drains pending shard events each pass
+that has a rule targeting a sharded collection.
+
+**Fixed:** a one-shard `write_batch` and one-shard `upsert` now target the
+physical shard collection (`docs`) instead of creating a stray logical
+collection inside the shard environment; their events are remapped to the
+logical name during the drain. A cross-shard/cross-collection `write_batch`
+stays a typed `cross_shard_atomicity_not_wired` refusal.
+
+Tests run locally (`--test-threads=1`):
+`cargo test -p nonodb-core --test sharded_events` (10),
+`cargo test -p nonodb-daemon --test sharded_events_webhooks` (7),
+`cargo test -p nonodb-daemon --test auto_shard_grow` (2),
+`cargo test -p nonodb-daemon --test sharded_stream_watch` (2),
+`cargo test -p nonodb-daemon --test t18b_sharded_regressions` (3),
+`cargo test -p nonodb-daemon --bin nonodb-daemon` (186),
+`cargo test -p nonodb-core --lib` (394),
+plus `shard`, `sharded_timeseries`, `sharded_query_parity`, `backup_verify`,
+`vault` and `sharded_limits`.
+
+### Sharding, columnar storage, and typed partials
+
+- Columnar by default (owner decision): every new collection created through the
+  daemon API, `nonodb-cli`, the GUI, or the MongoDB wire listener is columnar in
+  one LMDB environment, with the full atomic contract (`write_batch`, upsert,
+  unique non-`_id` indexes, transactions). `standard` is legacy read/write only
+  and is never created again through a public path; a legacy
+  `"profile": "standard"` request is accepted as an alias and creates columnar
+  (the response reports `columnar`). No in-place conversion: the new offline
+  `nonodb-cli migrate-collection <data-dir> <source> [target] [--verify]
+  [--drop-source] [--dry-run] [--json]` copies one standard collection into a
+  verified columnar collection and never drops the source without
+  `--drop-source`. The bundled Python, Node.js, Go and Rust clients no longer
+  send a storage profile on `create_collection`: the default and the legacy
+  `standard`/`columnar` values are dropped, `vault`/`timeseries` remain feature
+  profiles, and the Python/Node.js/Go helpers infer `timeseries` from settings.
+
+- T18b sharded fail-closed fixes from the Docker TCK lab: a `set_graph` that
+  binds a sharded node collection to a *different* edge collection is now
+  refused before success with `unsupported_operation` /
+  `sharded_graph_unsupported` naming the collection, instead of returning a
+  graph definition and then answering every Cypher call with `graph is not
+  configured for this collection`; a sharded self-graph still works through the
+  per-shard fan-out. `drop_database` now evicts and closes every cached shard
+  environment and removes the shard catalogs/directories before deleting the
+  database directory, so recreating the database and the sharded collection no
+  longer hits `collection_exists` / `missing shards 0..9` from a stale catalog.
+  A full cross-collection sharded graph engine remains owned by T18/T27 and the
+  sharded TCK is still NOT_RUN. Tests:
+  `nonodb-daemon/tests/t18b_sharded_regressions.rs` (3, 10-shard fixture).
+
+- T24 single-shard failure and recovery: a destroyed shard now fails closed at
+  the routed-operation boundary. `ShardedCollection` verifies the target shard
+  on disk before serving a routed read or write, so a warm LMDB mapping can no
+  longer answer from an unlinked file; the request returns the typed
+  `unavailable_shard` (HTTP 503) naming the shard, while healthy shards and
+  metadata reads keep serving. `nonodb-cli shard-restore <data-root>
+  <collection> <shard> <backup-shard-dir>` (core `restore_shard_from`) restores
+  exactly one shard offline: it takes the catalog lock, verifies the backup's
+  `_id` key range against the catalog routing before copying, replaces only
+  that shard's `data.mdb` (plus its sidecars when the backup carries them),
+  re-verifies the restored document count and key-range SHA-256 in place, rolls
+  the previous file back on mismatch, clears a catalog `failed` state and bumps
+  the catalog version once. Other shards' files and mtimes are unchanged. See
+  `docs/operations.md#single-shard-recovery`. Tests:
+  `nonodb-core/tests/shard_restore.rs` (2), `nonodb-daemon/tests/
+  sharded_observability_http.rs` T24 end-to-end (2),
+  `nonodb-cli/tests/sharded_cli_ops.rs` (1).
+
+- T13d MongoDB shadow on sharded collections: the prototype shadow report no
+  longer collapses sharded fan-out. A `partial_commit` write produces an
+  `outcome: "partial"` entry naming `written_shards` and `failed_shards`,
+  marked divergent, not forwarded, with no `skipped` collapse; DDL
+  (`createIndexes`/`dropIndexes`/`create`/`drop`) is reported as one operation
+  per shard with a status, so a nine-of-ten `createIndexes` is divergent and is
+  not mirrored as one MongoDB index; a typed `unsupported_operation` from a
+  sharded command (for example `$text` search, a multi-shard `write_batch`, or
+  a non-`_id` unique index) is recorded as an `outcome: "unsupported"` entry
+  with its code and `mismatch: false`, never as a diff; a periodic read comparison compares cross-shard count and
+  a stable `_id`-sorted checksum against MongoDB and records `identical` /
+  `differences` (never a silent skip); and the per-request 3 s timeout is
+  reported as the measured numbers `timeout_ms`/`elapsed_ms`/`lag_ms`. The
+  shard write failpoint now accepts a comma-separated shard list so a
+  three-of-ten partial commit is testable. 1M/overhead acceptance is NOT_RUN
+  (no MongoDB upstream here) and documented as such in
+  `docs/mongodb-shadow.md`. Tests: `nonodb-daemon/tests/sharded_shadow.rs`
+  (8 tests) plus `mongo_shadow` unit tests.
+
+- T10 sharded streams, first slice: a sharded collection can back a stream and a
+  consumer group tails it in one global order. `_seq` is allocated from one
+  pinned counter in the database root store's `META_DB` (the same store as
+  `_streams`/`_stream_groups`/`_stream_leases`), never from a shard's
+  replication sequence. A write reserves an offset, writes the document to its
+  shard, then publishes it; the deliverable head is a `published` watermark that
+  only advances over a contiguous prefix of offsets proven to exist on their
+  shard, so a claim can never cover an event that has not landed. A failed shard
+  write is resolved by asking the shards whether the `_seq` exists (publish,
+  abandon as a counted gap, or leave pending), never guessed. A claimed global
+  `[from_seq, to_seq]` is one lease and one commit in the pinned store and its
+  events are merged from every shard by `_seq`. `create_stream` builds the `_seq`
+  index on every shard, a user-supplied `_seq` (insert, single-op `write_batch`,
+  update, find-and-modify) is rejected before any shard is touched, and
+  `timeout_ms` on a group stream now bounds a held lease too, and a sharded
+  `_events` collection cannot back a stream yet
+  (`sharded_events_stream_not_wired`). Still fail-closed
+  with typed errors: non-group `watch` (`no_global_sequence`) and `prune_stream`
+  (`sharded_stream_prune_not_wired`); cross-shard outbox/2PC, automatic events,
+  subscriptions, webhooks and retention remain open. `stream_stats` now reports
+  `allocated_seq` and `seq_gaps` next to `head_seq`. Design and limits:
+  `docs/sharded-streams-seq.md`. Tests: `nonodb-core/tests/sharded_stream_seq.rs`,
+  `nonodb-daemon/tests/sharded_stream_watch.rs`.
+
+- T48 SQL joins on sharded collections: `SELECT` now supports one
+  `[INNER] JOIN` or `LEFT [OUTER] JOIN ... ON a.field = b.field`. The parser
+  rewrites qualified joined columns, keeps main-table predicates as a leading
+  `$match` (so `_id` routing still targets one shard), and the coordinator runs
+  `$lookup` + `$unwind` over all shards or the routed shards. `LEFT JOIN` keeps
+  unmatched rows; `WHERE`/`GROUP BY`/`HAVING`/`ORDER BY` may reference joined
+  fields. Joins to a missing or non-sharded foreign collection return the typed
+  `unsupported_operation` instead of silent empty rows, and mixed local/sharded
+  joins are rejected by the daemon. `UNION`/`INTERSECT`/`EXCEPT`, CTEs, and
+  write joins fail with a stable `invalid_sql` message. Authorization and shard
+  detection now cover every referenced collection, not just the `FROM` table.
+  `explain_sql` reports `join_clause`, `join`, `merge`, `plan`, and
+  `targeted_shards`. Tests: `nonodb-core/tests/shard.rs`,
+  `nonodb-core/tests/sharded_query_parity.rs`, `nonodb-core/tests/sql.rs`.
+
+- T44b registry sync: after an offline reshard (`nonodb-cli shard-add`,
+  `shard-resume`, `shard-rollback` rewrite only `catalog.json`) the daemon now
+  reconciles its `META_DB` sharded registry copy from `catalog.json` whenever it
+  opens a database, before serving any request
+  (`Store::sync_sharded_registry` -> `checked`/`updated`/`unchanged`/`skipped`).
+  The sync is idempotent, never attaches an unregistered catalog (uncommitted
+  create or operator-assisted import), and fails closed with the new typed
+  `registry_mismatch` error when the registry is ahead of `catalog.json` or the
+  two copies claim different routing at the same catalog version. Sharded
+  catalog reads (`sharded_catalog`, `sharded_catalog_info`,
+  `collections_info`) now share one guarded path with `catalog.json` as the
+  routing source of truth, so `list_collections` never exposes the previous
+  shard count/epoch. Tests: `nonodb-core/tests/shard_registry_sync.rs` (stale
+  convergence, rollback, restart idempotency, typed mismatch, skipped
+  unregistered catalog), `nonodb-cli/tests/shard_registry.rs` (real
+  `shard-add`/`shard-resume`/`shard-rollback` invocations followed by the
+  daemon sync step) and the daemon `databases` startup tests.
+
+- T50b replication hardening: the daemon `/v1/replication/prune` endpoint now
+  prunes every shard log as well as the standard database log, consumes
+  per-shard ACK/min-ack cursors (replicas ACK each shard via the `shard` field),
+  and returns typed `no_replica_acks`/`prune_partial` errors instead of silently
+  pruning only the standard store. The retention worker uses the same per-shard
+  minimum ACK. Interrupted shard bootstraps resume at file level from a
+  `.bootstrap-progress` journal both for local sync and the daemon HTTP pull;
+  a changed source head still forces a clean restart so the snapshot and applied
+  cursor cannot diverge.
+- Automate materialized `$group` sidecars for segment-backed sharded
+  collections: the first aggregate query registers the exact spec and starts a
+  background build per shard (`Store::start_group_sidecar`,
+  `ShardedCollection::start_group_sidecar`) with observable progress
+  (`group_sidecar_status`, daemon `group_sidecar` operation). Until it is ready the query returns an explicit
+  `group spec not materialized` error with a retry hint instead of silently
+  scanning for ~113 s; a general scan now requires
+  `NONODB_AGGREGATE_ALLOW_SCAN=1`. Sidecars are scoped by collection name +
+  group spec, so collections in one store never share partials. The guard also
+  covers non-sharded segment
+  collections, filtered `$match` plans, non-`$match` prefix stages and
+  open/unsealed buckets, and restarts
+  stale `building` records left by a dead process. Add LRU (32 specs) and TTL (7 days) GC plus
+  automatic removal of stale `colproj-<hash>-<snapshot>.bin` files once a group
+  sidecar is ready. 100M `$group` remains 239–412 ms with a materialized
+  sidecar, including after update/delete/restart.
+- Add the sharded collection catalog v2 in `nonodb-core` (P0-1/P0-4):
+  `ShardCatalog` gains `schema`, `profile`, `state`, `routing_epoch`,
+  per-shard state/rows, relative shard paths and `repair_required`, all with
+  `serde(default)` so legacy `catalog.json` files keep loading. New
+  metadata-only `shard::catalog_info` / `health` / `validate` helpers report
+  missing shards and health without opening a single shard environment, and
+  `catalog.json` writes now fsync the file and directory. `Store` gains the
+  `META_DB` sharded registry (`register_sharded`, `register_sharded_in`,
+  `sharded_catalog(_in)`, `sharded_catalog_info(_in)`, `is_sharded(_in)`,
+  `sharded_names(_in)`, `set_sharded_state(_in)`, `drop_sharded(_in)`), so
+  `store.collections()` / `collections_info()` list sharded collections with
+  `sharded`, `shard_count`, `shard_key`, `catalog_version` and `health` without
+  changing single-collection behavior. See `docs/sharding-catalog-v2.md`.
+- Add experimental `profile: "columnar"` collections: general-purpose buckets
+  keyed by `_id` hash, shared column codecs, locator-based point reads, update
+  overlays, compaction, and full standard-collection parity for CRUD, indexes,
+  TTL, history, search, graph, aggregation, SQL, replication, backup, events,
+  MongoDB wire, clients, CLI, and GUI. See `docs/columnar.md`.
+- Bring columnar aggregation and SQL to parity: every 1M aggregate stage and
+  SQL case is now at or below standard p50. Sealed groups stream projected
+  columns and stop at the limit, so the 100M `$group` spot check is 0.35×
+  without materializing the collection; `$sample`, `$bucket`, `$sortByCount`,
+  `$unionWith`, filtered groups and SQL DISTINCT aggregates use the same
+  bounded scans.
+- Expose `get_collection_columnar` / `set_collection_columnar` and columnar
+  creation settings over HTTP/socket, MongoDB `create`/`listCollections`,
+  Rust/Python/Node.js/Go clients, CLI, and GUI.
+- Add columnar bucket version/settings guards and migration support via
+  `scripts/nonodb-migrate.py --target-profile columnar`.
+- Bring columnar secondary, geo, text, fuzzy and vector index backfill to
+  parity: projected column decoding, prepared top-level keys, compact geo
+  entries, streaming geo candidates that stop at the requested limit, batched
+  vector appends, and 500-row canonical bucket/CI fixtures. Add
+  `full_compact_columnar` for deterministic fixture/rewrite compaction.
+- Add `scripts/parity_gate.py` and the CI `parity-gate` job: fresh 1M API plus
+  100k index/SQL matrices, explicit p50 noise/fSync bands, crash/OOM failure,
+  and an uploaded report. Final results and exceptions are in
+  `docs/parity-baseline/final-report.md`.
+- Add `nonodb_core::migration::migrate_to_columnar` for standard → columnar
+  migration. It copies visible documents, deleted-id history, indexes, TTL and
+  history retention into a new columnar collection, verifies counts, a
+  canonical checksum, history sequences and index/TTL settings, and drops the
+  target on failure. The source standard collection is never modified and stays
+  readable for rollback. `columnar_migration` covers a 900 KB document plus
+  update/delete history and all index families.
+- Add columnar hardening coverage for randomized differential operations,
+  concurrent writers/readers, crash/rollback recovery, interrupted compaction,
+  malformed buckets, unknown formats, and float bit-exact roundtrips. The write
+  path uses a row-oriented staging bucket that compaction re-encodes with the
+  adaptive column codecs; unsorted scans and order-independent `$group` stages
+  decode document-count-balanced chunks in parallel.
+- Meet the columnar release performance gates on the canonical 100k-row
+  benchmark: storage `0.485×`, batch insert `0.92×`, scan `1.63×`, and
+  aggregation `1.01×` versus standard, with point reads and updates inside the
+  `3×`/`5×` limits. The write path serializes and normalizes batches in
+  parallel, skips inapplicable index/graph/TTL hooks, uses 32-row blocks and
+  prefix/front-coded columns, and stores columnar index ids once in a compact
+  key trailer. `storage_stats` reads sealed-bucket headers and subtracts
+  tombstones instead of materializing the collection, so it stays bounded for
+  large collections. See `docs/columnar-performance.md` and the
+  `columnar_soak` example.
+- Bring columnar operational sidecars to parity: TTL expiry now uses a
+  locator-only fast delete and drops wholly expired buckets after deletion;
+  history updates reuse the newest history snapshot instead of decoding a
+  sealed bucket; search result hydration batches hit ids; graph traversal
+  reuses one columnar database handle and one tombstone marker; and replica
+  apply skips before/after document reads when there are no sidecars. Decoded
+  bucket and compaction caches are now scoped per collection, fixing a
+  cross-collection cache collision exposed once all collections were sealed.
+  Medians are `0.48–1.23×` for 5,000 small documents, `0.33–1.40×` for
+  ~950 KiB documents and `0.21–1.44×` at 1M, all inside the absolute budgets
+  recorded in `docs/parity-baseline/ops-small/summary.tsv`,
+  `docs/parity-baseline/ops-large/summary.tsv` and
+  `docs/parity-baseline/ops-1m/summary.tsv`.
+- Bring columnar point mutations to parity: guard-first exact-id lookup, a
+  single-update fast path that skips the full update plan when no post-write
+  bookkeeping is needed, selected-row decoding for indexed multi updates, and
+  projected exact-id deletes that decode only indexed columns. One-row raw
+  sidecar buckets are removed on delete instead of leaving full-row tombstones.
+  Medians are `0.05–1.01×` standard for find/update/delete from 1 KiB through a
+  900 KiB spot check (`docs/parity-baseline/point.md`).
 
 ## v0.38.0 - 2026-12-03
 

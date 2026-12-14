@@ -1,0 +1,21 @@
+{
+  "bootstrap_elapsed_ms": 24657,
+  "bootstrap_max_lag_after": 0,
+  "diverged_shards_after_prune": 0,
+  "diverged_shards_after_resume": 0,
+  "diverged_shards_over_20m": 0,
+  "equal_over_20m": true,
+  "max_lag_after_prune": 0,
+  "max_lag_after_resume": 0,
+  "max_lag_at_interrupt": 30,
+  "max_lag_before": 10000,
+  "promoted": true,
+  "prune_watermark": 10050,
+  "pruned_records": 100500,
+  "replica_total_rows_20m": 20000000,
+  "resume_applied_transactions": 300,
+  "resync_after_prune_applied": 0,
+  "source_total_rows_20m": 20000000,
+  "tail_rows": 100000,
+  "wall_ms": 272394
+}

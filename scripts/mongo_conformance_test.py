@@ -93,6 +93,37 @@ def canonical(value):
     return decoded
 
 
+def check_refused_on_nonodb(name, function, nonodb_db, mongodb_db, message=None):
+    """Assert a documented sharded refusal while MongoDB serves the same call.
+
+    A sharded collection intentionally refuses MongoDB `$text`/text-index
+    operations and an upsert without an exact `_id`. This is an expected
+    difference, not a skipped check: the NonoDB side must fail with the
+    documented typed `BadValue` refusal, and MongoDB must still succeed.
+    """
+    try:
+        result = canonical(function(nonodb_db))
+    except OperationFailure as error:
+        if error.code != 2:
+            print(f"FAIL {name}: NonoDB code={error.code!r}, expected 2: {error}")
+            return False
+        if message and message not in str(error):
+            print(f"FAIL {name}: NonoDB refusal lacks {message!r}: {error}")
+            return False
+        try:
+            expected = canonical(function(mongodb_db))
+        except Exception as error:  # noqa: BLE001 - report both sides explicitly
+            print(f"FAIL {name}: MongoDB rejected the comparison call: {type(error).__name__}: {error}")
+            return False
+        print(f"ok   {name} (NonoDB typed refusal; MongoDB {expected!r})")
+        return True
+    except Exception as error:  # noqa: BLE001 - report unexpected errors
+        print(f"FAIL {name}: NonoDB raised {type(error).__name__}: {error}")
+        return False
+    print(f"FAIL {name}: NonoDB accepted a documented sharded refusal: {result!r}")
+    return False
+
+
 def check(name, function, nonodb_db, mongodb_db):
     try:
         expected = canonical(function(nonodb_db))
@@ -239,6 +270,30 @@ def main() -> int:
         if not check(name, function, nonodb_db, mongodb_db):
             failures += 1
 
+    def check_sharded_refusal(name, function):
+        nonlocal failures
+        if not check_refused_on_nonodb(
+            name, function, nonodb_db, mongodb_db, "not supported (search)"
+        ):
+            failures += 1
+
+    profile = os.environ.get("NONODB_CONFORMANCE_PROFILE", "").strip()
+    if profile == "columnar":
+        for name in ("items", "text_items", "unique_missing"):
+            nonodb_db.command(
+                {
+                    "create": name,
+                    "profile": "columnar",
+                    "columnar": {
+                        "bucket_max_docs": 16,
+                        "bucket_max_bytes": 65536,
+                        "compression": "max",
+                    },
+                }
+            )
+            mongodb_db.create_collection(name)
+        print("prepared columnar collections on NonoDB")
+
     def check_rejected_both(name, function, accepted_codes):
         nonlocal failures
         codes = []
@@ -312,14 +367,14 @@ def main() -> int:
             "insert text documents",
             lambda db: db.text_items.insert_many(TEXT_DOCS).inserted_ids,
         )
-        check_both("create text index", create_text_index)
-        check_both(
+        check_sharded_refusal("create text index", create_text_index)
+        check_sharded_refusal(
             "text phrases",
             lambda db: text_ids(db, '"alpha beta"'),
         )
-        check_both("text single term", lambda db: text_ids(db, "alpha"))
-        check_both("text negation", lambda db: text_ids(db, "delta -epsilon"))
-        check_both(
+        check_sharded_refusal("text single term", lambda db: text_ids(db, "alpha"))
+        check_sharded_refusal("text negation", lambda db: text_ids(db, "delta -epsilon"))
+        check_sharded_refusal(
             "text count with residual filter",
             lambda db: db.command(
                 {
@@ -331,7 +386,7 @@ def main() -> int:
                 }
             )["n"],
         )
-        check_both(
+        check_sharded_refusal(
             "text distinct with residual filter",
             lambda db: sorted(
                 db.command(
@@ -343,7 +398,7 @@ def main() -> int:
                 )["values"]
             ),
         )
-        check_both(
+        check_sharded_refusal(
             "text leading aggregate match",
             lambda db: sorted(
                 doc["n"]
@@ -444,7 +499,7 @@ def main() -> int:
         )
         check_both("find after update", lambda db: sorted_docs(db))
         check_both(
-            "upsert",
+            "upsert with exact _id",
             lambda db: update_result(
                 db.items.update_one(
                     {"_id": "d"}, {"$set": {"n": 4, "tag": "w"}}, upsert=True
@@ -483,6 +538,25 @@ def main() -> int:
         check_both("custom index name and direction", create_custom_index)
         check_both("plain unique missing field", unique_missing_outcomes)
         check_both("list collection names", lambda db: sorted(db.list_collection_names()))
+        # An upsert without an exact `_id` cannot choose a shard. It is a
+        # documented typed cross-shard refusal, not a silent one-shard insert.
+        if not check_refused_on_nonodb(
+            "upsert without exact _id is refused",
+            lambda db: update_result(
+                db.upsert_cross_shard.update_one(
+                    {"tag": "missing"}, {"$set": {"n": 99}}, upsert=True
+                )
+            ),
+            nonodb_db,
+            mongodb_db,
+            "exact `_id`",
+        ):
+            failures += 1
+        for db in (nonodb_db, mongodb_db):
+            try:
+                db.drop_collection("upsert_cross_shard")
+            except Exception as error:  # noqa: BLE001 - cleanup is best effort
+                print(f"cleanup warning for upsert_cross_shard: {error}", file=sys.stderr)
         check_both(
             "delete one",
             lambda db: delete_result(db.items.delete_one({"_id": "b"})),

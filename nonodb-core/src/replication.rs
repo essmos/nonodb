@@ -62,6 +62,9 @@ pub enum ReplicationOp {
         /// Serialized time-series settings for `profile = "timeseries"`.
         #[serde(default)]
         timeseries: Option<String>,
+        /// Serialized columnar settings for `profile = "columnar"`.
+        #[serde(default)]
+        columnar: Option<String>,
         /// Field-level encryption policy for `profile = "vault"`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         field_vault_policy: Option<crate::field_vault::Policy>,
@@ -73,6 +76,11 @@ pub enum ReplicationOp {
     TimeSeriesRetain {
         coll: String,
         before_ms: i64,
+    },
+    /// Replaces the columnar settings of an existing collection.
+    ColumnarSettings {
+        coll: String,
+        settings: crate::columnar::Settings,
     },
     /// Replaces the time-series settings of an existing collection.
     TimeSeriesSettings {
@@ -348,6 +356,7 @@ mod tests {
                     ttl_field: None,
                     ttl_purge_history: None,
                     timeseries: None,
+                    columnar: None,
                     field_vault_policy: None,
                 },
                 ReplicationOp::CollectionDrop {

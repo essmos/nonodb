@@ -1,0 +1,13 @@
+{
+  "artifact": "data/coverage/filtered-group-1m-check.json",
+  "build": {
+    "commit": "1d44c2be76c183b388c39e0bb8a0b15facbe66ed",
+    "daemon_sha256": "8d36f64fbdfb3ee008c1f77869a3ed31032b5b191cd31bba68fdc19d74e8b63c"
+  },
+  "allow_scan": false,
+  "collection_count": 1000000,
+  "group_count": 1000000,
+  "group_sum": 499999500000,
+  "cold_ms": 3908.977827,
+  "exact": true
+}

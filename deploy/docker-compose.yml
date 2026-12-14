@@ -7,6 +7,13 @@ services:
       NONODB_AUTH_FILE: "/run/secrets/nonodb_auth"
       NONODB_TCP: "0.0.0.0:7878"
       RUST_LOG: "info"
+      # T16a: refuse the start when the data root / backup staging / swap are not
+      # provably on encrypted storage, or when the named volume is not unlocked.
+      # The named volume's host mountpoint must be on an encrypted disk; prove it
+      # with scripts/volume_lifecycle_check.py --docker-volume nonodb-data and
+      # point NONODB_VOLUME_ATTESTATION at the file it writes.
+      NONODB_VOLUME_POLICY: "require"
+      # NONODB_VOLUME_ATTESTATION: "/var/lib/nonodb/.volume-attestation.json"
     ports:
       - "127.0.0.1:7878:7878"
     secrets:

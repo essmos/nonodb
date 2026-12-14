@@ -1,0 +1,519 @@
+{
+  "task": "T26",
+  "generated_at": "2026-12-12T19:31:02Z",
+  "daemon": "/home/docker/nono-ts-general/target/debug/nonodb-daemon",
+  "daemon_sha256": "8539e53523c5c29fd0404324e4aa1fbb6cdbecea6d66f28b3706f8a9930ef5cf",
+  "args": {
+    "out": "data/t26",
+    "daemon": "/home/docker/nono-ts-general/target/debug/nonodb-daemon",
+    "shards": 10,
+    "only": "",
+    "crash_map_size": 67108864,
+    "shard_map_size": 4194304,
+    "budget_payload": 24000,
+    "budget_max_writes": 6000,
+    "writer_count": 200000,
+    "writer_payload": 256,
+    "kill_after_acks": 200,
+    "shutdown_after_acks": 200,
+    "drain_timeout": 30,
+    "rss_docs": 10000,
+    "rss_backfill_docs": 8000,
+    "writer_child": false,
+    "writer_sock": "",
+    "writer_ack": "",
+    "writer_error": "",
+    "writer_prefix": "w",
+    "writer_coll": "docs",
+    "writer_durability": "full",
+    "index_child": false,
+    "index_sock": "",
+    "index_coll": "docs32",
+    "index_field": "g"
+  },
+  "rows": [
+    {
+      "drill": "kill9",
+      "status": "PASS",
+      "measured": {
+        "acked_before_kill": 200,
+        "present_after_reopen": 200,
+        "missing_after_reopen": 0,
+        "count_after_reopen": 200,
+        "daemon_exit_code": -9,
+        "writer_exit_code": 0,
+        "writer_killed_by_parent": false,
+        "writer_error": "connection: Server disconnected without sending a response.",
+        "catalog": {
+          "sharded": true,
+          "shard_count": 10,
+          "catalog_version": 1,
+          "health_state": "ok",
+          "shards_open": 10,
+          "shards_missing": 0,
+          "repair_required": false,
+          "expected_shards": 10
+        },
+        "shard_dirs_on_disk": 10,
+        "map_info_shard_rows": 10
+      },
+      "evidence": "kill -9 after 200 acked writes; reopened 200/200 acked ids, 10 shard dirs, 10 map rows, count 200",
+      "detail": "connection: Server disconnected without sending a response."
+    },
+    {
+      "drill": "budget",
+      "status": "PASS",
+      "measured": {
+        "shard_map_size_bytes": 4194304,
+        "shards": 10,
+        "acked_writes_before_full": 2400,
+        "count_after_fill": 2400,
+        "warning_seen_before_failure": {
+          "action": "resize_map",
+          "code": "map_headroom",
+          "collection": "docs",
+          "map_size": 4194304,
+          "message": "shard 8 of `docs` is at 84.1% of its own map (3526656 of 4194304 bytes); grow it with resize_map before writes fail",
+          "shard": 8,
+          "threshold": 0.8,
+          "used_bytes": 3526656,
+          "used_ratio": 0.8408203125
+        },
+        "failure": {
+          "code": "storage_full",
+          "message": "storage full in `docs` shard 9 (map_full: this shard's LMDB map_size was reached; grow it with resize_map): map_size 4194304 bytes, used 4190208 bytes",
+          "details": {
+            "collection": "docs",
+            "hint": "call map_info for per-shard headroom, then resize_map or drop unused indexes",
+            "map_size": 4194304,
+            "operation": "storage",
+            "reason": "map_full: this shard's LMDB map_size was reached; grow it with resize_map",
+            "shard": 9,
+            "used_bytes": 4190208
+          }
+        },
+        "failure_http_status": 507,
+        "batch_result": {
+          "http_status": 200,
+          "body": {
+            "ok": false,
+            "error": {
+              "code": "partial_commit",
+              "message": "partial commit in insert_many: [0, 1, 6, 7] committed, [ShardFailure { shard: 2, code: \"storage_full\", message: \"storage full in `docs` shard 2 (map_full: this shard's LMDB map_size was reached; grow it with resize_map): map_size 4194304 bytes, used 4190208 bytes\" }, ShardFailure { shard: 3, code: \"storage_full\", message: \"storage full in `docs` shard 3 (map_full: this shard's LMDB map_size was reached; grow it with resize_map): map_size 4194304 bytes, used 4190208 bytes\" }, ShardFailure { shard: 4, code: \"storage_full\", message: \"storage full in `docs` shard 4 (map_full: this shard's LMDB map_size was reached; grow it with resize_map): map_size 4194304 bytes, used 4190208 bytes\" }, ShardFailure { shard: 5, code: \"storage_full\", message: \"storage full in `docs` shard 5 (map_full: this shard's LMDB map_size was reached; grow it with resize_map): map_size 4194304 bytes, used 4190208 bytes\" }, ShardFailure { shard: 8, code: \"storage_full\", message: \"storage full in `docs` shard 8 (map_full: this shard's LMDB map_size was reached; grow it with resize_map): map_size 4194304 bytes, used 4190208 bytes\" }, ShardFailure { shard: 9, code: \"storage_full\", message: \"storage full in `docs` shard 9 (map_full: this shard's LMDB map_size was reached; grow it with resize_map): map_size 4194304 bytes, used 4190208 bytes\" }] failed",
+              "details": {
+                "catalog_version": 1,
+                "committed_shards": [
+                  0,
+                  1,
+                  6,
+                  7
+                ],
+                "failed_shards": [
+                  {
+                    "code": "storage_full",
+                    "message": "storage full in `docs` shard 2 (map_full: this shard's LMDB map_size was reached; grow it with resize_map): map_size 4194304 bytes, used 4190208 bytes",
+                    "shard": 2
+                  },
+                  {
+                    "code": "storage_full",
+                    "message": "storage full in `docs` shard 3 (map_full: this shard's LMDB map_size was reached; grow it with resize_map): map_size 4194304 bytes, used 4190208 bytes",
+                    "shard": 3
+                  },
+                  {
+                    "code": "storage_full",
+                    "message": "storage full in `docs` shard 4 (map_full: this shard's LMDB map_size was reached; grow it with resize_map): map_size 4194304 bytes, used 4190208 bytes",
+                    "shard": 4
+                  },
+                  {
+                    "code": "storage_full",
+                    "message": "storage full in `docs` shard 5 (map_full: this shard's LMDB map_size was reached; grow it with resize_map): map_size 4194304 bytes, used 4190208 bytes",
+                    "shard": 5
+                  },
+                  {
+                    "code": "storage_full",
+                    "message": "storage full in `docs` shard 8 (map_full: this shard's LMDB map_size was reached; grow it with resize_map): map_size 4194304 bytes, used 4190208 bytes",
+                    "shard": 8
+                  },
+                  {
+                    "code": "storage_full",
+                    "message": "storage full in `docs` shard 9 (map_full: this shard's LMDB map_size was reached; grow it with resize_map): map_size 4194304 bytes, used 4190208 bytes",
+                    "shard": 9
+                  }
+                ],
+                "operation": "insert_many",
+                "retry_hint": "retry with a request_id was not supplied; a blind retry can duplicate inserts",
+                "retry_safe": false,
+                "written": [
+                  {
+                    "ids": [
+                      "partial-0005",
+                      "partial-0023",
+                      "partial-0029",
+                      "partial-0032",
+                      "partial-0045",
+                      "partial-0050",
+                      "partial-0063",
+                      "partial-0074",
+                      "partial-0089",
+                      "partial-0096",
+                      "partial-0102",
+                      "partial-0115"
+                    ],
+                    "rows": 12,
+                    "shard": 0
+                  },
+                  {
+                    "ids": [
+                      "partial-0004",
+                      "partial-0022",
+                      "partial-0028",
+                      "partial-0033",
+                      "partial-0044",
+                      "partial-0051",
+                      "partial-0062",
+                      "partial-0075",
+                      "partial-0088",
+                      "partial-0097",
+                      "partial-0103",
+                      "partial-0114"
+                    ],
+                    "rows": 12,
+                    "shard": 1
+                  },
+                  {
+                    "ids": [
+                      "partial-0010",
+                      "partial-0027",
+                      "partial-0034",
+                      "partial-0041",
+                      "partial-0056",
+                      "partial-0069",
+                      "partial-0078",
+                      "partial-0083",
+                      "partial-0106",
+                      "partial-0111"
+                    ],
+                    "rows": 10,
+                    "shard": 6
+                  },
+                  {
+                    "ids": [
+                      "partial-0011",
+                      "partial-0026",
+                      "partial-0035",
+                      "partial-0040",
+                      "partial-0057",
+                      "partial-0068",
+                      "partial-0079",
+                      "partial-0082",
+                      "partial-0107",
+                      "partial-0110"
+                    ],
+                    "rows": 10,
+                    "shard": 7
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "batch_error": {
+          "code": "partial_commit",
+          "message": "partial commit in insert_many: [0, 1, 6, 7] committed, [ShardFailure { shard: 2, code: \"storage_full\", message: \"storage full in `docs` shard 2 (map_full: this shard's LMDB map_size was reached; grow it with resize_map): map_size 4194304 bytes, used 4190208 bytes\" }, ShardFailure { shard: 3, code: \"storage_full\", message: \"storage full in `docs` shard 3 (map_full: this shard's LMDB map_size was reached; grow it with resize_map): map_size 4194304 bytes, used 4190208 bytes\" }, ShardFailure { shard: 4, code: \"storage_full\", message: \"storage full in `docs` shard 4 (map_full: this shard's LMDB map_size was reached; grow it with resize_map): map_size 4194304 bytes, used 4190208 bytes\" }, ShardFailure { shard: 5, code: \"storage_full\", message: \"storage full in `docs` shard 5 (map_full: this shard's LMDB map_size was reached; grow it with resize_map): map_size 4194304 bytes, used 4190208 bytes\" }, ShardFailure { shard: 8, code: \"storage_full\", message: \"storage full in `docs` shard 8 (map_full: this shard's LMDB map_size was reached; grow it with resize_map): map_size 4194304 bytes, used 4190208 bytes\" }, ShardFailure { shard: 9, code: \"storage_full\", message: \"storage full in `docs` shard 9 (map_full: this shard's LMDB map_size was reached; grow it with resize_map): map_size 4194304 bytes, used 4190208 bytes\" }] failed",
+          "details": {
+            "catalog_version": 1,
+            "committed_shards": [
+              0,
+              1,
+              6,
+              7
+            ],
+            "failed_shards": [
+              {
+                "code": "storage_full",
+                "message": "storage full in `docs` shard 2 (map_full: this shard's LMDB map_size was reached; grow it with resize_map): map_size 4194304 bytes, used 4190208 bytes",
+                "shard": 2
+              },
+              {
+                "code": "storage_full",
+                "message": "storage full in `docs` shard 3 (map_full: this shard's LMDB map_size was reached; grow it with resize_map): map_size 4194304 bytes, used 4190208 bytes",
+                "shard": 3
+              },
+              {
+                "code": "storage_full",
+                "message": "storage full in `docs` shard 4 (map_full: this shard's LMDB map_size was reached; grow it with resize_map): map_size 4194304 bytes, used 4190208 bytes",
+                "shard": 4
+              },
+              {
+                "code": "storage_full",
+                "message": "storage full in `docs` shard 5 (map_full: this shard's LMDB map_size was reached; grow it with resize_map): map_size 4194304 bytes, used 4190208 bytes",
+                "shard": 5
+              },
+              {
+                "code": "storage_full",
+                "message": "storage full in `docs` shard 8 (map_full: this shard's LMDB map_size was reached; grow it with resize_map): map_size 4194304 bytes, used 4190208 bytes",
+                "shard": 8
+              },
+              {
+                "code": "storage_full",
+                "message": "storage full in `docs` shard 9 (map_full: this shard's LMDB map_size was reached; grow it with resize_map): map_size 4194304 bytes, used 4190208 bytes",
+                "shard": 9
+              }
+            ],
+            "operation": "insert_many",
+            "retry_hint": "retry with a request_id was not supplied; a blind retry can duplicate inserts",
+            "retry_safe": false,
+            "written": [
+              {
+                "ids": [
+                  "partial-0005",
+                  "partial-0023",
+                  "partial-0029",
+                  "partial-0032",
+                  "partial-0045",
+                  "partial-0050",
+                  "partial-0063",
+                  "partial-0074",
+                  "partial-0089",
+                  "partial-0096",
+                  "partial-0102",
+                  "partial-0115"
+                ],
+                "rows": 12,
+                "shard": 0
+              },
+              {
+                "ids": [
+                  "partial-0004",
+                  "partial-0022",
+                  "partial-0028",
+                  "partial-0033",
+                  "partial-0044",
+                  "partial-0051",
+                  "partial-0062",
+                  "partial-0075",
+                  "partial-0088",
+                  "partial-0097",
+                  "partial-0103",
+                  "partial-0114"
+                ],
+                "rows": 12,
+                "shard": 1
+              },
+              {
+                "ids": [
+                  "partial-0010",
+                  "partial-0027",
+                  "partial-0034",
+                  "partial-0041",
+                  "partial-0056",
+                  "partial-0069",
+                  "partial-0078",
+                  "partial-0083",
+                  "partial-0106",
+                  "partial-0111"
+                ],
+                "rows": 10,
+                "shard": 6
+              },
+              {
+                "ids": [
+                  "partial-0011",
+                  "partial-0026",
+                  "partial-0035",
+                  "partial-0040",
+                  "partial-0057",
+                  "partial-0068",
+                  "partial-0079",
+                  "partial-0082",
+                  "partial-0107",
+                  "partial-0110"
+                ],
+                "rows": 10,
+                "shard": 7
+              }
+            ]
+          }
+        },
+        "failed_shards": [
+          {
+            "code": "storage_full",
+            "message": "storage full in `docs` shard 2 (map_full: this shard's LMDB map_size was reached; grow it with resize_map): map_size 4194304 bytes, used 4190208 bytes",
+            "shard": 2
+          },
+          {
+            "code": "storage_full",
+            "message": "storage full in `docs` shard 3 (map_full: this shard's LMDB map_size was reached; grow it with resize_map): map_size 4194304 bytes, used 4190208 bytes",
+            "shard": 3
+          },
+          {
+            "code": "storage_full",
+            "message": "storage full in `docs` shard 4 (map_full: this shard's LMDB map_size was reached; grow it with resize_map): map_size 4194304 bytes, used 4190208 bytes",
+            "shard": 4
+          },
+          {
+            "code": "storage_full",
+            "message": "storage full in `docs` shard 5 (map_full: this shard's LMDB map_size was reached; grow it with resize_map): map_size 4194304 bytes, used 4190208 bytes",
+            "shard": 5
+          },
+          {
+            "code": "storage_full",
+            "message": "storage full in `docs` shard 8 (map_full: this shard's LMDB map_size was reached; grow it with resize_map): map_size 4194304 bytes, used 4190208 bytes",
+            "shard": 8
+          },
+          {
+            "code": "storage_full",
+            "message": "storage full in `docs` shard 9 (map_full: this shard's LMDB map_size was reached; grow it with resize_map): map_size 4194304 bytes, used 4190208 bytes",
+            "shard": 9
+          }
+        ],
+        "committed_ids": 44,
+        "count_after_batch": 2444,
+        "resize_retry_ok": true,
+        "resize": {
+          "ok": true,
+          "result": {
+            "map_size": 1073741824,
+            "old_size": 1073741824,
+            "shards": [
+              {
+                "collection": "docs",
+                "map_size": 33554432,
+                "old_size": 33554432,
+                "shards": [
+                  {
+                    "map_size": 33554432,
+                    "old_size": 33554432,
+                    "shard": 0
+                  },
+                  {
+                    "map_size": 33554432,
+                    "old_size": 33554432,
+                    "shard": 1
+                  },
+                  {
+                    "map_size": 33554432,
+                    "old_size": 33554432,
+                    "shard": 2
+                  },
+                  {
+                    "map_size": 33554432,
+                    "old_size": 33554432,
+                    "shard": 3
+                  },
+                  {
+                    "map_size": 33554432,
+                    "old_size": 33554432,
+                    "shard": 4
+                  },
+                  {
+                    "map_size": 33554432,
+                    "old_size": 33554432,
+                    "shard": 5
+                  },
+                  {
+                    "map_size": 33554432,
+                    "old_size": 33554432,
+                    "shard": 6
+                  },
+                  {
+                    "map_size": 33554432,
+                    "old_size": 33554432,
+                    "shard": 7
+                  },
+                  {
+                    "map_size": 33554432,
+                    "old_size": 33554432,
+                    "shard": 8
+                  },
+                  {
+                    "map_size": 33554432,
+                    "old_size": 33554432,
+                    "shard": 9
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "evidence": "4194304 B/shard: 2400 acked writes, warning at 0.841 on shard 8, typed storage_full HTTP 507, batch partial_commit, 44 committed ids audited, resize retry ok",
+      "detail": "storage full in `docs` shard 9 (map_full: this shard's LMDB map_size was reached; grow it with resize_map): map_size 4194304 bytes, used 4190208 bytes"
+    },
+    {
+      "drill": "shutdown",
+      "status": "PASS",
+      "measured": {
+        "drain_timeout_seconds": 30,
+        "shutdown_elapsed_seconds": 0.114,
+        "shutdown_exit_code": 0,
+        "writer_exit_code": 0,
+        "writer_killed_by_parent": false,
+        "writer_error": "connection: [Errno 2] No such file or directory",
+        "acked_before_shutdown": 201,
+        "present_after_reopen": 201,
+        "missing_after_reopen": 0,
+        "count_after_reopen": 201,
+        "catalog": {
+          "sharded": true,
+          "shard_count": 10,
+          "catalog_version": 1,
+          "health_state": "ok",
+          "shards_open": 10,
+          "shards_missing": 0,
+          "repair_required": false,
+          "expected_shards": 10
+        },
+        "map_info_shard_rows": 10,
+        "log_writer_drained": true,
+        "log_timed_out": false
+      },
+      "evidence": "SIGTERM under live writes exited in 0.114s <= 30s; reopened 201/201 acked ids and 10 shards",
+      "detail": "writer drained"
+    },
+    {
+      "drill": "body_limit",
+      "status": "PASS",
+      "measured": {
+        "accepted_request_bytes": 4194304,
+        "accepted_http_status": 200,
+        "accepted_ok": true,
+        "accepted_inserted": 8,
+        "count_after_accepted": 8,
+        "rejected_request_bytes": 4194305,
+        "rejected_http_status": 413,
+        "rejected_body": "Failed to buffer the request body: length limit exceeded",
+        "count_after_rejected": 8
+      },
+      "evidence": "4 MiB body accepted (8 docs, HTTP 200), +1 byte rejected HTTP 413, count 0->8->8",
+      "detail": ""
+    },
+    {
+      "drill": "rss",
+      "status": "PASS",
+      "measured": {
+        "method": "VmRSS from /proc/<pid>/status, KiB",
+        "baseline_no_shards_kib": 43312,
+        "open_10_shards_idle_kib": 103092,
+        "open_10_shards_after_full_scan_kib": 115504,
+        "documents_10_shards": 10000,
+        "scan_rows": 10000,
+        "baseline_before_32_shards_kib": 43528,
+        "open_32_shards_idle_kib": 84716,
+        "documents_32_shards": 8000,
+        "open_32_shards_backfill_peak_kib": 88912,
+        "backfill_exit_code": 0
+      },
+      "evidence": "RSS rows measured: 0 shards 43312 KiB; 10 shards idle 103092 KiB, after full scan 115504 KiB; 32 shards idle 84716 KiB, backfill peak 88912 KiB",
+      "detail": ""
+    }
+  ],
+  "notes": [
+    "temporary fixture root: /tmp/nonodb-t26-exkpt6do"
+  ],
+  "counts": {
+    "PASS": 5,
+    "FAIL": 0,
+    "NOT_RUN": 0
+  }
+}
