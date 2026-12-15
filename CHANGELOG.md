@@ -2,14 +2,16 @@
 
 Full release notes: https://github.com/essmos/nonodb/releases
 
-## v0.39.0-rc.2 - 2026-12-13
+## v0.39.0-rc.2 - 2026-12-14
 
 Prerelease for v0.39. New collections are columnar collections sharded with one
-shard that grows automatically; automatic events/watch/webhooks and automatic
-indexes work on sharded collections; the storage profile is no longer a public
-choice; graph rebuilds, jobs, replication, subscriptions and SQL joins are
-served on logical collections; and `migrate-collection` converts a legacy
-`standard` collection offline into a one-shard sharded columnar target.
+shard that grows automatically; automatic events/watch/webhooks, conditional
+subscriptions and automatic indexes work on sharded collections; the storage
+profile is no longer a public choice; graph, SQL joins, backup/restore/PITR and
+replication are served on logical sharded collections; and `migrate-collection`
+converts a legacy `standard` collection offline into a verified one-shard
+sharded columnar target with the source left untouched unless `--drop-source`
+is passed.
 
 ### Breaking
 
@@ -171,8 +173,8 @@ served on logical collections; and `migrate-collection` converts a legacy
   canonical 100k benchmark records storage `0.485×`, batch insert `0.92×`, scan
   `1.63×` and aggregation `1.01×` versus standard. Materialized `$group`
   sidecars are built per shard with observable status before scans are allowed.
-  `scripts/parity_gate.py` drives the CI parity gate; results are in
-  `docs/parity-baseline/`.
+  `scripts/parity_gate.py` remains available as a manual tool; the legacy
+  standard-vs-columnar parity gate is retired and no longer runs in CI.
 - **Offline migration CLI.** `nonodb-cli migrate-collection` is new; see
   Migration.
 - **Bounded `find` memory.** `find` estimates the result set against the
@@ -261,11 +263,14 @@ served on logical collections; and `migrate-collection` converts a legacy
   documented config restrictions (no `once`, projection or restrictive
   filters).
 - **Sharded limits.** `$text` search, multi-shard `write_batch` and non-`_id`
-  unique indexes are unsupported on multi-shard collections (typed errors); a
-  cross-collection sharded graph engine is not complete, and a bind mixing a
-  sharded collection with a legacy root-store collection returns
-  `sharded_graph_mixed_unsupported`. SQL `UNION`/`INTERSECT`/`EXCEPT`, CTEs and
-  write joins return `invalid_sql`.
+  unique indexes are unsupported on multi-shard collections (typed errors). A
+  bind mixing a sharded collection with a legacy root-store collection returns
+  `sharded_graph_mixed_unsupported`. Graph on sharded collections is
+  implemented (`set_graph`, `traverse`, `cypher`, online resumable rebuild,
+  graph jobs/export and replication), and the openCypher TCK measures 859/874
+  (98.28%) with `known_gap: 0` on standard, columnar, 3-shard and 10-shard
+  profiles. SQL `UNION`/`INTERSECT`/`EXCEPT`, CTEs and write joins return
+  `invalid_sql`.
 - **Verification gaps recorded honestly.** 1M/overhead MongoDB shadow
   acceptance is NOT_RUN (no MongoDB upstream here). `gui_graph_test` is NOT_RUN
   locally (Playwright is available only in CI; CI is green). PITR WAL replay to
