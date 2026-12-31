@@ -231,11 +231,17 @@ impl ControlPlane {
                 return Ok(());
             }
         }
-        let runtime = self
-            .databases
-            .default_runtime()
-            .await
-            .map_err(|error| format!("open default database: {}", error.message))?;
+        let runtime = match self.databases.default_runtime().await {
+            Ok(runtime) => runtime,
+            // Online compaction briefly owns the default runtime. Skip this
+            // publish tick without logging a persistent error; the loop retries
+            // after its normal sleep once the runtime is reopened.
+            Err(error) if error.code == "database_compacting" => {
+                tracing::debug!("deferring control-plane publish while default is compacting");
+                return Ok(());
+            }
+            Err(error) => return Err(format!("open default database: {}", error.message)),
+        };
         let mut doc = serde_json::to_value(&snapshot)
             .map_err(|error| format!("encode control document: {error}"))?;
         if let Some(object) = doc.as_object_mut() {
@@ -288,11 +294,14 @@ impl ControlPlane {
     /// Applies the replicated control document to local auth/backup/catalog
     /// state. Services that perform writes remain gated by the replication role.
     pub async fn apply_from_store(&self) -> Result<(), String> {
-        let runtime = self
-            .databases
-            .default_runtime()
-            .await
-            .map_err(|error| format!("open default database: {}", error.message))?;
+        let runtime = match self.databases.default_runtime().await {
+            Ok(runtime) => runtime,
+            Err(error) if error.code == "database_compacting" => {
+                tracing::debug!("deferring control-plane apply while default is compacting");
+                return Ok(());
+            }
+            Err(error) => return Err(format!("open default database: {}", error.message)),
+        };
         let Some(doc) = read_control_doc(&runtime.store)? else {
             return Ok(());
         };
@@ -405,5 +414,42 @@ fn env_flag_default(name: &str, default: bool) -> bool {
     match std::env::var(name) {
         Ok(value) => matches!(value.as_str(), "1" | "true" | "yes" | "on"),
         Err(_) => default,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn publish_defers_without_error_while_default_is_compacting() {
+        let dir = tempfile::tempdir().unwrap();
+        let databases = Databases::open(dir.path()).unwrap();
+        let backups = BackupManager::open(dir.path(), databases.clone()).unwrap();
+        let plane = ControlPlane::new(databases.clone(), None, backups);
+        let default = crate::databases::DEFAULT_DATABASE;
+        let runtime = databases
+            .take_runtime_for_test(default)
+            .await
+            .expect("default runtime present");
+        let compacting = databases.begin_compacting_for_test(default);
+
+        plane
+            .publish()
+            .await
+            .expect("compaction must defer publish without an error");
+        assert!(
+            plane.last_hash.lock().unwrap().is_none(),
+            "deferred publish must not record a published state"
+        );
+        plane
+            .apply_from_store()
+            .await
+            .expect("compaction must defer apply without an error");
+
+        drop(compacting);
+        databases.restore_runtime_for_test(default, runtime).await;
+        plane.publish().await.unwrap();
+        assert!(plane.last_hash.lock().unwrap().is_some());
     }
 }

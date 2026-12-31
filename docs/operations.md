@@ -86,6 +86,7 @@ secrets.
 | `NONODB_TS_COMPACT_BACKOFF_SECS` | `60` | Base exponential backoff between compaction retries; `0` disables waiting |
 | `NONODB_TS_COMPACT_BACKOFF_MAX_SECS` | `3600` | Cap on compaction retry backoff |
 | `NONODB_TS_COMPACT_WORKER` | `1` | Compact in a child process so an OOM kill only takes the worker; `0` compacts in-process |
+| `NONODB_TS_ONLINE_COMPACT_PARALLEL` | `1` | Maximum databases compacted online at once (`1`..=`16`); other pending markers wait for a permit |
 | `NONODB_COMPACT_CACHE_FLUSH_MS` | `100` | Page-cache flush/drop interval for the staged compaction copy; `0` disables pacing |
 | `NONODB_AUTO_INDEX` | `0` | Enables automatic indexes for frequent read shapes |
 | `NONODB_AUTO_INDEX_MIN_HITS` | `50` | Required cache misses in one window before creating an index |
@@ -941,7 +942,11 @@ Collector. See [Monitoring and alerting](monitoring.md) for scrape configs,
 alert rules, and the Collector bridge.
 
 `GET /readyz` checks the writer thread and a real LMDB read transaction. It is
-public and returns `503` when either check fails. Docker uses
+public and returns `503` when either check fails. While the `default` database
+is compacted online, `/readyz` stays `200` with `"compacting": true` and skips
+the read transaction (the live `data.mdb` is left intact and reopened after the
+swap); requests for that database return `database_compacting` (`503`), and a
+failed reopen makes the next check return `503`. Docker uses
 `nonodb-cli ready` as its health check.
 
 Useful signals:

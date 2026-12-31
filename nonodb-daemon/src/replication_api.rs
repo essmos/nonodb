@@ -123,13 +123,7 @@ pub async fn status(
     };
     let store = match state.databases.get(&database).await {
         Ok(runtime) => runtime.store.clone(),
-        Err(error) => {
-            return failure(
-                axum::http::StatusCode::BAD_REQUEST,
-                &error.code,
-                error.message,
-            )
-        }
+        Err(error) => return failure(crate::error_status(&error), &error.code, error.message),
     };
     match (
         store.replication_head(),
@@ -277,13 +271,7 @@ pub async fn changes(
     };
     let store = match state.databases.get(&database).await {
         Ok(runtime) => runtime.store.clone(),
-        Err(error) => {
-            return failure(
-                axum::http::StatusCode::BAD_REQUEST,
-                &error.code,
-                error.message,
-            )
-        }
+        Err(error) => return failure(crate::error_status(&error), &error.code, error.message),
     };
     let limit = query.limit.clamp(1, 1000);
     match store.replication_after(query.after, limit) {
@@ -722,7 +710,7 @@ pub async fn snapshot(
     let runtime = match state.databases.get(&database).await {
         Ok(runtime) => runtime,
         Err(error) => {
-            return failure(StatusCode::BAD_REQUEST, &error.code, error.message).into_response()
+            return failure(crate::error_status(&error), &error.code, error.message).into_response()
         }
     };
     let store = runtime.store.clone();
@@ -837,7 +825,7 @@ pub async fn sidecar(
     let runtime = match state.databases.get(&database).await {
         Ok(runtime) => runtime,
         Err(error) => {
-            return failure(StatusCode::BAD_REQUEST, &error.code, error.message).into_response()
+            return failure(crate::error_status(&error), &error.code, error.message).into_response()
         }
     };
     let relative = FsPath::new(&query.path);
@@ -929,7 +917,7 @@ pub async fn ack(
     };
     let store = match state.databases.get(&database).await {
         Ok(runtime) => runtime.store.clone(),
-        Err(error) => return failure(StatusCode::BAD_REQUEST, &error.code, error.message),
+        Err(error) => return failure(crate::error_status(&error), &error.code, error.message),
     };
     if crate::replicator::replica_blocked(&body.node) {
         return failure(
@@ -1058,7 +1046,7 @@ pub async fn forget_ack(
     };
     let store = match state.databases.get(&database).await {
         Ok(runtime) => runtime.store.clone(),
-        Err(error) => return failure(StatusCode::BAD_REQUEST, &error.code, error.message),
+        Err(error) => return failure(crate::error_status(&error), &error.code, error.message),
     };
     let Some(origin) = crate::writer::replication_origin() else {
         return failure(
@@ -1134,7 +1122,7 @@ pub async fn acks(
     };
     let store = match state.databases.get(&database).await {
         Ok(runtime) => runtime.store.clone(),
-        Err(error) => return failure(StatusCode::BAD_REQUEST, &error.code, error.message),
+        Err(error) => return failure(crate::error_status(&error), &error.code, error.message),
     };
     let origin = query
         .origin
@@ -1207,7 +1195,7 @@ pub async fn prune(
     };
     let store = match state.databases.get(&database).await {
         Ok(runtime) => runtime.store.clone(),
-        Err(error) => return failure(StatusCode::BAD_REQUEST, &error.code, error.message),
+        Err(error) => return failure(crate::error_status(&error), &error.code, error.message),
     };
     let mut through = body.through.min(store.replication_head().unwrap_or(0));
     let origin = crate::writer::replication_origin();
@@ -1595,7 +1583,7 @@ pub async fn shards(
         database
     };
     if let Err(error) = state.databases.get(&database).await {
-        return failure(StatusCode::BAD_REQUEST, &error.code, error.message);
+        return failure(crate::error_status(&error), &error.code, error.message);
     }
     let root = state.databases.root().to_path_buf();
     let origin = crate::writer::replication_origin();

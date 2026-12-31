@@ -696,6 +696,9 @@ Restore a scheduled sharded archive with the identity file, for example
   `NONODB_BACKUP_SCHEDULER_INTERVAL` seconds.
 - A successful job records last/next run, size, duration, destination, and
   errors in `backups-state.json`.
+- A due job whose database is being compacted online is deferred with
+  `last_status: "deferred"` and rescheduled after 15 seconds instead of being
+  recorded as `error` or `NOT_RUN`.
 - Native local/S3 backups are full copies. The restic engine provides
   deduplicated, incremental repositories.
 - Ensure staging has room for one copy of the largest database. Native jobs use

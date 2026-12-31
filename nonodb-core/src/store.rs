@@ -1051,8 +1051,10 @@ fn compact_data_dir_inner(data: &Path, failpoint: Option<&str>) -> Result<Compac
         )));
     }
     let _lock = CompactionLock::acquire(data)?;
-    // Test hook: deterministic window for HTTP integration tests that verify
-    // readiness/metrics and typed busy responses while compaction is running.
+    // Test hook (debug builds only): deterministic window for HTTP
+    // integration tests that verify readiness/metrics and typed busy
+    // responses while compaction is running. Release binaries ignore it.
+    #[cfg(debug_assertions)]
     if let Some(ms) = std::env::var("NONODB_TEST_COMPACT_PAUSE_MS")
         .ok()
         .and_then(|value| value.trim().parse::<u64>().ok())

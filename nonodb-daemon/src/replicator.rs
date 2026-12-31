@@ -2126,6 +2126,15 @@ async fn pull_database(
 ) -> Result<(), String> {
     let runtime = match databases.get(database).await {
         Ok(runtime) => runtime,
+        // Online compaction briefly owns this replica database. Defer the pull
+        // without trying to create it or counting a failed replica cycle.
+        Err(error) if error.code == "database_compacting" => {
+            tracing::debug!(
+                database,
+                "deferring replication pull while database is compacting"
+            );
+            return Ok(());
+        }
         Err(_) => {
             databases
                 .create(database)
@@ -3782,5 +3791,50 @@ mod sharded_pull_tests {
         assert!(replica.join("docs").join("catalog.json").is_file());
         let replicated = discover_shards(&replica).unwrap();
         assert_eq!(replicated.len(), 2);
+    }
+}
+
+#[cfg(test)]
+mod pull_deferral_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn pull_database_defers_while_database_is_compacting() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        let app = data.join("app");
+        {
+            let store = Store::open(&app).unwrap();
+            store.close();
+        }
+        let databases = Databases::open(&data).unwrap();
+        let compacting = databases.begin_compacting_for_test("app");
+        let config = Config {
+            source: "http://127.0.0.1:9".into(),
+            token: None,
+            databases: vec!["app".into()],
+            interval: Duration::from_secs(1),
+            limit: 100,
+            ca_file: None,
+            cert_file: None,
+            key_file: None,
+            bootstrap: "auto".into(),
+            restart_on_gap: false,
+        };
+        let client = config.client().unwrap();
+        let (shutdown_tx, _shutdown_rx) = watch::channel(false);
+        let result = pull_database(&client, &config, &data, &databases, "app", &shutdown_tx).await;
+        assert!(
+            result.is_ok(),
+            "a compacting database must defer the pull, got: {result:?}"
+        );
+        let error = match databases.get("app").await {
+            Ok(_) => panic!("compacting database must stay alert"),
+            Err(error) => error,
+        };
+        assert_eq!(error.code, "database_compacting");
+
+        drop(compacting);
+        assert!(databases.get("app").await.is_ok());
     }
 }

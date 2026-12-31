@@ -436,6 +436,13 @@ fn ready_metrics_and_admin_endpoints_stay_responsive_during_online_compaction() 
             ),
             _ => unreachable!(),
         }
+        if path == "/readyz" {
+            let body = response.json();
+            assert_eq!(
+                body["compacting"], true,
+                "/readyz must report default compaction: {body}"
+            );
+        }
     }
 
     // A regular database request fails fast with the typed 503 instead of
@@ -453,6 +460,29 @@ fn ready_metrics_and_admin_endpoints_stay_responsive_during_online_compaction() 
     assert!(
         started.elapsed() < Duration::from_millis(700),
         "busy exec waited {:?}",
+        started.elapsed()
+    );
+
+    // Replication admin routes must map a compacting database to 503 like the
+    // rest of the HTTP API, not to a generic 400.
+    let started = Instant::now();
+    let response = uds_request(
+        &sock,
+        "GET",
+        "/v1/replication/status",
+        None,
+        Duration::from_secs(1),
+    );
+    assert_eq!(
+        response.status,
+        503,
+        "/v1/replication/status during compaction: {}",
+        response.text()
+    );
+    assert_eq!(response.json()["error"]["code"], "database_compacting");
+    assert!(
+        started.elapsed() < Duration::from_millis(700),
+        "busy replication status waited {:?}",
         started.elapsed()
     );
 

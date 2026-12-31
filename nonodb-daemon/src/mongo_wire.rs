@@ -1319,7 +1319,7 @@ async fn sharded_target(
     database: &str,
     coll: &str,
 ) -> Result<Option<(super::AppState, Arc<nonodb_core::shard::ShardedCollection>)>, ApiError> {
-    let Some(runtime) = database_for_read(state, database).await else {
+    let Some(runtime) = database_for_read(state, database).await? else {
         return Ok(None);
     };
     if !runtime.store.is_sharded(coll)? {
@@ -1336,7 +1336,7 @@ async fn sharded_target_read(
     database: &str,
     coll: &str,
 ) -> Result<Option<(super::AppState, Arc<nonodb_core::shard::ShardedCollection>)>, ApiError> {
-    let Some(runtime) = database_for_read(state, database).await else {
+    let Some(runtime) = database_for_read(state, database).await? else {
         return Ok(None);
     };
     if !runtime.store.is_sharded(coll)? {
@@ -1608,7 +1608,7 @@ fn sharded_index_specs(
 
 async fn db_stats_command(state: &super::RootState, body: &Document) -> Result<Document, ApiError> {
     let database = database_name(body);
-    let Some(runtime) = database_for_read(state, &database).await else {
+    let Some(runtime) = database_for_read(state, &database).await? else {
         return Ok(bson::doc! {
             "db": database,
             "collections": 0i32,
@@ -1666,7 +1666,7 @@ async fn coll_stats_command(
                 ApiError::internal(format!("sharded collStats join error: {error}"))
             })?? as i64
     } else {
-        let Some(runtime) = database_for_read(state, &database).await else {
+        let Some(runtime) = database_for_read(state, &database).await? else {
             return Ok(bson::doc! {
                 "ns": format!("{database}.{coll}"),
                 "count": 0i64,
@@ -1956,11 +1956,17 @@ async fn database_for_write(
     }
 }
 
-async fn database_for_read(root: &super::RootState, database: &str) -> Option<super::AppState> {
+async fn database_for_read(
+    root: &super::RootState,
+    database: &str,
+) -> Result<Option<super::AppState>, ApiError> {
     match root.for_database(database).await {
-        Ok(state) => Some(state),
-        Err(error) if error.code == "not_found" => None,
-        Err(_) => None,
+        Ok(state) => Ok(Some(state)),
+        // Only a missing database is an empty namespace; transient database
+        // state (for example `database_compacting`) must reach the client as a
+        // typed error instead of looking like an empty collection.
+        Err(error) if error.code == "not_found" => Ok(None),
+        Err(error) => Err(error),
     }
 }
 
@@ -2703,7 +2709,7 @@ async fn count_command(state: &super::RootState, body: &Document) -> Result<Docu
             "ok": 1.0,
         });
     }
-    let Some(runtime) = database_for_read(state, &database).await else {
+    let Some(runtime) = database_for_read(state, &database).await? else {
         return Ok(bson::doc! {"n": 0i64, "ok": 1.0});
     };
     let store = runtime.store.clone();
@@ -2810,7 +2816,7 @@ async fn distinct_command(state: &super::RootState, body: &Document) -> Result<D
             "ok": 1.0,
         });
     }
-    let Some(runtime) = database_for_read(state, &database).await else {
+    let Some(runtime) = database_for_read(state, &database).await? else {
         return Ok(bson::doc! {"values": Bson::Array(Vec::new()), "ok": 1.0});
     };
     let field = format!("${key}");
@@ -2948,7 +2954,7 @@ async fn aggregate_command(
             return Err(bad_value("$out and $merge are not supported with $text"));
         }
         let namespace = format!("{database}.{collection}");
-        let Some(runtime) = database_for_read(state, &database).await else {
+        let Some(runtime) = database_for_read(state, &database).await? else {
             return Ok(cursor_reply(0, &namespace, Vec::new(), true));
         };
         if runtime.store.is_sharded(&collection)? {
@@ -3036,7 +3042,7 @@ async fn aggregate_command(
         ));
     }
     let namespace = format!("{database}.{collection}");
-    let Some(runtime) = database_for_read(state, &database).await else {
+    let Some(runtime) = database_for_read(state, &database).await? else {
         return Ok(cursor_reply(0, &namespace, Vec::new(), true));
     };
     let owner = format!("mongo:{connection_id}");
@@ -3473,7 +3479,7 @@ async fn list_collections_command(
 ) -> Result<Document, ApiError> {
     let database = database_name(body);
     let namespace = format!("{database}.$cmd.listCollections");
-    let Some(runtime) = database_for_read(state, &database).await else {
+    let Some(runtime) = database_for_read(state, &database).await? else {
         return Ok(cursor_reply(0, &namespace, Vec::new(), true));
     };
     let store = runtime.store.clone();
@@ -4067,7 +4073,7 @@ async fn list_indexes_command(
             true,
         ));
     }
-    let Some(runtime) = database_for_read(state, &database).await else {
+    let Some(runtime) = database_for_read(state, &database).await? else {
         return Ok(cursor_reply(0, &namespace, Vec::new(), true));
     };
     let store = runtime.store.clone();
@@ -4580,7 +4586,7 @@ async fn find_command(
     }
     let namespace = format!("{database}.{collection}");
     let owner = format!("mongo:{connection_id}");
-    let Some(runtime) = database_for_read(state, &database).await else {
+    let Some(runtime) = database_for_read(state, &database).await? else {
         return Ok(cursor_reply(0, &namespace, Vec::new(), true));
     };
     if text_query.is_some() && runtime.store.is_sharded(&collection)? {
@@ -4766,7 +4772,7 @@ async fn get_more_command(
     let database = cursor_state.database.clone();
     let collection = cursor_state.kind.coll().to_string();
     let namespace = format!("{database}.{collection}");
-    let Some(runtime) = database_for_read(state, &database).await else {
+    let Some(runtime) = database_for_read(state, &database).await? else {
         state.cursors.finish(cursor_id as u64, cursor_state, false);
         return Err(cursor_not_found());
     };
@@ -5294,6 +5300,12 @@ fn mongo_code(error: &ApiError) -> (i32, &'static str) {
         "resource_exhausted" => (1, "ResourceExhausted"),
         "shard_limit" => (2, "ShardLimit"),
         "catalog_busy" | "catalog_stale" => (1, "CatalogConflict"),
+        // Online compaction and restore-in-place make one database briefly
+        // unavailable. MongoDB has no native transient database-busy code, so
+        // these get dedicated names (like CatalogConflict) that clients can
+        // retry on, instead of falling through to the generic InternalError.
+        "database_busy" => (1, "DatabaseBusy"),
+        "database_compacting" => (1, "DatabaseCompacting"),
         _ => (1, "InternalError"),
     }
 }
@@ -5705,6 +5717,21 @@ mod tests {
         assert_eq!(
             mongo_code(&ApiError::new("unavailable_shard", "closed")),
             (6, "HostUnreachable")
+        );
+    }
+
+    #[test]
+    fn database_availability_errors_have_explicit_mongo_mappings() {
+        assert_eq!(
+            mongo_code(&ApiError::new(
+                "database_compacting",
+                "database `default` is being compacted; retry shortly"
+            )),
+            (1, "DatabaseCompacting")
+        );
+        assert_eq!(
+            mongo_code(&ApiError::new("database_busy", "database `app` is busy")),
+            (1, "DatabaseBusy")
         );
     }
 

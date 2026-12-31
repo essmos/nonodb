@@ -1742,6 +1742,7 @@ async fn ready(Extension(state): Extension<AppState>) -> (StatusCode, Json<Value
         status,
         Json(json!({
             "ok": ok,
+            "compacting": compacting,
             "checks": {
                 "writer": writer_ok,
                 "writer_required": writer_required,

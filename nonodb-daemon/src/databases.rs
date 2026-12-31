@@ -41,6 +41,20 @@ fn max_open_databases() -> usize {
         .unwrap_or(64)
 }
 
+const DEFAULT_ONLINE_COMPACTION_PARALLELISM: usize = 1;
+const MAX_ONLINE_COMPACTION_PARALLELISM: usize = 16;
+
+fn parse_online_compaction_parallelism(raw: Option<&str>) -> usize {
+    raw.and_then(|value| value.trim().parse::<usize>().ok())
+        .map(|value| value.clamp(1, MAX_ONLINE_COMPACTION_PARALLELISM))
+        .unwrap_or(DEFAULT_ONLINE_COMPACTION_PARALLELISM)
+}
+
+fn online_compaction_parallelism() -> usize {
+    let raw = std::env::var("NONODB_TS_ONLINE_COMPACT_PARALLEL").ok();
+    parse_online_compaction_parallelism(raw.as_deref())
+}
+
 pub struct DatabaseRuntime {
     pub store: Arc<Store>,
     pub write_tx: mpsc::Sender<WriteJob>,
@@ -155,7 +169,7 @@ pub struct Databases {
     max_open: usize,
 }
 
-struct CompactingGuard<'a> {
+pub(crate) struct CompactingGuard<'a> {
     databases: &'a Databases,
     name: String,
 }
@@ -242,6 +256,24 @@ impl Databases {
             .lock()
             .map(|compacting| compacting.contains(name))
             .unwrap_or(false)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn begin_compacting_for_test(&self, name: &str) -> CompactingGuard<'_> {
+        CompactingGuard::new(self, name)
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn take_runtime_for_test(&self, name: &str) -> Option<Arc<DatabaseRuntime>> {
+        self.runtimes.write().await.remove(name)
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn restore_runtime_for_test(&self, name: &str, runtime: Arc<DatabaseRuntime>) {
+        self.runtimes
+            .write()
+            .await
+            .insert(name.to_string(), runtime);
     }
 
     /// Returns the open runtime without opening/evicting anything or waiting
@@ -464,11 +496,15 @@ impl Databases {
         if interval == 0 {
             return;
         }
+        let parallelism = online_compaction_parallelism();
         let databases = self.clone();
         tokio::spawn(async move {
             let in_flight = Arc::new(std::sync::Mutex::new(HashSet::<String>::new()));
             let skip_warn_state =
                 Arc::new(std::sync::Mutex::new(HashMap::<String, Instant>::new()));
+            // Bound concurrent online compactions and their blocking
+            // teardown/copy/reopen workers when many databases carry a marker.
+            let compaction_permits = Arc::new(tokio::sync::Semaphore::new(parallelism));
             loop {
                 tokio::time::sleep(Duration::from_secs(interval)).await;
                 let names: Vec<String> = databases.known.read().await.iter().cloned().collect();
@@ -506,7 +542,15 @@ impl Databases {
                     let databases = databases.clone();
                     let in_flight = in_flight.clone();
                     let skip_warn_state = skip_warn_state.clone();
+                    let compaction_permits = compaction_permits.clone();
                     tokio::spawn(async move {
+                        let Ok(_permit) = compaction_permits.acquire_owned().await else {
+                            in_flight
+                                .lock()
+                                .expect("online compaction in-flight set")
+                                .remove(&name);
+                            return;
+                        };
                         let result = databases.compact_idle_database(&name).await;
                         in_flight
                             .lock()
@@ -1255,6 +1299,16 @@ mod tests {
 
     fn temp_root() -> tempfile::TempDir {
         tempfile::tempdir().expect("temp dir")
+    }
+
+    #[test]
+    fn online_compaction_parallelism_defaults_to_one_and_is_bounded() {
+        assert_eq!(parse_online_compaction_parallelism(None), 1);
+        assert_eq!(parse_online_compaction_parallelism(Some("")), 1);
+        assert_eq!(parse_online_compaction_parallelism(Some("not-a-number")), 1);
+        assert_eq!(parse_online_compaction_parallelism(Some("0")), 1);
+        assert_eq!(parse_online_compaction_parallelism(Some("2")), 2);
+        assert_eq!(parse_online_compaction_parallelism(Some("64")), 16);
     }
 
     fn shard_options(shards: usize) -> nonodb_core::shard::ShardOptions {

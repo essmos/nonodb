@@ -551,6 +551,7 @@ settings have `expireAfterSeconds` > 0. The schedule is controlled by:
 | `NONODB_TS_RETENTION_INTERVAL_SECS` | `60` | How often to check collections; `0` disables automatic retention and compaction checks. |
 | `NONODB_TS_COMPACT_THRESHOLD_MB` | `256` | Size of `data.mdb` above which deleted time-series pages trigger a compaction request; `0` disables the request. |
 | `NONODB_TS_ONLINE_COMPACT_INTERVAL_SECS` | `30` | How often the daemon looks for compaction markers and compacts an idle database; `0` disables online compaction. |
+| `NONODB_TS_ONLINE_COMPACT_PARALLEL` | `1` | Maximum number of databases compacted online at once (`1`..=`16`); further markers wait for a permit. |
 | `NONODB_TS_COMPACT_MAX_ATTEMPTS` | `5` | Maximum failed or interrupted attempts recorded in the request marker before automatic compaction stops; `0` removes the limit. The marker stays for operators. |
 | `NONODB_TS_COMPACT_BACKOFF_SECS` | `60` | Base delay before retrying a failed compaction. Backoff doubles per attempt up to the cap; `0` disables waiting. |
 | `NONODB_TS_COMPACT_BACKOFF_MAX_SECS` | `3600` | Upper bound on the exponential retry delay. |
@@ -577,8 +578,11 @@ database runtime and keep responding. A marker skipped because the database is
 still busy (active requests/streams or a held compaction lock) is counted in
 `nonodb_ts_compaction_skips_total`, warning-logged at most once every five
 minutes per database (debug in between); the marker stays until the new file is
-fsynced, verified, and swapped in. Databases are compacted by one online task
-per database, so a long copy for one database does not delay the others.
+fsynced, verified, and swapped in. Each database has at most one online
+compaction in flight, and concurrent compactions are bounded by
+`NONODB_TS_ONLINE_COMPACT_PARALLEL` (default `1`), so a burst of markers cannot
+spawn one compaction worker per database at once; pending databases wait for a
+permit.
 
 ### Crash-safe and memory-bounded compaction
 

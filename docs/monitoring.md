@@ -51,7 +51,12 @@ curl -fsS http://127.0.0.1:7878/readyz
 ```
 
 `/readyz` checks that the writer thread is still running and opens a real LMDB
-read transaction. On replicas the writer is not required. It also checks every
+read transaction. On replicas the writer is not required. While `default` is
+being compacted online, `/readyz` returns `200` with `"compacting": true`
+without opening a read transaction (the live `data.mdb` stays intact and the
+runtime is reopened afterwards); requests for that database get
+`database_compacting` (HTTP `503`), and a failed reopen makes the next check
+return `503`. It also checks every
 open shard of every sharded collection with a real read transaction and returns
 HTTP `503` when any shard cannot be read. The body's
 `sharded.failing_shards[]` names each failing shard as

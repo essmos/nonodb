@@ -4191,11 +4191,17 @@ log when audit logging is enabled.
 Public. Checks the writer thread and a real LMDB read transaction.
 
 ```json
-{"ok":true,"checks":{"writer":true,"storage":true,"storage_error":null}}
+{"ok":true,"compacting":false,"checks":{"writer":true,"storage":true,"storage_error":null}}
 ```
 
 Returns HTTP `503` with the same shape when the writer has stopped or LMDB
 cannot serve a read transaction.
+
+While the `default` database is being compacted online, `/readyz` stays `200`
+and reports `"compacting": true` without opening a read transaction: the live
+`data.mdb` remains intact and the runtime is reopened when compaction
+finishes. Requests that need `default` fail fast with `database_compacting`
+(HTTP `503`), and if the reopen fails the next check returns `503`.
 
 ## Backup jobs API
 
