@@ -1372,8 +1372,19 @@ async fn sharded_insert_command(
     let documents = body
         .get_array("documents")
         .map_err(|_| bad_value("insert requires a documents array"))?;
+    // The command document has no standard idempotency field. Accept the
+    // same explicit `request_id` as the HTTP API so a retried sharded insert
+    // can skip committed shards instead of duplicating documents.
+    let request_id = body
+        .get_str("request_id")
+        .ok()
+        .or_else(|| body.get_str("requestId").ok());
     // Time-series `_id` values are strings, so the wire must not inject a
-    // driver-style ObjectId `_id` into a time-series collection.
+    // driver-style ObjectId `_id` into a time-series collection. A batch with
+    // a `request_id` also keeps `_id` unset here so the core's deterministic
+    // `deterministic_insert_id(request_id, index)` drives both the shard
+    // routing and the retry fingerprint; injecting a random ObjectId would
+    // make a retry look like a different batch.
     let timeseries = collection.catalog().is_native_timeseries();
     let mut values = Vec::with_capacity(documents.len());
     for item in documents {
@@ -1381,7 +1392,7 @@ async fn sharded_insert_command(
             return Err(bad_value("insert document must be a document"));
         };
         let mut value = bson_doc_json(doc);
-        if !timeseries && value.get("_id").is_none() {
+        if !timeseries && request_id.is_none() && value.get("_id").is_none() {
             if let Some(object) = value.as_object_mut() {
                 object.insert("_id".to_string(), new_object_id());
             }
@@ -1395,13 +1406,6 @@ async fn sharded_insert_command(
             nonodb_core::timeseries::reject_non_string_id(value).map_err(ApiError::from)?;
         }
     }
-    // The command document has no standard idempotency field. Accept the
-    // same explicit `request_id` as the HTTP API so a retried sharded insert
-    // can skip committed shards instead of duplicating documents.
-    let request_id = body
-        .get_str("request_id")
-        .ok()
-        .or_else(|| body.get_str("requestId").ok());
     let inserted = collection.insert_many_with_request(&values, request_id)?;
     let mut reply = Document::new();
     reply.insert("n", Bson::Int32(inserted.len() as i32));
