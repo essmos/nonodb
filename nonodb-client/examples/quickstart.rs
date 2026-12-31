@@ -14,15 +14,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let id = users.insert(&json!({"name": "Ada", "age": 36, "tags": ["db", "rust"]}))?;
     println!("inserted {id}");
 
-    let keys = vec![id.clone(), "missing".to_string(), id.clone()];
+    let keys = vec![id.clone(), json!("missing"), id.clone()];
     let chunked = users.lookup_chunked("_id", &keys, None, 1)?;
     assert_eq!(chunked.len(), 3);
-    assert_eq!(chunked[0]["_id"], json!(id));
+    assert_eq!(chunked[0]["_id"], id);
     assert!(chunked[1].is_null());
-    assert_eq!(chunked[2]["_id"], json!(id));
+    assert_eq!(chunked[2]["_id"], id);
     assert!(users.lookup_chunked("_id", &keys, None, 0).is_err());
 
-    let local = vec![json!({"_id": id}), json!({"_id": "missing"})];
+    let local = vec![json!({"_id": id.clone()}), json!({"_id": "missing"})];
     let joined = users.lookup_join(&users, &local, "_id", Default::default())?;
     assert_eq!(joined[0]["joined"]["name"], json!("Ada"));
     assert!(joined[1]["joined"].is_null());
@@ -35,7 +35,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         serde_json::to_string(&adults)?
     );
 
-    let one = users.find_one(&json!({"_id": id}), None)?;
+    let one = users.find_one(&json!({"_id": id.clone()}), None)?;
     println!("one: {}", serde_json::to_string(&one)?);
 
     let rows = users.aggregate(&[

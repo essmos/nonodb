@@ -223,7 +223,7 @@ impl Collection<'_> {
         let mut fused: BTreeMap<String, Fused> = BTreeMap::new();
         for source in sources {
             for (index, doc) in source.docs.into_iter().enumerate() {
-                let Some(id) = doc.get("_id").and_then(Value::as_str).map(str::to_string) else {
+                let Some(id) = doc.get("_id").and_then(crate::id::key_from_value) else {
                     continue;
                 };
                 let rank = index + 1;

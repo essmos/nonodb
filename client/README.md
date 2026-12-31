@@ -1,5 +1,9 @@
 # nonodb clients
 
+`insert`/`insert_many` return each document's `_id`: a string, or
+`{"$oid": "..."}` when the document uses an ObjectId id (Rust/Node/Python/Go
+types match that shape).
+
 - [Python](nonodb.py) — packaged as `nonodb-client`; sync client with optional cache, retries, and FastAPI example; `AsyncNonoDB` covers async watch/streams.
 - [Rust](../nonodb-client) — sync crate using `reqwest`; Unix socket or TCP/TLS.
 - [Node.js](node) — zero-dependency async client; Unix socket or TCP/TLS.

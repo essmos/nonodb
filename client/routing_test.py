@@ -61,6 +61,13 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"ok": True, "result": [{"x": 1}]})
         elif payload.get("op") == "search_all":
             self._json(200, {"ok": True, "result": {"results": [{"_id": "doc-1"}]}})
+        elif payload.get("op") == "insert":
+            doc = payload.get("doc") or {}
+            inserted_id = doc.get("_id", "doc-1")
+            self._json(200, {"ok": True, "result": {"inserted_id": inserted_id}})
+        elif payload.get("op") == "insert_many":
+            inserted_ids = [doc.get("_id", "doc-1") for doc in payload.get("docs", [])]
+            self._json(200, {"ok": True, "result": {"inserted_ids": inserted_ids}})
         else:
             self._json(200, {"ok": True, "result": {"inserted_id": "doc-1"}})
 
@@ -114,6 +121,12 @@ def main() -> None:
     else:
         raise AssertionError("read_only was not raised")
     assert replica.posts == 1 and primary.posts == 0
+    db.close()
+
+    oid = {"$oid": "000000000000000000000001"}
+    db = NonoDB(base_url=replica_url, write_url=primary_url, token="test")
+    assert db.collection("c").insert({"_id": oid}) == oid
+    assert db.collection("c").insert_many([{"_id": "doc-2"}, {"_id": oid}]) == ["doc-2", oid]
     db.close()
 
     primary.shutdown()

@@ -25,19 +25,23 @@ impl ShardFailure {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ShardWritten {
     pub shard: u32,
-    /// Committed `_id`s in the caller's input order (insert paths).
-    pub ids: Vec<String>,
+    /// Committed caller-visible `_id`s in the caller's input order (insert
+    /// paths). String ids stay strings; ObjectId ids are `{"$oid": "..."}`.
+    pub ids: Vec<serde_json::Value>,
     /// Rows committed by a filter-driven operation (`update`/`delete`).
     pub rows: u64,
 }
 
 impl ShardWritten {
+    /// Builds a report from committed internal keys, converting ObjectId keys
+    /// to their caller-visible Extended JSON value.
     pub fn ids(shard: u32, ids: Vec<String>) -> Self {
-        Self {
-            shard,
-            rows: ids.len() as u64,
-            ids,
-        }
+        let rows = ids.len() as u64;
+        let ids = ids
+            .iter()
+            .map(|key| crate::id::value_from_key(key))
+            .collect();
+        Self { shard, rows, ids }
     }
 
     pub fn rows(shard: u32, rows: u64) -> Self {
@@ -132,7 +136,7 @@ pub enum Error {
     #[error("duplicate key: {0}")]
     DuplicateKey(String),
 
-    #[error("document `_id` must be a string")]
+    #[error("document `_id` must be a string or ObjectId")]
     InvalidId,
 
     #[error("document too large: {0} bytes (limit {1})")]

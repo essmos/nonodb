@@ -43,6 +43,13 @@ TCP always requires an auth registry. Use `NONODB_TOKEN`, a registered client
 certificate, or both (they must resolve to the same principal). The Unix socket
 does not require a token and maps to the local administrative principal.
 
+`insert` and `insert_many` return the document `_id` values as the daemon
+reports them: a string for string ids, or the Extended JSON object
+`{"$oid": "..."}` for ObjectId ids. Rust returns `serde_json::Value`, Go
+returns `any` (`map[string]any` for `$oid`), Python returns `str | dict`, and
+Node.js returns `string | { $oid: string }`. The same shape applies to
+`inserted_id`/`inserted_ids` in raw `exec` results.
+
 All clients return a typed error for daemon errors (`ok: false`). Read
 operations are retried after a transport failure. Writes are never retried after
 an ambiguous transport error or `5xx`, because the write may have committed and
@@ -982,8 +989,10 @@ not the whole refusal surface: request-shape guards return the same
 live `watch` with `once`/`projection` (`mode: "live"`, `sharded_live_watch_option_not_wired`) or a restrictive event config (`sharded_live_watch_requires_permissive_events`); a `write_batch`
 shape that cannot be atomic (`cross_shard_atomicity_not_wired`,
 `single_op_write_batch_not_wired`, `atomic_across_shards`); `multi=false`
-update/delete without an exact `_id`, and `upsert` without an exact `_id` on a
-sharded collection (`cross_shard`); a unique index on a field other than `_id`
+update/delete without an exact `_id` on a **multi-shard** catalog
+(`cross_shard`; a one-shard catalog keeps the single-store first-match
+contract, and an upsert without an exact `_id` generates an id first and routes
+it to that id's shard); a unique index on a field other than `_id`
 (`global_unique`);
 a cross-collection `set_graph` bind (`sharded_graph_unsupported`); blocking
 stages in a cursor aggregate (`cursor_not_resumable`); and aggregation stages

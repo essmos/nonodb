@@ -113,7 +113,7 @@ fn replay_history(source: &Collection<'_>, target: &ShardedCollection, id: &str)
                 set.remove("_id");
                 if target.find_by_key(id)?.is_some() {
                     target.update(
-                        &json!({"_id": id}),
+                        &json!({"_id": crate::id::value_from_key(id)}),
                         &json!({"$set": Value::Object(set)}),
                         false,
                     )?;
@@ -123,7 +123,7 @@ fn replay_history(source: &Collection<'_>, target: &ShardedCollection, id: &str)
             }
             "delete" => {
                 if target.find_by_key(id)?.is_some() {
-                    target.delete(&json!({"_id": id}), false)?;
+                    target.delete(&json!({"_id": crate::id::value_from_key(id)}), false)?;
                 }
             }
             other => {

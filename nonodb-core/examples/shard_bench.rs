@@ -532,7 +532,10 @@ fn run_writes(docs: &ShardedCollection) -> Result<(), Box<dyn std::error::Error>
         let started = Instant::now();
         let ids = docs.insert_many(&rows)?;
         many.push(started.elapsed());
-        inserted.extend(ids);
+        inserted.extend(
+            ids.into_iter()
+                .filter_map(|id| id.as_str().map(str::to_string)),
+        );
         next = end;
     }
     let total_many: Duration = many.iter().sum();
@@ -548,7 +551,11 @@ fn run_writes(docs: &ShardedCollection) -> Result<(), Box<dyn std::error::Error>
     let extra: Vec<_> = (0..50)
         .map(|i| json!({"_id": format!("perf-{stamp}-multi-{i}"), "perf": true, "multi": i}))
         .collect();
-    let extra_ids = docs.insert_many(&extra)?;
+    let extra_ids: Vec<String> = docs
+        .insert_many(&extra)?
+        .into_iter()
+        .filter_map(|id| id.as_str().map(str::to_string))
+        .collect();
     if let Some((_shard, same_shard)) = extra_ids
         .iter()
         .fold(

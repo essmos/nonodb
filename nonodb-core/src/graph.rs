@@ -1160,9 +1160,12 @@ pub(crate) fn edge_matches(
     if !active_filter(filter) {
         return Ok(true);
     }
-    let doc = view
-        .edge(&edge.edge_id)?
-        .ok_or_else(|| Error::Query(format!("graph edge `{}` is missing", edge.edge_id)))?;
+    let doc = view.edge(&edge.edge_id)?.ok_or_else(|| {
+        Error::Query(format!(
+            "graph edge `{}` is missing",
+            id::display_key(&edge.edge_id)
+        ))
+    })?;
     Ok(matches(&doc, filter.as_ref().expect("filter checked")))
 }
 
@@ -1177,7 +1180,7 @@ fn via_value(view: &dyn GraphView, edge: &AdjEdge, include_edges: bool) -> Resul
         }
     }
     let mut out = json!({
-        "_id": edge.edge_id,
+        "_id": id::value_from_key(&edge.edge_id),
         "label": edge.label,
     });
     if let Some(weight) = edge.weight {
@@ -1324,7 +1327,7 @@ pub fn traverse(view: &dyn GraphView, options: &TraverseOptions) -> Result<Value
                 continue;
             }
             let Some(node) = view.node(&edge.target)? else {
-                missing.push(Value::String(edge.target));
+                missing.push(id::value_from_key(&edge.target));
                 continue;
             };
             if !node_matches(&node, &options.node_filter) {
@@ -1400,7 +1403,7 @@ pub fn traverse(view: &dyn GraphView, options: &TraverseOptions) -> Result<Value
                     item["via"] = via.clone();
                 }
                 if let Some(parent) = record.parent {
-                    item["parent"] = json!(records[parent].id);
+                    item["parent"] = id::value_from_key(&records[parent].id);
                 }
                 item
             })
@@ -1463,7 +1466,7 @@ fn path_result(
     for (id, edge) in chain {
         let node = view
             .node(&id)?
-            .unwrap_or_else(|| json!({"_id": id, "missing": true}));
+            .unwrap_or_else(|| json!({"_id": id::value_from_key(&id), "missing": true}));
         let node = project_node(node, projection)?;
         let mut item = json!({"node": node});
         if let Some(edge) = edge {
@@ -1491,7 +1494,9 @@ pub fn shortest_path(view: &dyn GraphView, options: &ShortestPathOptions) -> Res
         }
     }
     if start == target {
-        let node = view.node(&start)?.unwrap_or_else(|| json!({"_id": start}));
+        let node = view
+            .node(&start)?
+            .unwrap_or_else(|| json!({"_id": id::value_from_key(&start)}));
         if !node_matches(&node, &options.node_filter) {
             return Ok(json!({"found": false, "path": [], "weight": 0.0, "hops": 0}));
         }
@@ -1586,12 +1591,15 @@ pub fn shortest_path(view: &dyn GraphView, options: &ShortestPathOptions) -> Res
                     _ => continue,
                 }
                 let weight = edge.weight.ok_or_else(|| {
-                    Error::Query(format!("edge `{}` has no numeric weight", edge.edge_id))
+                    Error::Query(format!(
+                        "edge `{}` has no numeric weight",
+                        id::display_key(&edge.edge_id)
+                    ))
                 })?;
                 if !weight.is_finite() || weight < 0.0 {
                     return Err(Error::Query(format!(
                         "edge `{}` has invalid weight",
-                        edge.edge_id
+                        id::display_key(&edge.edge_id)
                     )));
                 }
                 let distance = entry.distance + weight;
@@ -1628,7 +1636,7 @@ fn all_paths_result(
     for (index, id) in ids.iter().enumerate() {
         let node = view
             .node(id)?
-            .unwrap_or_else(|| json!({"_id": id, "missing": true}));
+            .unwrap_or_else(|| json!({"_id": id::value_from_key(id), "missing": true}));
         let node = project_node(node, projection)?;
         let mut item = json!({"node": node});
         if let Some(edge) = steps.get(index) {
@@ -1862,12 +1870,15 @@ pub fn all_shortest_paths(
                     _ => continue,
                 }
                 let weight = edge.weight.ok_or_else(|| {
-                    Error::Query(format!("edge `{}` has no numeric weight", edge.edge_id))
+                    Error::Query(format!(
+                        "edge `{}` has no numeric weight",
+                        id::display_key(&edge.edge_id)
+                    ))
                 })?;
                 if !weight.is_finite() || weight < 0.0 {
                     return Err(Error::Query(format!(
                         "edge `{}` has invalid weight",
-                        edge.edge_id
+                        id::display_key(&edge.edge_id)
                     )));
                 }
                 let distance = entry.distance + weight;
@@ -1956,7 +1967,7 @@ pub fn neighbors(view: &dyn GraphView, options: &NeighborsOptions) -> Result<Val
     let id = node_key(&options.start)?;
     let Some(start_node) = view.node(&id)? else {
         return Ok(json!({
-            "node": id,
+            "node": id::value_from_key(&id),
             "missing": [options.start],
             "edges": [],
             "nodes": 0,
@@ -1965,7 +1976,7 @@ pub fn neighbors(view: &dyn GraphView, options: &NeighborsOptions) -> Result<Val
     };
     if !node_matches(&start_node, &options.node_filter) {
         return Ok(json!({
-            "node": id,
+            "node": id::value_from_key(&id),
             "edges": [],
             "nodes": 0,
             "truncated": false,
@@ -1990,7 +2001,7 @@ pub fn neighbors(view: &dyn GraphView, options: &NeighborsOptions) -> Result<Val
             break;
         }
         let Some(node) = view.node(&edge.target)? else {
-            missing.push(Value::String(edge.target));
+            missing.push(id::value_from_key(&edge.target));
             continue;
         };
         if !node_matches(&node, &options.node_filter) {
@@ -2003,7 +2014,7 @@ pub fn neighbors(view: &dyn GraphView, options: &NeighborsOptions) -> Result<Val
         }
     }
     Ok(json!({
-        "node": id,
+        "node": id::value_from_key(&id),
         "edges": items,
         "nodes": items.len(),
         "truncated": truncated,
@@ -2153,7 +2164,7 @@ impl MatchState<'_> {
             let node = self
                 .view
                 .node(id)?
-                .unwrap_or_else(|| json!({"_id": id, "missing": true}));
+                .unwrap_or_else(|| json!({"_id": id::value_from_key(id), "missing": true}));
             nodes.push(project_node(node, self.options.projection.as_ref())?);
             if let Some(edge) = edge {
                 edges.push(via_value(self.view, edge, self.options.include_edges)?);
@@ -2321,8 +2332,8 @@ fn hybrid_with_limit(
         .map(
             |(id, seed, at_depth, vector_score, graph_score, score, node)| {
                 json!({
-                    "id": id,
-                    "seed": seed,
+                    "id": id::value_from_key(&id),
+                    "seed": id::value_from_key(&seed),
                     "depth": at_depth,
                     "score": score,
                     "vector_score": vector_score,
@@ -2599,7 +2610,7 @@ fn pagerank(
     ranked.truncate(options.limit);
     let items: Vec<Value> = ranked
         .into_iter()
-        .map(|(id, score)| json!({"id": id, "score": score}))
+        .map(|(id, score)| json!({"id": id::value_from_key(&id), "score": score}))
         .collect();
     Ok(json!({
         "kind": "pagerank",
@@ -2667,7 +2678,7 @@ fn degree_centrality(
         .into_iter()
         .map(|(id, out, incoming)| {
             json!({
-                "id": id,
+                "id": id::value_from_key(&id),
                 "out": out,
                 "in": incoming,
                 "total": out + incoming,
@@ -2752,13 +2763,27 @@ fn label_propagation(
             break;
         }
     }
-    let mut items: Vec<Value> = ids
+    let mut pairs: Vec<(String, String)> = ids
         .iter()
-        .map(|id| json!({"id": id, "label": labels.get(id).cloned().unwrap_or_else(|| id.clone())}))
+        .map(|id| {
+            (
+                id.clone(),
+                labels.get(id).cloned().unwrap_or_else(|| id.clone()),
+            )
+        })
         .collect();
-    items.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
-    let limited = items.len() > options.limit;
-    items.truncate(options.limit);
+    pairs.sort_by(|a, b| a.0.cmp(&b.0));
+    let limited = pairs.len() > options.limit;
+    pairs.truncate(options.limit);
+    let items: Vec<Value> = pairs
+        .into_iter()
+        .map(|(id, label)| {
+            json!({
+                "id": id::value_from_key(&id),
+                "label": id::value_from_key(&label),
+            })
+        })
+        .collect();
     Ok(json!({
         "kind": "label_propagation",
         "items": items,
@@ -2844,13 +2869,17 @@ fn k_core(
             }
         }
     }
-    let mut items: Vec<Value> = ids
+    let mut pairs: Vec<(String, usize)> = ids
         .iter()
-        .map(|id| json!({"id": id, "core": core.get(id).copied().unwrap_or(0)}))
+        .map(|id| (id.clone(), core.get(id).copied().unwrap_or(0)))
         .collect();
-    items.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
-    let limited = items.len() > options.limit;
-    items.truncate(options.limit);
+    pairs.sort_by(|a, b| a.0.cmp(&b.0));
+    let limited = pairs.len() > options.limit;
+    pairs.truncate(options.limit);
+    let items: Vec<Value> = pairs
+        .into_iter()
+        .map(|(id, core)| json!({"id": id::value_from_key(&id), "core": core}))
+        .collect();
     Ok(json!({
         "kind": "k_core",
         "items": items,
@@ -2978,10 +3007,14 @@ fn connected_components(
         .into_iter()
         .enumerate()
         .map(|(index, (_first, members))| {
+            let visible: Vec<Value> = members
+                .iter()
+                .map(|member| id::value_from_key(member))
+                .collect();
             json!({
                 "id": index,
-                "size": members.len(),
-                "nodes": members,
+                "size": visible.len(),
+                "nodes": visible,
             })
         })
         .collect();

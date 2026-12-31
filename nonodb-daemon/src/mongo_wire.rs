@@ -1372,12 +1372,21 @@ async fn sharded_insert_command(
     let documents = body
         .get_array("documents")
         .map_err(|_| bad_value("insert requires a documents array"))?;
+    // Time-series `_id` values are strings, so the wire must not inject a
+    // driver-style ObjectId `_id` into a time-series collection.
+    let timeseries = collection.catalog().is_native_timeseries();
     let mut values = Vec::with_capacity(documents.len());
     for item in documents {
         let Bson::Document(doc) = item else {
             return Err(bad_value("insert document must be a document"));
         };
-        values.push(bson_doc_json(doc));
+        let mut value = bson_doc_json(doc);
+        if !timeseries && value.get("_id").is_none() {
+            if let Some(object) = value.as_object_mut() {
+                object.insert("_id".to_string(), new_object_id());
+            }
+        }
+        values.push(value);
     }
     // The command document has no standard idempotency field. Accept the
     // same explicit `request_id` as the HTTP API so a retried sharded insert
@@ -1970,12 +1979,12 @@ async fn database_for_read(
     }
 }
 
-fn wire_insert_document(item: &Bson) -> Result<serde_json::Value, ApiError> {
+fn wire_insert_document(item: &Bson, assign_id: bool) -> Result<serde_json::Value, ApiError> {
     let Bson::Document(document) = item else {
         return Err(bad_value("insert document must be a BSON document"));
     };
     let mut value = bson_map::document_to_value(document).map_err(bad_value)?;
-    if value.get("_id").is_none() {
+    if assign_id && value.get("_id").is_none() {
         let oid = bson::oid::ObjectId::new();
         value
             .as_object_mut()
@@ -2003,6 +2012,17 @@ async fn insert_command(state: &super::RootState, body: &Document) -> Result<Doc
     }
     let ordered = body.get_bool("ordered").unwrap_or(true);
     let runtime = database_for_write(state, &database).await?;
+    // Time-series collections own their synthetic string `_id`; only ordinary
+    // and columnar collections get a driver-style BSON ObjectId `_id` when the
+    // document omits one.
+    let timeseries = {
+        let store = runtime.store.clone();
+        let name = collection.clone();
+        tokio::task::spawn_blocking(move || store.timeseries_settings(&name))
+            .await
+            .map_err(|error| ApiError::internal(format!("timeseries settings join: {error}")))??
+            .is_some()
+    };
 
     // Fast path: a batch that needs no per-document error handling becomes one
     // core write transaction. If the transaction fails, fall back to the
@@ -2011,7 +2031,7 @@ async fn insert_command(state: &super::RootState, body: &Document) -> Result<Doc
     let mut prepared = Vec::with_capacity(documents.len());
     let mut can_batch = true;
     for item in documents {
-        match wire_insert_document(item) {
+        match wire_insert_document(item, !timeseries) {
             Ok(value) => prepared.push(value),
             Err(_) => {
                 can_batch = false;
@@ -2044,7 +2064,7 @@ async fn insert_command(state: &super::RootState, body: &Document) -> Result<Doc
     let mut inserted = 0i32;
     let mut errors = Vec::new();
     for (index, item) in documents.iter().enumerate() {
-        let value = match wire_insert_document(item) {
+        let value = match wire_insert_document(item, !timeseries) {
             Ok(value) => value,
             Err(error) => {
                 errors.push(write_error(index, &error));
@@ -2196,12 +2216,11 @@ async fn update_command(state: &super::RootState, body: &Document) -> Result<Doc
         let operation_matched = result["matched"].as_u64().unwrap_or(0) as i64;
         matched += operation_matched;
         modified += result["modified"].as_u64().unwrap_or(0) as i64;
-        if let Some(key) = result["upserted_id"].as_str() {
+        if let Some(id) = result.get("upserted_id").filter(|value| !value.is_null()) {
             matched += 1;
-            let id = resolve_internal_id(&runtime, &collection, key).await;
             upserted.push(bson::doc! {
                 "index": index as i32,
-                "_id": id.map(|value| bson_map::value_to_bson(&value).unwrap_or(Bson::Null)).unwrap_or(Bson::Null),
+                "_id": bson_map::value_to_bson(id).unwrap_or(Bson::Null),
             });
         }
     }
@@ -2392,24 +2411,6 @@ async fn sharded_update_command(
                 continue;
             }
         };
-        let exact_id = parsed
-            .filter
-            .as_object()
-            .and_then(|filter| filter.get("_id"))
-            .and_then(serde_json::Value::as_str)
-            .is_some();
-        if parsed.upsert && !exact_id {
-            errors.push(write_error(
-                index,
-                &ApiError::from(nonodb_core::Error::CrossShard(
-                    "upsert needs an exact `_id` and a single shard".into(),
-                )),
-            ));
-            if ordered {
-                break;
-            }
-            continue;
-        }
         if !parsed.array_filters.is_empty() {
             errors.push(write_error(
                 index,
@@ -2428,8 +2429,16 @@ async fn sharded_update_command(
             array_filters,
         } = parsed;
         let handle = collection.clone();
+        let default_id = upsert.then(new_object_id);
         let result = tokio::task::spawn_blocking(move || {
-            handle.update_with_options(&filter, &update, multi, upsert, &array_filters)
+            handle.update_with_options_with_id(
+                &filter,
+                &update,
+                multi,
+                upsert,
+                &array_filters,
+                default_id.as_ref(),
+            )
         })
         .await
         .map_err(|error| ApiError::internal(format!("sharded update join error: {error}")))?;
@@ -2438,9 +2447,10 @@ async fn sharded_update_command(
                 matched += outcome.matched as i64;
                 modified += outcome.modified as i64;
                 if let Some(id) = outcome.upserted_id {
+                    matched += 1;
                     upserted.push(bson::doc! {
                         "index": Bson::Int32(index as i32),
-                        "_id": id,
+                        "_id": bson_map::value_to_bson(&id).map_err(ApiError::internal)?,
                     });
                 }
             }
@@ -2590,17 +2600,21 @@ async fn find_and_modify_command(
     let new = body.get_bool("new").unwrap_or(false);
     if let Some((_runtime, handle)) = sharded_target(state, &database, &collection).await? {
         crate::sharding::ensure_writable()?;
+        let default_id = (!remove && upsert).then(new_object_id);
         let outcome = tokio::task::spawn_blocking(move || {
-            handle.find_and_modify(&nonodb_core::FindAndModifyOptions {
-                filter: &filter,
-                update: update.as_ref(),
-                sort: &sort,
-                new,
-                upsert,
-                remove,
-                array_filters: &array_filters,
-                projection: projection.as_ref(),
-            })
+            handle.find_and_modify_with_id(
+                &nonodb_core::FindAndModifyOptions {
+                    filter: &filter,
+                    update: update.as_ref(),
+                    sort: &sort,
+                    new,
+                    upsert,
+                    remove,
+                    array_filters: &array_filters,
+                    projection: projection.as_ref(),
+                },
+                default_id.as_ref(),
+            )
         })
         .await
         .map_err(|error| {
@@ -2611,7 +2625,10 @@ async fn find_and_modify_command(
             "updatedExisting": outcome.matched > 0,
         };
         if let Some(id) = &outcome.upserted_id {
-            last_error.insert("upserted", Bson::String(id.clone()));
+            last_error.insert(
+                "upserted",
+                bson_map::value_to_bson(id).map_err(ApiError::internal)?,
+            );
             last_error.insert("n", 1i32);
             last_error.insert("updatedExisting", false);
         }
@@ -2655,13 +2672,11 @@ async fn find_and_modify_command(
         "n": matched,
         "updatedExisting": matched > 0,
     };
-    if let Some(key) = result["upserted_id"].as_str() {
-        if let Some(id) = resolve_internal_id(&runtime, &collection, key).await {
-            last_error.insert(
-                "upserted",
-                bson_map::value_to_bson(&id).unwrap_or(Bson::Null),
-            );
-        }
+    if let Some(id) = result.get("upserted_id").filter(|value| !value.is_null()) {
+        last_error.insert(
+            "upserted",
+            bson_map::value_to_bson(id).unwrap_or(Bson::Null),
+        );
         last_error.insert("n", 1i32);
         last_error.insert("updatedExisting", false);
     }
@@ -4386,26 +4401,6 @@ fn sort_fields(body: &Document) -> Result<Vec<(String, i32)>, ApiError> {
         fields.push((field.clone(), direction));
     }
     Ok(fields)
-}
-
-async fn resolve_internal_id(
-    runtime: &super::AppState,
-    collection: &str,
-    key: &str,
-) -> Option<Value> {
-    let store = runtime.store.clone();
-    let collection = collection.to_string();
-    let key = key.to_string();
-    tokio::task::spawn_blocking(move || {
-        store
-            .collection(&collection)
-            .ok()
-            .and_then(|c| c.find_by_key(&key).ok().flatten())
-            .and_then(|doc| doc.get("_id").cloned())
-    })
-    .await
-    .ok()
-    .flatten()
 }
 
 fn value_contains_text(value: &Value) -> bool {

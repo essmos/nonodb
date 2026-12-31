@@ -2878,10 +2878,7 @@ fn record_shard_positions(
 ) {
     for doc in docs {
         if let Some(id) = doc.get("_id") {
-            let key = id
-                .as_str()
-                .map(str::to_string)
-                .unwrap_or_else(|| id.to_string());
+            let key = nonodb_core::id::key_from_value(id).unwrap_or_else(|| id.to_string());
             state
                 .shard_positions
                 .insert(collection.shard_for(&key).to_string(), id.clone());
@@ -3380,8 +3377,8 @@ async fn watch_stream_loop(
         .await;
         if let Ok(Ok(Some(Value::Array(docs)))) = seeded {
             for doc in docs {
-                if let Some(id) = doc.get("_id").and_then(Value::as_str) {
-                    count_matched_ids.insert(id.to_string());
+                if let Some(id) = doc.get("_id").and_then(nonodb_core::id::key_from_value) {
+                    count_matched_ids.insert(id);
                 }
             }
         }
@@ -3538,21 +3535,20 @@ async fn watch_stream_loop(
                             let payload = shaped.get("payload");
                             let doc_id = shaped
                                 .get("doc_id")
-                                .and_then(Value::as_str)
+                                .and_then(nonodb_core::id::key_from_value)
                                 .or_else(|| {
                                     payload
                                         .and_then(|p| p.get("after"))
                                         .and_then(|d| d.get("_id"))
-                                        .and_then(Value::as_str)
+                                        .and_then(nonodb_core::id::key_from_value)
                                 })
                                 .or_else(|| {
                                     payload
                                         .and_then(|p| p.get("before"))
                                         .and_then(|d| d.get("_id"))
-                                        .and_then(Value::as_str)
+                                        .and_then(nonodb_core::id::key_from_value)
                                 })
-                                .unwrap_or("")
-                                .to_string();
+                                .unwrap_or_default();
                             let op = payload
                                 .and_then(|p| p.get("op"))
                                 .and_then(Value::as_str)
@@ -5617,13 +5613,16 @@ async fn exec_inner(
             limit,
             include_docs,
         } => {
+            let Some(key) = nonodb_core::id::key_from_value(&id) else {
+                return respond(Err(ApiError::from(nonodb_core::Error::InvalidId)));
+            };
             let store = state.store.clone();
             let auth = vault_auth.clone();
             let joined = tokio::task::spawn_blocking(move || {
                 let c = read_collection(&store, &coll, auth.as_ref())?;
                 if c.profile().is_field_vault() {
                     let rtxn = store.read_txn()?;
-                    let revisions = c.history_field_vault_in(&rtxn, &id, limit, include_docs)?;
+                    let revisions = c.history_field_vault_in(&rtxn, &key, limit, include_docs)?;
                     rtxn.commit().map_err(nonodb_core::Error::from)?;
                     Ok::<Value, ApiError>(json!({ "revisions": revisions }))
                 } else {
@@ -5631,7 +5630,7 @@ async fn exec_inner(
                         return Err(vault::key_unexpected().into());
                     }
                     Ok::<Value, ApiError>(json!({
-                        "revisions": c.history(&id, limit, include_docs)?
+                        "revisions": c.history(&key, limit, include_docs)?
                     }))
                 }
             });
@@ -5639,20 +5638,23 @@ async fn exec_inner(
         }
 
         Request::GetVersion { coll, id, version } => {
+            let Some(key) = nonodb_core::id::key_from_value(&id) else {
+                return respond(Err(ApiError::from(nonodb_core::Error::InvalidId)));
+            };
             let store = state.store.clone();
             let auth = vault_auth.clone();
             let joined = tokio::task::spawn_blocking(move || {
                 let c = read_collection(&store, &coll, auth.as_ref())?;
                 let entry = if c.profile().is_field_vault() {
                     let rtxn = store.read_txn()?;
-                    let entry = c.get_version_field_vault_in(&rtxn, &id, version)?;
+                    let entry = c.get_version_field_vault_in(&rtxn, &key, version)?;
                     rtxn.commit().map_err(nonodb_core::Error::from)?;
                     entry
                 } else {
                     if auth.is_some() {
                         return Err(vault::key_unexpected().into());
                     }
-                    c.get_version(&id, version)?
+                    c.get_version(&key, version)?
                 };
                 let value = serde_json::to_value(entry)
                     .map_err(nonodb_core::Error::from)
@@ -8612,18 +8614,20 @@ fn execute_read(
             limit,
             include_docs,
         } => {
+            let key = nonodb_core::id::key_from_value(&id).ok_or(nonodb_core::Error::InvalidId)?;
             let Some(c) = store.collection_at(rtxn, &coll)? else {
                 return Ok(json!({ "revisions": [] }));
             };
             Ok(json!({
-                "revisions": c.history_in(rtxn, &id, limit, include_docs)?
+                "revisions": c.history_in(rtxn, &key, limit, include_docs)?
             }))
         }
         Request::GetVersion { coll, id, version } => {
+            let key = nonodb_core::id::key_from_value(&id).ok_or(nonodb_core::Error::InvalidId)?;
             let Some(c) = store.collection_at(rtxn, &coll)? else {
                 return Ok(Value::Null);
             };
-            let entry = c.get_version_in(rtxn, &id, version)?;
+            let entry = c.get_version_in(rtxn, &key, version)?;
             Ok(serde_json::to_value(entry).map_err(nonodb_core::Error::from)?)
         }
         Request::ListCollections => {
@@ -8957,5 +8961,69 @@ mod shutdown_tests {
         let started = Instant::now();
         drain_connections(connections, Duration::from_millis(25), "test").await;
         assert!(started.elapsed() < Duration::from_secs(1));
+    }
+}
+
+#[cfg(test)]
+mod shard_position_tests {
+    use super::*;
+    use nonodb_core::shard::{ShardOptions, ShardedCollection};
+    use serde_json::json;
+
+    fn state() -> cursor::State {
+        cursor::State::new(
+            "owner".to_string(),
+            "default".to_string(),
+            cursor::Kind::Find {
+                coll: "docs".to_string(),
+                filter: json!({}),
+                projection: None,
+                ascending: true,
+                sort: Vec::new(),
+                skip: 0,
+                comment: None,
+                max_time_ms: None,
+                hint: None,
+            },
+            None,
+            Some(10),
+        )
+    }
+
+    #[test]
+    fn record_shard_positions_keys_object_id_ids_and_keeps_visible_ids() {
+        let root = tempfile::tempdir().unwrap();
+        let sharded = ShardedCollection::create(
+            root.path(),
+            "docs",
+            ShardOptions {
+                shards: 2,
+                map_size: 32 * 1024 * 1024,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let oid = json!({"$oid": "64b64c0000000000000000aa"});
+        let mut oid_state = state();
+        record_shard_positions(&mut oid_state, &sharded, &[json!({"_id": oid.clone()})]);
+        let oid_key = nonodb_core::id::key_from_value(&oid).unwrap();
+        let oid_shard = sharded.shard_for(&oid_key).to_string();
+        assert_eq!(oid_state.shard_positions.get(&oid_shard), Some(&oid));
+
+        let token = oid_state.resume_token(7);
+        assert!(
+            !token.contains("10ffff") && !token.contains("oid:"),
+            "{token}"
+        );
+        let raw: cursor::ResumeToken = serde_json::from_str(&token).unwrap();
+        assert_eq!(raw.shard_positions.get(&oid_shard), Some(&oid));
+
+        let mut string_state = state();
+        record_shard_positions(&mut string_state, &sharded, &[json!({"_id": "str"})]);
+        let string_shard = sharded.shard_for("str").to_string();
+        assert_eq!(
+            string_state.shard_positions.get(&string_shard),
+            Some(&json!("str"))
+        );
     }
 }

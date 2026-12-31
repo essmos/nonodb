@@ -223,7 +223,7 @@ fn exact_id(filter: &Value) -> Option<String> {
     if object.len() != 1 {
         return None;
     }
-    object.get("_id")?.as_str().map(str::to_string)
+    crate::id::key_from_value(object.get("_id")?)
 }
 
 fn stable_hash(value: &str) -> u64 {

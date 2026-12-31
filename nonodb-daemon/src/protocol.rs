@@ -650,7 +650,8 @@ pub enum Request {
     },
     History {
         coll: String,
-        id: String,
+        /// String `_id` or Extended JSON `{"$oid": ...}`.
+        id: Value,
         #[serde(default)]
         limit: Option<usize>,
         #[serde(default)]
@@ -658,7 +659,8 @@ pub enum Request {
     },
     GetVersion {
         coll: String,
-        id: String,
+        /// String `_id` or Extended JSON `{"$oid": ...}`.
+        id: Value,
         #[serde(alias = "rev")]
         version: u64,
     },

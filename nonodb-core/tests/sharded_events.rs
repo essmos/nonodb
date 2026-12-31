@@ -395,3 +395,37 @@ fn copied_database_restores_event_setting_and_staged_events() {
     restored.insert_one(json!({"_id": "r5", "v": 2})).unwrap();
     assert_eq!(staged(&restored).len(), expected + 1);
 }
+
+#[test]
+fn object_id_documents_emit_caller_visible_doc_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut collection = create(dir.path(), 2);
+    collection.set_events(&enabled()).unwrap();
+    let oid = json!({"$oid": "000000000000000000000001"});
+    let oid_key = nonodb_core::id::key_from_value(&oid).unwrap();
+    assert_eq!(
+        collection
+            .insert_one(json!({"_id": oid, "status": "new"}))
+            .unwrap(),
+        oid
+    );
+    collection
+        .update(
+            &json!({"_id": oid}),
+            &json!({"$set": {"status": "paid"}}),
+            false,
+        )
+        .unwrap();
+    collection.delete(&json!({"_id": oid}), false).unwrap();
+    let events = staged(&collection);
+    assert_eq!(events.len(), 3, "{events:?}");
+    for event in &events {
+        assert_eq!(event["doc_id"], oid, "{event}");
+    }
+    assert_eq!(events[0]["payload"]["after"]["_id"], oid);
+    assert_eq!(events[1]["payload"]["before"]["_id"], oid);
+    assert_eq!(events[2]["payload"]["before"]["_id"], oid);
+    assert_eq!(events[2]["payload"]["after"], Value::Null);
+    assert_eq!(collection.count(&json!({})).unwrap(), 0);
+    assert_eq!(collection.find_by_key(&oid_key).unwrap(), None);
+}

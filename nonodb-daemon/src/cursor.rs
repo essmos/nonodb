@@ -347,12 +347,20 @@ mod tests {
         state
             .shard_positions
             .insert("0".to_string(), json!("d-010"));
+        let oid = json!({"$oid": "64b64c0000000000000000aa"});
+        state.shard_positions.insert("1".to_string(), oid.clone());
         let token = state.resume_token(42);
+        assert!(
+            !token.contains("10ffff") && !token.contains("oid:"),
+            "{token}"
+        );
         let raw: ResumeToken = serde_json::from_str(&token).unwrap();
         assert_eq!(raw.cursor_id, 42);
         assert_eq!(raw.catalog_revision, 7);
         assert_eq!(raw.last_id, Some(json!("d-010")));
         assert_eq!(raw.skip, 11);
+        assert_eq!(raw.shard_positions.get("0"), Some(&json!("d-010")));
+        assert_eq!(raw.shard_positions.get("1"), Some(&oid));
         assert_eq!(raw.batch_size, state.batch_size);
         assert!(raw.expires_in_ms > 0);
         assert!(state.validate_resume_token(42, &token).is_ok());

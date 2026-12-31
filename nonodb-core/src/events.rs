@@ -98,7 +98,7 @@ pub fn change_event(
     let mut event = json!({
         "_id": new_event_id(),
         "type": format!("{coll}.{op}"),
-        "doc_id": doc_id,
+        "doc_id": crate::id::value_from_key(doc_id),
         "payload": {
             "coll": coll,
             "op": op,

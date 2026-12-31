@@ -97,9 +97,9 @@ def check_refused_on_nonodb(name, function, nonodb_db, mongodb_db, message=None)
     """Assert a documented sharded refusal while MongoDB serves the same call.
 
     A sharded collection intentionally refuses MongoDB `$text`/text-index
-    operations and an upsert without an exact `_id`. This is an expected
-    difference, not a skipped check: the NonoDB side must fail with the
-    documented typed `BadValue` refusal, and MongoDB must still succeed.
+    operations. This is an expected difference, not a skipped check: the
+    NonoDB side must fail with the documented typed `BadValue` refusal, and
+    MongoDB must still succeed.
     """
     try:
         result = canonical(function(nonodb_db))
@@ -538,20 +538,28 @@ def main() -> int:
         check_both("custom index name and direction", create_custom_index)
         check_both("plain unique missing field", unique_missing_outcomes)
         check_both("list collection names", lambda db: sorted(db.list_collection_names()))
-        # An upsert without an exact `_id` cannot choose a shard. It is a
-        # documented typed cross-shard refusal, not a silent one-shard insert.
-        if not check_refused_on_nonodb(
-            "upsert without exact _id is refused",
-            lambda db: update_result(
-                db.upsert_cross_shard.update_one(
-                    {"tag": "missing"}, {"$set": {"n": 99}}, upsert=True
-                )
-            ),
-            nonodb_db,
-            mongodb_db,
-            "exact `_id`",
-        ):
-            failures += 1
+        # An upsert without an exact `_id` generates an ObjectId first and
+        # routes to that id's shard on both servers. The generated value
+        # differs per run, so compare the observable shape.
+        def upsert_without_exact_id(db):
+            result = db.upsert_cross_shard.update_one(
+                {"tag": "missing"}, {"$set": {"n": 99}}, upsert=True
+            )
+            return {
+                "matched": result.matched_count,
+                "modified": result.modified_count,
+                "upserted_is_object_id": isinstance(result.upserted_id, ObjectId),
+                "stored": db.upsert_cross_shard.find_one({"tag": "missing"})
+                is not None,
+                "found_by_id": result.upserted_id is not None
+                and db.upsert_cross_shard.find_one({"_id": result.upserted_id})
+                is not None,
+            }
+
+        check_both(
+            "upsert without exact _id generates an ObjectId",
+            upsert_without_exact_id,
+        )
         for db in (nonodb_db, mongodb_db):
             try:
                 db.drop_collection("upsert_cross_shard")

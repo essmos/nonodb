@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 use bson::oid::ObjectId;
 use bson::{Bson, Document};
 use nonodb_core::shard::{ShardOptions, ShardedCollection};
+use nonodb_core::timeseries::Settings as TimeSeriesSettings;
 use nonodb_core::{CollectionProfile, Store};
 
 const OP_MSG: i32 = 2013;
@@ -989,12 +990,12 @@ fn sharded_wire_routes_non_default_database() {
     assert_eq!(gone.get_i32("code").ok(), Some(26), "{gone:?}");
 }
 
-/// A sharded catalog requires a string `_id` and refuses MongoDB-style text
-/// indexes/`$text`. The same daemon still serves a pre-existing standard
-/// (single-store) collection, where both ObjectId `_id` and text stay supported.
-/// This is the documented split, asserted end to end instead of skipped.
+/// A sharded catalog accepts ObjectId `_id` values (including driver-generated
+/// ones) and still refuses MongoDB-style text indexes/`$text`. The same daemon
+/// serves a pre-existing standard (single-store) collection, where text stays
+/// supported. This is the documented split, asserted end to end.
 #[test]
-fn sharded_refuses_object_id_id_and_text_but_single_store_serves_them() {
+fn sharded_serves_object_id_id_and_refuses_text_but_single_store_serves_them() {
     let data = tempfile::tempdir().unwrap();
     seed(data.path());
     let port = free_port();
@@ -1002,22 +1003,72 @@ fn sharded_refuses_object_id_id_and_text_but_single_store_serves_them() {
     let mut wire = Wire::connect(port);
 
     let sharded_oid = ObjectId::new();
-    let refused = wire.run(bson::doc! {
+    let insert = wire.run(bson::doc! {
         "insert": "docs", "$db": "default", "documents": [
             Bson::Document(bson::doc! {"_id": Bson::ObjectId(sharded_oid), "v": 1}),
         ],
     });
-    assert_eq!(refused.get_i32("code").ok(), Some(2), "{refused:?}");
-    assert!(
-        refused
-            .get_str("errmsg")
-            .unwrap_or_default()
-            .contains("must be a string"),
-        "{refused:?}"
-    );
+    assert_ok(&insert, "sharded ObjectId insert");
+    assert_eq!(n_of(&insert), 1);
+    let point = wire.run(bson::doc! {
+        "find": "docs", "$db": "default",
+        "filter": {"_id": Bson::ObjectId(sharded_oid)},
+    });
+    assert_ok(&point, "sharded ObjectId find");
+    let batch = cursor_of(&point).get_array("firstBatch").unwrap().clone();
+    assert_eq!(batch.len(), 1, "{point:?}");
+    match &batch[0] {
+        Bson::Document(doc) => {
+            assert_eq!(doc.get_object_id("_id").unwrap(), sharded_oid);
+            assert_eq!(doc.get_i32("v").unwrap(), 1);
+        }
+        other => panic!("unexpected document {other:?}"),
+    }
+    let update = wire.run(bson::doc! {
+        "update": "docs", "$db": "default", "updates": [
+            {"q": {"_id": Bson::ObjectId(sharded_oid)}, "u": {"$set": {"v": 2}}},
+        ],
+    });
+    assert_ok(&update, "sharded ObjectId update");
+    assert_eq!(n_of(&update), 1);
+    let delete = wire.run(bson::doc! {
+        "delete": "docs", "$db": "default", "deletes": [
+            {"q": {"_id": Bson::ObjectId(sharded_oid)}, "limit": 1},
+        ],
+    });
+    assert_ok(&delete, "sharded ObjectId delete");
+    assert_eq!(n_of(&delete), 1);
     let count = wire.run(bson::doc! {"count": "docs", "$db": "default", "query": {}});
-    assert_ok(&count, "count after refused insert");
-    assert_eq!(n_of(&count), 40, "the refused insert must write nothing");
+    assert_ok(&count, "count after ObjectId roundtrip");
+    assert_eq!(
+        n_of(&count),
+        40,
+        "ObjectId insert/update/delete must net to zero"
+    );
+
+    // A driver-generated ObjectId uses the same namespace and is returned as
+    // a BSON ObjectId.
+    let generated = wire.run(bson::doc! {
+        "insert": "docs", "$db": "default", "documents": [{"auto": true}],
+    });
+    assert_ok(&generated, "driver-generated ObjectId insert");
+    let auto = wire.run(bson::doc! {
+        "find": "docs", "$db": "default", "filter": {"auto": true},
+    });
+    assert_ok(&auto, "find driver-generated id");
+    let auto_batch = cursor_of(&auto).get_array("firstBatch").unwrap().clone();
+    assert_eq!(auto_batch.len(), 1, "{auto:?}");
+    let auto_oid = match &auto_batch[0] {
+        Bson::Document(doc) => doc.get_object_id("_id").unwrap(),
+        other => panic!("unexpected document {other:?}"),
+    };
+    let cleanup = wire.run(bson::doc! {
+        "delete": "docs", "$db": "default", "deletes": [
+            {"q": {"_id": Bson::ObjectId(auto_oid)}, "limit": 1},
+        ],
+    });
+    assert_ok(&cleanup, "cleanup generated id");
+    assert_eq!(n_of(&cleanup), 1);
 
     let text_index = wire.run(bson::doc! {
         "createIndexes": "docs", "$db": "default",
@@ -1269,5 +1320,305 @@ fn sharded_create_indexes_ttl_reaches_catalog_and_survives_restart() {
             .unwrap(),
         );
         assert_eq!(ids, vec!["live"], "`{name}` TTL must survive a restart");
+    }
+}
+
+/// End-to-end ObjectId `_id` contract over the wire on a multi-shard and a
+/// one-shard sharded collection: insertOne (explicit and driver-generated),
+/// upsert with and without an exact `_id`, point find/update/delete, `$in`,
+/// mixed string/ObjectId BSON sort order, and BSON ObjectId ids in replies.
+#[test]
+fn sharded_object_id_wire_roundtrip_upserts_and_mixed_sort_order() {
+    let data = tempfile::tempdir().unwrap();
+    let root = data.path().join("default");
+    std::fs::create_dir_all(&root).unwrap();
+    let mut catalogs = Vec::new();
+    for (name, shards) in [("multi", 3usize), ("one", 1usize)] {
+        let collection = ShardedCollection::create(
+            &root,
+            name,
+            ShardOptions {
+                shards,
+                map_size: 64 * 1024 * 1024,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        catalogs.push((name, collection.catalog().clone()));
+        collection.close();
+    }
+    let store = Store::open(&root).unwrap();
+    for (name, catalog) in &catalogs {
+        store.register_sharded(name, catalog).unwrap();
+    }
+    store.close();
+    let port = free_port();
+    let _daemon = start_daemon(data.path(), port);
+    let mut wire = Wire::connect(port);
+
+    let first = |reply: &Document, context: &str| -> Document {
+        assert_ok(reply, context);
+        let batch = cursor_of(reply).get_array("firstBatch").unwrap().clone();
+        match batch.first() {
+            Some(Bson::Document(doc)) => doc.clone(),
+            other => panic!("{context}: expected one document, got {other:?}"),
+        }
+    };
+    let documents = |reply: &Document, context: &str| -> Vec<Document> {
+        assert_ok(reply, context);
+        cursor_of(reply)
+            .get_array("firstBatch")
+            .unwrap()
+            .iter()
+            .map(|item| match item {
+                Bson::Document(doc) => doc.clone(),
+                other => panic!("{context}: unexpected item {other:?}"),
+            })
+            .collect()
+    };
+    let upserted_id = |reply: &Document, context: &str| -> ObjectId {
+        assert_ok(reply, context);
+        let upserted = reply.get_array("upserted").unwrap();
+        assert_eq!(upserted.len(), 1, "{context}: {reply:?}");
+        match &upserted[0] {
+            Bson::Document(entry) => entry.get_object_id("_id").unwrap(),
+            other => panic!("{context}: unexpected upserted entry {other:?}"),
+        }
+    };
+
+    for coll in ["multi", "one"] {
+        let oid_a = ObjectId::parse_str("000000000000000000000001").unwrap();
+        let oid_b = ObjectId::parse_str("ffffffffffffffffffffffff").unwrap();
+
+        // Explicit ObjectId and string `_id` values share one collection.
+        let insert = wire.run(bson::doc! {
+            "insert": coll, "$db": "default", "documents": [
+                {"_id": "a-string", "kind": "string", "v": 0},
+                {"_id": Bson::ObjectId(oid_b), "kind": "b", "v": 1},
+                {"_id": Bson::ObjectId(oid_a), "kind": "a", "v": 1},
+            ],
+        });
+        assert_ok(&insert, coll);
+        assert_eq!(n_of(&insert), 3);
+
+        // Missing `_id` generates a BSON ObjectId, not a UUID string.
+        let auto = wire.run(bson::doc! {
+            "insert": coll, "$db": "default", "documents": [{"kind": "auto", "v": 5}],
+        });
+        assert_ok(&auto, coll);
+        let auto_doc = first(
+            &wire.run(bson::doc! {
+                "find": coll, "$db": "default", "filter": {"kind": "auto"},
+            }),
+            coll,
+        );
+        let auto_oid = auto_doc.get_object_id("_id").unwrap();
+
+        // BSON sort order: strings precede ObjectIds; ObjectIds sort by bytes.
+        let sorted = documents(
+            &wire.run(bson::doc! {
+                "find": coll, "$db": "default",
+                "filter": {"kind": {"$in": ["string", "a", "b"]}},
+                "sort": {"_id": 1},
+            }),
+            coll,
+        );
+        assert_eq!(sorted.len(), 3, "{sorted:?}");
+        assert_eq!(sorted[0].get_str("_id").unwrap(), "a-string");
+        assert_eq!(sorted[1].get_object_id("_id").unwrap(), oid_a);
+        assert_eq!(sorted[2].get_object_id("_id").unwrap(), oid_b);
+
+        // `$in` over mixed string/ObjectId values.
+        let mixed_in = documents(
+            &wire.run(bson::doc! {
+                "find": coll, "$db": "default",
+                "filter": {"_id": {"$in": ["a-string", Bson::ObjectId(oid_b)]}},
+                "sort": {"_id": 1},
+            }),
+            coll,
+        );
+        assert_eq!(mixed_in.len(), 2, "{mixed_in:?}");
+
+        // Point update and find and delete by ObjectId.
+        let update = wire.run(bson::doc! {
+            "update": coll, "$db": "default", "updates": [
+                {"q": {"_id": Bson::ObjectId(oid_a)}, "u": {"$set": {"v": 11}}},
+            ],
+        });
+        assert_ok(&update, coll);
+        assert_eq!(n_of(&update), 1);
+        let point = first(
+            &wire.run(bson::doc! {
+                "find": coll, "$db": "default", "filter": {"_id": Bson::ObjectId(oid_a)},
+            }),
+            coll,
+        );
+        assert_eq!(point.get_i32("v").unwrap(), 11);
+
+        // Upsert with an exact ObjectId keeps that id.
+        let oid_new = ObjectId::parse_str("0000000000000000000000aa").unwrap();
+        let exact_upsert = wire.run(bson::doc! {
+            "update": coll, "$db": "default", "updates": [{
+                "q": {"_id": Bson::ObjectId(oid_new)},
+                "u": {"$set": {"kind": "exact-upsert", "v": 3}},
+                "upsert": true,
+            }],
+        });
+        assert_eq!(upserted_id(&exact_upsert, coll), oid_new);
+
+        // Upsert without `_id` gets a generated BSON ObjectId and reports it.
+        let auto_upsert = wire.run(bson::doc! {
+            "update": coll, "$db": "default", "updates": [{
+                "q": {"kind": "auto-upsert"},
+                "u": {"$set": {"v": 9}},
+                "upsert": true,
+            }],
+        });
+        let auto_upsert_oid = upserted_id(&auto_upsert, coll);
+        let found = first(
+            &wire.run(bson::doc! {
+                "find": coll, "$db": "default",
+                "filter": {"_id": Bson::ObjectId(auto_upsert_oid)},
+            }),
+            coll,
+        );
+        assert_eq!(found.get_i32("v").unwrap(), 9);
+
+        // findAndModify upsert without `_id` reports the ObjectId in both the
+        // document and lastErrorObject.upserted.
+        let fam = wire.run(bson::doc! {
+            "findAndModify": coll, "$db": "default",
+            "query": {"kind": "fam-auto"},
+            "update": {"$set": {"v": 4}},
+            "upsert": true,
+            "new": true,
+        });
+        assert_ok(&fam, coll);
+        let fam_value = fam.get_document("value").unwrap();
+        let fam_oid = fam_value.get_object_id("_id").unwrap();
+        let last_error = fam.get_document("lastErrorObject").unwrap();
+        assert_eq!(last_error.get_object_id("upserted").unwrap(), fam_oid);
+
+        let delete = wire.run(bson::doc! {
+            "delete": coll, "$db": "default", "deletes": [
+                {"q": {"_id": Bson::ObjectId(oid_a)}, "limit": 1},
+                {"q": {"_id": Bson::ObjectId(auto_oid)}, "limit": 1},
+            ],
+        });
+        assert_ok(&delete, coll);
+        assert_eq!(n_of(&delete), 2);
+        let gone = documents(
+            &wire.run(bson::doc! {
+                "find": coll, "$db": "default",
+                "filter": {"_id": Bson::ObjectId(oid_a)},
+            }),
+            coll,
+        );
+        assert!(gone.is_empty(), "{gone:?}");
+    }
+}
+
+fn seed_timeseries(data: &Path) {
+    let root = data.join("default");
+    std::fs::create_dir_all(&root).unwrap();
+    let mut settings = TimeSeriesSettings::new("ts");
+    settings.meta_field = Some("device".into());
+    let sharded = ShardedCollection::create(
+        &root,
+        "ts_sharded",
+        ShardOptions {
+            shards: 2,
+            map_size: 64 * 1024 * 1024,
+            timeseries: Some(settings.clone()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let catalog = sharded.catalog().clone();
+    sharded.close();
+    let store = Store::open(&root).unwrap();
+    store.register_sharded("ts_sharded", &catalog).unwrap();
+    store
+        .create_timeseries_collection("ts_single", &settings)
+        .unwrap();
+    store.close();
+}
+
+#[test]
+fn timeseries_wire_insert_does_not_inject_object_id_and_rejects_explicit_object_id() {
+    let data = tempfile::tempdir().unwrap();
+    seed_timeseries(data.path());
+    let port = free_port();
+    let _daemon = start_daemon(data.path(), port);
+    let mut wire = Wire::connect(port);
+    let ts = bson::DateTime::from_millis(1_700_000_000_000);
+
+    for coll in ["ts_single", "ts_sharded"] {
+        // A document without `_id` must not receive a wire-generated ObjectId;
+        // the time-series writer owns the synthetic string id.
+        let insert = wire.run(bson::doc! {
+            "insert": coll, "$db": "default", "documents": [
+                {"ts": ts, "device": "a", "v": 1},
+            ],
+        });
+        assert_ok(&insert, coll);
+        assert_eq!(n_of(&insert), 1, "{coll}: {insert:?}");
+        let find = wire.run(bson::doc! {
+            "find": coll, "$db": "default", "filter": {"device": "a"},
+        });
+        assert_ok(&find, coll);
+        let batch = cursor_of(&find).get_array("firstBatch").unwrap().clone();
+        assert_eq!(batch.len(), 1, "{coll}: {find:?}");
+        match &batch[0] {
+            Bson::Document(doc) => {
+                assert!(
+                    matches!(doc.get("_id"), Some(Bson::String(_))),
+                    "{coll}: synthetic id must be a string: {doc:?}"
+                );
+                assert_eq!(doc.get_i32("v").unwrap(), 1);
+            }
+            other => panic!("{coll}: unexpected document {other:?}"),
+        }
+
+        // An explicit client ObjectId `_id` is still rejected with a clear
+        // policy error on both single-store and sharded time-series targets.
+        let oid = ObjectId::new();
+        let rejected = wire.run(bson::doc! {
+            "insert": coll, "$db": "default", "documents": [
+                {"_id": Bson::ObjectId(oid), "ts": ts, "device": "b", "v": 2},
+            ],
+        });
+        let message = if let Ok(errors) = rejected.get_array("writeErrors") {
+            match errors.first() {
+                Some(Bson::Document(doc)) => doc.get_str("errmsg").unwrap().to_string(),
+                other => panic!("{coll}: unexpected writeErrors entry {other:?}"),
+            }
+        } else {
+            assert!(
+                rejected.get_f64("ok").unwrap_or(1.0) != 1.0,
+                "{coll}: expected a write error: {rejected:?}"
+            );
+            rejected.get_str("errmsg").unwrap().to_string()
+        };
+        assert!(
+            message.contains("time-series `_id` must be a string"),
+            "{coll}: unexpected error: {rejected:?}"
+        );
+
+        // Explicit string ids are accepted over the wire.
+        let string_insert = wire.run(bson::doc! {
+            "insert": coll, "$db": "default", "documents": [
+                {"_id": "row-1", "ts": ts, "device": "c", "v": 3},
+            ],
+        });
+        assert_ok(&string_insert, coll);
+        assert_eq!(n_of(&string_insert), 1, "{coll}: {string_insert:?}");
+        let count = wire.run(bson::doc! {"count": coll, "$db": "default", "query": {}});
+        assert_ok(&count, coll);
+        assert_eq!(
+            n_of(&count),
+            2,
+            "{coll}: rejected ObjectId insert must not persist"
+        );
     }
 }

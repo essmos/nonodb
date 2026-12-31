@@ -205,3 +205,198 @@ fn sharded_timeseries_rejects_missing_meta_and_id_addressed_writes() {
     moved.meta_field = Some("site".into());
     assert!(docs.set_timeseries_settings(&moved).is_err());
 }
+
+#[test]
+fn timeseries_rejects_non_string_object_id_ids_explicitly() {
+    use nonodb_core::Store;
+
+    let oid = json!({"$oid": "64b64c0000000000000000cc"});
+    // Standard single-store time-series collection.
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path()).unwrap();
+    let c = store
+        .create_timeseries_collection("metrics", &ts_settings())
+        .unwrap();
+    let doc = json!({"_id": oid.clone(), "ts": 1_700_000_000_000i64, "device": "a", "v": 1});
+    let error = c.insert_one(doc.clone()).unwrap_err().to_string();
+    assert!(
+        error.contains("time-series `_id` must be a string"),
+        "unexpected error: {error}"
+    );
+    let error = c
+        .insert_many_txn(&mut store.write_txn().unwrap(), std::slice::from_ref(&doc))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("time-series `_id` must be a string"),
+        "unexpected error: {error}"
+    );
+    // String ids stay supported.
+    let id = c
+        .insert_one(json!({"_id": "row-1", "ts": 1_700_000_000_000i64, "device": "a", "v": 1}))
+        .unwrap();
+    assert_eq!(id, "row-1");
+
+    // Sharded native time-series collection rejects the same shape.
+    let shard_root = tempfile::tempdir().unwrap();
+    let docs = ShardedCollection::create(shard_root.path(), "metrics", options(2)).unwrap();
+    let error = docs.insert_one(doc).unwrap_err().to_string();
+    assert!(
+        error.contains("time-series `_id` must be a string"),
+        "unexpected error: {error}"
+    );
+    assert_eq!(docs.count(&json!({})).unwrap(), 0);
+}
+
+#[test]
+fn timeseries_update_rejects_id_changes_and_reserved_string_prefix() {
+    use nonodb_core::Store;
+
+    let oid = json!({"$oid": "64b64c0000000000000000cc"});
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path()).unwrap();
+    let c = store
+        .create_timeseries_collection("metrics", &ts_settings())
+        .unwrap();
+
+    // A user string starting with the reserved ObjectId key prefix would be
+    // decoded as an ObjectId later, so it is rejected as an invalid id.
+    let reserved = format!(
+        "{}000000000000000000000001",
+        nonodb_core::id::OBJECT_ID_KEY_PREFIX
+    );
+    let error = c
+        .insert_one(json!({
+            "_id": reserved,
+            "ts": 1_700_000_000_000i64,
+            "device": "a",
+            "v": 1
+        }))
+        .unwrap_err();
+    assert!(
+        matches!(error, nonodb_core::Error::InvalidId),
+        "unexpected error: {error}"
+    );
+
+    let id = c
+        .insert_one(json!({"_id": "row-1", "ts": 1_700_000_000_000i64, "device": "a", "v": 1}))
+        .unwrap();
+    assert_eq!(id, "row-1");
+
+    let error = c
+        .update(
+            &json!({"_id": "row-1"}),
+            &json!({"$set": {"_id": oid}}),
+            false,
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("update cannot change `_id`"), "{error}");
+    let error = c
+        .update(
+            &json!({"_id": "row-1"}),
+            &json!({"$set": {"_id": "row-2"}}),
+            false,
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("update cannot change `_id`"), "{error}");
+    assert_eq!(c.count(&json!({"_id": "row-1"})).unwrap(), 1);
+    assert_eq!(c.count(&json!({"_id": "row-2"})).unwrap(), 0);
+
+    // Ordinary updates to other fields still work.
+    c.update(&json!({"_id": "row-1"}), &json!({"$set": {"v": 2}}), false)
+        .unwrap();
+    assert_eq!(c.count(&json!({"_id": "row-1", "v": 2})).unwrap(), 1);
+
+    // Sharded native time-series update by a non-_id filter goes through the
+    // shard writer and rejects `_id` changes there too.
+    let shard_root = tempfile::tempdir().unwrap();
+    let docs = ShardedCollection::create(shard_root.path(), "metrics", options(1)).unwrap();
+    let synthetic = docs
+        .insert_one(json!({"ts": 1_700_000_000_000i64, "device": "a", "v": 1}))
+        .unwrap();
+    for bad_id in [oid, json!("other-string")] {
+        let error = docs
+            .update(
+                &json!({"device": "a"}),
+                &json!({"$set": {"_id": bad_id}}),
+                true,
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("update cannot change `_id`"), "{error}");
+    }
+    assert_eq!(docs.count(&json!({})).unwrap(), 1);
+    assert_eq!(docs.count(&json!({"_id": synthetic})).unwrap(), 1);
+}
+
+#[test]
+fn timeseries_replicated_paths_reject_object_id_and_reserved_prefix_ids() {
+    use nonodb_core::timeseries;
+    use nonodb_core::Store;
+
+    let oid = json!({"$oid": "64b64c0000000000000000cc"});
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path()).unwrap();
+    let settings = ts_settings();
+    store
+        .create_timeseries_collection("metrics", &settings)
+        .unwrap();
+    let doc = json!({"_id": oid, "ts": 1_700_000_000_000i64, "device": "a", "v": 1});
+    let mut wtxn = store.write_txn().unwrap();
+    let error =
+        timeseries::insert_replicated(&mut wtxn, store.env(), "metrics", &settings, "row-1", &doc)
+            .unwrap_err()
+            .to_string();
+    assert!(
+        error.contains("time-series `_id` must be a string"),
+        "unexpected error: {error}"
+    );
+    let error =
+        timeseries::replace_by_id(&mut wtxn, store.env(), "metrics", &settings, "row-1", &doc)
+            .unwrap_err()
+            .to_string();
+    assert!(
+        error.contains("time-series `_id` must be a string"),
+        "unexpected error: {error}"
+    );
+
+    let reserved = format!(
+        "{}000000000000000000000001",
+        nonodb_core::id::OBJECT_ID_KEY_PREFIX
+    );
+    let reserved_doc = json!({
+        "_id": reserved,
+        "ts": 1_700_000_000_000i64,
+        "device": "a",
+        "v": 1
+    });
+    let error = timeseries::insert_replicated(
+        &mut wtxn,
+        store.env(),
+        "metrics",
+        &settings,
+        "row-2",
+        &reserved_doc,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(error, nonodb_core::Error::InvalidId),
+        "unexpected error: {error}"
+    );
+    let error = timeseries::replace_by_id(
+        &mut wtxn,
+        store.env(),
+        "metrics",
+        &settings,
+        "row-2",
+        &reserved_doc,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(error, nonodb_core::Error::InvalidId),
+        "unexpected error: {error}"
+    );
+    wtxn.commit().unwrap();
+}

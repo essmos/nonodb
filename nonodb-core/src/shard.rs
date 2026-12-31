@@ -2243,7 +2243,7 @@ impl ShardedCollection {
         wtxn: &crate::heed::RwTxn<'_>,
         id: &str,
     ) -> Result<Option<Value>> {
-        collection.find_one_in(wtxn, &json!({"_id": id}), None)
+        collection.find_one_in(wtxn, &id_filter(id), None)
     }
 
     /// Builds a shard replication document change with the document's exact
@@ -3028,9 +3028,9 @@ impl ShardedCollection {
         }
         let id = doc
             .get("_id")
-            .and_then(Value::as_str)
+            .and_then(crate::id::key_from_value)
             .ok_or(Error::InvalidId)?;
-        Ok(self.shard_for(id))
+        Ok(self.shard_for(&id))
     }
 
     /// Fails closed when a routed shard is not usable.
@@ -3135,7 +3135,7 @@ impl ShardedCollection {
         Ok(())
     }
 
-    pub fn insert_one(&self, mut doc: Value) -> Result<String> {
+    pub fn insert_one(&self, mut doc: Value) -> Result<Value> {
         let shard = if self.catalog.is_native_timeseries() {
             self.shard_for_document(&doc)?
         } else {
@@ -3165,19 +3165,19 @@ impl ShardedCollection {
                 self.append_changes(store, &mut wtxn, vec![change])?;
             }
             wtxn.commit()?;
-            Ok(inserted)
+            Ok(crate::id::value_from_key(&inserted))
         })
         .map_err(|error| self.shard_storage_error(shard, error))
     }
 
-    pub fn insert_many(&self, docs: &[Value]) -> Result<Vec<String>> {
+    pub fn insert_many(&self, docs: &[Value]) -> Result<Vec<Value>> {
         self.insert_many_with_request(docs, None)
     }
 
     /// Idempotent sharded insert. Reusing the same `request_id` with the same
     /// documents returns the recorded ids instead of inserting duplicates,
     /// even when the first response was lost after a shard committed.
-    pub fn insert_many_idempotent(&self, docs: &[Value], request_id: &str) -> Result<Vec<String>> {
+    pub fn insert_many_idempotent(&self, docs: &[Value], request_id: &str) -> Result<Vec<Value>> {
         self.insert_many_with_request(docs, Some(request_id))
     }
 
@@ -3190,7 +3190,7 @@ impl ShardedCollection {
         &self,
         docs: &[Value],
         request_id: Option<&str>,
-    ) -> Result<Vec<String>> {
+    ) -> Result<Vec<Value>> {
         if let Some(request_id) = request_id {
             validate_request_id(request_id)?;
         }
@@ -3217,8 +3217,7 @@ impl ShardedCollection {
                 continue;
             }
             let id = match doc.get("_id") {
-                Some(Value::String(id)) => id.clone(),
-                Some(_) => return Err(Error::InvalidId),
+                Some(value) => crate::id::key_from_value(value).ok_or(Error::InvalidId)?,
                 None => {
                     // A request-scoped retry must route an auto-generated id to
                     // the same shard. Without a request id keep today's UUID.
@@ -3345,7 +3344,10 @@ impl ShardedCollection {
 
         ids_by_index
             .into_iter()
-            .map(|id| id.ok_or_else(|| Error::Query("shard write returned no document id".into())))
+            .map(|id| {
+                id.map(|id| crate::id::value_from_key(&id))
+                    .ok_or_else(|| Error::Query("shard write returned no document id".into()))
+            })
             .collect()
     }
 
@@ -3388,7 +3390,7 @@ impl ShardedCollection {
         if capture_events || replication.is_some() {
             let mut changes = Vec::with_capacity(ids.len());
             for id in &ids {
-                let after = collection.find_one_in(&wtxn, &json!({"_id": id}), None)?;
+                let after = collection.find_one_in(&wtxn, &id_filter(id), None)?;
                 if capture_events {
                     collection.append_change_event_as(
                         &mut wtxn,
@@ -3480,7 +3482,7 @@ impl ShardedCollection {
     /// rather than a silently duplicated cross-shard answer.
     /// Routing plan for the point `lookup` / `explain_lookup` surface.
     /// This is intentionally the same condition used by `lookup_fields_report`:
-    /// only an `_id` lookup with string keys can be routed to one shard.
+    /// `_id` lookups with string or ObjectId keys can be routed to one shard.
     pub fn lookup_plan(&self, by: &[String], values: &[Value]) -> Result<Value> {
         if by.is_empty() || by.iter().any(String::is_empty) {
             return Err(Error::Query("lookup field must not be empty".into()));
@@ -3489,12 +3491,14 @@ impl ShardedCollection {
             && by.len() == 1
             && by[0] == "_id"
             && !values.is_empty()
-            && values.iter().all(Value::is_string);
+            && values
+                .iter()
+                .all(|value| crate::id::key_from_value(value).is_some());
         let targeted_shards: Vec<usize> = if id_route {
             values
                 .iter()
-                .filter_map(Value::as_str)
-                .map(|id| self.shard_for(id))
+                .filter_map(crate::id::key_from_value)
+                .map(|key| self.shard_for(&key))
                 .collect::<std::collections::BTreeSet<_>>()
                 .into_iter()
                 .collect()
@@ -3562,8 +3566,8 @@ impl ShardedCollection {
             && by.len() == 1
             && by[0] == "_id"
         {
-            if let Some(id) = values[0].as_str() {
-                let shard = self.shard_for(id);
+            if let Some(id) = crate::id::key_from_value(&values[0]) {
+                let shard = self.shard_for(&id);
                 let (rows, shard_stats) = self.observe_shard(shard, || {
                     self.collection(shard)?
                         .lookup_fields_report(by, values, projection)
@@ -3590,7 +3594,9 @@ impl ShardedCollection {
         if !self.catalog.is_native_timeseries()
             && by.len() == 1
             && by[0] == "_id"
-            && values.iter().all(Value::is_string)
+            && values
+                .iter()
+                .all(|value| crate::id::key_from_value(value).is_some())
         {
             stats.selected_index = "_id_".into();
             stats.index_fields = by.to_vec();
@@ -3598,8 +3604,8 @@ impl ShardedCollection {
             let mut by_shard: Vec<Vec<(usize, Value)>> =
                 (0..self.stores.len()).map(|_| Vec::new()).collect();
             for (position, value) in values.iter().enumerate() {
-                let id = value.as_str().expect("checked string");
-                by_shard[self.shard_for(id)].push((position, value.clone()));
+                let id = crate::id::key_from_value(value).expect("checked id");
+                by_shard[self.shard_for(&id)].push((position, value.clone()));
             }
             let mut counters = LookupStats::default();
             for (shard, jobs) in by_shard.into_iter().enumerate() {
@@ -3691,6 +3697,17 @@ impl ShardedCollection {
     /// writes that are not pinned to one shard are rejected instead of being
     /// silently applied to only one of them.
     pub fn find_and_modify(&self, opts: &FindAndModifyOptions<'_>) -> Result<FindAndModifyOutcome> {
+        self.find_and_modify_with_id(opts, None)
+    }
+
+    /// Like [`Self::find_and_modify`], but uses `default_id` when an upsert
+    /// would otherwise generate a string UUID `_id`. The MongoDB wire frontend
+    /// passes an ObjectId so driver-visible upsert ids match MongoDB.
+    pub fn find_and_modify_with_id(
+        &self,
+        opts: &FindAndModifyOptions<'_>,
+        default_id: Option<&Value>,
+    ) -> Result<FindAndModifyOutcome> {
         if self.catalog.is_native_timeseries() {
             return Err(Error::ShardedUnsupported {
                 operation: "find_and_modify".into(),
@@ -3698,13 +3715,17 @@ impl ShardedCollection {
                     .into(),
             });
         }
-        let default_id = if let Some(id) = filter_id(opts.filter) {
-            Some(Value::String(id.clone()))
+        let (id, default_value) = if let Some(id) = filter_id(opts.filter) {
+            (id.clone(), crate::id::value_from_key(&id))
         } else if opts.upsert {
             if opts.filter.get("_id").is_some() {
                 return Err(Error::InvalidId);
             }
-            Some(Value::String(uuid::Uuid::new_v4().to_string()))
+            let value = default_id
+                .cloned()
+                .unwrap_or_else(|| Value::String(uuid::Uuid::new_v4().to_string()));
+            let key = crate::id::key_from_value(&value).ok_or(Error::InvalidId)?;
+            (key, value)
         } else if self.catalog.shard_count() == 1 {
             // One-shard catalogs keep the full single-store contract: resolve
             // the first match (honouring `sort`) through the merged find, then
@@ -3719,8 +3740,11 @@ impl ShardedCollection {
                 max_time_ms: None,
                 hint: None,
             })?;
-            match candidates.first().and_then(|doc| doc.get("_id")) {
-                Some(id) => Some(Value::String(id.to_string())),
+            match candidates.first().and_then(|doc| doc.get("_id").cloned()) {
+                Some(value) => {
+                    let key = crate::id::key_from_value(&value).ok_or(Error::InvalidId)?;
+                    (key, value)
+                }
                 None => {
                     return Ok(FindAndModifyOutcome {
                         value: None,
@@ -3737,28 +3761,27 @@ impl ShardedCollection {
                 reason: "without exact `_id` could match more than one shard".into(),
             });
         };
-        let id = default_id
-            .as_ref()
-            .and_then(Value::as_str)
-            .ok_or(Error::InvalidId)?;
-        let shard = self.shard_for(id);
+        let shard = self.shard_for(&id);
         let store = &self.stores[shard];
         let mut wtxn = store.write_txn()?;
         let collection = store.collection_in(&mut wtxn, &self.catalog.collection)?;
         let capture_events = collection.events_enabled_in(&wtxn)?.is_some();
         let before = if capture_events || self.replication.is_some() {
-            self.document_after(&collection, &wtxn, id)?
+            self.document_after(&collection, &wtxn, &id)?
         } else {
             None
         };
         let outcome =
-            collection.find_and_modify_txn_with_id(&mut wtxn, opts, default_id.as_ref())?;
+            collection.find_and_modify_txn_with_id(&mut wtxn, opts, Some(&default_value))?;
         if capture_events || self.replication.is_some() {
-            let change_id = outcome.upserted_id.as_deref().unwrap_or(id);
+            let change_id = match &outcome.upserted_id {
+                Some(value) => crate::id::key_from_value(value).ok_or(Error::InvalidId)?,
+                None => id.clone(),
+            };
             let after = if outcome.value.is_none() && !opts.upsert {
                 None
             } else {
-                self.document_after(&collection, &wtxn, change_id)?
+                self.document_after(&collection, &wtxn, &change_id)?
             };
             let op = if before.is_none() && after.is_some() {
                 "insert"
@@ -3772,13 +3795,13 @@ impl ShardedCollection {
                     &mut wtxn,
                     &self.catalog.name,
                     op,
-                    change_id,
+                    &change_id,
                     before.as_ref(),
                     after.as_ref(),
                 )?;
             }
             let change =
-                self.replicated_change(&collection, &wtxn, op, change_id, before, after)?;
+                self.replicated_change(&collection, &wtxn, op, &change_id, before, after)?;
             self.append_changes(store, &mut wtxn, vec![change])?;
         }
         wtxn.commit()?;
@@ -5729,12 +5752,12 @@ impl ShardedCollection {
     fn restore_doc(&self, old: &Value) -> Result<()> {
         let id = old
             .get("_id")
-            .and_then(Value::as_str)
+            .and_then(crate::id::key_from_value)
             .ok_or_else(|| Error::Query("restored document lacks `_id`".into()))?;
         let mut set = old.as_object().cloned().unwrap_or_default();
         set.remove("_id");
-        self.collection(self.shard_for(id))?.update_opts(
-            &json!({"_id": id}),
+        self.collection(self.shard_for(&id))?.update_opts(
+            &id_filter(&id),
             &json!({"$set": set}),
             false,
             true,
@@ -5745,7 +5768,7 @@ impl ShardedCollection {
     fn replace_doc(&self, old: &Value, new: &Value) -> Result<()> {
         let id = new
             .get("_id")
-            .and_then(Value::as_str)
+            .and_then(crate::id::key_from_value)
             .ok_or_else(|| Error::Query("$out/$merge replacement lacks `_id`".into()))?;
         let old_object = old.as_object().cloned().unwrap_or_default();
         let new_object = new.as_object().cloned().unwrap_or_default();
@@ -5763,7 +5786,7 @@ impl ShardedCollection {
         if !unset.is_empty() {
             update.insert("$unset".into(), Value::Object(unset));
         }
-        self.update(&json!({"_id": id}), &Value::Object(update), false)?;
+        self.update(&id_filter(&id), &Value::Object(update), false)?;
         Ok(())
     }
 
@@ -5782,7 +5805,7 @@ impl ShardedCollection {
                         deleted: &[(String, Value)]|
          -> Result<()> {
             for id in inserted.iter().rev() {
-                target.delete(&json!({"_id": id}), false)?;
+                target.delete(&id_filter(id), false)?;
             }
             for (id, old) in modified.iter().rev() {
                 match target.find_by_key(id)? {
@@ -5801,17 +5824,16 @@ impl ShardedCollection {
                 let current_by_id: BTreeMap<String, Value> = current
                     .into_iter()
                     .filter_map(|doc| {
-                        let id = doc.get("_id").and_then(Value::as_str).map(str::to_string);
-                        id.map(|id| (id, doc))
+                        let id = doc.get("_id").and_then(crate::id::key_from_value)?;
+                        Some((id, doc))
                     })
                     .collect();
                 let mut incoming_ids = std::collections::HashSet::new();
                 for doc in incoming {
                     let id = doc
                         .get("_id")
-                        .and_then(Value::as_str)
-                        .ok_or_else(|| Error::Query("$out result lacks `_id`".into()))?
-                        .to_string();
+                        .and_then(crate::id::key_from_value)
+                        .ok_or_else(|| Error::Query("$out result lacks `_id`".into()))?;
                     incoming_ids.insert(id.clone());
                     if let Some(old) = current_by_id.get(&id) {
                         self.replace_doc(old, doc)?;
@@ -5831,7 +5853,7 @@ impl ShardedCollection {
                             .get(id)
                             .cloned()
                             .ok_or_else(|| Error::Query("$out stale row vanished".into()))?;
-                        self.delete(&json!({"_id": id}), false)?;
+                        self.delete(&id_filter(id), false)?;
                         deleted.push((id.clone(), old));
                         deleted_count += 1;
                         if fail_after_deletes == Some(deleted_count) {
@@ -5868,26 +5890,22 @@ impl ShardedCollection {
                             }
                             MergeWhenMatched::Replace => {
                                 self.replace_doc(old, doc)?;
-                                modified.push((
-                                    old.get("_id")
-                                        .and_then(Value::as_str)
-                                        .unwrap_or_default()
-                                        .to_string(),
-                                    old.clone(),
-                                ));
+                                let old_id = old
+                                    .get("_id")
+                                    .and_then(crate::id::key_from_value)
+                                    .unwrap_or_default();
+                                modified.push((old_id, old.clone()));
                                 changed += 1;
                             }
                             MergeWhenMatched::Merge => {
                                 let mut set = doc.as_object().cloned().unwrap_or_default();
                                 set.remove("_id");
                                 self.update(&filter, &json!({"$set": set}), false)?;
-                                modified.push((
-                                    old.get("_id")
-                                        .and_then(Value::as_str)
-                                        .unwrap_or_default()
-                                        .to_string(),
-                                    old.clone(),
-                                ));
+                                let old_id = old
+                                    .get("_id")
+                                    .and_then(crate::id::key_from_value)
+                                    .unwrap_or_default();
+                                modified.push((old_id, old.clone()));
                                 changed += 1;
                             }
                             MergeWhenMatched::Pipeline(stages) => {
@@ -5919,15 +5937,13 @@ impl ShardedCollection {
                                 };
                                 let old_id = old
                                     .get("_id")
-                                    .and_then(Value::as_str)
+                                    .and_then(crate::id::key_from_value)
                                     .ok_or_else(|| {
                                         Error::Query("existing document lacks `_id`".into())
-                                    })?
-                                    .to_string();
+                                    })?;
                                 let new_id = replacement_object
                                     .get("_id")
-                                    .and_then(Value::as_str)
-                                    .map(str::to_string);
+                                    .and_then(crate::id::key_from_value);
                                 if new_id.as_deref().is_some_and(|id| id != old_id) {
                                     return Err(Error::Query(
                                         "$merge cannot change an existing document `_id`".into(),
@@ -5935,7 +5951,7 @@ impl ShardedCollection {
                                 }
                                 if new_id.is_none() {
                                     replacement_object
-                                        .insert("_id".into(), Value::String(old_id.clone()));
+                                        .insert("_id".into(), crate::id::value_from_key(&old_id));
                                 }
                                 self.replace_doc(old, &replacement)?;
                                 modified.push((old_id, old.clone()));
@@ -5948,9 +5964,8 @@ impl ShardedCollection {
                                 self.insert_one(doc.clone())?;
                                 inserted_ids.push(
                                     doc.get("_id")
-                                        .and_then(Value::as_str)
-                                        .unwrap_or_default()
-                                        .to_string(),
+                                        .and_then(crate::id::key_from_value)
+                                        .unwrap_or_default(),
                                 );
                                 inserted += 1;
                             }
@@ -6075,21 +6090,10 @@ impl ShardedCollection {
             let b = right.get("_score").and_then(Value::as_f64).unwrap_or(0.0);
             b.partial_cmp(&a)
                 .unwrap_or(std::cmp::Ordering::Equal)
-                .then_with(|| {
-                    left.get("_id")
-                        .map(Value::to_string)
-                        .unwrap_or_default()
-                        .cmp(&right.get("_id").map(Value::to_string).unwrap_or_default())
-                })
+                .then_with(|| search_row_id(left).cmp(&search_row_id(right)))
         });
         let mut seen = HashSet::new();
-        rows.retain(|row| {
-            seen.insert(
-                row.get("_id")
-                    .map(Value::to_string)
-                    .unwrap_or_else(|| row.to_string()),
-            )
-        });
+        rows.retain(|row| seen.insert(search_row_id(row)));
         rows.truncate(depth);
         if tail.is_empty() {
             return Ok(rows);
@@ -6193,7 +6197,7 @@ impl ShardedCollection {
                 // Exact `_id` lookups use the primary-key fast path; `$in`
                 // would fall back to a shard scan for every routed id.
                 let query = FindQuery {
-                    filter: json!({"_id": id}),
+                    filter: id_filter(&id),
                     limit: Some(1),
                     ..Default::default()
                 };
@@ -6619,14 +6623,14 @@ impl ShardedCollection {
     }
 
     pub fn update(&self, filter: &Value, update: &Value, multi: bool) -> Result<usize> {
-        if self.catalog.is_native_timeseries() && direct_id(filter).is_some() {
+        if self.catalog.is_native_timeseries() && filter_id(filter).is_some() {
             return Err(Error::ShardedUnsupported {
                 operation: "update".into(),
-                reason: "timeseries_id_not_routable: a time-series `_id` is synthetic, so an `_id` update cannot target one shard; update by another filter or use `multi: true` (per-shard, not atomic)"
+                reason: "timeseries_id_not_routable: a time-series `_id` is synthetic, so an `_id` update cannot target one shard; update by another filter (use `multi: true` only when the filter does not pin `_id`; per-shard, not atomic)"
                     .into(),
             });
         }
-        if let Some(id) = direct_id(filter) {
+        if let Some(id) = filter_id(filter) {
             let shard = self.shard_for(&id);
             let store = &self.stores[shard];
             let mut wtxn = store.write_txn()?;
@@ -6669,8 +6673,8 @@ impl ShardedCollection {
                     max_time_ms: None,
                     hint: None,
                 })?;
-                return match first.first().and_then(|doc| doc.get("_id")) {
-                    Some(id) => self.update(&json!({"_id": id.clone()}), update, false),
+                return match first.first().and_then(|doc| doc.get("_id").cloned()) {
+                    Some(id) => self.update(&json!({"_id": id}), update, false),
                     None => Ok(0),
                 };
             }
@@ -6729,30 +6733,30 @@ impl ShardedCollection {
                 if changed > 0 {
                     let mut changes = Vec::new();
                     for before in &before_docs {
-                        let Some(id) = before.get("_id").and_then(Value::as_str) else {
+                        let Some(id) = before.get("_id").and_then(crate::id::key_from_value) else {
                             continue;
                         };
-                        let after = collection.find_one_in(&wtxn, &json!({"_id": id}), None)?;
+                        let after = collection.find_one_in(&wtxn, &id_filter(&id), None)?;
                         if capture_events {
                             collection.append_change_event_as(
                                 &mut wtxn,
                                 &self.catalog.name,
                                 "update",
-                                id,
+                                &id,
                                 Some(before),
                                 after.as_ref(),
                             )?;
                         }
                         if self.replication.is_some() {
                             let ttl_at = if after.is_some() {
-                                collection.ttl_expiry_in(&wtxn, id)?
+                                collection.ttl_expiry_in(&wtxn, &id)?
                             } else {
                                 None
                             };
                             let mut change = crate::shard_replication::document_change(
                                 &self.catalog.collection,
                                 "update",
-                                id,
+                                &id,
                                 Some(before.clone()),
                                 after,
                             );
@@ -6822,9 +6826,9 @@ impl ShardedCollection {
     ///
     /// An exact `_id` routes the whole operation to one shard, so an upsert
     /// there is the ordinary one-shard upsert and cannot create a second
-    /// copy on another shard. Without an exact `_id` an upsert has no shard
-    /// to route to and is refused instead of being applied to an arbitrary
-    /// shard.
+    /// copy on another shard. An upsert without an exact `_id` generates a
+    /// string UUID (or uses the explicit `default_id`) first and routes to
+    /// that id's shard, matching the core/HTTP contract.
     pub fn update_with_options(
         &self,
         filter: &Value,
@@ -6833,64 +6837,63 @@ impl ShardedCollection {
         upsert: bool,
         array_filters: &[Value],
     ) -> Result<crate::UpdateOutcome> {
+        self.update_with_options_with_id(filter, update, multi, upsert, array_filters, None)
+    }
+
+    /// Like [`Self::update_with_options`], but uses `default_id` for an upsert
+    /// without an exact `_id`. The MongoDB wire frontend passes an ObjectId.
+    pub fn update_with_options_with_id(
+        &self,
+        filter: &Value,
+        update: &Value,
+        multi: bool,
+        upsert: bool,
+        array_filters: &[Value],
+        default_id: Option<&Value>,
+    ) -> Result<crate::UpdateOutcome> {
         if let Some(id) = filter_id(filter) {
             if self.catalog.is_native_timeseries() {
                 return Err(Error::ShardedUnsupported {
                     operation: "update".into(),
-                    reason: "timeseries_id_not_routable: a time-series `_id` is synthetic, so an `_id` update cannot target one shard; update by another filter or use `multi: true` (per-shard, not atomic)"
+                    reason: "timeseries_id_not_routable: a time-series `_id` is synthetic, so an `_id` update cannot target one shard; update by another filter (use `multi: true` only when the filter does not pin `_id`; per-shard, not atomic)"
                         .into(),
                 });
             }
-            let shard = self.shard_for(&id);
-            let store = &self.stores[shard];
-            let mut wtxn = store.write_txn()?;
-            let collection = store.collection_in(&mut wtxn, &self.catalog.collection)?;
-            let capture_events = collection.events_enabled_in(&wtxn)?.is_some();
-            let before = if capture_events || self.replication.is_some() {
-                self.document_after(&collection, &wtxn, &id)?
-            } else {
-                None
-            };
-            let outcome = collection.update_opts_txn_filtered_with_id(
-                &mut wtxn,
+            let default_value = crate::id::value_from_key(&id);
+            return self.update_routed_with_id(
+                &id,
                 filter,
                 update,
                 multi,
                 upsert,
                 array_filters,
-                None,
-            )?;
-            let change_id = outcome.upserted_id.as_deref().unwrap_or(&id);
-            if outcome.matched > 0 || outcome.modified > 0 || outcome.upserted_id.is_some() {
-                let after = self.document_after(&collection, &wtxn, change_id)?;
-                let op = if before.is_none() && after.is_some() {
-                    "insert"
-                } else if after.is_none() {
-                    "delete"
-                } else {
-                    "update"
-                };
-                if capture_events {
-                    collection.append_change_event_as(
-                        &mut wtxn,
-                        &self.catalog.name,
-                        op,
-                        change_id,
-                        before.as_ref(),
-                        after.as_ref(),
-                    )?;
-                }
-                let change =
-                    self.replicated_change(&collection, &wtxn, op, change_id, before, after)?;
-                self.append_changes(store, &mut wtxn, vec![change])?;
-            }
-            wtxn.commit()?;
-            return Ok(outcome);
+                Some(&default_value),
+            );
         }
         if upsert {
-            return Err(Error::CrossShard(
-                "upsert needs an exact `_id` and a single shard".into(),
-            ));
+            if self.catalog.is_native_timeseries() {
+                return Err(Error::ShardedUnsupported {
+                    operation: "update".into(),
+                    reason: "a native time-series upsert without an exact `_id` cannot be routed by the synthetic id"
+                        .into(),
+                });
+            }
+            if filter.get("_id").is_some() {
+                return Err(Error::InvalidId);
+            }
+            let value = default_id
+                .cloned()
+                .unwrap_or_else(|| Value::String(uuid::Uuid::new_v4().to_string()));
+            let id = crate::id::key_from_value(&value).ok_or(Error::InvalidId)?;
+            return self.update_routed_with_id(
+                &id,
+                filter,
+                update,
+                multi,
+                upsert,
+                array_filters,
+                Some(&value),
+            );
         }
         let modified = self.update(filter, update, multi)?;
         Ok(crate::UpdateOutcome {
@@ -6901,15 +6904,77 @@ impl ShardedCollection {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn update_routed_with_id(
+        &self,
+        id: &str,
+        filter: &Value,
+        update: &Value,
+        multi: bool,
+        upsert: bool,
+        array_filters: &[Value],
+        default_id: Option<&Value>,
+    ) -> Result<crate::UpdateOutcome> {
+        let shard = self.shard_for(id);
+        let store = &self.stores[shard];
+        let mut wtxn = store.write_txn()?;
+        let collection = store.collection_in(&mut wtxn, &self.catalog.collection)?;
+        let capture_events = collection.events_enabled_in(&wtxn)?.is_some();
+        let before = if capture_events || self.replication.is_some() {
+            self.document_after(&collection, &wtxn, id)?
+        } else {
+            None
+        };
+        let outcome = collection.update_opts_txn_filtered_with_id(
+            &mut wtxn,
+            filter,
+            update,
+            multi,
+            upsert,
+            array_filters,
+            default_id,
+        )?;
+        let change_id = outcome
+            .upserted_id
+            .as_ref()
+            .and_then(crate::id::key_from_value)
+            .unwrap_or_else(|| id.to_string());
+        if outcome.matched > 0 || outcome.modified > 0 || outcome.upserted_id.is_some() {
+            let after = self.document_after(&collection, &wtxn, &change_id)?;
+            let op = if before.is_none() && after.is_some() {
+                "insert"
+            } else if after.is_none() {
+                "delete"
+            } else {
+                "update"
+            };
+            if capture_events {
+                collection.append_change_event_as(
+                    &mut wtxn,
+                    &self.catalog.name,
+                    op,
+                    &change_id,
+                    before.as_ref(),
+                    after.as_ref(),
+                )?;
+            }
+            let change =
+                self.replicated_change(&collection, &wtxn, op, &change_id, before, after)?;
+            self.append_changes(store, &mut wtxn, vec![change])?;
+        }
+        wtxn.commit()?;
+        Ok(outcome)
+    }
+
     pub fn delete(&self, filter: &Value, multi: bool) -> Result<usize> {
-        if self.catalog.is_native_timeseries() && direct_id(filter).is_some() {
+        if self.catalog.is_native_timeseries() && filter_id(filter).is_some() {
             return Err(Error::ShardedUnsupported {
                 operation: "delete".into(),
-                reason: "timeseries_id_not_routable: a time-series `_id` is synthetic, so an `_id` delete cannot target one shard; delete by another filter or use `multi: true` (per-shard, not atomic)"
+                reason: "timeseries_id_not_routable: a time-series `_id` is synthetic, so an `_id` delete cannot target one shard; delete by another filter (use `multi: true` only when the filter does not pin `_id`; per-shard, not atomic)"
                     .into(),
             });
         }
-        if let Some(id) = direct_id(filter) {
+        if let Some(id) = filter_id(filter) {
             let shard = self.shard_for(&id);
             let store = &self.stores[shard];
             let mut wtxn = store.write_txn()?;
@@ -6962,8 +7027,8 @@ impl ShardedCollection {
                     max_time_ms: None,
                     hint: None,
                 })?;
-                return match first.first().and_then(|doc| doc.get("_id")) {
-                    Some(id) => self.delete(&json!({"_id": id.clone()}), false),
+                return match first.first().and_then(|doc| doc.get("_id").cloned()) {
+                    Some(id) => self.delete(&json!({"_id": id}), false),
                     None => Ok(0),
                 };
             }
@@ -7017,7 +7082,7 @@ impl ShardedCollection {
                 if deleted > 0 {
                     let mut changes = Vec::new();
                     for before in &before_docs {
-                        let Some(id) = before.get("_id").and_then(Value::as_str) else {
+                        let Some(id) = before.get("_id").and_then(crate::id::key_from_value) else {
                             continue;
                         };
                         if capture_events {
@@ -7025,7 +7090,7 @@ impl ShardedCollection {
                                 &mut wtxn,
                                 &self.catalog.name,
                                 "delete",
-                                id,
+                                &id,
                                 Some(before),
                                 None,
                             )?;
@@ -7034,7 +7099,7 @@ impl ShardedCollection {
                             changes.push(crate::shard_replication::document_change(
                                 &self.catalog.collection,
                                 "delete",
-                                id,
+                                &id,
                                 Some(before.clone()),
                                 None,
                             ));
@@ -8635,14 +8700,17 @@ fn accumulate_lookup_stats(total: &mut LookupStats, shard: &LookupStats) {
     total.bytes_read = total.bytes_read.saturating_add(shard.bytes_read);
 }
 
-/// Returns the document `_id`, assigning the same UUID v4 shape as the
-/// single-collection insert path when it is absent.
+/// Converts an internal key back to a `_id` filter that matches the stored
+/// document for both strings and Extended JSON ObjectIds.
+fn id_filter(key: &str) -> Value {
+    json!({"_id": crate::id::value_from_key(key)})
+}
+
+/// Returns the internal key for a document `_id`, assigning the same UUID v4
+/// shape as the single-collection insert path when it is absent.
 fn ensure_doc_id(doc: &mut Value) -> Result<String> {
-    if let Some(id) = doc.get("_id").and_then(Value::as_str) {
-        return Ok(id.to_string());
-    }
-    if doc.get("_id").is_some() {
-        return Err(Error::InvalidId);
+    if let Some(id) = doc.get("_id") {
+        return crate::id::key_from_value(id).ok_or(Error::InvalidId);
     }
     let id = uuid::Uuid::new_v4().to_string();
     doc.as_object_mut()
@@ -8688,6 +8756,13 @@ fn shard_fetch_depth_in(
 /// A leading `$skip`/`$limit` is the only way a `$search` pipeline paginates,
 /// so the fan-out must fetch `skip + limit` rows instead of the historical
 /// hard 1000. Requests above the page budget fail loudly.
+fn search_row_id(row: &Value) -> String {
+    let Some(id) = row.get("_id") else {
+        return row.to_string();
+    };
+    crate::id::key_from_value(id).unwrap_or_else(|| id.to_string())
+}
+
 fn search_tail_depth(tail: &[Value]) -> Result<usize> {
     let budget = crate::max_search_page();
     let mut skip = 0usize;
@@ -8755,33 +8830,41 @@ fn find_projection_compatible(projection: &Value) -> bool {
     })
 }
 
+fn exact_id_value_key(value: &Value) -> Option<String> {
+    if let Some(key) = crate::id::key_from_value(value) {
+        return Some(key);
+    }
+    let op = value.as_object()?.get("$eq")?;
+    crate::id::key_from_value(op)
+}
+
 fn direct_id(filter: &Value) -> Option<String> {
     let object = filter.as_object()?;
     if object.len() != 1 {
         return None;
     }
-    object.get("_id")?.as_str().map(str::to_string)
+    exact_id_value_key(object.get("_id")?)
 }
 
-/// Exact string `_id` even when the filter has extra predicates. Safe for
-/// routing: all documents with that `_id` live on one shard.
+/// Exact `_id` even when the filter has extra predicates. Safe for routing:
+/// all documents with that `_id` live on one shard. The returned value is the
+/// internal key, not the caller-visible `_id` value.
 fn filter_id(filter: &Value) -> Option<String> {
-    filter.as_object()?.get("_id")?.as_str().map(str::to_string)
+    exact_id_value_key(filter.as_object()?.get("_id")?)
 }
 
 /// Exact `_id` values that may match. A leading `$match` using one of these
 /// forms can be routed without fanning out to every shard.
 fn filter_ids(filter: &Value) -> Option<Vec<String>> {
     let id = filter.as_object()?.get("_id")?;
-    if let Some(id) = id.as_str() {
-        return Some(vec![id.to_string()]);
+    if let Some(key) = exact_id_value_key(id) {
+        return Some(vec![key]);
     }
     let values = id.as_object()?.get("$in")?.as_array()?;
-    let ids: Vec<String> = values
-        .iter()
-        .filter_map(Value::as_str)
-        .map(str::to_string)
-        .collect();
+    let mut ids = Vec::with_capacity(values.len());
+    for value in values {
+        ids.push(crate::id::key_from_value(value)?);
+    }
     if ids.is_empty() {
         None
     } else {
@@ -9615,7 +9698,7 @@ fn scan_shard_batches(
     collection: &crate::Collection<'_>,
     mut each: impl FnMut(&[Value]) -> Result<()>,
 ) -> Result<()> {
-    let mut last: Option<String> = None;
+    let mut last: Option<Value> = None;
     loop {
         let filter = match &last {
             Some(id) => json!({"_id": {"$gt": id}}),
@@ -9632,11 +9715,9 @@ fn scan_shard_batches(
         }
         let mut next = last.clone();
         for doc in &rows {
-            let id = doc
-                .get("_id")
-                .and_then(Value::as_str)
-                .ok_or(Error::InvalidId)?;
-            next = Some(id.to_string());
+            let id = doc.get("_id").ok_or(Error::InvalidId)?;
+            crate::id::key_from_value(id).ok_or(Error::InvalidId)?;
+            next = Some(id.clone());
         }
         each(&rows)?;
         last = next;
@@ -9878,12 +9959,12 @@ fn resume_with_lock(
                 for doc in rows {
                     let id = doc
                         .get("_id")
-                        .and_then(Value::as_str)
+                        .and_then(crate::id::key_from_value)
                         .ok_or(Error::InvalidId)?;
-                    if catalog.route_hash_with(id, &steps) != migration.added.id {
+                    if catalog.route_hash_with(&id, &steps) != migration.added.id {
                         continue;
                     }
-                    if new_collection.find_by_key(id)?.is_none() {
+                    if new_collection.find_by_key(&id)?.is_none() {
                         new_collection.insert_one(doc.clone())?;
                         moved_here = moved_here.saturating_add(1);
                     }
@@ -9934,10 +10015,10 @@ fn resume_with_lock(
                 for doc in rows {
                     let id = doc
                         .get("_id")
-                        .and_then(Value::as_str)
+                        .and_then(crate::id::key_from_value)
                         .ok_or(Error::InvalidId)?;
-                    if catalog.route_hash_with(id, &steps) == migration.added.id {
-                        collection.delete(&json!({"_id": id}), false)?;
+                    if catalog.route_hash_with(&id, &steps) == migration.added.id {
+                        collection.delete(&id_filter(&id), false)?;
                     }
                 }
                 Ok(())
@@ -10049,9 +10130,9 @@ fn finish_rollback(
         for doc in rows {
             let id = doc
                 .get("_id")
-                .and_then(Value::as_str)
+                .and_then(crate::id::key_from_value)
                 .ok_or(Error::InvalidId)?;
-            let target = catalog.route_hash_with(id, &old_steps);
+            let target = catalog.route_hash_with(&id, &old_steps);
             if target >= source_collections.len() {
                 return Err(Error::Query(format!(
                     "rollback route {target} for `{id}` is outside {} shards",
@@ -10061,8 +10142,8 @@ fn finish_rollback(
             // A rollback may resurrect an `_id` deleted by the add phase. The
             // columnar upsert path is the only writer that can restore a
             // tombstoned id safely; a plain insert would report duplicate_key.
-            let exists = source_collections[target].find_by_key(id)?.is_some();
-            source_collections[target].update_opts(&json!({"_id": id}), doc, false, true)?;
+            let exists = source_collections[target].find_by_key(&id)?.is_some();
+            source_collections[target].update_opts(&id_filter(&id), doc, false, true)?;
             if !exists {
                 restored = restored.saturating_add(1);
             }
@@ -11118,8 +11199,8 @@ fn shard_ids_report(store: &Store, collection: &str) -> Result<(usize, String)> 
     let handle = store.collection(collection)?;
     let mut ids: Vec<String> = Vec::new();
     handle.find_stream(&FindQuery::default(), |doc| {
-        if let Some(id) = doc.get("_id").and_then(Value::as_str) {
-            ids.push(id.to_string());
+        if let Some(id) = doc.get("_id").and_then(crate::id::key_from_value) {
+            ids.push(id);
         }
         Ok(())
     })?;
@@ -11144,9 +11225,9 @@ fn verify_shard_key_range(catalog: &ShardCatalog, shard: usize, data: &Path) -> 
             if foreign.is_some() {
                 return Ok(());
             }
-            if let Some(id) = doc.get("_id").and_then(Value::as_str) {
-                if catalog.route_hash(id) != shard {
-                    foreign = Some(id.to_string());
+            if let Some(id) = doc.get("_id").and_then(crate::id::key_from_value) {
+                if catalog.route_hash(&id) != shard {
+                    foreign = Some(id);
                 }
             }
             Ok(())
@@ -11399,14 +11480,16 @@ impl<'a> ShardedVault<'a> {
     /// Inserts one document, routing by `_id` (same default as the rest of the
     /// sharded backend). The clear tenant field is validated against the
     /// request tenant inside `field_vault`.
-    pub fn insert_one(&self, mut doc: Value) -> Result<String> {
+    pub fn insert_one(&self, mut doc: Value) -> Result<Value> {
         let id = ensure_doc_id(&mut doc)?;
         let shard = self.sharded.shard_for(&id);
-        self.observe(shard, || self.collection(shard)?.insert_one(doc))
-            .map_err(|error| self.storage_error(shard, error))
+        let inserted = self
+            .observe(shard, || self.collection(shard)?.insert_one(doc))
+            .map_err(|error| self.storage_error(shard, error))?;
+        Ok(crate::id::value_from_key(&inserted))
     }
 
-    pub fn insert_many(&self, docs: &[Value]) -> Result<Vec<String>> {
+    pub fn insert_many(&self, docs: &[Value]) -> Result<Vec<Value>> {
         let mut ids = Vec::with_capacity(docs.len());
         for doc in docs {
             ids.push(self.insert_one(doc.clone())?);
@@ -11569,7 +11652,7 @@ impl<'a> ShardedVault<'a> {
     /// probes shards in ascending order and stops at the first match.
     pub fn find_and_modify(&self, opts: &FindAndModifyOptions<'_>) -> Result<FindAndModifyOutcome> {
         let default_id = if let Some(id) = filter_id(opts.filter) {
-            Some(Value::String(id.clone()))
+            Some(crate::id::value_from_key(&id))
         } else if opts.upsert {
             if opts.filter.get("_id").is_some() {
                 return Err(Error::InvalidId);
@@ -11578,8 +11661,8 @@ impl<'a> ShardedVault<'a> {
         } else {
             None
         };
-        if let Some(id) = default_id.as_ref().and_then(Value::as_str) {
-            let shard = self.sharded.shard_for(id);
+        if let Some(id) = default_id.as_ref().and_then(crate::id::key_from_value) {
+            let shard = self.sharded.shard_for(&id);
             let store = &self.sharded.stores[shard];
             let mut wtxn = store.write_txn()?;
             let collection = store

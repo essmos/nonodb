@@ -172,7 +172,11 @@ single-database directories are migrated to `default/` on startup. See
 
 ### Writes and updates
 
-- `insert`, `insert_many`, `update`, `delete`, with optional `multi`.
+- `insert`, `insert_many`, `update`, `delete`, with optional `multi`. `_id`
+  may be a string or an Extended JSON ObjectId (`{"$oid": "..."}`);
+  `insert`/`insert_many` return the same caller-visible shape (embedded
+  `Collection::insert_one`/`insert_many_txn` return internal LMDB keys —
+  convert with `id::value_from_key`).
 - Update operators: `$set`, `$unset`, `$inc`, `$mul`, `$min`, `$max`,
   `$rename`, `$currentDate`, `$bit`, `$pop`, `$push`, `$pull`, `$pullAll`,
   `$addToSet`, `$setOnInsert`.

@@ -58,6 +58,7 @@ def main() -> int:
                     "bin": Binary(b"\x00\x01"),
                     "pattern": Regex("^a", "i"),
                     "tags": ["a", "b"],
+                    "ref": ObjectId("64b64c000000000000000002"),
                 },
                 {
                     "_id": ObjectId("64b64c000000000000000002"),
@@ -152,8 +153,11 @@ def main() -> int:
                 for index in collections["orders"]["indexes"]
             ), collections["orders"]["indexes"]
             assert target.collection("orders").find_one({"_id": "0"})["total"] == 0.0
-            # A sharded target routes on a string `_id`; the helper converts
-            # the source ObjectId to its canonical 24-hex form.
+            # Default migration keeps the historical shape: the sharded target
+            # receives the canonical 24-hex string, while a reference field
+            # that stored the same ObjectId stays `{"$oid": ...}` and must be
+            # rewritten by the application (or avoid conversion with
+            # --preserve-object-ids).
             restored = target.collection("users").find_one(
                 {"_id": "64b64c000000000000000001"}
             )
@@ -162,8 +166,45 @@ def main() -> int:
             assert restored["pattern"] == {
                 "$regularExpression": {"pattern": "^a", "options": "i"}
             }, restored
+            assert restored["ref"] == {"$oid": "64b64c000000000000000002"}, restored
         finally:
             target.close()
+
+        # Opt-in preservation keeps ObjectId `_id` values as Extended JSON
+        # `$oid` on the sharded target, matching reference fields.
+        preserved_db = f"{target_db}_oid"
+        preserved_report = Path(tempfile.gettempdir()) / f"nonodb-migrate-oid-{suffix}.json"
+        preserved_command = [
+            *command[:-2],
+            "--database",
+            preserved_db,
+            "--preserve-object-ids",
+            "--report",
+            str(preserved_report),
+        ]
+        result = subprocess.run(preserved_command, text=True, capture_output=True)
+        if result.returncode != 0:
+            print(result.stdout, file=sys.stderr)
+            print(result.stderr, file=sys.stderr)
+            raise AssertionError("nonodb-migrate --preserve-object-ids failed")
+        preserved_report_data = json.loads(preserved_report.read_text())
+        assert preserved_report_data["ok"] is True, preserved_report_data
+        assert preserved_report_data["target"]["preserve_object_ids"] is True
+        preserved = NonoDB(socket_path=socket, database=preserved_db)
+        try:
+            # The sibling `command[:-2]` removes `--report PATH`; if this list
+            # construction ever drifts, the report check above fails first.
+            restored_oid = preserved.collection("users").find_one(
+                {"_id": {"$oid": "64b64c000000000000000001"}}
+            )
+            assert restored_oid is not None, "preserved ObjectId _id was not found"
+            assert restored_oid["ref"] == {"$oid": "64b64c000000000000000002"}, restored_oid
+            assert preserved.collection("users").find_one(
+                {"_id": "64b64c000000000000000001"}
+            ) is None
+        finally:
+            preserved.close()
+            preserved_report.unlink(missing_ok=True)
 
         dry_run = [
             *command[:-2],
@@ -183,6 +224,10 @@ def main() -> int:
             pass
         try:
             admin.exec({"op": "drop_database", "name": f"{target_db}_dry"})
+        except Exception:
+            pass
+        try:
+            admin.exec({"op": "drop_database", "name": f"{target_db}_oid"})
         except Exception:
             pass
         admin.close()

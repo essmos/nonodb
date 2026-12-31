@@ -213,7 +213,7 @@ impl SegmentBuilder {
         if self.doc_index.contains_key(id) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                format!("duplicate document id `{id}`"),
+                format!("duplicate document id `{}`", crate::id::display_key(id)),
             ));
         }
         if self.positions.is_some() {
@@ -258,7 +258,7 @@ impl SegmentBuilder {
         if self.doc_index.contains_key(id) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                format!("duplicate document id `{id}`"),
+                format!("duplicate document id `{}`", crate::id::display_key(id)),
             ));
         }
         let doc = self.doc_ids.len() as u32;

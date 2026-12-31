@@ -43,12 +43,11 @@ typical application uses, not a conformance score.
 
 For an application that uses ordinary CRUD, secondary indexes, common
 aggregation stages, and either string or ObjectId `_id`, the practical fit is
-usually high through the NonoDB clients. `_id` is a string on a **sharded**
-collection (the MongoDB wire listener's implicit create path always creates one),
-so a driver-generated ObjectId `_id` is a typed refusal there; use a string id
-or the NonoDB clients for an ObjectId `_id` on a single-store collection.
-An application that needs a full MongoDB driver surface, transactions, change
-streams, or collation is not yet a direct migration target.
+usually high through the NonoDB clients and the MongoDB wire listener. Both
+single-store and sharded collections accept string and ObjectId `_id` values,
+including driver-generated ObjectIds, and mixed string/ObjectId collections are
+allowed. An application that needs a full MongoDB driver surface, transactions,
+change streams, or collation is not yet a direct migration target.
 
 ## Protocol and clients
 
@@ -118,8 +117,8 @@ database no longer rejects commands aimed at an ordinary collection.
 | `listCollections` | `options.sharded`, `options.shard_count`, `options.shard_key`, `options.shard_key_field`, `options.catalog_version`, `options.write_profile`; `options.columnar` reports the shard catalog's effective default/configured settings (a sharded collection has no root single-store row); standard entries unchanged |
 | `find` / `getMore` / `killCursors` | real bounded cursors: `batchSize` bounds each batch, `_id`/natural order pages by keyset, other sorts page by skip, `killCursors` releases every shard's logical cursor |
 | `insert` | per-shard insert; `n` is the number of inserted documents; an explicit `request_id`/`requestId` makes a retried insert idempotent |
-| `update` / `delete` | exact-`_id` point writes; `multi: true`/`limit: 0` fan out to every shard and report the summed `n`. `multi: false`/`limit: 1` without an exact `_id` is a typed `BadValue` cross-shard rejection, not a silent one-shard mutation. An `upsert` with an exact `_id` is routed to that one shard; an `upsert` without an exact `_id` is the documented `BadValue` cross-shard refusal. `arrayFilters` is rejected with a typed error on sharded |
-| `findAndModify` | exact-`_id` (or upsert with `_id`) semantics; a non-exact query is a typed cross-shard rejection |
+| `update` / `delete` | exact-`_id` point writes route by the key (string or ObjectId); `multi: true`/`limit: 0` fan out to every shard and report the summed `n`. On a **multi-shard** catalog, `multi: false`/`limit: 1` without an exact `_id` is a typed `BadValue` cross-shard rejection, not a silent one-shard mutation; a **one-shard** catalog keeps the single-store contract and updates/deletes the first match. An `upsert` with an exact `_id` is routed to that one shard; an `upsert` without an exact `_id` generates an id first (BSON ObjectId over the wire, UUID string over HTTP) and routes to that id's shard, returning it in `upserted`. `arrayFilters` is rejected with a typed error on sharded |
+| `findAndModify` | exact-`_id` (string or ObjectId) semantics; on a multi-shard catalog a non-exact query without `upsert` is a typed cross-shard rejection, while a one-shard catalog resolves the first match like a single store. `upsert` generates an id when the filter carries none (BSON ObjectId over the wire, UUID string over HTTP) and reports it in `lastErrorObject.upserted` |
 | `count` / `distinct` | scatter-gather over all shards, same reply shape as standard |
 | `aggregate` | mergeable pipelines (`$match`/`$project`/`$group`/`$sort`/`$skip`/`$limit`, `$count`) and the documented blocking fallback; `cursor.batchSize`, live `getMore` paging, `batchSize: 0` and `killCursors` work on sharded collections. A `$group` that is the **first** stage (and `$group` without a filtered sidecar on unsealed buckets) stays subject to the columnar sidecar rule and returns the typed `group spec not materialized` error until the sidecar exists or `NONODB_AGGREGATE_ALLOW_SCAN=1` is set; `$match` + `$group` is served |
 | `createIndexes` / `listIndexes` / `dropIndexes` | fan out to every shard, name and key directions preserved; `expireAfterSeconds` sets the catalog TTL and backfills every shard, surviving restart; a unique index without `_id` routing is rejected; `text` and `2dsphere` keys are typed sharded-unsupported errors |
@@ -133,6 +132,15 @@ Sharded wire targeting resolves the command's `$db` before looking up the
 sharded catalog, so a sharded collection in a non-default database is served by
 all documented wire groups (CRUD, cursors, aggregate, index DDL, drop,
 `collStats`, `dbStats`) without going through the HTTP API.
+
+**One-shard versus multi-shard contract.** Request shapes that need cross-shard
+semantics are refused only when the catalog actually has more than one shard.
+A one-shard sharded catalog (the implicit create-on-write default) keeps the
+single-store contract: `multi: false`/`limit: 1` update/delete without an exact
+`_id` applies to the first match, and non-exact `findAndModify` resolves the
+first match. On a multi-shard catalog those same shapes return the typed
+cross-shard `BadValue` errors described above. Routing and point writes by
+exact `_id` behave the same on both topologies.
 
 **Verification (2026-12-13, Docker lab).** These rows were re-run against a
 real 10-shard collection over the wire with PyMongo 4.10.1
@@ -164,10 +172,10 @@ with an optional leading `$match` followed only by `$project`, `$addFields`,
 `$set`, or `$unset` stream pages from the collection; blocking pipelines are
 evaluated once and then paged from a materialized result. Without a `cursor`
 option the full result is returned in the first batch. On a sharded collection
-an upsert needs an exact `_id` in the filter (otherwise it is the documented
-`BadValue` cross-shard refusal); `findAndModify` with `upsert` generates a
-string id first. A single-store collection keeps MongoDB's generate-an-id
-upsert behavior.
+an upsert with an exact `_id` is routed to that shard; an upsert without an
+exact `_id` generates an id first (BSON ObjectId on the wire, UUID string on
+HTTP) and routes to that id's shard. `findAndModify` with `upsert` follows the
+same generate-an-id behavior, matching a single-store collection and MongoDB.
 
 MongoDB-style text search is available through `createIndexes` with `key`
 values of `"text"` on a **single-store** collection. A collection can have one
@@ -269,8 +277,8 @@ scripts/mongo_drivers_test.sh
 
 The checks cover insert/find/update/delete, filters, sort, projection,
 distinct, count, index creation/listing, streamed and blocking aggregation with
-`batchSize`, exact-`_id` upserts, typed sharded refusals for text indexes and
-`$text`, and BSON ObjectId, Date,
+`batchSize`, exact-`_id` upserts, ObjectId `_id` on sharded collections,
+typed sharded refusals for text indexes and `$text`, and BSON ObjectId, Date,
 Decimal128, Binary, Timestamp, MinKey, and MaxKey round-trips. Node.js uses the official `mongodb` 6.x package and Go uses
 `go.mongodb.org/mongo-driver` 1.17.x.
 
@@ -301,9 +309,11 @@ mongorestore --uri='mongodb://127.0.0.1:27017/?directConnection=true' \
 A database migration into a **sharded** NonoDB target uses the same NDJSON +
 manifest pipeline with a `sharded` entry (`scripts/import_manifest.py`), or
 `scripts/nonodb-migrate.py --target-sharded N` from a quiesced MongoDB source.
-Documents are routed by `_id` on the target, so a source ObjectId `_id` is
-imported as its 24-hex string, and a unique index on a field other than `_id`
-is rejected (it could only be enforced per shard). See
+Documents are routed by `_id` on the target. `scripts/nonodb-migrate.py`
+converts a source ObjectId `_id` to its 24-hex string by default; pass
+`--preserve-object-ids` to keep the Extended JSON ObjectId `_id` (supported by
+sharded collections) and avoid rewriting reference fields. A unique index on a
+field other than `_id` is rejected (it could only be enforced per shard). See
 [Migrating and importing data](migration.md#sharded-targets).
 
 `scripts/mongo_export_test.py` checks this path end to end: `mongoexport` in both
@@ -402,15 +412,25 @@ service container.
 | Multi-document transaction | ❌ | Use a single atomic `write_batch` where applicable |
 | Server-side JavaScript | ❌ | No JS execution |
 
-NonoDB `_id` values may be strings or ObjectIds on a single-store collection.
-Existing string IDs remain unchanged; ObjectIds are stored with an internal
-UTF-8 key prefix and are returned as BSON ObjectIds on the wire. Mixed
-string/ObjectId collections are allowed. A **sharded** collection (including
-every collection implicitly created by the MongoDB wire listener) requires a
-string `_id`: an explicit or driver-generated ObjectId `_id` insert is refused
-with MongoDB code 2 (`BadValue`) and the message document `_id` must be a
-string. Other
-BSON types are not accepted as `_id`.
+NonoDB `_id` values may be strings or ObjectIds on both single-store and
+**sharded** collections (including every collection implicitly created by the
+MongoDB wire listener). Existing string IDs remain unchanged; ObjectIds are
+stored with an internal UTF-8 key prefix, route by their encoded key, and are
+returned as BSON ObjectIds on the wire and Extended JSON `{"$oid": "..."}` over
+HTTP. Mixed string/ObjectId collections are allowed and sort in BSON type order
+(strings before ObjectIds, ObjectIds by bytes). Other BSON types are not
+accepted as `_id`. Time-series collections are the exception: their `_id` is
+optional and string-only, so the wire `insert` path does not inject an
+ObjectId when a document omits `_id`, and a client-supplied ObjectId `_id`
+returns a write error (`time-series _id must be a string`).
+
+**Upsert id contract.** An upsert whose filter has an exact `_id` keeps that id
+(string or ObjectId) and returns it in `upserted_id` / wire `upserted` and
+`lastErrorObject.upserted`. An upsert without an exact `_id` generates an id
+before routing: the MongoDB wire listener generates a BSON ObjectId, while the
+HTTP/core path keeps its UUID v4 string default. `inserted_id`/`inserted_ids`
+and `upserted_id` likewise return a string for string ids and Extended JSON
+`{"$oid": "..."}` for ObjectIds over HTTP, and BSON ObjectId on the wire.
 
 ## Query filters
 
@@ -593,7 +613,7 @@ per-index/per-query collation remain unsupported.
 | Date | ✅ | BSON-compatible instants, indexed ranges, sorting |
 | Binary / UUID | ✅ | `$binary` and `$uuid` |
 | ObjectId field value | ✅ | `$oid`; indexed and `$type`-aware |
-| ObjectId `_id` | 🟡 | Single-store collections accept it. A sharded collection (the wire listener's implicit create path) requires a string `_id` and refuses an ObjectId `_id` with code 2 (`BadValue`). |
+| ObjectId `_id` | ✅ | Supported on single-store and sharded collections, including driver-generated ObjectIds and mixed string/ObjectId collections; returned as BSON ObjectId on the wire and `{"$oid": "..."}` over HTTP, with BSON sort order |
 | Timestamp | ✅ | Extended JSON `$timestamp`; indexed and `$type`-aware |
 | MinKey / MaxKey | ✅ | Sentinel values with BSON ordering and `$type` support |
 | Regular-expression value | ✅ | Stored, returned, `$type`/`$eq`, migration; direct literals remain string predicates; not indexed |
@@ -616,12 +636,14 @@ per-index/per-query collation remain unsupported.
 
 A migration from MongoDB to NonoDB should check these items first:
 
-1. **ObjectId `_id`** — supported on a single-store collection, including
-default driver-generated ObjectIds. A sharded collection (including the wire
-listener's implicit create path) requires a string `_id`; supply a string id or
-the canonical 24-hex form. Sharded routing hashes the `_id` string, so "last N
-documents by `_id`" is a full scatter over every shard, not a single-shard
-range scan; keep a dedicated timestamp field and index it if that query matters.
+1. **ObjectId `_id`** — supported on both single-store and sharded collections,
+including default driver-generated ObjectIds and mixed string/ObjectId
+collections. Sharded routing hashes the encoded `_id` key (not the visibility
+of the raw value), so "last N documents by `_id`" is a full scatter over every
+shard, not a single-shard range scan; keep a dedicated timestamp field and index
+it if that query matters. `scripts/nonodb-migrate.py` converts ObjectId `_id`
+values to 24-hex strings by default (rewrite references accordingly) or keeps
+them with `--preserve-object-ids`.
 2. **Drivers** — the documented MongoDB-compatible wire listener covers CRUD,
    cursors, count, distinct, aggregate, index DDL, and collection DDL; use a
    NonoDB client for native search, vault, replication, and server
