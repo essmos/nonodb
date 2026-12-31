@@ -2,6 +2,183 @@
 
 Full release notes: https://github.com/essmos/nonodb/releases
 
+## v0.39.0-rc.3 - 2026-12-31
+
+Prerelease for v0.39 that makes automatic time-series compaction crash-safe and
+memory-bounded and adds ObjectId `_id` support to sharded collections across
+routing, the MongoDB wire protocol, HTTP Extended JSON, SQL, graph/Cypher,
+search, history and the bundled clients, plus fixes to the columnar query
+planner and the crash test. The rc.2 storage model is unchanged: every new
+collection is a columnar sharded catalog with one shard, and no new `standard`
+collections are created.
+
+### Breaking
+
+- **Rust client `_id` return types (source-breaking).** `nonodb-client`
+  `Collection::insert` now returns `Result<serde_json::Value>` and `insert_many`
+  returns `Result<Vec<Value>>`: a string for string ids, or the Extended JSON
+  object `{"$oid": "..."}` for ObjectId ids. `UpdateResult` and
+  `FindAndModifyResult` `upserted_id` are `Option<Value>`, `inserted_id` in raw
+  `exec` results is passed through unchanged, and `history` / `get_version`
+  accept `&impl Serialize` for the id. Callers that expected `String` or
+  `Vec<String>` must convert the value. Go (`any`), Python (`str | dict`) and
+  Node.js (`string | { $oid: string }`) return the same shapes.
+- **Sharded core insert returns the caller-visible id.**
+  `ShardedCollection::insert_one`/`insert_many` now return `Value`/`Vec<Value>`
+  (and `ShardWritten::ids` is `Vec<Value>`). The embedded single-store
+  `Collection::insert_one`/`insert_many_txn` still return the internal LMDB key
+  string; convert it with `nonodb_core::id::value_from_key` before exposing it
+  (`{"$oid": ...}` for ObjectIds).
+- **MongoDB wire `_id` generation and upsert ids.** A wire `insert` that omits
+  `_id` now injects a driver-style BSON ObjectId for sharded non-time-series
+  collections as well, matching the previous single-store behavior. An upsert
+  or `findAndModify` without an exact `_id` generates a BSON ObjectId over the
+  wire (including sharded collections), while the HTTP/core path keeps its UUID
+  v4 string default. Inserted and upserted ids are BSON ObjectId on the wire
+  and Extended JSON `{"$oid": "..."}` over HTTP. An explicit
+  `request_id`/`requestId` on a sharded insert keeps the core deterministic id
+  so retried batches stay idempotent.
+- **Time-series `_id` is string-only.** A time-series `_id` is optional; when
+  supplied it must be a string. A supplied ObjectId `_id` is rejected
+  explicitly (`time-series _id must be a string`), also on the wire, where the
+  server does not inject `_id` for time-series collections. Typical MongoDB
+  drivers (PyMongo, Node.js `mongodb`, Mongoose) generate a client-side
+  ObjectId by default, so time-series writes need client-side `_id` generation
+  disabled, an explicit string `_id`, or a server-generated-id option (PyMongo
+  `forceServerObjectId=True`). On a sharded time-series collection the wire
+  validates every document's `_id` before any shard commits, so a mixed batch
+  fails atomically with `BadValue` instead of a `partial_commit`. An update
+  cannot change or remove `_id`.
+- **Migration `_id` handling and checkpoints.** `scripts/nonodb-migrate.py`
+  still converts a source ObjectId `_id` to its canonical 24-hex string by
+  default; pass `--preserve-object-ids` to keep `{"$oid": "..."}` on sharded
+  (non-time-series) targets. The flag is rejected for time-series targets,
+  which only accept string `_id` values. The resume checkpoint records
+  `preserve_object_ids` and the sharded target shape; resuming with different
+  options is refused, and legacy checkpoints written before these options were
+  recorded fail closed when any collection state is present (start a fresh
+  target or remove the checkpoint).
+- **No new `standard` collections.** The rc.2 storage model is unchanged:
+  `standard` is legacy read/write only and `create_collection` still creates a
+  columnar sharded catalog with one shard. Downgrade to 0.38 or earlier is
+  still not transparent for columnar/sharded data.
+
+### Added
+
+- **Crash-safe, memory-bounded time-series compaction (#54).** The compacting
+  copy is protected by an exclusive `<database>/.compact.lock` (an open `Store`
+  holds it shared), stages `data.mdb.compacting`, fsyncs it, validates the LMDB
+  header and compares its metadata hash and per-database entry counts with the
+  source, then atomically swaps it in with `data.mdb.before-compact` as the
+  fallback and a directory fsync. A partial or mismatched copy is deleted and
+  never installed. Recovery runs before `Store::open`, at the start of each
+  attempt and in `nonodb-cli compact`: a valid `data.mdb` wins, otherwise a
+  header-valid backup or staged copy is promoted only after its metadata
+  opens, and a missing/truncated `data.mdb` with no verifiable artifact is
+  refused instead of silently creating an empty database. The request marker
+  `.timeseries-compact-requested` records `attempts`, `next_retry_ms` and
+  `last_error` (fsynced before each copy) and keeps exponential backoff
+  (`NONODB_TS_COMPACT_BACKOFF_SECS` .. `NONODB_TS_COMPACT_BACKOFF_MAX_SECS`) and
+  an attempt cap (`NONODB_TS_COMPACT_MAX_ATTEMPTS`, default 5, `0` unlimited),
+  so a crash cannot spin in a restart loop; lock contention is deferred without
+  burning an attempt. By default the copy runs in a short-lived child process
+  (`NONODB_TS_COMPACT_WORKER=1`) with Linux `PR_SET_PDEATHSIG(SIGKILL)` and a
+  dedicated lock-busy exit code, so a cgroup OOM kill only terminates the
+  worker and the parent keeps the original `data.mdb`. `NONODB_COMPACT_CACHE_FLUSH_MS`
+  paces the staged copy's page cache.
+
+  | Variable | Default |
+  |---|---|
+  | `NONODB_TS_COMPACT_MAX_ATTEMPTS` | `5` (`0` removes the limit) |
+  | `NONODB_TS_COMPACT_BACKOFF_SECS` | `60` (`0` disables waiting) |
+  | `NONODB_TS_COMPACT_BACKOFF_MAX_SECS` | `3600` |
+  | `NONODB_TS_COMPACT_WORKER` | `1` (`0` compacts in-process) |
+  | `NONODB_TS_ONLINE_COMPACT_PARALLEL` | `1` (`1`..=`16`) |
+  | `NONODB_COMPACT_CACHE_FLUSH_MS` | `100` (`0` disables pacing) |
+
+  The online compactor now covers every known database, including `default`
+  and databases found on disk or evicted from the pool, with at most one
+  compaction per database and `NONODB_TS_ONLINE_COMPACT_PARALLEL` permits;
+  busy databases (active requests/streams or a held lock) are skipped and
+  warning-logged at most once every five minutes. While `default` compacts,
+  requests for it fail fast with the typed `database_compacting` (HTTP 503),
+  `/readyz` stays `200` with `"compacting": true`, and `/healthz`, `/metrics`,
+  auth, backup/import/restore, network/server and replication admin endpoints
+  keep responding. Database runtimes are resolved after authentication (no
+  database lookup in middleware; unauthenticated requests return `401` without
+  opening databases), runtime teardown/drop work runs off async worker threads,
+  and idle eviction prefers non-default databases. Scheduled backups whose
+  database is compacting are deferred with `last_status: "deferred"` and retried
+  instead of recorded as errors; control-plane publish/apply and replication
+  pulls defer without error. New metrics: `nonodb_ts_compaction_attempts_total`,
+  `nonodb_ts_compaction_errors_total`, `nonodb_ts_compaction_backoffs_total`,
+  `nonodb_ts_compaction_skips_total` and
+  `nonodb_ts_compaction_exhausted_total`. `nonodb-cli compact` recovers an
+  interrupted swap first, uses the same lock, verification and atomic swap,
+  refuses while the daemon holds the database open, and removes the request
+  marker on success.
+- **ObjectId `_id` on sharded collections (#55).** Sharded collections accept
+  string and ObjectId `_id` values, including driver-generated ObjectIds on the
+  implicit one-shard create path and mixed string/ObjectId collections.
+  ObjectIds use a reserved internal key prefix (`id::key_from_value`) that is
+  distinct from any string id and sorts after strings, so routing and
+  exact-`_id` point reads/writes follow the encoded key; `$in` filters over
+  `_id` scatter and match per shard, leading `aggregate` `$match`/`lookup`
+  group by shard, explicit BSON sorts merge pages in BSON order (strings before
+  ObjectIds), and cursors force a globally resumable `_id` order.
+  `inserted_id`/`inserted_ids`, `upserted_id`,
+  `ShardWritten::ids` and `findAndModify` results return the caller-visible
+  value (string or `{"$oid": ...}` over HTTP/JSON and BSON ObjectId on the
+  MongoDB wire).
+- **ObjectId parity across the surface (#55).** Mongo wire `insert`, `update`,
+  `delete`, `find`, `findAndModify`, `$in` and mixed-collection sorts handle
+  both id forms; HTTP accepts and returns Extended JSON `$oid`; SQL
+  `UPDATE`/`DELETE`/`RETURNING`, graph `traverse`/algorithms/hybrid/Cypher and
+  `$search` compound queries keep mixed string/ObjectId documents and resolve
+  nodes/edges; `count` matches `find` for mixed `_id` ranges; `history` and
+  `get_version` address ObjectId ids; the Rust, Go, Python and Node.js clients
+  route and return both id shapes.
+- **Query planner fix for sorted columnar index scans (`1f6edde`).** In the
+  default `columnar` profile, a sorted index scan collected candidate ids up to
+  `skip + limit` before applying the residual filter and TTL, which could
+  return an empty page when the plan chose an index matching the sort and the
+  filter had an additional predicate. The scan now walks the index in sort
+  order and applies residual filter/TTL/skip before stopping at `limit`;
+  regression test
+  `columnar_query::columnar_sorted_index_scan_applies_residual_before_skip_and_limit`
+  checks asc/desc with skip/limit against the `standard` profile.
+
+### Changed
+
+- **Compact LMDB header guard (`b1bf2c3`, #54).** `validate_lmdb_header`
+  required `file_len >= (mm_last_pg + 1) * page_size`, which is not valid for
+  LMDB files that list final free pages in the freeDB (for example sealed
+  segment-storage columnar collections). The guard now checks that the free and
+  main DB roots are within `mm_last_pg` and inside the file, while empty and
+  partial files are still refused; regression test
+  `store_open_and_compact_accept_valid_database_with_trailing_free_page`.
+- **ObjectId errors expose no internal key (#55).** `DuplicateKey`,
+  `partial_commit`, graph/Cypher/SQL/search errors and `display_key` report the
+  visible `{"$oid": ...}` value instead of the reserved internal LMDB prefix.
+- **Crash test readiness (`380b90d`).** `scripts/crash_test.sh` now removes a
+  stale socket before starting the daemon and waits for `/healthz` in
+  `wait_ready()`, instead of racing a dead socket after `kill -9`.
+- **Documentation.** `docs/timeseries.md`, `docs/runbook.md`,
+  `docs/operations.md`, `docs/monitoring.md`, `docs/api.md`, `docs/backup.md`,
+  `docs/mongodb-compatibility.md`, `docs/migration.md`, `docs/sharding.md`,
+  `docs/clients.md`, `docs/python-client.md`, `docs/internal/sharding-backend-contract.md`
+  and the client/README docs describe compaction recovery and limits, ObjectId
+  `_id` behavior, upsert/time-series id contracts and migration
+  `--preserve-object-ids`.
+- **Tests and scripts.** New suites/scripts covering crash-safe compaction
+  (`compaction_worker`, `compaction_http`, `maintenance`/`databases` tests, CLI
+  compact tests), sharded ObjectId (`shard`, `shard_multi_write`,
+  `sharded_events`, `sharded_timeseries`, `graph_object_id`, `sql`,
+  `shard_search`, `mongo_sharded_wire_parity`, `sharded_object_id_http`) and the
+  migration helper/acceptance.
+- Version bumps for this prerelease: Cargo workspace `0.39.0-rc.3`, Python
+  client `0.39.0rc3`, npm client `0.39.0-rc.3`.
+
 ## v0.39.0-rc.2 - 2026-12-14
 
 Prerelease for v0.39. New collections are columnar collections sharded with one
