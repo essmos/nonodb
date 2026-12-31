@@ -14168,19 +14168,18 @@ impl<'e> Collection<'e> {
                     } else {
                         Box::new(plan.db.range(rtxn, &range)?)
                     };
-                    let want = query.skip.saturating_add(limit);
-                    let mut ids = Vec::with_capacity(want.min(1024));
+                    // The index order already satisfies the sort, so rows can
+                    // be streamed until `skip + limit` matches are found.
+                    // Candidates must not be capped before the residual filter
+                    // and TTL visibility check: the plan may be on a different
+                    // index than the equality predicate, and rejected
+                    // candidates do not count toward `skip`/`limit`.
                     for item in iter {
+                        check_find_deadline(deadline)?;
                         let (key, value) = item?;
                         let Some((id, _)) = index::decode_index_entry(key, value) else {
                             continue;
                         };
-                        ids.push(id);
-                        if ids.len() >= want {
-                            break;
-                        }
-                    }
-                    for id in ids {
                         let Some(doc) = crate::columnar::find_by_id_cached(
                             rtxn, self.env, &self.name, &id, &mut cache,
                         )?
