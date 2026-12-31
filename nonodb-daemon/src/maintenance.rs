@@ -86,7 +86,9 @@ fn compaction_backoff_ms(attempt: u32) -> u64 {
     let max = compact_backoff_max_secs();
     let shift = attempt.saturating_sub(1).min(20);
     let multiplier = 1u64 << shift;
-    base.saturating_mul(multiplier).min(max).saturating_mul(1000)
+    base.saturating_mul(multiplier)
+        .min(max)
+        .saturating_mul(1000)
 }
 
 fn read_compaction_marker(path: &Path) -> CompactionMarker {
@@ -118,10 +120,7 @@ fn sync_directory(path: &Path) -> Result<(), String> {
 
 fn write_compaction_marker(path: &Path, marker: &CompactionMarker) -> Result<(), String> {
     let marker_path = path.join(COMPACT_REQUEST_FILE);
-    let tmp = path.join(format!(
-        "{COMPACT_REQUEST_FILE}.tmp.{}",
-        std::process::id()
-    ));
+    let tmp = path.join(format!("{COMPACT_REQUEST_FILE}.tmp.{}", std::process::id()));
     let payload = format!(
         "{}
 ",
@@ -517,9 +516,7 @@ fn run_compaction_worker(path: &Path) -> Result<CompactReport, WorkerRunError> {
         .env("NONODB_COMPACT_WORKER_DIR", path)
         .stdin(Stdio::null())
         .output()
-        .map_err(|error| {
-            WorkerRunError::Spawn(format!("spawn {}: {error}", exe.display()))
-        })?;
+        .map_err(|error| WorkerRunError::Spawn(format!("spawn {}: {error}", exe.display())))?;
     if output.status.success() {
         let after_bytes = data_file_bytes(path).unwrap_or(0);
         return Ok(CompactReport {
@@ -1080,7 +1077,10 @@ mod tests {
         write_compaction_marker(&path, &capped).unwrap();
         assert!(compact_if_requested(&path).unwrap().is_none());
         assert!(path.join(COMPACT_REQUEST_FILE).is_file());
-        assert_eq!(read_compaction_marker(&path).attempts, compact_max_attempts());
+        assert_eq!(
+            read_compaction_marker(&path).attempts,
+            compact_max_attempts()
+        );
     }
 
     #[test]
@@ -1111,8 +1111,8 @@ mod tests {
             store.close();
         }
         request_compaction(dir.path()).unwrap();
-        let error = compact_if_requested_inner(dir.path(), Some("before-marker-removal"))
-            .unwrap_err();
+        let error =
+            compact_if_requested_inner(dir.path(), Some("before-marker-removal")).unwrap_err();
         assert!(error.contains("simulated"), "unexpected: {error}");
         assert!(dir.path().join(COMPACT_REQUEST_FILE).is_file());
         let marker = read_compaction_marker(dir.path());
@@ -1134,5 +1134,4 @@ mod tests {
         assert!(compact_if_requested(dir.path()).unwrap().is_none());
         assert!(dir.path().join(COMPACT_REQUEST_FILE).is_file());
     }
-
 }

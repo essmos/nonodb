@@ -3198,8 +3198,7 @@ fn compact(data: &Path, _force: bool) -> Result<(), String> {
     if !data.join("data.mdb").is_file() {
         return Err(format!("{} has no data.mdb", data.display()));
     }
-    let report =
-        nonodb_core::store::compact_data_dir(data).map_err(|error| error.to_string())?;
+    let report = nonodb_core::store::compact_data_dir(data).map_err(|error| error.to_string())?;
     eprintln!(
         "compacted {}: {} -> {} bytes ({:.2} MB -> {:.2} MB)",
         data.display(),

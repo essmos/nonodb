@@ -551,6 +551,11 @@ settings have `expireAfterSeconds` > 0. The schedule is controlled by:
 | `NONODB_TS_RETENTION_INTERVAL_SECS` | `60` | How often to check collections; `0` disables automatic retention and compaction checks. |
 | `NONODB_TS_COMPACT_THRESHOLD_MB` | `256` | Size of `data.mdb` above which deleted time-series pages trigger a compaction request; `0` disables the request. |
 | `NONODB_TS_ONLINE_COMPACT_INTERVAL_SECS` | `30` | How often the daemon looks for compaction markers and compacts an idle database; `0` disables online compaction. |
+| `NONODB_TS_COMPACT_MAX_ATTEMPTS` | `5` | Maximum failed or interrupted attempts recorded in the request marker before automatic compaction stops; `0` removes the limit. The marker stays for operators. |
+| `NONODB_TS_COMPACT_BACKOFF_SECS` | `60` | Base delay before retrying a failed compaction. Backoff doubles per attempt up to the cap; `0` disables waiting. |
+| `NONODB_TS_COMPACT_BACKOFF_MAX_SECS` | `3600` | Upper bound on the exponential retry delay. |
+| `NONODB_TS_COMPACT_WORKER` | `1` | Run compaction in a short-lived child process so an OOM kill only terminates the worker; `0`/`false`/`no`/`off` compacts in-process. |
+| `NONODB_COMPACT_CACHE_FLUSH_MS` | `100` | Interval at which the compacted copy's page cache is flushed and dropped while copying; `0` disables pacing. |
 
 Retention runs online through the single writer thread, so `find`, cursors, live
 subscriptions, and replication keep working. LMDB does not shrink `data.mdb`
@@ -562,14 +567,53 @@ the pool, refuses to swap while any request still holds it, joins the writer and
 maintenance threads (closing the LMDB environment), runs the compacting copy,
 restarts the runtime, and inserts it back under the same database name. Active
 connections therefore finish against the old runtime instead of being
-interrupted; the marker stays until the new file is fsynced and swapped in.
+interrupted; the marker stays until the new file is fsynced, verified, and
+swapped in.
+
+### Crash-safe and memory-bounded compaction
+
+The compacting copy is protected by an exclusive `<database>/.compact.lock`
+file, so two compactions (online, startup, or `nonodb-cli compact`) cannot race
+on one directory. The sequence is:
+
+1. The request marker is updated with the attempt number, the next retry time,
+   and the previous error, and fsynced+renamed into place *before* copying.
+2. LMDB writes `data.mdb.compacting` using its fixed copy buffers. A page-cache
+   pacer periodically flushes and drops the staged copy's cache
+   (`NONODB_COMPACT_CACHE_FLUSH_MS`) and drops the source's clean cache pages,
+   so the working set does not grow with the database size.
+3. The staged file is fsynced, its LMDB header is validated against the page
+   count it claims, and it is opened read-only to compare its metadata hash and
+   per-database entry counts with the source. A partial or mismatched copy is
+   deleted and never installed.
+4. `data.mdb` is renamed to `data.mdb.before-compact`, the directory is fsynced,
+   `data.mdb.compacting` is renamed to `data.mdb`, the directory is fsynced
+   again, and only then is the backup removed and the directory synced once
+   more. The request marker is removed last.
+
+When the daemon supports the hidden self-exec worker (default; see
+`NONODB_TS_COMPACT_WORKER`), the copy runs in a short-lived child process. A
+cgroup OOM kill or external SIGKILL then terminates only the worker; the parent
+still holds the original `data.mdb` and records the failure in the marker. The
+parent retries with exponential backoff
+(`NONODB_TS_COMPACT_BACKOFF_SECS` .. `NONODB_TS_COMPACT_BACKOFF_MAX_SECS`) and
+stops automatic retries after `NONODB_TS_COMPACT_MAX_ATTEMPTS`. A failed
+compaction never prevents startup: the daemon logs a warning, starts on the
+original data (or a verified backup), and keeps the marker. There is no tight
+restart loop because the attempt and backoff state are durable.
+
+Recovery runs before `Store::open` on startup and in `nonodb-cli compact`. It
+prefers a valid `data.mdb`, otherwise a header-valid backup or staged copy with
+readable metadata, and never deletes the last valid copy. If `data.mdb` is
+missing, empty, or truncated and neither the backup nor the staged copy is
+verifiable, `Store::open` refuses with an error instead of silently creating an
+empty database; the remaining files are kept for inspection. A marker-only
+directory is likewise refused.
 
 The same compacting copy is also used before the environment is opened on
 startup, so a marker left by a crash or a disabled compactor is handled on the
 next start. `nonodb-cli compact <data-dir>` remains available while the daemon is
-stopped. The swap keeps `data.mdb.before-compact` until it succeeds and leaves
-the request marker in place if compaction fails so
-the next start retries.
+stopped and uses the same lock, verification, and atomic swap.
 
 ```json
 {

@@ -86,3 +86,35 @@ sudo python3 scripts/volume_lifecycle_check.py \
 
 Exit `78` (`EX_CONFIG`) is deliberate: a supervisor must not treat it as a
 transient crash. Fix the host, then start again.
+
+## Time-series compaction failures
+
+A pending compaction is stored in `<database>/.timeseries-compact-requested`.
+Its JSON holds `attempts`, `next_retry_ms`, and `last_error`; attempts and the
+next retry time are fsynced before each copy. A failed or OOM-killed compaction
+leaves the original `data.mdb` serving, logs a warning, and does not stop the
+daemon or trigger a restart loop.
+
+1. Find the failure in logs and metrics:
+   `nonodb_ts_compaction_errors_total` (failed or OOM-killed attempts),
+   `nonodb_ts_compaction_backoffs_total` (checks deferred by backoff or the
+   attempt limit), and `nonodb_ts_compaction_attempts_total`.
+2. Read the marker for the used attempt state and last error:
+   `cat /var/lib/nonodb/<db>/.timeseries-compact-requested`.
+3. If the worker was killed with SIGKILL (common in a memory cgroup), keep
+   `NONODB_TS_COMPACT_WORKER=1`, lower `NONODB_COMPACT_CACHE_FLUSH_MS`, or give
+   the container more memory. The copy is staged as `data.mdb.compacting` and
+   needs room for one compacted copy.
+4. After `NONODB_TS_COMPACT_MAX_ATTEMPTS` (default 5) automatic attempts stop
+   and the marker remains for the operator. Fix the cause, then either raise
+   `NONODB_TS_COMPACT_MAX_ATTEMPTS` or remove the marker. If the database is
+   retained and still needs shrinking, stop the daemon and run
+   `nonodb-cli compact <data-root>/<db>`; it uses the same lock, verification,
+   and atomic swap. Removing the marker while `data.mdb` is valid is safe.
+5. If startup fails with `refusing to open ... data.mdb is missing` or
+   `no verifiable data.mdb`, the directory was left without a readable live
+   file. Do not delete `.timeseries-compact-requested`,
+   `data.mdb.before-compact`, or `data.mdb.compacting`. Stop the daemon, copy
+   the directory aside, and restore a verified backup. A valid backup is
+   promoted automatically on the next start; a partial staged copy is refused
+   and kept for inspection.

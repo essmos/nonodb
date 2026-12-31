@@ -82,6 +82,11 @@ secrets.
 | `NONODB_TTL_SWEEP_INTERVAL` | `5` | Seconds between document TTL sweeps |
 | `NONODB_TTL_SWEEP_LIMIT` | `256` | Maximum due documents processed per TTL sweep |
 | `NONODB_MAINTENANCE_INTERVAL_MS` | `1000` | Maintenance worker heartbeat in milliseconds |
+| `NONODB_TS_COMPACT_MAX_ATTEMPTS` | `5` | Maximum failed/interrupted time-series compaction attempts recorded in the request marker; `0` removes the limit. See [Time-series](timeseries.md) |
+| `NONODB_TS_COMPACT_BACKOFF_SECS` | `60` | Base exponential backoff between compaction retries; `0` disables waiting |
+| `NONODB_TS_COMPACT_BACKOFF_MAX_SECS` | `3600` | Cap on compaction retry backoff |
+| `NONODB_TS_COMPACT_WORKER` | `1` | Compact in a child process so an OOM kill only takes the worker; `0` compacts in-process |
+| `NONODB_COMPACT_CACHE_FLUSH_MS` | `100` | Page-cache flush/drop interval for the staged compaction copy; `0` disables pacing |
 | `NONODB_AUTO_INDEX` | `0` | Enables automatic indexes for frequent read shapes |
 | `NONODB_AUTO_INDEX_MIN_HITS` | `50` | Required cache misses in one window before creating an index |
 | `NONODB_AUTO_INDEX_WINDOW` | `300` | Frequency window in seconds |
@@ -1070,6 +1075,18 @@ For deployments that control the host filesystem, ZFS or Btrfs compression can
 reduce physical disk usage transparently. See
 [Volume compression](volume-compression.md).
 
+#### Time-series compaction memory
+
+Automatic time-series compaction writes a compacted copy next to the live file
+(`data.mdb.compacting`). In a memory-cgrouped deployment an unconstrained copy
+can get the daemon OOM-killed; the daemon isolates the copy in a short-lived
+child process (`NONODB_TS_COMPACT_WORKER=1`, default) and paces the staged
+file's page cache (`NONODB_COMPACT_CACHE_FLUSH_MS`). If the copy fails or is
+killed, the original `data.mdb` remains live, the failure and retry time are
+recorded in `.timeseries-compact-requested`, and retries back off up to
+`NONODB_TS_COMPACT_MAX_ATTEMPTS`. Startup still proceeds on the original data;
+the marker is retained for an operator. See [Time-series](timeseries.md#retention-and-compaction).
+
 `map_size` must be larger than the database high-water mark. If writes fail when
 the database grows, grow the map online with `nonodb-cli resize`, or stop the
 daemon, raise `NONODB_MAP_SIZE`, and start it again. Neither procedure requires
@@ -1250,6 +1267,16 @@ A stale `lock.mdb` from a stopped process is normal. `restore` removes it;
 normal daemon startup handles it. Do not copy `lock.mdb` into or out of
 backups.
 
+Interrupted time-series compaction is recovered automatically before LMDB is
+opened: a valid `data.mdb` wins, otherwise a header-valid `data.mdb.before-compact`
+or `data.mdb.compacting` is promoted only after opening its metadata. A missing
+or truncated `data.mdb` with no verifiable backup/staged copy fails startup with
+`refusing to open ... data.mdb is missing` instead of creating an empty
+database — do not delete the marker or artifacts; preserve the directory and
+restore a verified backup. A pending compaction marker with a valid database
+never blocks startup; it retries on the backoff schedule recorded inside the
+marker.
+
 ## Upgrades and reindexing
 
 - Stop the daemon before replacing the binary.
@@ -1302,6 +1329,8 @@ backups.
 | Socket not found after restart | Directory removed | Ensure `RuntimeDirectory=nonodb` or create the socket parent |
 | High RSS after a scan | Mapped pages touched | Expected; restart lowers RSS, OS cache remains |
 | Disk usage does not fall after delete | LMDB high-water mark | Compact via `nonodb-cli backup`, restore |
+| Startup compaction repeatedly OOM-killed | Staged copy + dirty page cache exceed cgroup limit | Keep `NONODB_TS_COMPACT_WORKER=1`, lower `NONODB_COMPACT_CACHE_FLUSH_MS` or raise the cgroup memory limit; see [runbook](runbook.md#time-series-compaction-failures) |
+| `refusing to open` ... `data.mdb is missing` | Interrupted compaction left only a marker/partial copy | Stop the daemon; inspect `data.mdb.before-compact`/`data.mdb.compacting`; restore verified backup; see [runbook](runbook.md#time-series-compaction-failures) |
 | TLS handshake fails | Certificate/key mismatch or verification | Check PEM files, hostname, `verify` setting |
 | mTLS client rejected | Missing client cert, untrusted chain, or fingerprint not registered | Check `NONODB_TLS_CLIENT_CA`, client cert/key, and `NONODB_AUTH_FILE` |
 | Revoked client still gets data | Auth file reload has not completed | Wait about one second and retry; check auth reload logs |

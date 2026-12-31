@@ -1181,17 +1181,16 @@ mod tests {
             path.join(nonodb_core::store::COMPACT_BACKUP_FILE),
         )
         .unwrap();
-        std::fs::write(
-            path.join(crate::maintenance::COMPACT_REQUEST_FILE),
-            b"{}",
-        )
-        .unwrap();
+        std::fs::write(path.join(crate::maintenance::COMPACT_REQUEST_FILE), b"{}").unwrap();
 
         let databases = Databases::open(dir.path()).unwrap();
         // Discovery sees the backup artifact, so the database is not lost from
         // the known set and can be recovered when first opened.
         assert!(databases.names().await.contains(&"app".to_string()));
-        let runtime = databases.get("app").await.expect("app opens after recovery");
+        let runtime = databases
+            .get("app")
+            .await
+            .expect("app opens after recovery");
         assert_eq!(
             runtime
                 .store
@@ -1202,9 +1201,7 @@ mod tests {
             1
         );
         assert!(path.join("data.mdb").is_file());
-        assert!(!path
-            .join(nonodb_core::store::COMPACT_BACKUP_FILE)
-            .exists());
+        assert!(!path.join(nonodb_core::store::COMPACT_BACKUP_FILE).exists());
     }
 
     #[tokio::test]
@@ -1221,11 +1218,7 @@ mod tests {
             store.close();
         }
         std::fs::remove_file(path.join("data.mdb")).unwrap();
-        std::fs::write(
-            path.join(crate::maintenance::COMPACT_REQUEST_FILE),
-            b"{}",
-        )
-        .unwrap();
+        std::fs::write(path.join(crate::maintenance::COMPACT_REQUEST_FILE), b"{}").unwrap();
 
         let error = match Databases::open(dir.path()) {
             Ok(_) => panic!("startup must not silently create an empty database"),
@@ -1253,11 +1246,7 @@ mod tests {
             &full[..4096],
         )
         .unwrap();
-        std::fs::write(
-            path.join(crate::maintenance::COMPACT_REQUEST_FILE),
-            b"{}",
-        )
-        .unwrap();
+        std::fs::write(path.join(crate::maintenance::COMPACT_REQUEST_FILE), b"{}").unwrap();
         let error = match Databases::open(dir.path()) {
             Ok(_) => panic!("startup must not promote a partial staged copy"),
             Err(error) => error,
@@ -1268,5 +1257,4 @@ mod tests {
         );
         assert!(!path.join("data.mdb").exists());
     }
-
 }

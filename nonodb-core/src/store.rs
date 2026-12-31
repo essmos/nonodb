@@ -469,8 +469,8 @@ fn parse_meta_page(page: &[u8]) -> std::result::Result<ParsedMetaPage, String> {
     }
     let db_size = 8 + 5 * ptr;
     let root_off = 8 + 4 * ptr;
-    let free_root = read_ne_usize(page, dbs + root_off)
-        .ok_or_else(|| "missing free db root".to_string())?;
+    let free_root =
+        read_ne_usize(page, dbs + root_off).ok_or_else(|| "missing free db root".to_string())?;
     let main_root = read_ne_usize(page, dbs + db_size + root_off)
         .ok_or_else(|| "missing main db root".to_string())?;
     let last_pg =
@@ -566,7 +566,11 @@ fn validate_lmdb_header(path: &Path) -> Result<u64> {
     Ok(file_len)
 }
 
-fn database_fingerprint(env: &Env, rtxn: &RoTxn<'_>, require_schema: bool) -> Result<LmdbFingerprint> {
+fn database_fingerprint(
+    env: &Env,
+    rtxn: &RoTxn<'_>,
+    require_schema: bool,
+) -> Result<LmdbFingerprint> {
     let meta = env
         .open_database::<Bytes, Bytes>(rtxn, Some(META_DB))?
         .ok_or_else(|| Error::Query("meta database missing in LMDB file".into()))?;
@@ -7199,9 +7203,7 @@ mod tests {
             .open(dir.path().join(super::COMPACT_LOCK_FILE))
             .unwrap();
         fs2::FileExt::lock_exclusive(&lock).unwrap();
-        let error = super::compact_data_dir(dir.path())
-            .unwrap_err()
-            .to_string();
+        let error = super::compact_data_dir(dir.path()).unwrap_err().to_string();
         assert!(
             error.contains("another compaction is already running"),
             "unexpected error: {error}"
@@ -7220,7 +7222,9 @@ mod tests {
                     let path = dir.path().to_path_buf();
                     scope.spawn(move || {
                         barrier.wait();
-                        super::compact_data_dir(&path).map(|_| ()).map_err(|e| e.to_string())
+                        super::compact_data_dir(&path)
+                            .map(|_| ())
+                            .map_err(|e| e.to_string())
                     })
                 })
                 .collect::<Vec<_>>()
