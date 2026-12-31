@@ -982,8 +982,10 @@ not the whole refusal surface: request-shape guards return the same
 live `watch` with `once`/`projection` (`mode: "live"`, `sharded_live_watch_option_not_wired`) or a restrictive event config (`sharded_live_watch_requires_permissive_events`); a `write_batch`
 shape that cannot be atomic (`cross_shard_atomicity_not_wired`,
 `single_op_write_batch_not_wired`, `atomic_across_shards`); `multi=false`
-update/delete without an exact `_id`, and `upsert` without an exact `_id` on a
-sharded collection (`cross_shard`); a unique index on a field other than `_id`
+update/delete without an exact `_id` on a **multi-shard** catalog
+(`cross_shard`; a one-shard catalog keeps the single-store first-match
+contract, and an upsert without an exact `_id` generates an id first and routes
+it to that id's shard); a unique index on a field other than `_id`
 (`global_unique`);
 a cross-collection `set_graph` bind (`sharded_graph_unsupported`); blocking
 stages in a cursor aggregate (`cursor_not_resumable`); and aggregation stages

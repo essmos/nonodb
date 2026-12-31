@@ -1805,8 +1805,8 @@ impl<'e> Collection<'e> {
     }
 
     fn ttl_doc_visible(&self, txn: &RoTxn<'_>, doc: &Value, now: u64) -> Result<bool> {
-        match doc.get("_id").and_then(Value::as_str) {
-            Some(id) => Ok(!self.ttl_expired_at(txn, id, now)?),
+        match doc.get("_id").and_then(id::key_from_value) {
+            Some(id) => Ok(!self.ttl_expired_at(txn, &id, now)?),
             None => Ok(true),
         }
     }
@@ -1829,8 +1829,8 @@ impl<'e> Collection<'e> {
         let now = ttl::now_ms();
         let mut out = Vec::with_capacity(docs.len());
         for doc in docs {
-            let visible = match doc.get("_id").and_then(Value::as_str) {
-                Some(id) => !self.ttl_expired_at(txn, id, now)?,
+            let visible = match doc.get("_id").and_then(id::key_from_value) {
+                Some(id) => !self.ttl_expired_at(txn, &id, now)?,
                 None => true,
             };
             if visible {
@@ -8073,7 +8073,7 @@ impl<'e> Collection<'e> {
                                 wtxn,
                                 self.env,
                                 &self.name,
-                                &serde_json::json!({"_id": id}),
+                                &serde_json::json!({"_id": id::value_from_key(id)}),
                                 false,
                             )?;
                         }
@@ -8472,9 +8472,7 @@ impl<'e> Collection<'e> {
             return Ok(UpdateOutcome {
                 matched: report.matched,
                 modified: report.modified,
-                upserted_id: report
-                    .upserted_id
-                    .map(|id| id::value_from_key(&id)),
+                upserted_id: report.upserted_id.map(|id| id::value_from_key(&id)),
                 moved: report.moved,
             });
         }
@@ -8996,11 +8994,7 @@ impl<'e> Collection<'e> {
             self.record_history(wtxn, &id, "update", Some(new))?;
             crate::columnar::failpoint("update_after_history")?;
         }
-        if let Some(id) = outcome
-            .upserted_id
-            .as_ref()
-            .and_then(id::key_from_value)
-        {
+        if let Some(id) = outcome.upserted_id.as_ref().and_then(id::key_from_value) {
             let id = id.as_str();
             if let Some(mut new) = crate::columnar::find_by_id(&*wtxn, self.env, &self.name, id)? {
                 let ttl_at = ttl::take_insert_ttl_with_field(
@@ -13914,9 +13908,9 @@ impl<'e> Collection<'e> {
                     .as_object()
                     .filter(|object| object.len() == 1)
                     .and_then(|object| object.get("_id"))
-                    .and_then(Value::as_str)
+                    .and_then(id::key_from_value)
                 {
-                    if let Some(doc) = crate::columnar::find_by_id(rtxn, self.env, &self.name, id)?
+                    if let Some(doc) = crate::columnar::find_by_id(rtxn, self.env, &self.name, &id)?
                     {
                         // The point fast path must honour strict read-time TTL
                         // exactly like the scan/index paths below; otherwise
@@ -15054,7 +15048,10 @@ impl<'e> Collection<'e> {
                     // the document when the index does not cover the request.
                     let (doc, size) = if id_only {
                         stats.bytes_read = stats.bytes_read.saturating_add(raw_size as u64);
-                        (serde_json::json!({"_id": id}), raw_size)
+                        (
+                            serde_json::json!({"_id": id::value_from_key(&id)}),
+                            raw_size,
+                        )
                     } else if let Some(doc) =
                         covering_doc(&id, inc.as_ref(), &filter, &projection.cloned())
                     {
@@ -15159,7 +15156,10 @@ impl<'e> Collection<'e> {
                 let filter = Value::Object(filter);
                 let (doc, size) = if id_only {
                     stats.bytes_read = stats.bytes_read.saturating_add(raw_size as u64);
-                    (serde_json::json!({"_id": id}), raw_size)
+                    (
+                        serde_json::json!({"_id": id::value_from_key(&id)}),
+                        raw_size,
+                    )
                 } else if let Some(doc) =
                     covering_doc(&id, inc.as_ref(), &filter, &covering_projection)
                 {
@@ -15272,7 +15272,7 @@ impl<'e> Collection<'e> {
                 .as_object()
                 .filter(|object| object.len() == 1)
                 .and_then(|object| object.get("_id"))
-                .and_then(Value::as_str)
+                .and_then(id::key_from_value)
             {
                 return Ok(serde_json::json!({
                     "collection": self.name,
@@ -15281,7 +15281,7 @@ impl<'e> Collection<'e> {
                     "access_path": "id_lookup",
                     "index_used": true,
                     "index": {"fields": ["_id"], "primary": true},
-                    "bounds": {"_id": id},
+                    "bounds": {"_id": id::value_from_key(&id)},
                     "candidates": 1,
                     "documents_scanned": 1,
                     "estimated_documents": 1,
@@ -17185,7 +17185,7 @@ fn covering_doc(
         }
     }
     let mut obj = inc.clone();
-    obj.insert("_id".to_string(), Value::String(id.to_string()));
+    obj.insert("_id".to_string(), crate::id::value_from_key(id));
     Some(Value::Object(obj))
 }
 

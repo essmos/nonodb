@@ -173,7 +173,10 @@ fn sharded_upserts_route_exact_id_and_unanchored_defaults() {
             &[],
         )
         .unwrap_err();
-    assert!(matches!(error, Error::InvalidId), "unexpected error: {error}");
+    assert!(
+        matches!(error, Error::InvalidId),
+        "unexpected error: {error}"
+    );
 }
 
 #[test]
@@ -197,7 +200,10 @@ fn sharded_object_id_id_roundtrips_and_mixes_with_string_ids() {
         json!({"_id": second_oid.clone(), "v": 3}),
     ];
     let ids = docs.insert_many(&batch).unwrap();
-    assert_eq!(ids, vec![Value::String("string-id".into()), second_oid.clone()]);
+    assert_eq!(
+        ids,
+        vec![Value::String("string-id".into()), second_oid.clone()]
+    );
     let sorted = docs
         .find(&FindQuery {
             filter: json!({}),
@@ -258,6 +264,48 @@ fn sharded_object_id_id_roundtrips_and_mixes_with_string_ids() {
         .len(),
         0
     );
+}
+
+#[test]
+fn sharded_object_id_ttl_hides_expired_documents() {
+    let root = tempfile::tempdir().unwrap();
+    let mut docs = ShardedCollection::create(root.path(), "ttl_docs", options(2)).unwrap();
+    docs.set_ttl_after("ts", 3_600, None).unwrap();
+    let now = nonodb_core::ttl::now_ms();
+    let expired = now.saturating_sub(2 * 3_600 * 1_000) as i64;
+    let live_oid = json!({"$oid": "0000000000000000000000aa"});
+    let expired_oid = json!({"$oid": "ffffffffffffffffffffffff"});
+    docs.insert_one(json!({
+        "_id": expired_oid,
+        "ts": nonodb_core::date::canonical(expired),
+        "kind": "expired",
+    }))
+    .unwrap();
+    docs.insert_one(json!({
+        "_id": live_oid,
+        "ts": nonodb_core::date::canonical(now as i64),
+        "kind": "live",
+    }))
+    .unwrap();
+    let found = docs.find(&FindQuery::default()).unwrap();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0]["_id"], live_oid);
+    let point = |id: &Value| {
+        docs.find(&FindQuery {
+            filter: json!({"_id": id}),
+            limit: Some(1),
+            ..Default::default()
+        })
+        .unwrap()
+    };
+    let live = point(&live_oid);
+    assert_eq!(live.len(), 1, "{live:?}");
+    assert_eq!(live[0]["_id"], live_oid);
+    assert!(point(&expired_oid).is_empty());
+    assert_eq!(docs.count(&json!({})).unwrap(), 1);
+    assert_eq!(docs.count(&json!({"kind": "expired"})).unwrap(), 0);
+    assert_eq!(docs.delete(&json!({"_id": live_oid}), false).unwrap(), 1);
+    assert_eq!(docs.count(&json!({})).unwrap(), 0);
 }
 
 #[test]

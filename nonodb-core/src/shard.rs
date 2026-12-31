@@ -3771,7 +3771,8 @@ impl ShardedCollection {
         } else {
             None
         };
-        let outcome = collection.find_and_modify_txn_with_id(&mut wtxn, opts, Some(&default_value))?;
+        let outcome =
+            collection.find_and_modify_txn_with_id(&mut wtxn, opts, Some(&default_value))?;
         if capture_events || self.replication.is_some() {
             let change_id = match &outcome.upserted_id {
                 Some(value) => crate::id::key_from_value(value).ok_or(Error::InvalidId)?,
@@ -5949,10 +5950,8 @@ impl ShardedCollection {
                                     ));
                                 }
                                 if new_id.is_none() {
-                                    replacement_object.insert(
-                                        "_id".into(),
-                                        crate::id::value_from_key(&old_id),
-                                    );
+                                    replacement_object
+                                        .insert("_id".into(), crate::id::value_from_key(&old_id));
                                 }
                                 self.replace_doc(old, &replacement)?;
                                 modified.push((old_id, old.clone()));
@@ -8868,10 +8867,7 @@ fn filter_ids(filter: &Value) -> Option<Vec<String>> {
     let values = id.as_object()?.get("$in")?.as_array()?;
     let mut ids = Vec::with_capacity(values.len());
     for value in values {
-        match crate::id::key_from_value(value) {
-            Some(key) => ids.push(key),
-            None => return None,
-        }
+        ids.push(crate::id::key_from_value(value)?);
     }
     if ids.is_empty() {
         None

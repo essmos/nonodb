@@ -90,7 +90,10 @@ fn upsert_and_remove() {
     o.upsert = true;
     o.new = true;
     let out = c.find_and_modify(&o).unwrap();
-    assert_eq!(out.upserted_id.as_ref().and_then(Value::as_str), Some("new"));
+    assert_eq!(
+        out.upserted_id.as_ref().and_then(Value::as_str),
+        Some("new")
+    );
     assert_eq!(out.value, Some(json!({"_id": "new", "kind": "x", "n": 1})));
 
     let remove = json!({"_id": "new"});

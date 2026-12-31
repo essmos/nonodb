@@ -229,7 +229,10 @@ one endpoint. An operation the daemon refuses on a sharded collection raises
 `insert_many(docs, request_id="batch-1")` makes a sharded batch idempotent: a
 retry with the same id and documents returns the committed ids instead of
 duplicating rows after a partial commit. `list_collections()` returns the full
-`list_collections` result. A sharded `_id` must be a string.
+`list_collections` result. Sharded collections accept both string and ObjectId
+`_id` values (including mixed collections); the HTTP client path generates a
+UUID v4 string when `_id` is omitted, while the MongoDB wire listener generates
+a BSON ObjectId.
 
 A `Collection` is a lightweight handle around the same `NonoDB` connection.
 
@@ -608,6 +611,12 @@ result = users.update_result(
 # {"matched": 0, "modified": 0, "upserted_id": "..."} on insert
 # {"matched": 1, "modified": 1, "upserted_id": None} on update
 ```
+
+An exact `_id` in the filter is preserved and returned as `upserted_id`: a
+string stays a string, and an ObjectId comes back as Extended JSON
+`{"$oid": "..."}`. Without a filter `_id`, the HTTP path generates a UUID v4
+string before routing (the MongoDB wire listener generates a BSON ObjectId) and
+returns it the same way.
 
 Upsert equality conditions from the filter are copied into the new document.
 `$setOnInsert` is ignored when an existing document matches.

@@ -282,7 +282,10 @@ fn run(label: &str, dir: &Path) -> Result<Vec<MutationRow>, Box<dyn std::error::
         )?;
         times.push(started.elapsed());
         assert_eq!(
-            outcome.upserted_id.as_ref().and_then(|value| value.as_str()),
+            outcome
+                .upserted_id
+                .as_ref()
+                .and_then(|value| value.as_str()),
             Some(id.as_str())
         );
         coll.delete(&filter, false)?;

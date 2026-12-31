@@ -23,9 +23,8 @@ from pymongo.write_concern import WriteConcern
 def expect_refusal(label: str, operation, message: str) -> None:
     """Assert a documented sharded typed refusal (MongoDB code 2/BadValue).
 
-    ObjectId `_id` values and text indexes/$text are refused on sharded
-    collections (docs/migration.md documents the string-id rule; the text
-    refusal is the documented `sharded: <op> not supported (search)` shape).
+    MongoDB-style text indexes/$text are refused on sharded collections (the
+    documented `sharded: <op> not supported (search)` shape).
     """
     try:
         operation()
@@ -58,19 +57,61 @@ def main() -> int:
     coll = db[f"items_{os.getpid()}"]
     try:
         client.admin.command("ping")
-        # A sharded collection requires a string `_id`, so PyMongo's default
-        # driver-generated ObjectId is a documented typed refusal. Proving it
-        # here keeps the smoke honest instead of silently supplying an id.
-        expect_refusal(
-            "driver-generated ObjectId _id",
-            lambda: coll.insert_one({"i": -1}),
-            "document `_id` must be a string",
+        # Sharded collections accept explicit and driver-generated ObjectIds.
+        # Mixed string/ObjectId collections keep BSON sort order (strings
+        # before ObjectIds), and point/`$in` filters route by ObjectId.
+        oid_coll = db[f"oid_smoke_{os.getpid()}"]
+        auto_oid = oid_coll.insert_one({"kind": "auto", "v": 1}).inserted_id
+        assert isinstance(auto_oid, ObjectId), auto_oid
+        assert oid_coll.find_one({"_id": auto_oid})["v"] == 1
+        explicit_oid = ObjectId("000000000000000000000001")
+        largest_oid = ObjectId("ffffffffffffffffffffffff")
+        assert (
+            oid_coll.insert_one(
+                {"_id": explicit_oid, "kind": "explicit", "v": 2}
+            ).inserted_id
+            == explicit_oid
         )
-        expect_refusal(
-            "explicit ObjectId _id",
-            lambda: coll.insert_one({"_id": ObjectId(), "i": -1}),
-            "document `_id` must be a string",
+        mixed = oid_coll.insert_many(
+            [
+                {"_id": "mixed-string", "kind": "string", "v": 0},
+                {"_id": largest_oid, "kind": "largest", "v": 3},
+            ]
         )
+        assert mixed.inserted_ids == ["mixed-string", largest_oid]
+        ordered_ids = [
+            doc["_id"]
+            for doc in oid_coll.find(
+                {"kind": {"$in": ["string", "explicit", "largest"]}},
+                sort=[("_id", 1)],
+            )
+        ]
+        assert ordered_ids == ["mixed-string", explicit_oid, largest_oid], ordered_ids
+        in_ids = [
+            doc["_id"]
+            for doc in oid_coll.find(
+                {"_id": {"$in": ["mixed-string", largest_oid]}}, sort=[("_id", 1)]
+            )
+        ]
+        assert in_ids == ["mixed-string", largest_oid], in_ids
+        assert oid_coll.update_one(
+            {"_id": explicit_oid}, {"$set": {"v": 22}}
+        ).modified_count == 1
+        assert oid_coll.find_one({"_id": explicit_oid})["v"] == 22
+        unanchored_oid = oid_coll.update_one(
+            {"kind": "unanchored"}, {"$set": {"v": 7}}, upsert=True
+        ).upserted_id
+        assert isinstance(unanchored_oid, ObjectId), unanchored_oid
+        assert oid_coll.find_one({"_id": unanchored_oid})["v"] == 7
+        fam_auto = oid_coll.find_one_and_update(
+            {"kind": "fam-auto"},
+            {"$set": {"v": 8}},
+            upsert=True,
+            return_document=ReturnDocument.AFTER,
+        )
+        assert isinstance(fam_auto["_id"], ObjectId), fam_auto
+        assert oid_coll.delete_one({"_id": explicit_oid}).deleted_count == 1
+        assert oid_coll.find_one({"_id": explicit_oid}) is None
         inserted = coll.insert_many(
             [
                 {"_id": f"item-{i}", "i": i, "group": "smoke", "tags": ["a", "b"]}
@@ -179,16 +220,27 @@ def main() -> int:
         ] == [db.name]
 
         upsert_coll = db[f"upsert_smoke_{os.getpid()}"]
-        # A sharded upsert must name its exact `_id`; without one it cannot
-        # pick a shard. Assert the documented refusal, then exercise every
-        # supported exact-`_id` upsert shape.
-        expect_refusal(
-            "sharded upsert without exact _id",
-            lambda: upsert_coll.update_one(
-                {"key": "unanchored"}, {"$set": {"n": 0}}, upsert=True
-            ),
-            "upsert needs an exact `_id`",
+        # A sharded upsert without an exact `_id` generates an ObjectId first
+        # and routes to that id's shard; a filter `_id` is preserved. Exercise
+        # every supported upsert shape, including an exact ObjectId.
+        unanchored = upsert_coll.update_one(
+            {"key": "unanchored"}, {"$set": {"n": 0}}, upsert=True
         )
+        assert isinstance(unanchored.upserted_id, ObjectId), unanchored.upserted_id
+        assert upsert_coll.find_one({"_id": unanchored.upserted_id})["n"] == 0
+        exact_oid = ObjectId("0000000000000000000000aa")
+        oid_upsert = upsert_coll.update_one(
+            {"_id": exact_oid}, {"$set": {"key": "oid", "n": 6}}, upsert=True
+        )
+        assert oid_upsert.upserted_id == exact_oid, oid_upsert.upserted_id
+        assert upsert_coll.find_one({"_id": exact_oid})["n"] == 6
+        fam_auto = upsert_coll.find_one_and_update(
+            {"key": "fam-auto"},
+            {"$set": {"n": 7}},
+            upsert=True,
+            return_document=ReturnDocument.AFTER,
+        )
+        assert isinstance(fam_auto["_id"], ObjectId), fam_auto["_id"]
         generated = upsert_coll.update_one(
             {"_id": "generated", "key": "generated"},
             {"$set": {"n": 1}},

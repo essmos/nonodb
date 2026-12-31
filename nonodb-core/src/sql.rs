@@ -753,10 +753,7 @@ impl DeleteSql {
 }
 
 fn shards_for_filter(c: &ShardedCollection, filter: &Value) -> Vec<usize> {
-    if let Some(id) = filter
-        .get("_id")
-        .and_then(crate::id::key_from_value)
-    {
+    if let Some(id) = filter.get("_id").and_then(crate::id::key_from_value) {
         return vec![c.route_shard(&id)];
     }
     if let Some(ids) = filter

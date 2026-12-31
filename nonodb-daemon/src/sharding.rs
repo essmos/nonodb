@@ -4150,10 +4150,7 @@ fn try_execute_inner(
                 return Ok(Some(out));
             }
             let catalog = collection.catalog();
-            if let Some(id) = filter
-                .get("_id")
-                .and_then(nonodb_core::id::key_from_value)
-            {
+            if let Some(id) = filter.get("_id").and_then(nonodb_core::id::key_from_value) {
                 let shard = collection.route_shard(&id);
                 let query = FindQuery {
                     filter: filter.clone(),
@@ -4898,35 +4895,43 @@ mod tests {
     }
 
     #[test]
-    fn implicit_create_on_write_materialises_one_shard_and_refuses_object_id_id() {
+    fn implicit_create_on_write_materialises_one_shard_and_accepts_object_id_id() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path()).unwrap();
         ensure_implicit_sharded_collection(&store, "docs").unwrap();
         let catalog = store.sharded_catalog("docs").unwrap().unwrap();
         assert_eq!(catalog.shard_count(), 1);
 
-        // The implicit one-shard path is still a sharded catalog, so the
-        // migration helper must treat it exactly like an explicit target.
+        // The implicit one-shard path is still a sharded catalog; it accepts an
+        // ObjectId `_id` and returns the caller-visible Extended JSON form.
+        let oid = json!({"$oid": "000000000000000000000001"});
         let object_id = request(json!({
             "op": "insert",
             "coll": "docs",
-            "doc": {"_id": {"$oid": "000000000000000000000001"}, "v": 1}
+            "doc": {"_id": oid, "v": 1}
         }));
-        let error = try_execute(&store, &object_id, None).unwrap_err();
-        assert_eq!(error.code, "invalid_id");
+        let inserted = try_execute(&store, &object_id, None).unwrap().unwrap();
+        assert_eq!(inserted["inserted_id"], oid);
         let count = request(json!({"op": "count", "coll": "docs", "filter": {}}));
         assert_eq!(
             try_execute(&store, &count, None).unwrap().unwrap()["count"],
-            json!(0)
+            json!(1)
         );
 
+        // A string with the same 24-hex text is a distinct document; it must
+        // not collide with the ObjectId key namespace.
         insert_docs(
             &store,
             "docs",
-            &[json!({"_id": "000000000000000000000001", "v": 1})],
+            &[json!({"_id": "000000000000000000000001", "v": 2})],
         );
         assert_eq!(
             try_execute(&store, &count, None).unwrap().unwrap()["count"],
+            json!(2)
+        );
+        let find_oid = request(json!({"op": "find_one", "coll": "docs", "filter": {"_id": oid}}));
+        assert_eq!(
+            try_execute(&store, &find_oid, None).unwrap().unwrap()["v"],
             json!(1)
         );
     }

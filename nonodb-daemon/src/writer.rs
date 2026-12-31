@@ -615,11 +615,8 @@ fn emit_by_id(
     config: &events::EventConfig,
     replication: &mut ReplicationContext,
 ) -> Result<(), ApiError> {
-    let after = target.find_one_stored_in(
-        &*wtxn,
-        &json!({ "_id": id::value_from_key(id) }),
-        None,
-    )?;
+    let after =
+        target.find_one_stored_in(&*wtxn, &json!({ "_id": id::value_from_key(id) }), None)?;
     emit_event(
         store,
         wtxn,
@@ -1029,7 +1026,7 @@ fn aggregate_merge(
                     let update = json!([{"$replaceWith": merged}]);
                     let out = target.update_opts_txn_filtered(
                         wtxn,
-                        &json!({"_id": id}),
+                        &json!({"_id": existing_id}),
                         &update,
                         false,
                         false,

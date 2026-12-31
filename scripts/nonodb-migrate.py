@@ -279,6 +279,7 @@ def copy_collection(
     sharded: dict[str, Any] | None = None,
     resume_state: dict[str, Any] | None = None,
     skip_unsupported_indexes: bool = False,
+    preserve_object_ids: bool = False,
 ) -> None:
     target_names = set(target_db.collections())
     existing = target_db.collection_info(plan.name)
@@ -417,10 +418,12 @@ def copy_collection(
         for doc in cursor:
             validate_id(doc, f"collection {plan.name!r}")
             converted = extended(doc)
-            if effective_sharded:
-                # A sharded collection routes by a string `_id`; the shard
-                # writer rejects an ObjectId-shaped `_id`. The canonical
-                # 24-hex form keeps the value and the routing stable.
+            if effective_sharded and not preserve_object_ids:
+                # Default keeps the historical migration shape: an ObjectId
+                # `_id` becomes its canonical 24-hex string on a sharded
+                # target. Pass --preserve-object-ids to keep the Extended JSON
+                # `{"$oid": ...}` form (supported by sharded collections) and
+                # avoid rewriting reference fields.
                 oid = converted.get("_id")
                 if isinstance(oid, dict) and set(oid) == {"$oid"}:
                     converted["_id"] = oid["$oid"]
@@ -573,6 +576,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="on a sharded target, migrate documents and record unique non-_id indexes as skipped",
     )
     parser.add_argument(
+        "--preserve-object-ids",
+        action="store_true",
+        help=(
+            "keep ObjectId `_id` values as Extended JSON `$oid` on sharded "
+            "targets instead of converting them to canonical 24-hex strings"
+        ),
+    )
+    parser.add_argument(
         "--resume-state",
         type=Path,
         help="checkpoint file; resume each collection after its last committed _id",
@@ -648,6 +659,7 @@ def main(argv: list[str] | None = None) -> int:
             "profile": args.target_profile,
             "dry_run": args.dry_run,
             "sharded": sharded,
+            "preserve_object_ids": args.preserve_object_ids,
         },
         "collections": [],
         "ok": False,
@@ -739,6 +751,7 @@ def main(argv: list[str] | None = None) -> int:
                     sharded=sharded,
                     resume_state=collection_state,
                     skip_unsupported_indexes=args.skip_unsupported_indexes,
+                    preserve_object_ids=args.preserve_object_ids,
                 )
                 print(
                     f"  copied {plan.count} documents, {plan.bytes} bytes, "

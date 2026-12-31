@@ -132,9 +132,10 @@ What the helper does:
 
 - discovers collections and common scalar, compound, unique, geo, and
   single-field text indexes;
-- preserves `_id` strings (an ObjectId becomes its canonical 24-hex string on a
-  sharded target) and converts BSON dates, Decimal128, binary values, and other
-  supported values to Extended JSON;
+- preserves `_id` strings and, on a sharded target, converts an ObjectId `_id`
+  to its canonical 24-hex string by default; pass `--preserve-object-ids` to
+  keep the Extended JSON ObjectId `_id` instead. BSON dates, Decimal128, binary
+  values, and other supported values are converted to Extended JSON;
 - maps `expireAfterSeconds` to date-field TTL on the indexed field, backfills
   existing documents, and preserves `sparse` and `partialFilterExpression` on
   translated indexes;
@@ -161,6 +162,7 @@ Useful options:
 | `--target-sharded N` | Choose the initial shard count for every target collection (ordinary targets are sharded with one shard by default) |
 | `--shard-key hash\|suffix` | Shard key for `--target-sharded` (default `hash`) |
 | `--skip-unsupported-indexes` | Migrate documents and record unique non-`_id` indexes as skipped |
+| `--preserve-object-ids` | Keep ObjectId `_id` values as Extended JSON `{"$oid": ...}` on sharded targets instead of converting them to 24-hex strings |
 | `--resume-state PATH` | Checkpoint file; resume each collection after its last committed `_id` |
 | `--timeout SECONDS` | NonoDB request timeout (default 120) |
 
@@ -195,10 +197,16 @@ partitioning is the collection's real shard placement. It then reads
 - `evenness.max_deviation_pct` is reported per collection (the 10-shard
   acceptance target is ±10%).
 
-A sharded collection requires a string `_id`, so an ObjectId source `_id` is
-imported as its canonical 24-hex string. This conversion applies to the default
-implicit one-shard target too, not only when `--target-sharded` is passed.
-Other fields keep their BSON types.
+A sharded collection accepts both string and ObjectId `_id` values. For
+backwards compatibility the helper still converts a source ObjectId `_id` to
+its canonical 24-hex string by default; this applies to the default implicit
+one-shard target too, not only when `--target-sharded` is passed. Because other
+fields keep their BSON types, a field that referenced that ObjectId stays
+`{"$oid": "..."}` and the application must rewrite those reference fields to
+24-hex strings (or filters/lookups on them will miss). Pass
+`--preserve-object-ids` to keep `_id` as `{"$oid": "..."}` and avoid rewriting
+reference fields; mixed string/ObjectId collections and BSON sort order
+(strings before ObjectIds) are supported on sharded targets.
 
 Two index shapes are rejected before any document is copied:
 
@@ -258,17 +266,19 @@ See [Dates](dates.md), [Numbers](numerics.md), and
 
 ### `_id` handling
 
-`_id` may be a string or an ObjectId. A **sharded** target accepts only a
-string `_id` (the shard writer routes on it), so the importer converts an
-ObjectId to its canonical 24-hex string. The MongoDB wire listener's implicit
-create path also creates a one-shard sharded collection, so a driver-generated
-ObjectId `_id` insert is the same typed refusal there. On a single-store
-collection the Extended JSON ObjectId form can preserve the ID type.
+NonoDB collections accept string and ObjectId `_id` values, including sharded
+collections and the implicit one-shard catalog created by the MongoDB wire
+listener (a driver-generated ObjectId `_id` is accepted). The NDJSON
+`import_manifest.py` pipeline still converts an ObjectId `_id` to its canonical
+24-hex string for historical compatibility; `scripts/nonodb-migrate.py` does
+the same by default but can preserve the ObjectId with `--preserve-object-ids`.
+When `_id` is converted but other fields keep `{"$oid": ...}`, rewrite
+reference fields in the application or use `--preserve-object-ids`.
 
-| Source `_id` | Imported `_id` |
+| Source `_id` | Imported `_id` (NDJSON importer / migrate default) |
 |---|---|
 | `"u1"` | `"u1"` |
-| `{"$oid":"000000000000000000000001"}` | `"000000000000000000000001"` |
+| `{"$oid":"000000000000000000000001"}` | `"000000000000000000000001"` (or `{"$oid": ...}` with `--preserve-object-ids`) |
 | `42` | `"42"` |
 | `{"$uuid":"00112233-..."}` | canonical UUID text |
 | `{"$binary":...}` | base64 text |
@@ -428,10 +438,13 @@ mongoexport \
   --out orders.jsonl
 ```
 
-Then create the manifest. ObjectId `_id` values are converted to their 24-digit
-hex string by the importer. ObjectIds in other fields stay as `$oid` values.
-If an application needs to preserve an ObjectId-shaped `_id` in a specific
-format, transform it before import and update the application lookup path.
+Then create the manifest. The NDJSON importer converts ObjectId `_id` values to
+their 24-digit hex string, while ObjectIds in other fields stay as `$oid`
+values; rewrite reference fields in the application to match the converted
+`_id`, or use `scripts/nonodb-migrate.py --preserve-object-ids` to keep the
+ObjectId `_id` and its references aligned. If an application needs to preserve
+an ObjectId-shaped `_id` in a specific format, transform it before import and
+update the application lookup path.
 
 Regular-expression document values,
 `Code`, `Symbol`, and `DBPointer` are not supported and must be dropped or

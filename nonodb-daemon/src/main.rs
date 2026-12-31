@@ -3178,8 +3178,8 @@ async fn watch_stream_loop(
         .await;
         if let Ok(Ok(Some(Value::Array(docs)))) = seeded {
             for doc in docs {
-                if let Some(id) = doc.get("_id").and_then(Value::as_str) {
-                    count_matched_ids.insert(id.to_string());
+                if let Some(id) = doc.get("_id").and_then(nonodb_core::id::key_from_value) {
+                    count_matched_ids.insert(id);
                 }
             }
         }
@@ -3336,21 +3336,20 @@ async fn watch_stream_loop(
                             let payload = shaped.get("payload");
                             let doc_id = shaped
                                 .get("doc_id")
-                                .and_then(Value::as_str)
+                                .and_then(nonodb_core::id::key_from_value)
                                 .or_else(|| {
                                     payload
                                         .and_then(|p| p.get("after"))
                                         .and_then(|d| d.get("_id"))
-                                        .and_then(Value::as_str)
+                                        .and_then(nonodb_core::id::key_from_value)
                                 })
                                 .or_else(|| {
                                     payload
                                         .and_then(|p| p.get("before"))
                                         .and_then(|d| d.get("_id"))
-                                        .and_then(Value::as_str)
+                                        .and_then(nonodb_core::id::key_from_value)
                                 })
-                                .unwrap_or("")
-                                .to_string();
+                                .unwrap_or_default();
                             let op = payload
                                 .and_then(|p| p.get("op"))
                                 .and_then(Value::as_str)

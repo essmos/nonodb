@@ -7,6 +7,8 @@ import importlib.util
 import sys
 from pathlib import Path
 
+from bson import ObjectId
+
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location(
     "nonodb_migrate", ROOT / "scripts" / "nonodb-migrate.py"
@@ -71,11 +73,12 @@ class TargetCollection:
 
 
 class TargetDB:
-    def __init__(self):
+    def __init__(self, sharded=False):
         self.created = []
         self.docs = []
         self.ttl = None
         self.requests = []
+        self.sharded = sharded
 
     def collections(self):
         return []
@@ -87,6 +90,7 @@ class TargetDB:
         self.requests.append(payload)
         if payload.get("op") == "create_collection":
             self.created.append((payload["coll"], dict(payload)))
+            return {"ok": True, "sharded": self.sharded}
         return {"ok": True}
 
     def set_collection_ttl(self, name, ttl):
@@ -134,6 +138,42 @@ def main() -> int:
         columnar={"compression": "balanced"},
     )
     assert target.created[0][1].get("ttl_seconds") == 60, target.created
+
+    # A sharded target converts ObjectId `_id` to 24-hex by default; opt-in
+    # preservation keeps `{"$oid": ...}` so reference fields stay aligned.
+    source_oid = ObjectId("64b64c000000000000000001")
+    oid = {"$oid": "64b64c000000000000000001"}
+    oid_docs = [{"_id": source_oid, "ref": source_oid, "v": 1}]
+    default_target = TargetDB(sharded=True)
+    default_plan = migrate.CollectionPlan(name="docs")
+    migrate.copy_collection(
+        Source(oid_docs),
+        default_target,
+        default_plan,
+        batch_size=10,
+        max_bytes=1_000_000,
+        drop=False,
+        profile="columnar",
+        columnar=None,
+    )
+    assert default_target.docs[0]["_id"] == "64b64c000000000000000001", default_target.docs
+    assert default_target.docs[0]["ref"] == oid, default_target.docs
+
+    preserved_target = TargetDB(sharded=True)
+    preserved_plan = migrate.CollectionPlan(name="docs")
+    migrate.copy_collection(
+        Source(oid_docs),
+        preserved_target,
+        preserved_plan,
+        batch_size=10,
+        max_bytes=1_000_000,
+        drop=False,
+        profile="columnar",
+        columnar=None,
+        preserve_object_ids=True,
+    )
+    assert preserved_target.docs[0]["_id"] == oid, preserved_target.docs
+    assert preserved_target.docs[0]["ref"] == oid, preserved_target.docs
     print("columnar migration unit test OK")
     return 0
 

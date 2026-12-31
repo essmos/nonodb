@@ -132,7 +132,7 @@ pub enum Error {
     #[error("duplicate key: {0}")]
     DuplicateKey(String),
 
-    #[error("document `_id` must be a string")]
+    #[error("document `_id` must be a string or ObjectId")]
     InvalidId,
 
     #[error("document too large: {0} bytes (limit {1})")]

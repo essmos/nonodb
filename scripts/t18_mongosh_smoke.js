@@ -188,11 +188,19 @@ check('typed error: cross-shard single update', () => {
   );
 });
 
-check('typed error: sharded upsert', () => {
-  return expectFailure(
-    () => coll.updateOne({ n: 9999 }, { $set: { flag: 'upsert' } }, { upsert: true }),
-    'upsert'
-  );
+check('sharded upsert without exact _id', () => {
+  const reply = db.runCommand({
+    update: COLL,
+    updates: [{ q: { n: 9999 }, u: { $set: { flag: 'upsert' } }, upsert: true }],
+  });
+  assert(reply.ok === 1 && asNumber(reply.n) === 1, JSON.stringify(reply));
+  assert(reply.upserted && reply.upserted.length === 1, JSON.stringify(reply));
+  const id = reply.upserted[0]._id;
+  assert(id instanceof ObjectId, 'expected an ObjectId upserted id: ' + JSON.stringify(reply));
+  const stored = coll.findOne({ _id: id });
+  assert(stored && stored.flag === 'upsert', JSON.stringify(stored));
+  db.runCommand({ delete: COLL, deletes: [{ q: { _id: id }, limit: 1 }] });
+  return 'upserted_id=' + String(id) + ' (ObjectId), routed and deleted';
 });
 
 check('typed error: $text unsupported', () => {

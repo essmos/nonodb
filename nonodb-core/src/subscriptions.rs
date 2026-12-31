@@ -151,7 +151,7 @@ impl Subscription {
         json!({
             "_id": crate::events::new_event_id(),
             "type": self.event_type(),
-            "doc_id": doc_id,
+            "doc_id": crate::id::value_from_key(doc_id),
             "payload": {
                 "subscription": self.name,
                 "coll": coll,

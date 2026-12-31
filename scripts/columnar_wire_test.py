@@ -51,9 +51,8 @@ def main() -> int:
         assert events.count_documents({}) == 3
         assert events.find_one({"_id": "b"})["v"] == 2
         # The wire `create` above materialises the documented one-shard
-        # sharded/columnar layout. A single-document update/delete without an
-        # exact `_id` is a typed cross-shard refusal there, so point at the id
-        # and keep the columnar assertions exact.
+        # sharded/columnar layout. Point at the id so the columnar assertions
+        # stay exact and independent of the first-match scan order.
         assert events.update_one({"_id": "a"}, {"$inc": {"v": 10}}).modified_count == 1
         assert events.delete_one({"_id": "c"}).deleted_count == 1
         assert events.count_documents({}) == 2
