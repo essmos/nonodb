@@ -4880,7 +4880,10 @@ fn normalize_doc(doc: &mut Value) -> Result<()> {
 /// Time-series `_id`s address the physical bucket locator, so user-supplied
 /// ids must be strings. ObjectId ids are rejected explicitly instead of
 /// silently succeeding on insert and failing on later update/lookup paths.
-fn reject_non_string_id(doc: &Value) -> Result<()> {
+///
+/// Public so the wire layer can validate every document of a sharded batch
+/// before any shard commits.
+pub fn reject_non_string_id(doc: &Value) -> Result<()> {
     match doc.get("_id") {
         None => Ok(()),
         Some(Value::String(id)) => crate::id::validate_string_key(id),

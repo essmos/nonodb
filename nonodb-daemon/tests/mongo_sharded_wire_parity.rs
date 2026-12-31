@@ -1622,3 +1622,58 @@ fn timeseries_wire_insert_does_not_inject_object_id_and_rejects_explicit_object_
         );
     }
 }
+
+#[test]
+fn timeseries_wire_sharded_mixed_batch_rejects_bad_id_before_any_commit() {
+    let data = tempfile::tempdir().unwrap();
+    seed_timeseries(data.path());
+    let port = free_port();
+    let _daemon = start_daemon(data.path(), port);
+    let mut wire = Wire::connect(port);
+    let ts = bson::DateTime::from_millis(1_700_000_000_000);
+    let oid = ObjectId::new();
+
+    // One valid document plus one with a client ObjectId `_id`: the whole
+    // batch must fail before any shard commits, never as `partial_commit`.
+    let rejected = wire.run(bson::doc! {
+        "insert": "ts_sharded", "$db": "default", "documents": [
+            {"ts": ts, "device": "a", "v": 1},
+            {"_id": Bson::ObjectId(oid), "ts": ts, "device": "b", "v": 2},
+        ],
+    });
+    assert_ne!(
+        rejected.get_f64("ok").unwrap_or(1.0),
+        1.0,
+        "mixed batch must fail: {rejected:?}"
+    );
+    assert_eq!(rejected.get_i32("code").unwrap(), 2, "{rejected:?}");
+    assert_eq!(
+        rejected.get_str("codeName").unwrap(),
+        "BadValue",
+        "{rejected:?}"
+    );
+    assert!(
+        rejected
+            .get_str("errmsg")
+            .unwrap_or_default()
+            .contains("time-series `_id` must be a string"),
+        "unexpected error: {rejected:?}"
+    );
+    let count = wire.run(bson::doc! {"count": "ts_sharded", "$db": "default", "query": {}});
+    assert_ok(&count, "ts_sharded");
+    assert_eq!(
+        n_of(&count),
+        0,
+        "rejected mixed batch must not commit any document"
+    );
+
+    // The same batch shape with string ids succeeds.
+    let accepted = wire.run(bson::doc! {
+        "insert": "ts_sharded", "$db": "default", "documents": [
+            {"_id": "row-a", "ts": ts, "device": "a", "v": 1},
+            {"_id": "row-b", "ts": ts, "device": "b", "v": 2},
+        ],
+    });
+    assert_ok(&accepted, "ts_sharded");
+    assert_eq!(n_of(&accepted), 2, "{accepted:?}");
+}

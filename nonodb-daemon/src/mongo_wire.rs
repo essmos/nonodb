@@ -1388,6 +1388,13 @@ async fn sharded_insert_command(
         }
         values.push(value);
     }
+    if timeseries {
+        // Reject an invalid time-series `_id` before any shard commits so a
+        // mixed batch fails atomically instead of returning `partial_commit`.
+        for value in &values {
+            nonodb_core::timeseries::reject_non_string_id(value).map_err(ApiError::from)?;
+        }
+    }
     // The command document has no standard idempotency field. Accept the
     // same explicit `request_id` as the HTTP API so a retried sharded insert
     // can skip committed shards instead of duplicating documents.

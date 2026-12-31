@@ -181,7 +181,15 @@ Behavior:
   (matching MongoDB time-series semantics). The MongoDB wire insert command
   follows the same rule: a document without `_id` is inserted without injecting
   a driver-style ObjectId, while a client-supplied ObjectId `_id` returns a
-  write error;
+  write error. On a sharded time-series collection the wire validates every
+  document's `_id` before any shard commits, so a mixed batch fails as a
+  whole instead of returning a partial commit. Typical MongoDB drivers
+  (PyMongo, Node.js `mongodb`, Mongoose) generate an ObjectId `_id` on the
+  client by default, so for time-series collections disable client-side `_id`
+  generation (for example `_id: false` in Mongoose or omit `_id`), supply a
+  string `_id`, or use the driver's server-generated-id option (PyMongo
+  `forceServerObjectId=True`); otherwise inserts fail with `time-series _id
+  must be a string`;
 - an update cannot change or remove `_id` (`update cannot change `_id`), so
   an operator that sets an ObjectId or a different string id is rejected;
 - rows are appended under a single LMDB key, so an insert is O(1) and does not

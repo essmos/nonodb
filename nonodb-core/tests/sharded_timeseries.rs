@@ -332,6 +332,59 @@ fn timeseries_update_rejects_id_changes_and_reserved_string_prefix() {
 }
 
 #[test]
+fn timeseries_update_rejects_id_change_in_sealed_bucket() {
+    use nonodb_core::Store;
+
+    let oid = json!({"$oid": "64b64c0000000000000000dd"});
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path()).unwrap();
+    let c = store
+        .create_timeseries_collection("metrics", &ts_settings())
+        .unwrap();
+    let base = 1_700_000_000_000i64;
+    // Five rows for one series in one window with `bucket_max_docs = 4`:
+    // the fifth insert seals the first four into a columnar bucket.
+    for index in 1..=5 {
+        c.insert_one(json!({
+            "_id": format!("sealed-{index}"),
+            "ts": base,
+            "device": "a",
+            "v": index,
+        }))
+        .unwrap();
+    }
+    let stats = c.timeseries_stats().unwrap().unwrap();
+    assert!(
+        stats.sealed_buckets >= 1,
+        "expected a sealed bucket, got {stats:?}"
+    );
+
+    for bad_id in [oid, json!("other-string")] {
+        let error = c
+            .update(
+                &json!({"_id": "sealed-1"}),
+                &json!({"$set": {"_id": bad_id}}),
+                false,
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("update cannot change `_id`"), "{error}");
+    }
+    assert_eq!(c.count(&json!({"_id": "sealed-1"})).unwrap(), 1);
+    assert_eq!(c.count(&json!({"_id": "other-string"})).unwrap(), 0);
+
+    // Ordinary updates to other fields on a sealed row still work.
+    c.update(
+        &json!({"_id": "sealed-1"}),
+        &json!({"$set": {"v": 99}}),
+        false,
+    )
+    .unwrap();
+    assert_eq!(c.count(&json!({"_id": "sealed-1", "v": 99})).unwrap(), 1);
+    assert_eq!(c.count(&json!({})).unwrap(), 5);
+}
+
+#[test]
 fn timeseries_replicated_paths_reject_object_id_and_reserved_prefix_ids() {
     use nonodb_core::timeseries;
     use nonodb_core::Store;

@@ -422,7 +422,11 @@ HTTP. Mixed string/ObjectId collections are allowed and sort in BSON type order
 accepted as `_id`. Time-series collections are the exception: their `_id` is
 optional and string-only, so the wire `insert` path does not inject an
 ObjectId when a document omits `_id`, and a client-supplied ObjectId `_id`
-returns a write error (`time-series _id must be a string`).
+returns a write error (`time-series _id must be a string`). Typical MongoDB
+drivers (PyMongo, Node.js `mongodb`, Mongoose) add an ObjectId `_id` on the
+client by default, so time-series writes need client-side `_id` generation
+disabled, an explicit string `_id`, or a server-generated-id option (PyMongo
+`forceServerObjectId=True`); otherwise the insert fails with that error.
 
 **Upsert id contract.** An upsert whose filter has an exact `_id` keeps that id
 (string or ObjectId) and returns it in `upserted_id` / wire `upserted` and
