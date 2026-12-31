@@ -81,3 +81,10 @@ rc.5 is a CI-clean re-release of the same product changes plus `e39b0c9`.
   cross-collection sharded graph engine; resumable/batched compacting migration
   for large collections; sharded `_events` stream backing and `prune_stream`;
   sharded event retention.
+
+## Final CI and LiveAPISec gates (main after merge)
+
+- Release workflow `v0.39.0-rc.5` run 53040547734: **PASS** (metadata, Linux tests, 4 platform builds, publish; 4 archives + 4 sha256 assets).
+- CI on main `e36ba43` run 53040557239: **PASS** (Build and test, MongoDB compatibility, Check macos-15, Build GUI, Check windows-latest).
+- LiveAPISec on main `e36ba43` run 53042767920: **PASS** — scan `6b36cc384a9b18ca4e0ed783`, tests run 400, findings `{"info": 9, "low": 5}`, report artifact `liveapisec-report`.
+- Docker image `v0.39.0-rc.5` run 53040547762: see workflow status.
