@@ -2,6 +2,45 @@
 
 Full release notes: https://github.com/essmos/nonodb/releases
 
+## v0.39.0-rc.5 - 2026-12-31
+
+Re-release of v0.39.0-rc.4 that fixes the two CI failures on `main` after the
+rc.4 merge (workflow run `53022369803`): a Rust 1.101 clippy error in
+`nonodb-core` and a Windows shared store lock failure in
+`columnar_aggregation`. No other product behavior changed; the rest of the
+changes are identical to v0.39.0-rc.4 / v0.39.0-rc.3.
+
+### Fixes
+
+- **Clippy `unnecessary_as_slice` (Rust 1.101).**
+  `nonodb-core/src/timeseries.rs` called `query.sort.as_slice().first()`, which
+  newer stable clippy rejects under `-D warnings`. It now calls
+  `query.sort.first()` directly; a repository-wide scan found no other
+  `as_slice()` followed by a method available on the owning collection.
+- **Windows shared store lock reentrancy.** A second `Store::open` on the same
+  directory in one process failed on Windows with
+  `ERROR_LOCK_VIOLATION` (raw OS error 33) because `SharedStoreLock` took a
+  second `LockFileEx` shared lock on `.compact.lock`. `SharedStoreLock` now
+  keeps a process-local registry keyed by canonical directory path: the first
+  handle takes the OS shared lock and later `Store::open` /
+  `open_read_only` handles clone its `Arc`, so the OS lock is released only
+  when the last handle is dropped. `CompactionLock::acquire` and
+  `SharedStoreLock` now recognize both `ErrorKind::WouldBlock` and Windows
+  `ERROR_LOCK_VIOLATION` through `is_lock_busy`, returning the typed
+  `Error::CompactionLockBusy` instead of `Error::Io`. Added tests for
+  in-process lock reuse, read-only opens, busy compaction until the last
+  handle closes, registry cleanup and the error mapping; the existing
+  `columnar_partial_group_projection_matches_standard` test passes.
+
+### Full changes from v0.39.0-rc.4
+
+All other changes are identical to v0.39.0-rc.4 and v0.39.0-rc.3; see the
+v0.39.0-rc.4 and v0.39.0-rc.3 sections below for the deterministic auto-grow
+test, crash-safe time-series compaction, ObjectId `_id` support on sharded
+collections, query-planner and crash-test fixes, breaking changes and upgrade
+notes. Version references are updated to `0.39.0-rc.5` in the Cargo workspace,
+`0.39.0rc5` in the Python client, and `0.39.0-rc.5` in the npm client.
+
 ## v0.39.0-rc.4 - 2026-12-31
 
 Re-release of v0.39.0-rc.3 with a deterministic automatic-shard-grow test.

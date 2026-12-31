@@ -2532,7 +2532,6 @@ pub fn find_with_ids(
 
     let time_sort = query
         .sort
-        .as_slice()
         .first()
         .filter(|_| query.sort.len() == 1)
         .and_then(|(field, dir)| {

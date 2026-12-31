@@ -5,9 +5,9 @@ use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom};
 use std::ops::{Deref, DerefMut};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
 use heed::types::Bytes;
@@ -730,6 +730,17 @@ fn open_compaction_lock_file(data: &Path) -> Result<(File, std::path::PathBuf)> 
     Ok((file, path))
 }
 
+/// Windows `LockFileEx` reports a conflicting byte-range lock as
+/// `ERROR_LOCK_VIOLATION` instead of `ErrorKind::WouldBlock`.
+const WINDOWS_ERROR_LOCK_VIOLATION: i32 = 33;
+
+/// Recognizes a lock conflict on every supported platform so callers can map
+/// it to [`Error::CompactionLockBusy`] instead of a generic I/O error.
+fn is_lock_busy(error: &std::io::Error) -> bool {
+    error.kind() == std::io::ErrorKind::WouldBlock
+        || error.raw_os_error() == Some(WINDOWS_ERROR_LOCK_VIOLATION)
+}
+
 struct CompactionLock {
     file: File,
 }
@@ -739,15 +750,13 @@ impl CompactionLock {
         let (file, path) = open_compaction_lock_file(data)?;
         match fs2::FileExt::try_lock_exclusive(&file) {
             Ok(()) => Ok(Self { file }),
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                Err(Error::CompactionLockBusy {
-                    path: data.display().to_string(),
-                    reason: format!(
-                        "another compaction is already running or the database is open (lock {} is held)",
-                        path.display()
-                    ),
-                })
-            }
+            Err(error) if is_lock_busy(&error) => Err(Error::CompactionLockBusy {
+                path: data.display().to_string(),
+                reason: format!(
+                    "another compaction is already running or the database is open (lock {} is held)",
+                    path.display()
+                ),
+            }),
             Err(error) => Err(error.into()),
         }
     }
@@ -759,34 +768,88 @@ impl Drop for CompactionLock {
     }
 }
 
+fn shared_lock_key(data: &Path) -> PathBuf {
+    std::fs::canonicalize(data).unwrap_or_else(|_| data.to_path_buf())
+}
+
+fn shared_store_locks() -> &'static Mutex<HashMap<PathBuf, Weak<SharedStoreLockInner>>> {
+    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Weak<SharedStoreLockInner>>>> = OnceLock::new();
+    LOCKS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
 /// Shared lock held by an open `Store` for its lifetime.
 ///
 /// It lets compactions/recovery detect a live environment instead of swapping
 /// the file underneath an open LMDB mapping (which would leave the process
 /// writing to an unlinked inode).
+///
+/// Handles for the same directory in one process share a single OS lock through
+/// a process-local registry. A second OS shared lock on the same file fails on
+/// Windows with `ERROR_LOCK_VIOLATION`, so in-process re-opens clone the
+/// existing OS lock instead of acquiring another one. The OS lock is released
+/// only when the last handle is dropped.
+#[derive(Clone)]
 struct SharedStoreLock {
+    _inner: Arc<SharedStoreLockInner>,
+}
+
+struct SharedStoreLockInner {
     file: File,
+    registry_key: PathBuf,
+}
+
+impl Drop for SharedStoreLockInner {
+    fn drop(&mut self) {
+        let mut registry = shared_store_locks()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let is_registered = registry
+            .get(&self.registry_key)
+            .is_some_and(|weak| std::ptr::eq(weak.as_ptr(), self as *const Self));
+        if is_registered {
+            registry.remove(&self.registry_key);
+        }
+        let _ = fs2::FileExt::unlock(&self.file);
+    }
 }
 
 impl SharedStoreLock {
     fn acquire(data: &Path) -> Result<Self> {
+        let key = shared_lock_key(data);
+        let mut registry = shared_store_locks()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(existing) = registry.get(&key).and_then(Weak::upgrade) {
+            return Ok(Self { _inner: existing });
+        }
         let (file, path) = open_compaction_lock_file(data)?;
-        Self::lock(file, data, &path)
+        Self::lock_registered(file, data, &path, key, &mut registry)
     }
 
-    fn lock(file: File, data: &Path, path: &Path) -> Result<Self> {
+    fn lock_registered(
+        file: File,
+        data: &Path,
+        path: &Path,
+        key: PathBuf,
+        registry: &mut HashMap<PathBuf, Weak<SharedStoreLockInner>>,
+    ) -> Result<Self> {
         match fs2::FileExt::try_lock_shared(&file) {
-            Ok(()) => Ok(Self { file }),
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                Err(Error::CompactionLockBusy {
-                    path: data.display().to_string(),
-                    reason: format!(
-                        "cannot open {}: a compaction is in progress (lock {} is held exclusively)",
-                        data.display(),
-                        path.display()
-                    ),
-                })
+            Ok(()) => {
+                let inner = Arc::new(SharedStoreLockInner {
+                    file,
+                    registry_key: key.clone(),
+                });
+                registry.insert(key, Arc::downgrade(&inner));
+                Ok(Self { _inner: inner })
             }
+            Err(error) if is_lock_busy(&error) => Err(Error::CompactionLockBusy {
+                path: data.display().to_string(),
+                reason: format!(
+                    "cannot open {}: a compaction is in progress (lock {} is held exclusively)",
+                    data.display(),
+                    path.display()
+                ),
+            }),
             Err(error) => Err(error.into()),
         }
     }
@@ -794,21 +857,25 @@ impl SharedStoreLock {
     /// Shared lock for read-only inspection without creating a lock file in
     /// directories that were never written (for example backup images).
     fn acquire_existing(data: &Path) -> Result<Option<Self>> {
+        let key = shared_lock_key(data);
+        let mut registry = shared_store_locks()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(existing) = registry.get(&key).and_then(Weak::upgrade) {
+            return Ok(Some(Self { _inner: existing }));
+        }
         let path = data.join(COMPACT_LOCK_FILE);
         // A shared flock does not require write access; read-only images and
         // copies made by another user stay inspectable.
         let file = match OpenOptions::new().read(true).open(&path) {
             Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                registry.remove(&key);
+                return Ok(None);
+            }
             Err(error) => return Err(error.into()),
         };
-        Self::lock(file, data, &path).map(Some)
-    }
-}
-
-impl Drop for SharedStoreLock {
-    fn drop(&mut self) {
-        let _ = fs2::FileExt::unlock(&self.file);
+        Self::lock_registered(file, data, &path, key, &mut registry).map(Some)
     }
 }
 
@@ -7442,6 +7509,139 @@ mod tests {
         let store = super::Store::open(dir.path()).unwrap();
         assert!(dir.path().join("data.mdb").is_file());
         store.close();
+    }
+
+    #[test]
+    fn is_lock_busy_recognizes_would_block_and_windows_lock_violation() {
+        assert!(super::is_lock_busy(&std::io::Error::from(
+            std::io::ErrorKind::WouldBlock
+        )));
+        assert!(super::is_lock_busy(&std::io::Error::from_raw_os_error(33)));
+        assert!(!super::is_lock_busy(&std::io::Error::from(
+            std::io::ErrorKind::NotFound
+        )));
+        assert!(!super::is_lock_busy(&std::io::Error::from_raw_os_error(2)));
+    }
+
+    #[test]
+    fn reopening_store_in_same_process_shares_the_directory_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = super::Store::open(dir.path()).unwrap();
+        let docs = first
+            .create_collection("docs", crate::vault::CollectionProfile::Standard)
+            .unwrap();
+        docs.insert_one(serde_json::json!({"_id": "a", "v": 1}))
+            .unwrap();
+        drop(docs);
+
+        let second = super::Store::open(dir.path()).unwrap();
+        let first_lock = first._compaction_lock.as_ref().unwrap();
+        let second_lock = second._compaction_lock.as_ref().unwrap();
+        assert!(
+            std::sync::Arc::ptr_eq(&first_lock._inner, &second_lock._inner),
+            "in-process re-open must reuse the shared OS lock"
+        );
+        let second_docs = second.collection("docs").unwrap();
+        assert_eq!(second_docs.count(&serde_json::json!({})).unwrap(), 1);
+        assert!(
+            second_docs.find_by_key("a").unwrap().is_some(),
+            "re-opened Store must see committed data"
+        );
+        drop(second_docs);
+        drop(second);
+
+        first.close();
+        assert!(
+            super::shared_store_locks()
+                .lock()
+                .unwrap()
+                .get(&super::shared_lock_key(dir.path()))
+                .is_none(),
+            "lock registry entry leaked after the last Store closed"
+        );
+
+        // The directory lock is released and can be acquired again.
+        let reopened = super::Store::open(dir.path()).unwrap();
+        assert_eq!(
+            reopened
+                .collection("docs")
+                .unwrap()
+                .count(&serde_json::json!({}))
+                .unwrap(),
+            1
+        );
+        reopened.close();
+
+        // Read-only opens register the same process-local lock instead of
+        // taking a second OS shared lock on `.compact.lock`.
+        let ro_first = super::Store::open_read_only(dir.path()).unwrap();
+        let ro_second = super::Store::open_read_only(dir.path()).unwrap();
+        assert!(std::sync::Arc::ptr_eq(
+            &ro_first._compaction_lock.as_ref().unwrap()._inner,
+            &ro_second._compaction_lock.as_ref().unwrap()._inner
+        ));
+        assert_eq!(
+            ro_first
+                .collection("docs")
+                .unwrap()
+                .count(&serde_json::json!({}))
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            ro_second
+                .collection("docs")
+                .unwrap()
+                .count(&serde_json::json!({}))
+                .unwrap(),
+            1
+        );
+        drop(ro_second);
+        ro_first.close();
+        assert!(
+            super::shared_store_locks()
+                .lock()
+                .unwrap()
+                .get(&super::shared_lock_key(dir.path()))
+                .is_none(),
+            "lock registry entry leaked after the last read-only Store closed"
+        );
+    }
+
+    #[test]
+    fn compaction_is_busy_until_the_last_in_process_store_closes() {
+        let dir = tempfile::tempdir().unwrap();
+        compaction_fixture(dir.path());
+
+        let first = super::Store::open(dir.path()).unwrap();
+        let second = super::Store::open(dir.path()).unwrap();
+
+        let error = match super::CompactionLock::acquire(dir.path()) {
+            Ok(_) => panic!("compaction lock acquired while stores were open"),
+            Err(error) => error,
+        };
+        assert!(
+            matches!(error, crate::Error::CompactionLockBusy { .. }),
+            "expected typed lock-busy error, got: {error}"
+        );
+        let error = super::compact_data_dir(dir.path()).unwrap_err();
+        assert!(
+            matches!(error, crate::Error::CompactionLockBusy { .. }),
+            "expected typed lock-busy error, got: {error}"
+        );
+
+        // Dropping one handle keeps the shared OS lock held by the other.
+        drop(second);
+        let error = super::compact_data_dir(dir.path()).unwrap_err();
+        assert!(
+            matches!(error, crate::Error::CompactionLockBusy { .. }),
+            "expected typed lock-busy error, got: {error}"
+        );
+
+        first.close();
+        let report = super::compact_data_dir(dir.path()).unwrap();
+        assert!(report.after_bytes > 0);
+        assert_compaction_fixture_intact(dir.path(), "after all shared handles closed");
     }
 
     #[test]
