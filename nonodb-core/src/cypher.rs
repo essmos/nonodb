@@ -206,9 +206,10 @@ impl Graph<'_> {
             return Ok(None);
         };
         if !node.is_object() {
-            node = json!({"_id": id, "value": node});
+            node = json!({"_id": crate::id::value_from_key(id), "value": node});
+        } else if node.get("_id").is_none() {
+            node["_id"] = crate::id::value_from_key(id);
         }
-        node["_id"] = Value::String(id.to_string());
         Ok(Some(node))
     }
 
@@ -220,23 +221,26 @@ impl Graph<'_> {
     }
 
     fn relationship(&self, edge: &AdjEdge, src: &str, dst: &str) -> Result<Value> {
+        let edge_id = crate::id::value_from_key(&edge.edge_id);
         let mut rel = self
             .view
             .edge(&edge.edge_id)?
-            .unwrap_or_else(|| json!({"_id": edge.edge_id}));
+            .unwrap_or_else(|| json!({"_id": edge_id}));
         if !rel.is_object() {
-            rel = json!({"_id": edge.edge_id, "value": rel});
+            rel = json!({"_id": edge_id, "value": rel});
         }
-        rel["_id"] = Value::String(edge.edge_id.clone());
+        if rel.get("_id").is_none() {
+            rel["_id"] = crate::id::value_from_key(&edge.edge_id);
+        }
         rel["_type"] = Value::String(edge.label.clone());
         let start = rel
             .get("from")
             .cloned()
-            .unwrap_or_else(|| Value::String(src.to_string()));
+            .unwrap_or_else(|| crate::id::value_from_key(src));
         let end = rel
             .get("to")
             .cloned()
-            .unwrap_or_else(|| Value::String(dst.to_string()));
+            .unwrap_or_else(|| crate::id::value_from_key(dst));
         rel["_start"] = start;
         rel["_end"] = end;
         if let Some(weight) = edge.weight {
@@ -497,8 +501,8 @@ impl<'a> Executor<'a> {
                     let mut seen = HashSet::new();
                     let unique = rels.as_array().into_iter().flatten().all(|rel| {
                         rel.get("_id")
-                            .and_then(Value::as_str)
-                            .is_none_or(|id| seen.insert(id.to_string()))
+                            .and_then(entity_key)
+                            .is_none_or(|id| seen.insert(id))
                     });
                     if !unique {
                         continue;
@@ -717,7 +721,7 @@ impl<'a> Executor<'a> {
                     .unwrap_or_default();
                 let mut used: HashSet<String> = existing_rels
                     .iter()
-                    .filter_map(|rel| rel.get("_id").and_then(Value::as_str).map(str::to_string))
+                    .filter_map(|rel| rel.get("_id").and_then(entity_key))
                     .collect();
                 let mut rels = existing_rels;
                 let mut nodes: Vec<Value> = row
@@ -752,14 +756,13 @@ impl<'a> Executor<'a> {
                     .and_then(Value::as_array)
                     .into_iter()
                     .flatten()
-                    .filter_map(|rel| rel.get("_id").and_then(Value::as_str).map(str::to_string))
+                    .filter_map(|rel| rel.get("_id").and_then(entity_key))
                     .collect();
                 let bound_rel = rel_var
                     .and_then(|var| row.get(var))
                     .filter(|value| value.is_object())
                     .and_then(|value| value.get("_id"))
-                    .and_then(Value::as_str)
-                    .map(str::to_string);
+                    .and_then(entity_key);
                 for edge in self
                     .graph
                     .view
@@ -855,9 +858,9 @@ impl<'a> Executor<'a> {
                     if let Some(id) = nodes
                         .last()
                         .and_then(|node| node.get("_id"))
-                        .and_then(Value::as_str)
+                        .and_then(entity_key)
                     {
-                        next.set(HIDDEN_ANON_ID, Value::String(id.to_string()));
+                        next.set(HIDDEN_ANON_ID, Value::String(id));
                     }
                     self.tick()?;
                     self.charge_row(&next)?;
@@ -1119,8 +1122,8 @@ impl<'a> Executor<'a> {
                 };
                 if similarity > 0.0 {
                     items.push(json!({
-                        "node1": ids[left],
-                        "node2": ids[right],
+                        "node1": crate::id::value_from_key(&ids[left]),
+                        "node2": crate::id::value_from_key(&ids[right]),
                         "similarity": similarity,
                     }));
                 }
@@ -1138,18 +1141,8 @@ impl<'a> Executor<'a> {
                 .as_f64()
                 .partial_cmp(&a["similarity"].as_f64())
                 .unwrap_or(Ordering::Equal)
-                .then_with(|| {
-                    a["node1"]
-                        .as_str()
-                        .unwrap_or_default()
-                        .cmp(b["node1"].as_str().unwrap_or_default())
-                })
-                .then_with(|| {
-                    a["node2"]
-                        .as_str()
-                        .unwrap_or_default()
-                        .cmp(b["node2"].as_str().unwrap_or_default())
-                })
+                .then_with(|| a["node1"].to_string().cmp(&b["node1"].to_string()))
+                .then_with(|| a["node2"].to_string().cmp(&b["node2"].to_string()))
         });
         Ok(json!({"items": items}))
     }
@@ -1536,8 +1529,8 @@ impl<'a> Executor<'a> {
                 .and_then(|nodes| {
                     Some(format!(
                         "{}|{}",
-                        nodes.first()?.get("_id")?.as_str()?,
-                        nodes.last()?.get("_id")?.as_str()?
+                        entity_key(nodes.first()?.get("_id")?)?,
+                        entity_key(nodes.last()?.get("_id")?)?,
                     ))
                 })
                 .unwrap_or_default();
@@ -1688,8 +1681,7 @@ impl<'a> Executor<'a> {
             .and_then(Value::as_array)
             .and_then(|nodes| nodes.last())
             .and_then(|node| node.get("_id"))
-            .and_then(Value::as_str)
-            .map(str::to_string)
+            .and_then(entity_key)
             .or_else(|| source_id(&row, None))
         else {
             return Ok(());
@@ -1848,11 +1840,7 @@ impl<'a> Executor<'a> {
             let mut next = row.clone();
             append_path(&mut next, &target, &rel);
             rels.push(rel);
-            let target_id = target
-                .get("_id")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
+            let target_id = target.get("_id").and_then(entity_key).unwrap_or_default();
             self.walk_pattern_range(
                 chain,
                 index,
@@ -2438,20 +2426,14 @@ impl<'a> Executor<'a> {
                 .unwrap_or(Value::Null)),
             "id" => Ok(arg(0).get("_id").cloned().unwrap_or(Value::Null)),
             "startnode" => {
-                let id = arg(0)
-                    .get("_start")
-                    .and_then(Value::as_str)
-                    .map(str::to_string);
+                let id = arg(0).get("_start").and_then(entity_key);
                 match id {
                     Some(id) => Ok(self.graph.node(&id)?.unwrap_or(Value::Null)),
                     None => Ok(Value::Null),
                 }
             }
             "endnode" => {
-                let id = arg(0)
-                    .get("_end")
-                    .and_then(Value::as_str)
-                    .map(str::to_string);
+                let id = arg(0).get("_end").and_then(entity_key);
                 match id {
                     Some(id) => Ok(self.graph.node(&id)?.unwrap_or(Value::Null)),
                     None => Ok(Value::Null),
@@ -2685,13 +2667,16 @@ fn set_yield(row: &mut Row, yields: &[YieldItem], field: &str, value: Value) {
     }
 }
 
+fn entity_key(value: &Value) -> Option<String> {
+    crate::id::key_from_value(value).or_else(|| value.as_str().map(str::to_string))
+}
+
 fn source_id(row: &Row, src: Option<&str>) -> Option<String> {
     if let Some(src) = src {
         return row
             .get(src)
             .and_then(|value| value.get("_id"))
-            .and_then(Value::as_str)
-            .map(str::to_string);
+            .and_then(entity_key);
     }
     row.get(HIDDEN_ANON_ID)
         .and_then(Value::as_str)

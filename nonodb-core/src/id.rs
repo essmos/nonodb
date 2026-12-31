@@ -66,6 +66,19 @@ pub fn value_from_key(key: &str) -> Value {
     }
 }
 
+/// Caller-visible label for an internal key, used in error messages and
+/// reports that carry a plain string.
+///
+/// ObjectId keys become the canonical `{"$oid":"..."}` text instead of
+/// leaking the reserved internal prefix.
+pub fn display_key(key: &str) -> String {
+    if is_object_id_key(key) {
+        value_from_key(key).to_string()
+    } else {
+        key.to_string()
+    }
+}
+
 /// Rejects user string IDs that would collide with the ObjectId key namespace.
 pub fn validate_string_key(value: &str) -> Result<()> {
     if value.starts_with(OBJECT_ID_KEY_PREFIX) {

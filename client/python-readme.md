@@ -18,6 +18,7 @@ from nonodb import NonoDB
 
 with NonoDB("/run/nonodb/nonodb.sock") as db:
     users = db.collection("users")
+    # insert() returns a str, or {"$oid": "..."} for ObjectId ids.
     users.insert({"name": "Ada", "age": 36})
     print(users.find({"age": {"$gte": 18}}, sort=[("age", -1)]))
 ```

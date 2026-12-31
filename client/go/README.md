@@ -10,6 +10,7 @@ go get github.com/essmos/nonodb/client/go@main
 db := nonodb.New() // NONODB_SOCK on Unix, NONODB_URL on Windows
 users := db.Collection("users")
 
+// id is any: a string, or map[string]any{"$oid": "..."} for ObjectId ids.
 id, err := users.Insert(ctx, map[string]any{"name": "Ada", "age": 36})
 ```
 

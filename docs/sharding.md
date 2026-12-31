@@ -130,15 +130,24 @@ block. A missing `sharded` field on an old catalog means `false`.
   allowed. A missing `_id` is generated before routing: a BSON ObjectId on the
   MongoDB wire path and a string UUID on the HTTP/core path; upserts without an
   exact `_id` follow the same generate-then-route rule.
-- A read by exact `_id` goes to one shard. `$in` over `_id` targets each
-  listed id's shard.
-- `find` without an `_id` is scattered to every shard and merged in global
-  `_id` order (strings before ObjectIds); cursor pages keep that order.
-- On a multi-shard catalog, `multi=false` update/delete and non-exact
-  `findAndModify` without `upsert` are refused with the typed cross-shard
-  error; a one-shard catalog keeps the single-store contract and applies them
-  to the first match. Upserts with an exact `_id` route to that shard, and
-  upserts without one generate an id first and route to its shard.
+- A read by exact `_id` (a bare `_id` equality) goes to one shard. `lookup`
+  groups `_id` values by shard, and a leading `aggregate` `$match` on a single
+  exact `_id` or `$in` over `_id` targets the owning shards. `find` with `$in`
+  over `_id` is not routed specially; it scatters and filters per shard.
+- `find` without an exact `_id` is scattered to every shard. With an explicit
+  `sort` (for example `sort: [["_id", 1]]`) the bounded per-shard pages are
+  k-way merged into one global sorted order, with BSON ordering (strings
+  before ObjectIds). Without `sort`, results are concatenated in ascending
+  shard-id order, which is deterministic but not a global `_id` order; cursor
+  pages (`find_cursor`) force `_id` order and are globally resumable.
+- On a multi-shard catalog, `multi=false` update/delete without an exact `_id`
+  and non-exact `findAndModify` without `upsert` are refused with the typed
+  cross-shard error; an exact `_id` combined with additional predicates still
+  routes update/delete/findAndModify to that id's shard (the residual filter is
+  evaluated there). A one-shard catalog keeps the single-store contract and
+  applies `multi=false` without an exact `_id` to the first match. Upserts with
+  an exact `_id` route to that shard, and upserts without one generate an id
+  first and route to its shard.
 - `count` is summed across shards.
 - `aggregate` and `SQL` run per shard and merge where the operation allows it.
   MongoDB-style text indexes and `$text` are refused on a sharded collection
@@ -146,6 +155,13 @@ block. A missing `sharded` field on an old catalog means `false`.
   supported `$search` aggregate stages instead.
 - Secondary indexes are per shard. An index exists on every shard or the
   catalog reports drift.
+
+Embedded core API: `Collection::insert_one` and `Collection::insert_many_txn`
+return the internal LMDB key string. For string ids that equals the id; for
+ObjectId ids it uses the reserved internal prefix, so convert it with
+`nonodb_core::id::value_from_key` before exposing it (`{"$oid": ...}` for
+ObjectIds). `ShardedCollection::insert_one`/`insert_many` and every HTTP/Mongo
+client response already return the caller-visible value.
 
 ## Safety model
 

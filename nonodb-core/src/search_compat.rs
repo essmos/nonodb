@@ -738,10 +738,10 @@ fn as_usize(value: &Value) -> Option<usize> {
 }
 
 fn id_of(doc: &Value) -> String {
-    doc.get("_id")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string()
+    let Some(id) = doc.get("_id") else {
+        return String::new();
+    };
+    crate::id::key_from_value(id).unwrap_or_else(|| id.to_string())
 }
 
 fn score_of(doc: &Value) -> f64 {
@@ -856,6 +856,43 @@ mod tests {
         .unwrap();
         assert!(docs.is_empty(), "{docs:?}");
         rtxn.commit().unwrap();
+    }
+
+    #[test]
+    fn compound_keeps_mixed_string_and_object_id_documents_distinct() {
+        let (_dir, store) = setup();
+        let c = store.collection("products").unwrap();
+        let oid_a = json!({"$oid": "64b64c000000000000000001"});
+        let oid_b = json!({"$oid": "64b64c000000000000000002"});
+        for (id, title, status) in [
+            (oid_a.clone(), "coffee beans", "active"),
+            (oid_b.clone(), "coffee grinder", "active"),
+            (json!("str-1"), "coffee maker", "active"),
+            (json!("str-2"), "coffee filter", "hidden"),
+        ] {
+            c.insert_one(json!({"_id": id, "title": title, "status": status}))
+                .unwrap();
+        }
+        c.create_text_index("title").unwrap();
+        let rtxn = c.read_txn().unwrap();
+        let docs = search_stage_in(
+            &c,
+            &rtxn,
+            &json!({"compound": {
+                "must": {"text": {"query": "coffee", "path": "title"}},
+                "filter": {"equals": {"path": "status", "value": "active"}}
+            }}),
+            10,
+        )
+        .unwrap();
+        rtxn.commit().unwrap();
+        assert_eq!(docs.len(), 3, "{docs:?}");
+        let mut returned: Vec<Value> = docs.iter().map(|doc| doc["_id"].clone()).collect();
+        returned.sort_by_key(|a| a.to_string());
+        let mut expected = vec![oid_a, oid_b, json!("str-1")];
+        expected.sort_by_key(|a| a.to_string());
+        assert_eq!(returned, expected);
+        assert!(docs.iter().all(|doc| doc["_score"].as_f64().is_some()));
     }
 
     #[test]

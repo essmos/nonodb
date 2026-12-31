@@ -154,6 +154,14 @@ fn sharded_object_id_http_contract_and_upsert_ids() {
         let oid_a = json!({"$oid": "000000000000000000000001"});
         let oid_b = json!({"$oid": "ffffffffffffffffffffffff"});
         let oid_new = json!({"$oid": "0000000000000000000000aa"});
+        exec(
+            sock,
+            json!({
+                "op": "set_collection_history",
+                "coll": coll,
+                "max_versions": 10,
+            }),
+        );
 
         // Explicit ObjectId `_id` echoes back as Extended JSON.
         let inserted = exec(
@@ -316,6 +324,38 @@ fn sharded_object_id_http_contract_and_upsert_ids() {
             fam_upsert["upserted_id"].is_string(),
             "{coll}: unanchored find_and_modify upsert must generate a string id: {fam_upsert}"
         );
+
+        // History and get_version accept the ObjectId `_id` as Extended JSON
+        // and return revisions whose stored document keeps the same `_id`.
+        let history = exec(
+            sock,
+            json!({
+                "op": "history",
+                "coll": coll,
+                "id": oid_a,
+                "include_docs": true,
+            }),
+        );
+        let revisions = history["revisions"].as_array().unwrap();
+        assert!(!revisions.is_empty(), "{coll}: {history}");
+        assert!(
+            revisions
+                .iter()
+                .filter_map(|entry| entry.get("doc"))
+                .all(|doc| doc["_id"] == oid_a),
+            "{coll}: {history}"
+        );
+        let rev = revisions[0]["rev"].as_u64().unwrap();
+        let version = exec(
+            sock,
+            json!({
+                "op": "get_version",
+                "coll": coll,
+                "id": oid_a,
+                "version": rev,
+            }),
+        );
+        assert_eq!(version["doc"]["_id"], oid_a, "{coll}: {version}");
 
         // Delete by ObjectId and by the generated HTTP string id.
         let deleted = exec(

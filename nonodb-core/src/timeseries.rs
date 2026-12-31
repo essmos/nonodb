@@ -2005,6 +2005,7 @@ pub fn insert(
     mut doc: Value,
 ) -> Result<String> {
     settings.validate()?;
+    reject_non_string_id(&doc)?;
     crate::date::normalize_document(&mut doc)?;
     let object = doc
         .as_object()
@@ -2083,8 +2084,7 @@ pub fn insert(
 
     let id = match object.get("_id") {
         Some(Value::String(id)) => id.clone(),
-        Some(other) => crate::id::key_from_value(other).ok_or(Error::InvalidId)?,
-        None => row_id(hash, salt, window, serial, count),
+        _ => row_id(hash, salt, window, serial, count),
     };
     remember_user_id(&db, wtxn, &id, hash, salt, window, serial, count)?;
     update_rollups_for_doc(wtxn, env, name, settings, &doc)?;
@@ -2124,6 +2124,7 @@ pub fn insert_many(
     let mut ids = Vec::with_capacity(docs.len());
     for doc in docs {
         let mut doc = doc.clone();
+        reject_non_string_id(&doc)?;
         crate::date::normalize_document(&mut doc)?;
         let object = doc
             .as_object()
@@ -2194,8 +2195,7 @@ pub fn insert_many(
         )?;
         let id = match object.get("_id") {
             Some(Value::String(id)) => id.clone(),
-            Some(other) => crate::id::key_from_value(other).ok_or(Error::InvalidId)?,
-            None => row_id(hash, state.salt, window, serial, state.count),
+            _ => row_id(hash, state.salt, window, serial, state.count),
         };
         remember_user_id(
             &db,
@@ -4877,6 +4877,18 @@ fn normalize_doc(doc: &mut Value) -> Result<()> {
     Ok(())
 }
 
+/// Time-series `_id`s address the physical bucket locator, so user-supplied
+/// ids must be strings. ObjectId ids are rejected explicitly instead of
+/// silently succeeding on insert and failing on later update/lookup paths.
+fn reject_non_string_id(doc: &Value) -> Result<()> {
+    match doc.get("_id") {
+        None | Some(Value::String(_)) => Ok(()),
+        Some(_) => Err(Error::Query(
+            "time-series `_id` must be a string; ObjectId ids are not supported".into(),
+        )),
+    }
+}
+
 /// Removes a synthetic `_id` that was derived from the row location.
 fn strip_derived_id(doc: &mut Value) {
     let derived = doc
@@ -5230,6 +5242,7 @@ pub fn replace_by_id(
         env.create_database::<Bytes, Bytes>(wtxn, Some(&format!("{BUCKET_DB_PREFIX}{name}")))?;
     let mut next = after.clone();
     strip_derived_id(&mut next);
+    reject_non_string_id(&next)?;
     normalize_doc(&mut next)?;
     let Some((hash, salt, window, serial, seq)) = parse_row_id(id) else {
         // User-supplied `_id`: fall back to delete+insert semantics.
@@ -5342,6 +5355,7 @@ pub fn insert_replicated(
 ) -> Result<String> {
     let mut doc = doc.clone();
     strip_derived_id(&mut doc);
+    reject_non_string_id(&doc)?;
     normalize_doc(&mut doc)?;
     let Some((hash, salt, window, serial, seq)) = parse_row_id(id) else {
         return insert(wtxn, env, name, settings, doc);

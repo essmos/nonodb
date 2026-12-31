@@ -2978,3 +2978,114 @@ fn sharded_add_shard_rejects_suffix_routing_with_a_typed_error() {
     assert_eq!(docs.shard_count(), 2);
     assert!(docs.find_by_key("suffix-s0").unwrap().is_some());
 }
+
+#[test]
+fn sharded_multi_shard_update_delete_route_exact_id_with_extra_predicate() {
+    let root = tempfile::tempdir().unwrap();
+    let docs = ShardedCollection::create(root.path(), "docs", options(3)).unwrap();
+    let oid = json!({"$oid": "64b64c0000000000000000aa"});
+    docs.insert_one(json!({"_id": oid.clone(), "tenant": "a", "v": 1}))
+        .unwrap();
+    docs.insert_one(json!({"_id": "string-doc", "tenant": "a", "v": 1}))
+        .unwrap();
+    docs.insert_one(json!({"_id": "string-other", "tenant": "b", "v": 1}))
+        .unwrap();
+
+    // multi=false with exact `_id` plus an extra predicate routes to the
+    // owning shard instead of being refused as a cross-shard write.
+    assert_eq!(
+        docs.update(
+            &json!({"_id": oid.clone(), "tenant": "a"}),
+            &json!({"$set": {"v": 2}}),
+            false,
+        )
+        .unwrap(),
+        1
+    );
+    assert_eq!(
+        docs.update(
+            &json!({"_id": oid.clone(), "tenant": "wrong"}),
+            &json!({"$set": {"v": 3}}),
+            false,
+        )
+        .unwrap(),
+        0
+    );
+    assert_eq!(
+        docs.find(&FindQuery {
+            filter: json!({"_id": oid.clone()}),
+            ..Default::default()
+        })
+        .unwrap()[0]["v"],
+        2
+    );
+    assert_eq!(
+        docs.update(
+            &json!({"_id": "string-doc", "tenant": "a"}),
+            &json!({"$set": {"v": 4}}),
+            false,
+        )
+        .unwrap(),
+        1
+    );
+    assert_eq!(
+        docs.delete(&json!({"_id": oid.clone(), "tenant": "wrong"}), false)
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        docs.delete(&json!({"_id": oid.clone(), "tenant": "a"}), false)
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        docs.delete(&json!({"_id": "string-other", "tenant": "b"}), false)
+            .unwrap(),
+        1
+    );
+    assert_eq!(docs.count(&json!({})).unwrap(), 1);
+}
+
+#[test]
+fn duplicate_object_id_errors_expose_visible_id_not_internal_key() {
+    let oid = json!({"$oid": "64b64c0000000000000000bb"});
+    // Standard and columnar single-store collections.
+    for profile in [
+        nonodb_core::CollectionProfile::Standard,
+        nonodb_core::CollectionProfile::Columnar,
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path()).unwrap();
+        let c = store.create_collection("docs", profile).unwrap();
+        c.insert_one(json!({"_id": oid.clone(), "v": 1})).unwrap();
+        let error = c
+            .insert_one(json!({"_id": oid.clone(), "v": 2}))
+            .unwrap_err();
+        assert!(
+            matches!(error, Error::DuplicateKey(_)),
+            "unexpected error: {error}"
+        );
+        let message = error.to_string();
+        assert!(message.contains("64b64c0000000000000000bb"), "{message}");
+        assert!(
+            !message.contains("10ffff") && !message.contains("oid:"),
+            "internal key leaked: {message}"
+        );
+    }
+    // Sharded collection.
+    let root = tempfile::tempdir().unwrap();
+    let docs = ShardedCollection::create(root.path(), "docs", options(3)).unwrap();
+    docs.insert_one(json!({"_id": oid.clone(), "v": 1}))
+        .unwrap();
+    let error = docs.insert_one(json!({"_id": oid, "v": 2})).unwrap_err();
+    assert!(
+        matches!(error, Error::DuplicateKey(_)),
+        "unexpected error: {error}"
+    );
+    let message = error.to_string();
+    assert!(message.contains("64b64c0000000000000000bb"), "{message}");
+    assert!(
+        !message.contains("10ffff") && !message.contains("oid:"),
+        "internal key leaked: {message}"
+    );
+}

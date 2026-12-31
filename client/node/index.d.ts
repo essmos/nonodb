@@ -94,10 +94,12 @@ export interface WatchOptions {
   maxRetryDelayMs?: number;
 }
 
+export type InsertedId = string | { $oid: string };
+
 export interface UpdateResult {
   matched: number;
   modified: number;
-  upserted_id: string | { $oid: string } | null;
+  upserted_id: InsertedId | null;
 }
 
 export class NonoDBError extends Error {
@@ -155,8 +157,8 @@ export interface BatchEntry {
 
 export class Collection {
   readonly name: string;
-  insert(doc: Record<string, unknown>): Promise<string>;
-  insertMany(docs: Iterable<Record<string, unknown>>): Promise<string[]>;
+  insert(doc: Record<string, unknown>): Promise<InsertedId>;
+  insertMany(docs: Iterable<Record<string, unknown>>): Promise<InsertedId[]>;
   update(filter: Record<string, unknown>, update: Record<string, unknown>, options?: UpdateOptions): Promise<number>;
   updateResult(filter: Record<string, unknown>, update: Record<string, unknown>, options?: UpdateOptions): Promise<UpdateResult>;
   delete(filter: Record<string, unknown>, options?: { multi?: boolean }): Promise<number>;
@@ -203,8 +205,8 @@ export class Collection {
     },
   ): Promise<any | null>;
   getMany(ids: Iterable<string>): Promise<any[]>;
-  history(id: string, options?: { limit?: number; includeDocs?: boolean }): Promise<any[]>;
-  getVersion(id: string, version: number): Promise<any | null>;
+  history(id: InsertedId, options?: { limit?: number; includeDocs?: boolean }): Promise<any[]>;
+  getVersion(id: InsertedId, version: number): Promise<any | null>;
   createTextIndex(field: string): Promise<boolean>;
   dropTextIndex(field: string): Promise<boolean>;
   listTextIndexes(): Promise<string[]>;

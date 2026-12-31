@@ -94,6 +94,51 @@ def fail(message: str) -> None:
     raise MigrationFailure(message)
 
 
+def new_resume_state(
+    preserve_object_ids: bool, sharded: dict[str, Any] | None
+) -> dict[str, Any]:
+    """Initial resume checkpoint including the target-shaping options."""
+    return {
+        "version": 1,
+        "options": {
+            "preserve_object_ids": bool(preserve_object_ids),
+            "sharded": sharded,
+        },
+        "collections": {},
+    }
+
+
+def validate_resume_options(
+    state: dict[str, Any],
+    *,
+    preserve_object_ids: bool,
+    sharded: dict[str, Any] | None,
+) -> None:
+    """Refuse to resume with target options that differ from the checkpoint."""
+    saved = state.get("options")
+    if saved is None:
+        if state.get("collections"):
+            fail(
+                "resume checkpoint is missing target options "
+                "(preserve_object_ids/sharded); restart the migration with a fresh "
+                "target or remove the checkpoint"
+            )
+        return
+    saved_preserve = bool(saved.get("preserve_object_ids", False))
+    if saved_preserve != bool(preserve_object_ids):
+        fail(
+            "resume checkpoint was created with "
+            f"preserve_object_ids={saved_preserve}, but this run uses "
+            f"--preserve-object-ids={bool(preserve_object_ids)}; mixing shapes "
+            "would store string and ObjectId `_id` values for the same migration"
+        )
+    if saved.get("sharded") != sharded:
+        fail(
+            "resume checkpoint was created for a different sharded target "
+            f"({saved.get('sharded')!r} vs {sharded!r})"
+        )
+
+
 def redact_uri(uri: str) -> str:
     """Remove userinfo from a MongoDB URI before putting it in a report."""
     parts = urlsplit(uri)
@@ -643,9 +688,11 @@ def main(argv: list[str] | None = None) -> int:
         if args.target_sharded is not None
         else None
     )
-    resume_state: dict[str, Any] = {"version": 1, "collections": {}}
+    resume_state: dict[str, Any] = new_resume_state(args.preserve_object_ids, sharded)
     if args.resume_state is not None:
-        resume_state = load_json_state(args.resume_state) or resume_state
+        loaded = load_json_state(args.resume_state)
+        if loaded is not None:
+            resume_state = loaded
         resume_state.setdefault("collections", {})
     report: dict[str, Any] = {
         "version": 1,
@@ -665,6 +712,20 @@ def main(argv: list[str] | None = None) -> int:
         "ok": False,
     }
     try:
+        if args.resume_state is not None and not args.dry_run:
+            validate_resume_options(
+                resume_state,
+                preserve_object_ids=args.preserve_object_ids,
+                sharded=sharded,
+            )
+            resume_state.setdefault(
+                "options",
+                {
+                    "preserve_object_ids": bool(args.preserve_object_ids),
+                    "sharded": sharded,
+                },
+            )
+            atomic_write_json(args.resume_state, resume_state)
         source_client.admin.command("ping")
         plans = discover(source, include, exclude)
         if not plans:
@@ -770,6 +831,8 @@ def main(argv: list[str] | None = None) -> int:
                         "bytes": plan.bytes,
                         "content": plan.content,
                         "last_id": plan.last_id,
+                        "preserve_object_ids": bool(args.preserve_object_ids),
+                        "sharded": plan.sharded,
                     }
                     atomic_write_json(args.resume_state, resume_state)
             report["collections"].append(

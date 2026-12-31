@@ -6090,21 +6090,10 @@ impl ShardedCollection {
             let b = right.get("_score").and_then(Value::as_f64).unwrap_or(0.0);
             b.partial_cmp(&a)
                 .unwrap_or(std::cmp::Ordering::Equal)
-                .then_with(|| {
-                    left.get("_id")
-                        .map(Value::to_string)
-                        .unwrap_or_default()
-                        .cmp(&right.get("_id").map(Value::to_string).unwrap_or_default())
-                })
+                .then_with(|| search_row_id(left).cmp(&search_row_id(right)))
         });
         let mut seen = HashSet::new();
-        rows.retain(|row| {
-            seen.insert(
-                row.get("_id")
-                    .map(Value::to_string)
-                    .unwrap_or_else(|| row.to_string()),
-            )
-        });
+        rows.retain(|row| seen.insert(search_row_id(row)));
         rows.truncate(depth);
         if tail.is_empty() {
             return Ok(rows);
@@ -6634,14 +6623,14 @@ impl ShardedCollection {
     }
 
     pub fn update(&self, filter: &Value, update: &Value, multi: bool) -> Result<usize> {
-        if self.catalog.is_native_timeseries() && direct_id(filter).is_some() {
+        if self.catalog.is_native_timeseries() && filter_id(filter).is_some() {
             return Err(Error::ShardedUnsupported {
                 operation: "update".into(),
                 reason: "timeseries_id_not_routable: a time-series `_id` is synthetic, so an `_id` update cannot target one shard; update by another filter or use `multi: true` (per-shard, not atomic)"
                     .into(),
             });
         }
-        if let Some(id) = direct_id(filter) {
+        if let Some(id) = filter_id(filter) {
             let shard = self.shard_for(&id);
             let store = &self.stores[shard];
             let mut wtxn = store.write_txn()?;
@@ -6978,14 +6967,14 @@ impl ShardedCollection {
     }
 
     pub fn delete(&self, filter: &Value, multi: bool) -> Result<usize> {
-        if self.catalog.is_native_timeseries() && direct_id(filter).is_some() {
+        if self.catalog.is_native_timeseries() && filter_id(filter).is_some() {
             return Err(Error::ShardedUnsupported {
                 operation: "delete".into(),
                 reason: "timeseries_id_not_routable: a time-series `_id` is synthetic, so an `_id` delete cannot target one shard; delete by another filter or use `multi: true` (per-shard, not atomic)"
                     .into(),
             });
         }
-        if let Some(id) = direct_id(filter) {
+        if let Some(id) = filter_id(filter) {
             let shard = self.shard_for(&id);
             let store = &self.stores[shard];
             let mut wtxn = store.write_txn()?;
@@ -8767,6 +8756,13 @@ fn shard_fetch_depth_in(
 /// A leading `$skip`/`$limit` is the only way a `$search` pipeline paginates,
 /// so the fan-out must fetch `skip + limit` rows instead of the historical
 /// hard 1000. Requests above the page budget fail loudly.
+fn search_row_id(row: &Value) -> String {
+    let Some(id) = row.get("_id") else {
+        return row.to_string();
+    };
+    crate::id::key_from_value(id).unwrap_or_else(|| id.to_string())
+}
+
 fn search_tail_depth(tail: &[Value]) -> Result<usize> {
     let budget = crate::max_search_page();
     let mut skip = 0usize;

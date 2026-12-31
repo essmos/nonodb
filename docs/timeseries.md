@@ -113,7 +113,8 @@ and bytes-per-row stay close to the single-store layout.
 
 Each shard is created as a **native time-series collection** with the same
 settings (bucket size, granularity, compression, `expireAfterSeconds`). Inserts
-stay `insert` / `insert_many`; `_id` is optional exactly as on a single store,
+stay `insert` / `insert_many`; `_id` is optional exactly as on a single store
+and must be a string when supplied (ObjectId ids are rejected explicitly),
 because the shard's bucket writer owns the synthetic id. Synthetic ids encode
 the series hash and the row position, so series routed to different shards
 cannot collide. `count`, `find`, `explain`, and `retain_timeseries` fan out and
@@ -172,9 +173,12 @@ Behavior:
 
 - the document must contain `timeField`; a missing or non-date value is rejected;
 - `_id` is optional. Without it, reads return a deterministic synthetic `_id`
-  derived from the series hash and row position. A supplied `_id` is stored in
-  its own column and returned as-is. Time-series collections do **not** enforce
-  `_id` uniqueness (matching MongoDB time-series semantics);
+  derived from the series hash and row position. A supplied `_id` must be a
+  string: ObjectId `{"$oid": ...}` ids are rejected explicitly (`time-series
+  _id must be a string`), because `_id` lookups and locator maintenance depend
+  on the string form. A supplied string `_id` is stored in its own column and
+  returned as-is. Time-series collections do **not** enforce `_id` uniqueness
+  (matching MongoDB time-series semantics);
 - rows are appended under a single LMDB key, so an insert is O(1) and does not
   re-encode the bucket;
 - a bucket seals (columnar encode) when it reaches `bucketMaxDocs`, when its

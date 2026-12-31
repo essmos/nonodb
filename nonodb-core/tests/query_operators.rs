@@ -207,3 +207,49 @@ fn unknown_operator_in_facet_pipeline_is_rejected() {
         .unwrap();
     assert_eq!(docs[0]["all"][0]["n"], 5);
 }
+
+#[test]
+fn count_equals_find_for_mixed_string_and_object_id_ranges() {
+    let dir = TempDir::new().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let c = store
+        .create_collection("mixed_ids", nonodb_core::CollectionProfile::Standard)
+        .unwrap();
+    let oid_a = json!({"$oid": "000000000000000000000001"});
+    let oid_b = json!({"$oid": "ffffffffffffffffffffffff"});
+    for id in [
+        json!("a"),
+        json!("m"),
+        json!("z"),
+        oid_a.clone(),
+        oid_b.clone(),
+    ] {
+        c.insert_one(json!({"_id": id, "v": 1})).unwrap();
+    }
+    let filters = [
+        (json!({"_id": {"$gte": "z"}}), 1usize),
+        (json!({"_id": {"$gt": "z"}}), 0),
+        (json!({"_id": {"$lte": "a"}}), 1),
+        (json!({"_id": {"$gte": "a", "$lte": "z"}}), 3),
+        (json!({"_id": {"$lte": oid_a}}), 1),
+        (json!({"_id": {"$lt": oid_a}}), 0),
+        (json!({"_id": {"$gte": oid_a}}), 2),
+        (json!({"_id": {"$gt": oid_a}}), 1),
+        (json!({"_id": {"$gte": oid_a, "$lte": oid_b}}), 2),
+        (json!({"_id": {"$gt": "z", "$lt": oid_b}}), 0),
+        (json!({"_id": {"$gte": "a", "$lte": oid_b}}), 0),
+        (json!({"_id": {"$gte": oid_a, "$lte": "z"}}), 0),
+        (json!({"_id": {"$in": ["a", oid_b]}}), 2),
+    ];
+    for (filter, expected) in filters {
+        let found = c
+            .find(&FindQuery {
+                filter: filter.clone(),
+                ..Default::default()
+            })
+            .unwrap();
+        let count = c.count(&filter).unwrap();
+        assert_eq!(found.len(), expected, "find {filter}");
+        assert_eq!(count, found.len(), "count vs find for {filter}");
+    }
+}

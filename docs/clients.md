@@ -43,6 +43,13 @@ TCP always requires an auth registry. Use `NONODB_TOKEN`, a registered client
 certificate, or both (they must resolve to the same principal). The Unix socket
 does not require a token and maps to the local administrative principal.
 
+`insert` and `insert_many` return the document `_id` values as the daemon
+reports them: a string for string ids, or the Extended JSON object
+`{"$oid": "..."}` for ObjectId ids. Rust returns `serde_json::Value`, Go
+returns `any` (`map[string]any` for `$oid`), Python returns `str | dict`, and
+Node.js returns `string | { $oid: string }`. The same shape applies to
+`inserted_id`/`inserted_ids` in raw `exec` results.
+
 All clients return a typed error for daemon errors (`ok: false`). Read
 operations are retried after a transport failure. Writes are never retried after
 an ambiguous transport error or `5xx`, because the write may have committed and

@@ -64,9 +64,9 @@ type UpdateOptions struct {
 
 // UpdateResult is returned by UpdateResult.
 type UpdateResult struct {
-	Matched    int64   `json:"matched"`
-	Modified   int64   `json:"modified"`
-	UpsertedID any `json:"upserted_id"`
+	Matched    int64 `json:"matched"`
+	Modified   int64 `json:"modified"`
+	UpsertedID any   `json:"upserted_id"`
 }
 
 // SortField is one sort key in a FindQuery.
@@ -1366,25 +1366,27 @@ type Collection struct {
 	Name   string
 }
 
-// Insert inserts a document and returns its _id.
-func (c *Collection) Insert(ctx context.Context, doc any) (string, error) {
+// Insert inserts a document and returns its _id. The id is a string for
+// string ids or map[string]any{"$oid": "..."} for ObjectId ids.
+func (c *Collection) Insert(ctx context.Context, doc any) (any, error) {
 	raw, err := c.client.execRaw(ctx, map[string]any{
 		"op": "insert", "coll": c.Name, "doc": doc,
 	})
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	var result struct {
-		ID string `json:"inserted_id"`
+		ID any `json:"inserted_id"`
 	}
 	if err := decodeInto(raw, &result); err != nil {
-		return "", err
+		return nil, err
 	}
 	return result.ID, nil
 }
 
-// InsertMany inserts documents and returns their _id values.
-func (c *Collection) InsertMany(ctx context.Context, docs []any) ([]string, error) {
+// InsertMany inserts documents and returns their _id values. Each id is a
+// string or map[string]any{"$oid": "..."} for ObjectId ids.
+func (c *Collection) InsertMany(ctx context.Context, docs []any) ([]any, error) {
 	raw, err := c.client.execRaw(ctx, map[string]any{
 		"op": "insert_many", "coll": c.Name, "docs": docs,
 	})
@@ -1392,7 +1394,7 @@ func (c *Collection) InsertMany(ctx context.Context, docs []any) ([]string, erro
 		return nil, err
 	}
 	var result struct {
-		IDs []string `json:"inserted_ids"`
+		IDs []any `json:"inserted_ids"`
 	}
 	if err := decodeInto(raw, &result); err != nil {
 		return nil, err
@@ -1669,11 +1671,20 @@ func (c *Collection) LookupOne(
 	return results[0], nil
 }
 
-// GetMany fetches many documents by _id in one lookup request.
-func (c *Collection) GetMany(ctx context.Context, ids []string) ([]map[string]any, error) {
-	values := make([]any, len(ids))
-	for index, id := range ids {
-		values[index] = id
+// GetMany fetches many documents by _id in one lookup request. Pass either
+// []string or []any so ObjectId ids can be used alongside string ids.
+func (c *Collection) GetMany(ctx context.Context, ids any) ([]map[string]any, error) {
+	var values []any
+	switch typed := ids.(type) {
+	case []string:
+		values = make([]any, len(typed))
+		for index, id := range typed {
+			values[index] = id
+		}
+	case []any:
+		values = typed
+	default:
+		return nil, fmt.Errorf("nonodb: GetMany accepts []string or []any ids")
 	}
 	results, err := c.Lookup(ctx, "_id", values, LookupOptions{})
 	if err != nil {
@@ -1691,7 +1702,7 @@ func (c *Collection) GetMany(ctx context.Context, ids []string) ([]map[string]an
 // History lists document revisions, newest first.
 func (c *Collection) History(
 	ctx context.Context,
-	id string,
+	id any,
 	limit int,
 	includeDocs bool,
 ) ([]map[string]any, error) {
@@ -1715,7 +1726,7 @@ func (c *Collection) History(
 // revision does not exist.
 func (c *Collection) GetVersion(
 	ctx context.Context,
-	id string,
+	id any,
 	version uint64,
 ) (map[string]any, error) {
 	raw, err := c.client.execRaw(ctx, map[string]any{

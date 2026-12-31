@@ -222,6 +222,9 @@ last `_id`, document count, bytes, and content checksum. A killed run resumes
 with `_id > last_id`; the deterministic sharded `request_id` makes a batch that
 committed before its checkpoint idempotent, so a resume creates no duplicates.
 Re-running with the same state file skips collections already marked complete.
+The checkpoint also records `preserve_object_ids` and the sharded target shape;
+resuming with different `--preserve-object-ids`/`--target-sharded` options is
+refused so one migration cannot mix string and `{"$oid": ...}` ids.
 
 ## Important limits
 

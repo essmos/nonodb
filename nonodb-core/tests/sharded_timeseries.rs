@@ -205,3 +205,45 @@ fn sharded_timeseries_rejects_missing_meta_and_id_addressed_writes() {
     moved.meta_field = Some("site".into());
     assert!(docs.set_timeseries_settings(&moved).is_err());
 }
+
+#[test]
+fn timeseries_rejects_non_string_object_id_ids_explicitly() {
+    use nonodb_core::Store;
+
+    let oid = json!({"$oid": "64b64c0000000000000000cc"});
+    // Standard single-store time-series collection.
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path()).unwrap();
+    let c = store
+        .create_timeseries_collection("metrics", &ts_settings())
+        .unwrap();
+    let doc = json!({"_id": oid.clone(), "ts": 1_700_000_000_000i64, "device": "a", "v": 1});
+    let error = c.insert_one(doc.clone()).unwrap_err().to_string();
+    assert!(
+        error.contains("time-series `_id` must be a string"),
+        "unexpected error: {error}"
+    );
+    let error = c
+        .insert_many_txn(&mut store.write_txn().unwrap(), std::slice::from_ref(&doc))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("time-series `_id` must be a string"),
+        "unexpected error: {error}"
+    );
+    // String ids stay supported.
+    let id = c
+        .insert_one(json!({"_id": "row-1", "ts": 1_700_000_000_000i64, "device": "a", "v": 1}))
+        .unwrap();
+    assert_eq!(id, "row-1");
+
+    // Sharded native time-series collection rejects the same shape.
+    let shard_root = tempfile::tempdir().unwrap();
+    let docs = ShardedCollection::create(shard_root.path(), "metrics", options(2)).unwrap();
+    let error = docs.insert_one(doc).unwrap_err().to_string();
+    assert!(
+        error.contains("time-series `_id` must be a string"),
+        "unexpected error: {error}"
+    );
+    assert_eq!(docs.count(&json!({})).unwrap(), 0);
+}

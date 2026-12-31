@@ -74,7 +74,7 @@ fn clear_failpoint() {
     std::env::remove_var("NONODB_SHARD_WRITE_FAIL_PHASE");
 }
 
-type PartialSummary = (Vec<u32>, Vec<(u32, Vec<String>, u64)>, Vec<u32>, bool);
+type PartialSummary = (Vec<u32>, Vec<(u32, Vec<Value>, u64)>, Vec<u32>, bool);
 
 fn partial(error: Error) -> PartialSummary {
     match error {
@@ -132,15 +132,21 @@ fn partial_write_names_per_shard_ids_and_retries_without_duplicates() {
 
     // The failed shard kept nothing; every committed shard reports the ids the
     // caller sent to it, in input order.
-    let expected_written: Vec<(u32, Vec<String>, u64)> = (0..3u32)
+    let expected_written: Vec<(u32, Vec<Value>, u64)> = (0..3u32)
         .filter(|shard| *shard != failed_shard as u32)
         .map(|shard| {
-            let expected = ids[shard as usize].clone();
+            let expected = ids[shard as usize]
+                .iter()
+                .map(|id| json!(id))
+                .collect::<Vec<Value>>();
             (shard, expected, 2)
         })
         .collect();
     assert_eq!(written, expected_written);
-    let durable: BTreeSet<String> = written.iter().flat_map(|(_, ids, _)| ids.clone()).collect();
+    let durable: BTreeSet<String> = written
+        .iter()
+        .flat_map(|(_, ids, _)| ids.iter().map(Value::to_string))
+        .collect();
     assert_eq!(durable.len(), batch.len() - 2);
     assert!(collection.find_by_key(&batch[1]).unwrap().is_none());
 
@@ -279,4 +285,51 @@ fn current_date_resolves_once_for_a_multi_shard_write() {
         .unwrap();
     let stamps: BTreeSet<String> = rows.iter().map(|row| row["ts"].to_string()).collect();
     assert_eq!(stamps.len(), 1, "one timestamp value across shards");
+}
+
+#[test]
+fn partial_commit_reports_visible_object_id_values() {
+    let _serial = FAILPOINT_LOCK
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let root = tempfile::tempdir().unwrap();
+    let collection = ShardedCollection::create(root.path(), "docs", options(3)).unwrap();
+    let mut per_shard: Vec<Option<Value>> = vec![None; collection.shard_count()];
+    for index in 0..10_000u64 {
+        let oid = json!({"$oid": format!("64b64c0000000000{index:08x}")});
+        let key = nonodb_core::id::key_from_value(&oid).unwrap();
+        let shard = collection.route_shard(&key);
+        if per_shard[shard].is_none() {
+            per_shard[shard] = Some(oid);
+        }
+    }
+    let batch: Vec<Value> = per_shard
+        .into_iter()
+        .enumerate()
+        .map(|(shard, oid)| json!({"_id": oid.unwrap(), "shard": shard}))
+        .collect();
+    let failed_key = nonodb_core::id::key_from_value(&batch[1]["_id"]).unwrap();
+    let failed_shard = collection.route_shard(&failed_key);
+
+    set_failpoint(failed_shard, "before_commit");
+    let error = collection.insert_many(&batch).unwrap_err();
+    clear_failpoint();
+    match error {
+        Error::PartialCommit(details) => {
+            assert!(!details.written.is_empty());
+            for report in &details.written {
+                assert!(!report.ids.is_empty());
+                for id in &report.ids {
+                    assert!(id.is_object(), "expected ObjectId value, got {id}");
+                    let expected = batch
+                        .iter()
+                        .find(|doc| &doc["_id"] == id)
+                        .unwrap_or_else(|| panic!("unexpected written id {id}"));
+                    assert_eq!(expected["shard"].as_u64().unwrap() as u32, report.shard);
+                }
+            }
+            assert!(details.written.iter().all(|report| report.ids.len() == 1));
+        }
+        other => panic!("expected partial_commit, got {other}"),
+    }
 }

@@ -3005,7 +3005,7 @@ pub fn insert_with_db(
         ) {
             Ok(()) => {}
             Err(Error::DuplicateKey(_)) => {
-                return Err(Error::DuplicateKey(id));
+                return Err(Error::DuplicateKey(crate::id::display_key(&id)));
             }
             Err(error) => return Err(error),
         }
@@ -3034,7 +3034,7 @@ pub fn insert_with_db(
     if has_raw(env, name, &db, &*wtxn) {
         let raw_bucket = fnv1a64(id.as_bytes()) | RAW_BUCKET_BIT;
         if db.get(&*wtxn, &raw_doc_key(raw_bucket))?.is_some() {
-            return Err(Error::DuplicateKey(id));
+            return Err(Error::DuplicateKey(crate::id::display_key(&id)));
         }
     }
     // Deleting a row leaves its direct `_id` key in place with a tombstone so
@@ -3048,7 +3048,7 @@ pub fn insert_with_db(
             .get(&*wtxn, &deleted_key(locator.0, locator.1))?
             .is_none()
         {
-            return Err(Error::DuplicateKey(id));
+            return Err(Error::DuplicateKey(crate::id::display_key(&id)));
         }
         stats_put(
             &db,
@@ -3078,7 +3078,7 @@ pub fn insert_with_db(
     ) {
         Ok(()) => {}
         Err(Error::DuplicateKey(_)) => {
-            return Err(Error::DuplicateKey(id));
+            return Err(Error::DuplicateKey(crate::id::display_key(&id)));
         }
         Err(error) => return Err(error),
     }
@@ -3105,7 +3105,7 @@ pub fn insert_with_db(
             Ok(()) => {}
             Err(Error::DuplicateKey(_)) => {
                 stats_delete(&db, &mut *wtxn, &open_doc_key(&id))?;
-                return Err(Error::DuplicateKey(id));
+                return Err(Error::DuplicateKey(crate::id::display_key(&id)));
             }
             Err(error) => return Err(error),
         }
@@ -3464,7 +3464,7 @@ pub(crate) fn insert_batch_borrowed(
     let mut seen = std::collections::HashSet::with_capacity(ids.len());
     for (id, (_, entries, duplicate)) in ids.iter().zip(checks) {
         if !seen.insert(id.as_str()) {
-            return Err(Error::DuplicateKey(id.clone()));
+            return Err(Error::DuplicateKey(crate::id::display_key(id)));
         }
         if !duplicate {
             continue;
@@ -3482,7 +3482,7 @@ pub(crate) fn insert_batch_borrowed(
         if tombstoned {
             return Ok(None);
         }
-        return Err(Error::DuplicateKey(id.clone()));
+        return Err(Error::DuplicateKey(crate::id::display_key(id)));
     }
     if all_raw {
         for (id, encoded) in ids.iter().zip(encoded_docs.iter()) {
@@ -3502,7 +3502,7 @@ pub(crate) fn insert_batch_borrowed(
             ) {
                 Ok(()) => {}
                 Err(Error::DuplicateKey(_)) => {
-                    return Err(Error::DuplicateKey(id.clone()));
+                    return Err(Error::DuplicateKey(crate::id::display_key(id)));
                 }
                 Err(error) => return Err(error),
             }
@@ -3626,7 +3626,7 @@ pub fn insert_batch(
             let mut seen = std::collections::HashSet::with_capacity(ids.len());
             for (id, (_, _, duplicate)) in ids.iter().zip(checks) {
                 if !seen.insert(id.as_str()) || duplicate {
-                    return Err(Error::DuplicateKey(id.clone()));
+                    return Err(Error::DuplicateKey(crate::id::display_key(id)));
                 }
             }
             let mut pointer = read_pointer_rw(&*wtxn, &db)?.unwrap_or((1, 0, 0));
@@ -3752,7 +3752,7 @@ pub fn insert_batch(
     let mut seen_ids: std::collections::HashSet<&str> = std::collections::HashSet::new();
     for (id, (hash, entries, duplicate)) in ids.iter().zip(checks) {
         if !seen_ids.insert(id.as_str()) || duplicate {
-            return Err(Error::DuplicateKey(id.clone()));
+            return Err(Error::DuplicateKey(crate::id::display_key(id)));
         }
         if let std::collections::hash_map::Entry::Vacant(entry) = known.entry(hash) {
             entry.insert(entries);

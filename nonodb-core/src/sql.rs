@@ -494,15 +494,16 @@ impl UpdateSql {
                 for before in &before_docs {
                     let id = before
                         .get("_id")
-                        .and_then(Value::as_str)
+                        .and_then(crate::id::key_from_value)
                         .ok_or(Error::InvalidId)?;
-                    let after = c.find_one_in(&*wtxn, &json!({ "_id": id }), None)?;
+                    let id_value = crate::id::value_from_key(&id);
+                    let after = c.find_one_in(&*wtxn, &json!({ "_id": id_value }), None)?;
                     if events_enabled {
                         c.append_change_event_as(
                             wtxn,
                             event_coll,
                             "update",
-                            id,
+                            &id,
                             Some(before),
                             after.as_ref(),
                         )?;
@@ -544,19 +545,19 @@ impl UpdateSql {
             }
             let id = doc
                 .get("_id")
-                .and_then(Value::as_str)
-                .ok_or(Error::InvalidId)?
-                .to_string();
+                .and_then(crate::id::key_from_value)
+                .ok_or(Error::InvalidId)?;
+            let id_value = crate::id::value_from_key(&id);
             let out = c.update_opts_txn_filtered(
                 wtxn,
-                &json!({ "_id": id }),
+                &json!({ "_id": id_value }),
                 &json!({ "$set": set }),
                 false,
                 false,
                 &[],
             )?;
             let after = if out.modified > 0 || self.returning.is_some() {
-                c.find_one_in(&*wtxn, &json!({ "_id": id }), None)?
+                c.find_one_in(&*wtxn, &json!({ "_id": id_value }), None)?
             } else {
                 None
             };
@@ -631,10 +632,10 @@ impl DeleteSql {
             for before in &before_docs {
                 let id = before
                     .get("_id")
-                    .and_then(Value::as_str)
+                    .and_then(crate::id::key_from_value)
                     .ok_or(Error::InvalidId)?;
                 if events_enabled {
-                    c.append_change_event_as(wtxn, event_coll, "delete", id, Some(before), None)?;
+                    c.append_change_event_as(wtxn, event_coll, "delete", &id, Some(before), None)?;
                 }
                 if let Some(items) = &self.returning {
                     returned.push(returning_row(items, before, params)?);

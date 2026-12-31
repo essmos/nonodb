@@ -3775,11 +3775,15 @@ fn try_execute_inner(
             limit,
             include_docs,
             ..
-        } => json!({
-            "revisions": collection.history(id, *limit, *include_docs)?
-        }),
+        } => {
+            let key = nonodb_core::id::key_from_value(id).ok_or(nonodb_core::Error::InvalidId)?;
+            json!({
+                "revisions": collection.history(&key, *limit, *include_docs)?
+            })
+        }
         Request::GetVersion { id, version, .. } => {
-            let entry = collection.get_version(id, *version)?;
+            let key = nonodb_core::id::key_from_value(id).ok_or(nonodb_core::Error::InvalidId)?;
+            let entry = collection.get_version(&key, *version)?;
             serde_json::to_value(entry).map_err(nonodb_core::Error::from)?
         }
         Request::Find {

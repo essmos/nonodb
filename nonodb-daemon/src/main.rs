@@ -2676,10 +2676,7 @@ fn record_shard_positions(
 ) {
     for doc in docs {
         if let Some(id) = doc.get("_id") {
-            let key = id
-                .as_str()
-                .map(str::to_string)
-                .unwrap_or_else(|| id.to_string());
+            let key = nonodb_core::id::key_from_value(id).unwrap_or_else(|| id.to_string());
             state
                 .shard_positions
                 .insert(collection.shard_for(&key).to_string(), id.clone());
@@ -5414,13 +5411,16 @@ async fn exec_inner(
             limit,
             include_docs,
         } => {
+            let Some(key) = nonodb_core::id::key_from_value(&id) else {
+                return respond(Err(ApiError::from(nonodb_core::Error::InvalidId)));
+            };
             let store = state.store.clone();
             let auth = vault_auth.clone();
             let joined = tokio::task::spawn_blocking(move || {
                 let c = read_collection(&store, &coll, auth.as_ref())?;
                 if c.profile().is_field_vault() {
                     let rtxn = store.read_txn()?;
-                    let revisions = c.history_field_vault_in(&rtxn, &id, limit, include_docs)?;
+                    let revisions = c.history_field_vault_in(&rtxn, &key, limit, include_docs)?;
                     rtxn.commit().map_err(nonodb_core::Error::from)?;
                     Ok::<Value, ApiError>(json!({ "revisions": revisions }))
                 } else {
@@ -5428,7 +5428,7 @@ async fn exec_inner(
                         return Err(vault::key_unexpected().into());
                     }
                     Ok::<Value, ApiError>(json!({
-                        "revisions": c.history(&id, limit, include_docs)?
+                        "revisions": c.history(&key, limit, include_docs)?
                     }))
                 }
             });
@@ -5436,20 +5436,23 @@ async fn exec_inner(
         }
 
         Request::GetVersion { coll, id, version } => {
+            let Some(key) = nonodb_core::id::key_from_value(&id) else {
+                return respond(Err(ApiError::from(nonodb_core::Error::InvalidId)));
+            };
             let store = state.store.clone();
             let auth = vault_auth.clone();
             let joined = tokio::task::spawn_blocking(move || {
                 let c = read_collection(&store, &coll, auth.as_ref())?;
                 let entry = if c.profile().is_field_vault() {
                     let rtxn = store.read_txn()?;
-                    let entry = c.get_version_field_vault_in(&rtxn, &id, version)?;
+                    let entry = c.get_version_field_vault_in(&rtxn, &key, version)?;
                     rtxn.commit().map_err(nonodb_core::Error::from)?;
                     entry
                 } else {
                     if auth.is_some() {
                         return Err(vault::key_unexpected().into());
                     }
-                    c.get_version(&id, version)?
+                    c.get_version(&key, version)?
                 };
                 let value = serde_json::to_value(entry)
                     .map_err(nonodb_core::Error::from)
@@ -8409,18 +8412,20 @@ fn execute_read(
             limit,
             include_docs,
         } => {
+            let key = nonodb_core::id::key_from_value(&id).ok_or(nonodb_core::Error::InvalidId)?;
             let Some(c) = store.collection_at(rtxn, &coll)? else {
                 return Ok(json!({ "revisions": [] }));
             };
             Ok(json!({
-                "revisions": c.history_in(rtxn, &id, limit, include_docs)?
+                "revisions": c.history_in(rtxn, &key, limit, include_docs)?
             }))
         }
         Request::GetVersion { coll, id, version } => {
+            let key = nonodb_core::id::key_from_value(&id).ok_or(nonodb_core::Error::InvalidId)?;
             let Some(c) = store.collection_at(rtxn, &coll)? else {
                 return Ok(Value::Null);
             };
-            let entry = c.get_version_in(rtxn, &id, version)?;
+            let entry = c.get_version_in(rtxn, &key, version)?;
             Ok(serde_json::to_value(entry).map_err(nonodb_core::Error::from)?)
         }
         Request::ListCollections => {

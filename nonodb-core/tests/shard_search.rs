@@ -603,3 +603,33 @@ fn sharded_hybrid_search_merges_and_deduplicates() {
         .collect();
     assert_eq!(ids_out, ids_again, "hybrid merge is deterministic");
 }
+
+#[test]
+fn sharded_compound_search_keeps_mixed_string_and_object_id_documents() {
+    let root = tempfile::tempdir().unwrap();
+    let docs = ShardedCollection::create(root.path(), "products", options(3)).unwrap();
+    let oid_a = json!({"$oid": "64b64c0000000000000000a1"});
+    let oid_b = json!({"$oid": "64b64c0000000000000000a2"});
+    for (id, title, status) in [
+        (oid_a.clone(), "coffee beans", "active"),
+        (oid_b.clone(), "coffee grinder", "active"),
+        (json!("str-1"), "coffee maker", "active"),
+        (json!("str-2"), "coffee filter", "hidden"),
+    ] {
+        docs.insert_one(json!({"_id": id, "title": title, "status": status}))
+            .unwrap();
+    }
+    docs.create_text_index("title").unwrap();
+    let out = docs
+        .aggregate(&[json!({"$search": {"compound": {
+            "must": {"text": {"query": "coffee", "path": "title"}},
+            "filter": {"equals": {"path": "status", "value": "active"}}
+        }}})])
+        .unwrap();
+    assert_eq!(out.len(), 3, "{out:?}");
+    let mut returned: Vec<Value> = out.iter().map(|doc| doc["_id"].clone()).collect();
+    returned.sort_by_key(|a| a.to_string());
+    let mut expected = vec![oid_a, oid_b, json!("str-1")];
+    expected.sort_by_key(|a| a.to_string());
+    assert_eq!(returned, expected);
+}

@@ -327,6 +327,11 @@ Response:
 - If `_id` is present it must be a string or an Extended JSON ObjectId
   (`{"$oid": "..."}`). String IDs keep their existing format; ObjectId IDs are
   returned as Extended JSON.
+- Embedded core callers: `nonodb_core::Collection::insert_one` and
+  `insert_many_txn` return the internal LMDB key string (string ids unchanged,
+  ObjectId keys prefixed). Convert with `nonodb_core::id::value_from_key`
+  before exposing an id; sharded collections and the HTTP/Mongo APIs already
+  return the caller-visible value.
 - A duplicate `_id` or a unique-index conflict fails with `duplicate_key`.
 - `_id` is the primary key. Treat it as immutable.
 - The reserved top-level `_ttl` field sets a per-document expiry in seconds.

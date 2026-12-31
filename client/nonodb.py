@@ -1127,7 +1127,17 @@ class Collection:
         self.name = name
 
     # -- write -------------------------------------------------------
-    def insert(self, doc: dict[str, Any], *, durability: Optional[str] = None) -> str:
+    def insert(
+        self,
+        doc: dict[str, Any],
+        *,
+        durability: Optional[str] = None,
+    ) -> str | dict[str, Any]:
+        """Inserts one document and returns its `_id`.
+
+        The id is a string for string ids or `{"$oid": "..."}` for ObjectId
+        ids (the same Extended JSON form accepted in filters and documents).
+        """
         payload: dict[str, Any] = {"op": "insert", "coll": self.name, "doc": doc}
         if durability is not None:
             payload["durability"] = durability
@@ -1139,8 +1149,10 @@ class Collection:
         *,
         durability: Optional[str] = None,
         request_id: Optional[str] = None,
-    ) -> list[str]:
-        """Inserts many documents.
+    ) -> list[str | dict[str, Any]]:
+        """Inserts many documents and returns their `_id` values.
+
+        Each id is a string or `{"$oid": "..."}` for ObjectId ids.
 
         `request_id` makes a sharded batch idempotent: retrying the same id with
         the same documents returns the committed ids instead of duplicating
@@ -1506,7 +1518,7 @@ class Collection:
     # -- history -----------------------------------------------------
     def history(
         self,
-        doc_id: str,
+        doc_id: str | dict[str, Any],
         *,
         limit: int = 50,
         include_docs: bool = False,
@@ -1526,7 +1538,11 @@ class Collection:
             }
         )["revisions"]
 
-    def get_version(self, doc_id: str, version: int) -> Optional[dict[str, Any]]:
+    def get_version(
+        self,
+        doc_id: str | dict[str, Any],
+        version: int,
+    ) -> Optional[dict[str, Any]]:
         """Returns one exact revision, or `None` if it was pruned/not found."""
         return self._db.exec(
             {

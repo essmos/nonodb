@@ -174,6 +174,35 @@ def main() -> int:
     )
     assert preserved_target.docs[0]["_id"] == oid, preserved_target.docs
     assert preserved_target.docs[0]["ref"] == oid, preserved_target.docs
+
+    # Resume checkpoints record target options and refuse a mismatched run.
+    sharded = {"shards": 3, "shard_key": "hash"}
+    state = migrate.new_resume_state(True, sharded)
+    assert state["options"] == {
+        "preserve_object_ids": True,
+        "sharded": sharded,
+    }, state
+    migrate.validate_resume_options(state, preserve_object_ids=True, sharded=sharded)
+    for kwargs in (
+        {"preserve_object_ids": False, "sharded": sharded},
+        {"preserve_object_ids": True, "sharded": None},
+    ):
+        try:
+            migrate.validate_resume_options(state, **kwargs)
+        except migrate.MigrationFailure as exc:
+            assert "resume checkpoint" in str(exc), exc
+        else:
+            raise AssertionError(f"resume mismatch accepted: {kwargs}")
+    legacy = {"version": 1, "collections": {"docs": {"complete": True}}}
+    try:
+        migrate.validate_resume_options(
+            legacy, preserve_object_ids=False, sharded=None
+        )
+    except migrate.MigrationFailure as exc:
+        assert "missing target options" in str(exc), exc
+    else:
+        raise AssertionError("legacy checkpoint without options accepted")
+
     print("columnar migration unit test OK")
     return 0
 

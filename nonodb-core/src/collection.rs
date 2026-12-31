@@ -2429,7 +2429,9 @@ impl<'e> Collection<'e> {
                                     index::decode_index_entry(existing_key, existing_value)
                                 {
                                     if existing_id != id {
-                                        return Err(Error::DuplicateKey(id));
+                                        return Err(Error::DuplicateKey(crate::id::display_key(
+                                            &id,
+                                        )));
                                     }
                                 }
                             }
@@ -2581,7 +2583,9 @@ impl<'e> Collection<'e> {
                                     index::decode_index_entry(existing_key, existing_value)
                                 {
                                     if existing_id != entry.id {
-                                        return Err(Error::DuplicateKey(entry.id.clone()));
+                                        return Err(Error::DuplicateKey(crate::id::display_key(
+                                            &entry.id,
+                                        )));
                                     }
                                 }
                             }
@@ -2815,7 +2819,9 @@ impl<'e> Collection<'e> {
                                             index::decode_index_entry(existing_key, existing_value)
                                         {
                                             if existing_id != entry.id {
-                                                return Err(Error::DuplicateKey(entry.id));
+                                                return Err(Error::DuplicateKey(
+                                                    crate::id::display_key(&entry.id),
+                                                ));
                                             }
                                         }
                                     }
@@ -2896,7 +2902,9 @@ impl<'e> Collection<'e> {
                                         if index::decode_index_entry(existing_key, existing)
                                             .is_some_and(|(existing_id, _)| existing_id != *id)
                                         {
-                                            return Err(Error::DuplicateKey(id.clone()));
+                                            return Err(Error::DuplicateKey(
+                                                crate::id::display_key(id),
+                                            ));
                                         }
                                     }
                                 }
@@ -2916,7 +2924,7 @@ impl<'e> Collection<'e> {
                             std::iter::once((locator, seq)).collect();
                         for vb in keys.keys {
                             if def.unique && posting_conflict(db, &*wtxn, &vb, &allowed)? {
-                                return Err(Error::DuplicateKey(id.clone()));
+                                return Err(Error::DuplicateKey(crate::id::display_key(id)));
                             }
                             posting_update(db, wtxn, &vb, locator, seq, true)?;
                         }
@@ -3174,7 +3182,9 @@ impl<'e> Collection<'e> {
                                     index::decode_index_entry(existing_key, existing_value)
                                 {
                                     if existing_id != id {
-                                        return Err(Error::DuplicateKey(id));
+                                        return Err(Error::DuplicateKey(crate::id::display_key(
+                                            &id,
+                                        )));
                                     }
                                 }
                             }
@@ -3288,7 +3298,7 @@ impl<'e> Collection<'e> {
                         .collect();
                 for vb in keys.keys {
                     if posting_conflict(&db, txn, &vb, &allowed)? {
-                        return Err(Error::DuplicateKey(id.to_string()));
+                        return Err(Error::DuplicateKey(crate::id::display_key(id)));
                     }
                 }
                 continue;
@@ -3299,7 +3309,7 @@ impl<'e> Collection<'e> {
                     if index::decode_index_entry(key, existing)
                         .is_some_and(|(existing_id, _)| existing_id != id)
                     {
-                        return Err(Error::DuplicateKey(id.to_string()));
+                        return Err(Error::DuplicateKey(crate::id::display_key(id)));
                     }
                 }
             }
@@ -3327,11 +3337,11 @@ impl<'e> Collection<'e> {
                 let keys = index::encode_index_keys(&def, doc)?;
                 for vb in keys.keys {
                     if !seen.insert(vb.clone()) {
-                        return Err(Error::DuplicateKey(id));
+                        return Err(Error::DuplicateKey(crate::id::display_key(&id)));
                     }
                     if def.postings && !def.geo {
                         if posting_conflict(&db, txn, &vb, &no_locators)? {
-                            return Err(Error::DuplicateKey(id));
+                            return Err(Error::DuplicateKey(crate::id::display_key(&id)));
                         }
                         continue;
                     }
@@ -3340,7 +3350,7 @@ impl<'e> Collection<'e> {
                         if index::decode_index_entry(key, existing)
                             .is_some_and(|(existing_id, _)| existing_id != id)
                         {
-                            return Err(Error::DuplicateKey(id));
+                            return Err(Error::DuplicateKey(crate::id::display_key(&id)));
                         }
                     }
                 }
@@ -3376,11 +3386,11 @@ impl<'e> Collection<'e> {
                 let keys = index::encode_index_keys(&def, doc)?;
                 for vb in keys.keys {
                     if !seen.insert(vb.clone()) {
-                        return Err(Error::DuplicateKey(id.clone()));
+                        return Err(Error::DuplicateKey(crate::id::display_key(id)));
                     }
                     if def.postings && !def.geo {
                         if posting_conflict(&db, txn, &vb, &allowed)? {
-                            return Err(Error::DuplicateKey(id.clone()));
+                            return Err(Error::DuplicateKey(crate::id::display_key(id)));
                         }
                         continue;
                     }
@@ -3388,7 +3398,7 @@ impl<'e> Collection<'e> {
                         let (key, existing) = item?;
                         if let Some((existing_id, _)) = index::decode_index_entry(key, existing) {
                             if existing_id != *id && !updated.contains(&existing_id) {
-                                return Err(Error::DuplicateKey(id.clone()));
+                                return Err(Error::DuplicateKey(crate::id::display_key(id)));
                             }
                         }
                     }
@@ -3466,7 +3476,7 @@ impl<'e> Collection<'e> {
                 continue;
             }
             if def.unique && posting_conflict(&idx_db, &*wtxn, vb, &allowed)? {
-                return Err(Error::DuplicateKey(id.to_string()));
+                return Err(Error::DuplicateKey(crate::id::display_key(id)));
             }
             posting_update(&idx_db, wtxn, vb, locator, seq, true)?;
         }
@@ -7525,6 +7535,11 @@ impl<'e> Collection<'e> {
         )
     }
 
+    /// Inserts one document and returns its internal LMDB key.
+    ///
+    /// String ids are returned unchanged. ObjectId ids use the reserved
+    /// internal key prefix and must be converted with
+    /// [`crate::id::value_from_key`] before being exposed to callers.
     pub fn insert_one(&self, doc: Value) -> Result<String> {
         let mut wtxn = self.write_txn()?;
         let id = self.insert_one_txn(&mut wtxn, doc)?;
@@ -7590,6 +7605,8 @@ impl<'e> Collection<'e> {
         Ok(out)
     }
 
+    /// Inserts many documents in one writer transaction and returns their
+    /// internal LMDB keys. Convert ObjectId keys with [`crate::id::value_from_key`].
     pub fn insert_many_txn(&self, wtxn: &mut RwTxn<'_>, docs: &[Value]) -> Result<Vec<String>> {
         if self.profile.is_columnar() {
             if docs.len() <= 2048
@@ -7652,7 +7669,7 @@ impl<'e> Collection<'e> {
                     .and_then(id::key_from_value)
                     .ok_or(Error::InvalidId)?;
                 if !seen_ids.insert(id.clone()) {
-                    return Err(Error::DuplicateKey(id));
+                    return Err(Error::DuplicateKey(crate::id::display_key(&id)));
                 }
             }
             let validated_at = started.elapsed();
@@ -7765,7 +7782,9 @@ impl<'e> Collection<'e> {
         Ok(ids)
     }
 
-    /// Inserts a document in the given transaction. Assigns `_id` (UUID v4) if missing.
+    /// Inserts a document in the given transaction. Assigns `_id` (UUID v4) if
+    /// missing and returns the internal LMDB key (convert with
+    /// [`crate::id::value_from_key`] for ObjectId ids).
     pub fn insert_one_txn(&self, wtxn: &mut RwTxn<'_>, doc: Value) -> Result<String> {
         self.insert_one_txn_with_seq(wtxn, doc, None)
     }
@@ -7939,7 +7958,7 @@ impl<'e> Collection<'e> {
 
         let doc = self.field_vault_encrypt(doc, &id)?;
         if self.db.get(&*wtxn, id.as_bytes())?.is_some() {
-            return Err(Error::DuplicateKey(id));
+            return Err(Error::DuplicateKey(crate::id::display_key(&id)));
         }
         self.validate_unique(&*wtxn, &doc, &id)?;
 
@@ -8096,7 +8115,7 @@ impl<'e> Collection<'e> {
                     match op {
                         "insert" => {
                             if before.is_some() {
-                                return Err(Error::DuplicateKey(id.to_string()));
+                                return Err(Error::DuplicateKey(crate::id::display_key(id)));
                             }
                             let inserted = crate::columnar::insert(
                                 wtxn,
@@ -8241,7 +8260,7 @@ impl<'e> Collection<'e> {
                     ));
                 }
                 if op == "insert" && old.is_some() {
-                    return Err(Error::DuplicateKey(id.to_string()));
+                    return Err(Error::DuplicateKey(crate::id::display_key(id)));
                 }
                 if op == "update" && old.is_none() {
                     return Err(Error::Query(format!(
@@ -15866,19 +15885,13 @@ impl<'e> Collection<'e> {
         if let Some(id) = direct_id(filter) {
             return Ok(usize::from(self.db.get(rtxn, id.as_bytes())?.is_some()));
         }
-        // `_id` range over the primary key. When the filter contains only conditions on
-        // `_id`, counting range entries without parsing JSON is enough.
+        // `_id` range over the primary key. The primary-key range is only a
+        // superset: a string bound also covers ObjectId keys (and vice versa),
+        // while MongoDB range comparisons are type-bracketed. The residual
+        // matcher is therefore required so `count` equals `find(...).len()`
+        // for mixed string/ObjectId `_id` collections.
         if let Some((lower, upper)) = id_bounds(filter) {
             let range = (as_bound(&lower), as_bound(&upper));
-            if filter.as_object().is_some_and(|o| o.len() == 1) {
-                let mut n = 0usize;
-                for item in self.db.range(rtxn, &range)? {
-                    check_find_deadline(deadline)?;
-                    item?;
-                    n += 1;
-                }
-                return Ok(n);
-            }
             let mut n = 0usize;
             let raw = raw_prefilter(filter);
             for item in self.db.range(rtxn, &range)? {

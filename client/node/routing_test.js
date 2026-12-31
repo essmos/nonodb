@@ -43,7 +43,15 @@ function start(role, primaryUrl) {
         ? []
         : payload.op === 'search_all'
           ? { results: [{ _id: 'doc-1' }] }
-          : { inserted_id: 'doc-1' };
+          : payload.op === 'insert_many'
+            ? {
+                inserted_ids: (payload.docs || []).map((doc) => doc && doc._id !== undefined ? doc._id : 'doc-1'),
+              }
+            : {
+                inserted_id: payload.doc && typeof payload.doc._id === 'object'
+                  ? payload.doc._id
+                  : 'doc-1',
+              };
       send(200, { ok: true, result });
     });
   });
@@ -111,6 +119,16 @@ async function main() {
   );
   assert.equal(replica.posts, 1);
   assert.equal(primary.posts, 0);
+
+  const oid = { $oid: '000000000000000000000001' };
+  assert.deepEqual(await db.collection('c').insert({ _id: oid }), oid);
+  assert.deepEqual(
+    await db.collection('c').insertMany([
+      { _id: 'doc-2' },
+      { _id: oid },
+    ]),
+    ['doc-2', oid],
+  );
 
   db.close();
   auto.close();

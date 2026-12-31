@@ -1327,7 +1327,10 @@ impl Collection<'_> {
     }
 
     /// Insert a document and return its `_id`.
-    pub fn insert<T: Serialize>(&self, doc: &T) -> Result<String> {
+    ///
+    /// The id is returned as a JSON value: a string for string ids and the
+    /// canonical Extended JSON `{"$oid": "..."}` object for ObjectId ids.
+    pub fn insert<T: Serialize>(&self, doc: &T) -> Result<Value> {
         let result = self.client.exec(json!({
             "op": "insert",
             "coll": self.name,
@@ -1335,13 +1338,15 @@ impl Collection<'_> {
         }))?;
         result
             .get("inserted_id")
-            .and_then(Value::as_str)
-            .map(str::to_string)
+            .cloned()
             .ok_or_else(|| Error::InvalidResponse("missing inserted_id".into()))
     }
 
     /// Insert many documents and return their `_id` values.
-    pub fn insert_many<I, T>(&self, docs: I) -> Result<Vec<String>>
+    ///
+    /// Each id is a string or an Extended JSON `{"$oid": "..."}` object,
+    /// matching [`Self::insert`].
+    pub fn insert_many<I, T>(&self, docs: I) -> Result<Vec<Value>>
     where
         I: IntoIterator<Item = T>,
         T: Serialize,
@@ -1355,13 +1360,13 @@ impl Collection<'_> {
             "coll": self.name,
             "docs": docs,
         }))?;
-        result
-            .get("inserted_ids")
-            .cloned()
-            .map(serde_json::from_value)
-            .transpose()
-            .map_err(Error::from)
-            .map(|value| value.unwrap_or_default())
+        match result.get("inserted_ids").cloned() {
+            Some(Value::Array(items)) => Ok(items),
+            Some(Value::Null) | None => Ok(Vec::new()),
+            Some(_) => Err(Error::InvalidResponse(
+                "inserted_ids is not an array".into(),
+            )),
+        }
     }
 
     /// Update matching documents and return the number of modified documents.
@@ -1695,7 +1700,12 @@ impl Collection<'_> {
     ///
     /// History is enabled per collection with `set_collection_history`. Revisions use
     /// global monotonic `rev` values.
-    pub fn history(&self, id: &str, limit: Option<u64>, include_docs: bool) -> Result<Vec<Value>> {
+    pub fn history(
+        &self,
+        id: &impl Serialize,
+        limit: Option<u64>,
+        include_docs: bool,
+    ) -> Result<Vec<Value>> {
         let result = self.client.exec(json!({
             "op": "history",
             "coll": self.name,
@@ -1707,7 +1717,7 @@ impl Collection<'_> {
     }
 
     /// Read one exact document revision.
-    pub fn get_version(&self, id: &str, version: u64) -> Result<Option<Value>> {
+    pub fn get_version(&self, id: &impl Serialize, version: u64) -> Result<Option<Value>> {
         let result = self.client.exec(json!({
             "op": "get_version",
             "coll": self.name,
@@ -2199,6 +2209,56 @@ pub struct UpdateResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{Read, Write};
+
+    fn mock_exec_response(body: &'static str) -> (String, std::thread::JoinHandle<()>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0u8; 8192];
+            let _ = stream.read(&mut request);
+            let response = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            stream.write_all(response.as_bytes()).unwrap();
+        });
+        (format!("http://{address}"), handle)
+    }
+
+    #[test]
+    fn insert_accepts_object_id_inserted_id() {
+        let oid = json!({"$oid": "000000000000000000000001"});
+        let (url, handle) = mock_exec_response(
+            r#"{"ok":true,"result":{"inserted_id":{"$oid":"000000000000000000000001"}}}"#,
+        );
+        let client = Client::tcp(url).unwrap();
+        let inserted = client.collection("c").insert(&json!({"_id": oid})).unwrap();
+        assert_eq!(inserted, oid);
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn insert_many_accepts_object_id_and_string_ids() {
+        let (url, handle) = mock_exec_response(
+            r#"{"ok":true,"result":{"inserted_ids":["doc-1",{"$oid":"000000000000000000000001"}]}}"#,
+        );
+        let client = Client::tcp(url).unwrap();
+        let inserted = client
+            .collection("c")
+            .insert_many([
+                json!({"_id": "doc-1"}),
+                json!({"_id": {"$oid": "000000000000000000000001"}}),
+            ])
+            .unwrap();
+        assert_eq!(
+            inserted,
+            vec![json!("doc-1"), json!({"$oid": "000000000000000000000001"})]
+        );
+        handle.join().unwrap();
+    }
 
     #[test]
     fn create_profiles_hide_storage_type() {
