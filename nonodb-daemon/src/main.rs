@@ -57,7 +57,6 @@ mod writer;
 use std::collections::HashMap;
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
@@ -136,15 +135,14 @@ fn request_timeout() -> Duration {
     })
 }
 
+/// Shared, runtime-independent router state.
+///
+/// It deliberately does not hold the default database runtime: the default
+/// runtime must be evictable by the online compactor just like any other
+/// database. Per-request `AppState` values are resolved from it (and carry an
+/// explicit active-request guard).
 #[derive(Clone)]
-struct AppState {
-    store: Arc<Store>,
-    write_tx: mpsc::Sender<WriteJob>,
-    cache: Arc<cache::QueryCache>,
-    auto_index: Arc<auto_index::AutoIndexer>,
-    quota: Arc<quota::Quota>,
-    analytics: Arc<analytics::AnalyticsManager>,
-    _runtime: Arc<databases::DatabaseRuntime>,
+pub(crate) struct RootState {
     databases: Arc<databases::Databases>,
     pub(crate) backups: Arc<backups::BackupManager>,
     pub(crate) imports: Arc<imports::ImportManager>,
@@ -155,17 +153,10 @@ struct AppState {
     shutdown_tx: tokio::sync::watch::Sender<bool>,
 }
 
-impl AppState {
-    async fn for_database(&self, name: &str) -> Result<Self, ApiError> {
-        let runtime = self.databases.get(name).await?;
-        Ok(Self {
-            store: runtime.store.clone(),
-            write_tx: runtime.write_tx.clone(),
-            cache: runtime.cache.clone(),
-            auto_index: runtime.auto_index.clone(),
-            quota: runtime.quota.clone(),
-            analytics: runtime.analytics.clone(),
-            _runtime: runtime,
+impl RootState {
+    fn app_for(&self, runtime: Arc<databases::DatabaseRuntime>) -> AppState {
+        AppState {
+            runtime: runtime.request_guard(),
             databases: self.databases.clone(),
             backups: self.backups.clone(),
             imports: self.imports.clone(),
@@ -174,22 +165,99 @@ impl AppState {
             pairings: self.pairings.clone(),
             cursors: self.cursors.clone(),
             shutdown_tx: self.shutdown_tx.clone(),
-        })
+        }
+    }
+
+    async fn for_database(&self, name: &str) -> Result<AppState, ApiError> {
+        let runtime = self.databases.get(name).await?;
+        Ok(self.app_for(runtime))
+    }
+}
+
+/// Per-request state: shared fields plus one active-request guard on the
+/// resolved database runtime. Field access to `store`, `write_tx`, `cache`,
+/// `auto_index`, `quota` and `analytics` derefs to `DatabaseRuntime`.
+pub struct AppState {
+    runtime: databases::RuntimeRequestGuard,
+    databases: Arc<databases::Databases>,
+    pub(crate) backups: Arc<backups::BackupManager>,
+    pub(crate) imports: Arc<imports::ImportManager>,
+    pub(crate) auth: Option<Arc<auth::AuthState>>,
+    pub(crate) audit: Option<Arc<audit::AuditLog>>,
+    pub(crate) pairings: Arc<pairing::PairingManager>,
+    cursors: Arc<cursor::Registry>,
+    shutdown_tx: tokio::sync::watch::Sender<bool>,
+}
+
+impl Clone for AppState {
+    fn clone(&self) -> Self {
+        Self {
+            runtime: self.runtime.clone_guard(),
+            databases: self.databases.clone(),
+            backups: self.backups.clone(),
+            imports: self.imports.clone(),
+            auth: self.auth.clone(),
+            audit: self.audit.clone(),
+            pairings: self.pairings.clone(),
+            cursors: self.cursors.clone(),
+            shutdown_tx: self.shutdown_tx.clone(),
+        }
+    }
+}
+
+impl std::ops::Deref for AppState {
+    type Target = databases::DatabaseRuntime;
+
+    fn deref(&self) -> &Self::Target {
+        self.runtime.runtime()
+    }
+}
+
+impl AppState {
+    fn root(&self) -> RootState {
+        RootState {
+            databases: self.databases.clone(),
+            backups: self.backups.clone(),
+            imports: self.imports.clone(),
+            auth: self.auth.clone(),
+            audit: self.audit.clone(),
+            pairings: self.pairings.clone(),
+            cursors: self.cursors.clone(),
+            shutdown_tx: self.shutdown_tx.clone(),
+        }
+    }
+
+    async fn for_database(&self, name: &str) -> Result<Self, ApiError> {
+        self.root().for_database(name).await
     }
 }
 
 fn database_from_uri(uri: &Uri) -> String {
-    let first = uri
-        .path()
-        .trim_start_matches('/')
-        .split('/')
-        .next()
-        .unwrap_or("");
-    if first.is_empty() || first == "v1" {
-        databases::DEFAULT_DATABASE.to_string()
-    } else {
+    let mut segments = uri.path().trim_start_matches('/').split('/');
+    let first = segments.next().unwrap_or("");
+    let second = segments.next().unwrap_or("");
+    if !first.is_empty() && first != "v1" && second == "v1" {
         first.to_string()
+    } else {
+        databases::DEFAULT_DATABASE.to_string()
     }
+}
+
+/// Hidden self-exec worker mode used by the maintenance compactor.
+///
+/// Requires a non-empty directory *and* a non-empty parent token, so a stray or
+/// empty `NONODB_COMPACT_WORKER_DIR` in the daemon environment can never take
+/// over normal startup.
+fn compaction_worker_dir() -> Option<PathBuf> {
+    let dir = std::env::var_os("NONODB_COMPACT_WORKER_DIR")?;
+    if dir.is_empty() {
+        return None;
+    }
+    let token = std::env::var("NONODB_COMPACT_WORKER_TOKEN").ok()?;
+    if token.trim().is_empty() {
+        return None;
+    }
+    Some(PathBuf::from(dir))
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -197,8 +265,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // LMDB compacting copy in a child process so a cgroup OOM kill takes only
     // the worker, while the parent keeps the original data.mdb and retries
     // according to the request marker's durable backoff.
-    if let Some(dir) = std::env::var_os("NONODB_COMPACT_WORKER_DIR") {
-        let dir = PathBuf::from(dir);
+    if let Some(dir) = compaction_worker_dir() {
+        #[cfg(target_os = "linux")]
+        {
+            // Kill the worker if the parent daemon dies (for example OOM-killed
+            // while the worker is still copying), so a new daemon can start
+            // and recovery sees dead-process artifacts instead of a live lock.
+            unsafe {
+                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+            }
+            if let Some(expected) = std::env::var("NONODB_COMPACT_WORKER_PARENT_PID")
+                .ok()
+                .and_then(|value| value.parse::<i32>().ok())
+            {
+                if unsafe { libc::getppid() } != expected {
+                    eprintln!("nonodb-daemon compaction worker: parent process already exited");
+                    std::process::exit(1);
+                }
+            }
+        }
         match nonodb_core::store::compact_data_dir(&dir) {
             Ok(_) => std::process::exit(0),
             Err(error) => {
@@ -446,6 +531,10 @@ async fn run_async() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
+    // The default runtime is owned by `Databases`; do not keep an extra Arc
+    // alive here or online compaction could never evict it.
+    drop(default);
+
     let drain_timeout = drain_timeout();
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let state_shutdown = shutdown_tx.clone();
@@ -482,14 +571,7 @@ async fn run_async() -> Result<(), Box<dyn std::error::Error>> {
     instance::start(&data, instance_socket, tcp_addr.as_deref())
         .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
 
-    let state = AppState {
-        store: default.store.clone(),
-        write_tx: default.write_tx.clone(),
-        cache: default.cache.clone(),
-        auto_index: default.auto_index.clone(),
-        quota: default.quota.clone(),
-        analytics: default.analytics.clone(),
-        _runtime: default.clone(),
+    let state = RootState {
         databases: databases.clone(),
         backups,
         imports,
@@ -691,7 +773,10 @@ async fn run_async() -> Result<(), Box<dyn std::error::Error>> {
             redirect_state,
             write_location,
         ))
-        .with_state(state.clone());
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            inject_app_state,
+        ));
 
     // Optional TCP listener (with TLS when a certificate and key are provided).
     let mut tcp_task: Option<tokio::task::JoinHandle<()>> = None;
@@ -1497,11 +1582,35 @@ async fn health() -> Json<Value> {
 
 /// Public capability contract used by clients and migration tooling.
 async fn sharded_http_guard(
-    State(_state): State<AppState>,
+    State(_state): State<RootState>,
     req: AxumRequest,
     next: Next,
 ) -> Response {
     next.run(req).await
+}
+
+/// Resolves the request's database runtime asynchronously (waiting for an
+/// in-progress compaction/reopen of that database) and attaches the
+/// per-request `AppState` with its active-request guard.
+async fn inject_app_state(
+    State(root): State<RootState>,
+    mut request: AxumRequest,
+    next: Next,
+) -> Response {
+    let path = request.uri().path();
+    if path == "/healthz" || path == "/v1/capabilities" || path.ends_with("/v1/capabilities") {
+        // These handlers take no state; keep liveness/capability probes
+        // responsive while a database is being compacted or reopened.
+        return next.run(request).await;
+    }
+    let database = database_from_uri(request.uri());
+    match root.for_database(&database).await {
+        Ok(state) => {
+            request.extensions_mut().insert(state);
+            next.run(request).await
+        }
+        Err(err) => respond(Err(err)).into_response(),
+    }
 }
 
 async fn capabilities() -> Json<Value> {
@@ -1510,7 +1619,7 @@ async fn capabilities() -> Json<Value> {
 
 /// Returns the actual listener addresses of this daemon (admin only).
 async fn server(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
 ) -> (StatusCode, Json<Value>) {
@@ -1537,13 +1646,13 @@ async fn server(
 
 /// Readiness checks the writer and a real LMDB read transaction. Liveness stays
 /// cheap and public at `/healthz`; orchestrators should use `/readyz`.
-async fn ready(State(state): State<AppState>) -> (StatusCode, Json<Value>) {
+async fn ready(Extension(state): Extension<AppState>) -> (StatusCode, Json<Value>) {
     let role = replicator::role();
     let writable = replicator::writable();
     let lease_valid = replicator::lease_valid();
     let read_only = !writable;
     let writer_required = replicator::role_is_primary();
-    let writer_ok = !writer_required || (writable && state._runtime.writer_alive());
+    let writer_ok = !writer_required || (writable && state.writer_alive());
     let store = state.store.clone();
     let storage = tokio::task::spawn_blocking(move || {
         let txn = store.read_txn().map_err(|err| err.to_string())?;
@@ -1637,7 +1746,7 @@ fn shard_readiness_failures(
 }
 
 async fn write_location(
-    State(state): State<AppState>,
+    State(state): State<RootState>,
     request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> Response {
@@ -1685,7 +1794,7 @@ async fn write_location(
     response
 }
 
-async fn ready_write(State(state): State<AppState>) -> axum::response::Response {
+async fn ready_write(Extension(state): Extension<AppState>) -> axum::response::Response {
     use axum::response::IntoResponse;
     let writable = replicator::writable();
     let write_url = replicator::write_url(state.databases.root()).unwrap_or(None);
@@ -1734,7 +1843,7 @@ async fn ready_write(State(state): State<AppState>) -> axum::response::Response 
 }
 
 async fn metrics_handler(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
 ) -> (StatusCode, Json<Value>) {
@@ -1839,7 +1948,7 @@ async fn metrics_handler(
 }
 
 async fn prometheus_handler(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
 ) -> Response {
@@ -3452,7 +3561,7 @@ fn now_ms() -> u128 {
 /// `Accept: text/event-stream` selects SSE; otherwise the response is NDJSON.
 /// The stream stays open until the client disconnects or `timeout_ms` expires.
 async fn watch_stream(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     OriginalUri(uri): OriginalUri,
     headers: HeaderMap,
@@ -3463,7 +3572,7 @@ async fn watch_stream(
     let database = database_from_uri(&uri);
     let collections = req.collections();
     let response = watch_stream_inner(
-        State(state),
+        Extension(state),
         Extension(connection),
         OriginalUri(uri),
         headers,
@@ -3483,7 +3592,7 @@ async fn watch_stream(
 }
 
 async fn watch_stream_inner(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     OriginalUri(uri): OriginalUri,
     headers: HeaderMap,
@@ -3921,7 +4030,7 @@ async fn watch_stream_inner(
 }
 
 async fn exec(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     OriginalUri(uri): OriginalUri,
     headers: HeaderMap,
@@ -3938,7 +4047,7 @@ async fn exec(
         _ => None,
     };
     let response = exec_inner(
-        State(state),
+        Extension(state),
         Extension(connection),
         OriginalUri(uri),
         headers,
@@ -3970,7 +4079,7 @@ async fn exec(
 }
 
 async fn exec_inner(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     OriginalUri(uri): OriginalUri,
     headers: HeaderMap,

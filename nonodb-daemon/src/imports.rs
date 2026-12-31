@@ -784,7 +784,8 @@ fn copy_backup_tree(source: &Path, target: &Path) -> Result<(), String> {
     {
         let entry = entry.map_err(|error| error.to_string())?;
         let name = entry.file_name();
-        if name == "lock.mdb" {
+        let name_text = name.to_string_lossy();
+        if name_text == "lock.mdb" || name_text.starts_with('.') {
             continue;
         }
         let from = entry.path();

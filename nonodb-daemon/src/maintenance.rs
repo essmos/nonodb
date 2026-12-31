@@ -66,32 +66,85 @@ fn compaction_worker_enabled() -> bool {
         .is_some_and(|value| matches!(value.trim(), "0" | "false" | "no" | "off"))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CompactionPolicy {
+    max_attempts: u32,
+    backoff_base_secs: u64,
+    backoff_max_secs: u64,
+}
+
+impl CompactionPolicy {
+    fn from_env() -> Self {
+        let backoff_base_secs = env_u64("NONODB_TS_COMPACT_BACKOFF_SECS", 60);
+        Self {
+            max_attempts: env_u64("NONODB_TS_COMPACT_MAX_ATTEMPTS", 5).min(u32::MAX as u64) as u32,
+            backoff_base_secs,
+            backoff_max_secs: env_u64("NONODB_TS_COMPACT_BACKOFF_MAX_SECS", 3600)
+                .max(backoff_base_secs),
+        }
+    }
+
+    fn backoff_ms(&self, attempt: u32) -> u64 {
+        if self.backoff_base_secs == 0 {
+            return 0;
+        }
+        let shift = attempt.saturating_sub(1).min(20);
+        let multiplier = 1u64 << shift;
+        self.backoff_base_secs
+            .saturating_mul(multiplier)
+            .min(self.backoff_max_secs)
+            .saturating_mul(1000)
+    }
+
+    fn skip_reason(&self, marker: &CompactionMarker, now_ms: u64) -> Option<String> {
+        if self.max_attempts > 0 && marker.attempts >= self.max_attempts {
+            return Some(format!(
+                "attempt limit reached ({}/{}, max=0 disables the limit); raise NONODB_TS_COMPACT_MAX_ATTEMPTS or remove the marker after fixing the cause",
+                marker.attempts, self.max_attempts
+            ));
+        }
+        if marker.next_retry_ms > now_ms {
+            return Some(format!(
+                "backoff until {} (now {now_ms})",
+                marker.next_retry_ms
+            ));
+        }
+        None
+    }
+}
+
 fn compact_max_attempts() -> u32 {
-    env_u64("NONODB_TS_COMPACT_MAX_ATTEMPTS", 5).min(u32::MAX as u64) as u32
-}
-
-fn compact_backoff_base_secs() -> u64 {
-    env_u64("NONODB_TS_COMPACT_BACKOFF_SECS", 60)
-}
-
-fn compact_backoff_max_secs() -> u64 {
-    env_u64("NONODB_TS_COMPACT_BACKOFF_MAX_SECS", 3600).max(compact_backoff_base_secs())
+    CompactionPolicy::from_env().max_attempts
 }
 
 fn compaction_backoff_ms(attempt: u32) -> u64 {
-    let base = compact_backoff_base_secs();
-    if base == 0 {
-        return 0;
+    CompactionPolicy::from_env().backoff_ms(attempt)
+}
+
+fn cleanup_stale_marker_tmps(path: &Path) {
+    let Ok(entries) = std::fs::read_dir(path) else {
+        return;
+    };
+    let current_pid = std::process::id().to_string();
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        let Some(rest) = name.strip_prefix(nonodb_core::store::COMPACT_REQUEST_TMP_PREFIX) else {
+            continue;
+        };
+        // Only remove temporary markers left by another (dead) process; a
+        // concurrent writer in this process may still be renaming its own file.
+        let owner_pid = rest.split('.').next().unwrap_or("");
+        if owner_pid != current_pid {
+            let _ = std::fs::remove_file(entry.path());
+        }
     }
-    let max = compact_backoff_max_secs();
-    let shift = attempt.saturating_sub(1).min(20);
-    let multiplier = 1u64 << shift;
-    base.saturating_mul(multiplier)
-        .min(max)
-        .saturating_mul(1000)
 }
 
 fn read_compaction_marker(path: &Path) -> CompactionMarker {
+    cleanup_stale_marker_tmps(path);
     let marker = path.join(COMPACT_REQUEST_FILE);
     match std::fs::read(&marker) {
         Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|_| CompactionMarker {
@@ -118,9 +171,18 @@ fn sync_directory(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+static MARKER_TMP_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 fn write_compaction_marker(path: &Path, marker: &CompactionMarker) -> Result<(), String> {
+    cleanup_stale_marker_tmps(path);
     let marker_path = path.join(COMPACT_REQUEST_FILE);
-    let tmp = path.join(format!("{COMPACT_REQUEST_FILE}.tmp.{}", std::process::id()));
+    let sequence = MARKER_TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let tmp = path.join(format!(
+        "{}{}.{}",
+        nonodb_core::store::COMPACT_REQUEST_TMP_PREFIX,
+        std::process::id(),
+        sequence
+    ));
     let payload = format!(
         "{}
 ",
@@ -137,20 +199,7 @@ fn write_compaction_marker(path: &Path, marker: &CompactionMarker) -> Result<(),
 }
 
 fn compaction_skip_reason(marker: &CompactionMarker, now_ms: u64) -> Option<String> {
-    let max = compact_max_attempts();
-    if max > 0 && marker.attempts >= max {
-        return Some(format!(
-            "attempt limit reached ({}/{max}); raise NONODB_TS_COMPACT_MAX_ATTEMPTS or remove the marker after fixing the cause",
-            marker.attempts
-        ));
-    }
-    if marker.next_retry_ms > now_ms {
-        return Some(format!(
-            "backoff until {} (now {now_ms})",
-            marker.next_retry_ms
-        ));
-    }
-    None
+    CompactionPolicy::from_env().skip_reason(marker, now_ms)
 }
 
 /// Returns why a pending compaction marker is currently deferred, if any.
@@ -163,6 +212,17 @@ pub fn compaction_backoff_reason(path: &Path) -> Option<String> {
     }
     let state = read_compaction_marker(path);
     compaction_skip_reason(&state, ttl::now_ms())
+}
+
+/// True when the pending compaction marker reached `NONODB_TS_COMPACT_MAX_ATTEMPTS`.
+pub fn compaction_attempt_limit_reached(path: &Path) -> bool {
+    let marker = path.join(COMPACT_REQUEST_FILE);
+    if !marker.is_file() {
+        return false;
+    }
+    let state = read_compaction_marker(path);
+    let max = compact_max_attempts();
+    max > 0 && state.attempts >= max
 }
 
 #[derive(Debug, Clone)]
@@ -461,6 +521,13 @@ fn should_request_compaction(file_bytes: u64, threshold: u64, deletions_seen: bo
 fn request_compaction(path: &Path) -> Result<(), String> {
     let marker = path.join(COMPACT_REQUEST_FILE);
     if marker.exists() {
+        // Refresh the request observation without touching attempts/backoff:
+        // a pending retry schedule stays in force while new deletions are
+        // recorded for the operator.
+        let mut state = read_compaction_marker(path);
+        state.requested_at_ms = ttl::now_ms();
+        state.data_bytes = data_file_bytes(path).unwrap_or(state.data_bytes);
+        write_compaction_marker(path, &state)?;
         return Ok(());
     }
     write_compaction_marker(
@@ -512,8 +579,14 @@ fn run_compaction_worker(path: &Path) -> Result<CompactReport, WorkerRunError> {
     let exe = std::env::current_exe()
         .map_err(|error| WorkerRunError::Spawn(format!("resolve current executable: {error}")))?;
     let before_bytes = data_file_bytes(path).unwrap_or(0);
+    let token = format!("{}-{}", std::process::id(), ttl::now_ms());
     let output = Command::new(&exe)
         .env("NONODB_COMPACT_WORKER_DIR", path)
+        .env("NONODB_COMPACT_WORKER_TOKEN", token)
+        .env(
+            "NONODB_COMPACT_WORKER_PARENT_PID",
+            std::process::id().to_string(),
+        )
         .stdin(Stdio::null())
         .output()
         .map_err(|error| WorkerRunError::Spawn(format!("spawn {}: {error}", exe.display())))?;
@@ -574,16 +647,32 @@ fn compact_if_requested_inner(
     if !marker_path.is_file() {
         return Ok(None);
     }
+    // Recover an interrupted swap before reading/working on data.mdb, so a
+    // crash between rename(data.mdb -> backup) and rename(tmp -> data.mdb)
+    // does not burn an attempt or report "has no data.mdb".
+    nonodb_core::store::recover_interrupted_compaction(path)
+        .map_err(|error| format!("recover interrupted compaction: {error}"))?;
     let now = ttl::now_ms();
     let mut marker = read_compaction_marker(path);
     if let Some(reason) = compaction_skip_reason(&marker, now) {
         metrics::inc(&metrics::TS_COMPACTION_BACKOFFS);
-        tracing::info!(
-            path = %path.display(),
-            attempts = marker.attempts,
-            reason = %reason,
-            "skipping time-series compaction"
-        );
+        let max = compact_max_attempts();
+        if max > 0 && marker.attempts >= max {
+            metrics::inc(&metrics::TS_COMPACTION_EXHAUSTED);
+            tracing::warn!(
+                path = %path.display(),
+                attempts = marker.attempts,
+                reason = %reason,
+                "time-series compaction attempt limit reached; automatic retries stopped and marker retained"
+            );
+        } else {
+            tracing::info!(
+                path = %path.display(),
+                attempts = marker.attempts,
+                reason = %reason,
+                "skipping time-series compaction"
+            );
+        }
         return Ok(None);
     }
     marker.attempts = marker.attempts.saturating_add(1);
@@ -603,12 +692,19 @@ fn compact_if_requested_inner(
             if failpoint == Some("before-marker-removal") {
                 return Err("simulated compaction interruption before marker removal".into());
             }
-            std::fs::remove_file(&marker_path).map_err(|error| {
-                format!(
-                    "compaction succeeded but removing {} failed: {error}",
-                    marker_path.display()
-                )
-            })?;
+            match std::fs::remove_file(&marker_path) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    // The database is already compacted: never recreate the
+                    // marker as if the compaction had failed.
+                    tracing::warn!(
+                        path = %path.display(),
+                        error = %error,
+                        "compaction succeeded but removing the request marker failed; leaving it in place"
+                    );
+                }
+            }
             sync_directory(path)?;
             metrics::inc(&metrics::TS_COMPACTIONS);
             metrics::add(
@@ -1047,6 +1143,10 @@ mod tests {
         assert!(compact_if_requested(&path).unwrap().is_none());
         assert_eq!(read_compaction_marker(&path).attempts, 1);
 
+        // The simulated concurrent compactor has finished; release its lock.
+        fs2::FileExt::unlock(&lock).unwrap();
+        drop(lock);
+
         // Startup continues against the original database despite the failed
         // compaction and the retained marker/backoff.
         let databases = crate::databases::Databases::open(root.path()).unwrap();
@@ -1064,8 +1164,6 @@ mod tests {
             1
         );
         assert!(path.join(COMPACT_REQUEST_FILE).is_file());
-        fs2::FileExt::unlock(&lock).unwrap();
-        drop(lock);
         drop(runtime);
         drop(databases);
 
@@ -1081,6 +1179,99 @@ mod tests {
             read_compaction_marker(&path).attempts,
             compact_max_attempts()
         );
+    }
+
+    #[test]
+    fn compact_if_requested_recovers_s2_missing_source_from_backup() {
+        use serde_json::json;
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let store = Store::open(dir.path()).unwrap();
+            let c = store
+                .create_collection("docs", nonodb_core::vault::CollectionProfile::Standard)
+                .unwrap();
+            c.insert_one(json!({"_id": "a", "v": 1})).unwrap();
+            store.close();
+        }
+        // Simulate a crash between rename(data.mdb -> backup) and rename(tmp -> data.mdb).
+        std::fs::rename(
+            dir.path().join("data.mdb"),
+            dir.path().join(nonodb_core::store::COMPACT_BACKUP_FILE),
+        )
+        .unwrap();
+        std::fs::write(dir.path().join(COMPACT_REQUEST_FILE), b"{}").unwrap();
+        assert!(!dir.path().join("data.mdb").exists());
+
+        let report = compact_if_requested(dir.path())
+            .expect("S2 recovery must not fail compaction")
+            .expect("marker present");
+        assert!(report.after_bytes > 0);
+        assert!(dir.path().join("data.mdb").is_file());
+        assert!(!dir
+            .path()
+            .join(nonodb_core::store::COMPACT_BACKUP_FILE)
+            .exists());
+        assert!(!dir.path().join(COMPACT_REQUEST_FILE).exists());
+        let store = Store::open(dir.path()).unwrap();
+        assert_eq!(
+            store.collection("docs").unwrap().count(&json!({})).unwrap(),
+            1
+        );
+        store.close();
+    }
+
+    #[test]
+    fn request_compaction_refreshes_marker_without_touching_attempts() {
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let store = Store::open(dir.path()).unwrap();
+            store.close();
+        }
+        std::fs::write(
+            dir.path().join(COMPACT_REQUEST_FILE),
+            serde_json::to_vec(&CompactionMarker {
+                requested_at_ms: 1,
+                data_bytes: 2,
+                attempts: 3,
+                next_retry_ms: ttl::now_ms() + 60_000,
+                last_error: Some("previous".into()),
+            })
+            .unwrap(),
+        )
+        .unwrap();
+        request_compaction(dir.path()).unwrap();
+        let marker = read_compaction_marker(dir.path());
+        assert_eq!(marker.attempts, 3);
+        assert!(marker.requested_at_ms > 1);
+        assert!(marker.next_retry_ms > ttl::now_ms());
+        assert_eq!(marker.last_error.as_deref(), Some("previous"));
+        assert_ne!(marker.data_bytes, 2);
+    }
+
+    #[test]
+    fn compaction_policy_zero_max_attempts_and_zero_backoff_disable_limits() {
+        let policy = CompactionPolicy {
+            max_attempts: 0,
+            backoff_base_secs: 0,
+            backoff_max_secs: 0,
+        };
+        let marker = CompactionMarker {
+            attempts: 999,
+            next_retry_ms: 0,
+            ..Default::default()
+        };
+        assert_eq!(policy.backoff_ms(1), 0);
+        assert_eq!(policy.backoff_ms(5), 0);
+        // With both limits disabled there is no skip reason at all.
+        assert!(policy.skip_reason(&marker, ttl::now_ms()).is_none());
+        // Backoff cap is honoured for a non-zero base.
+        let capped = CompactionPolicy {
+            max_attempts: 0,
+            backoff_base_secs: 2,
+            backoff_max_secs: 10,
+        };
+        assert_eq!(capped.backoff_ms(1), 2_000);
+        assert_eq!(capped.backoff_ms(4), 10_000);
     }
 
     #[test]

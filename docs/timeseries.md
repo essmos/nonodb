@@ -562,19 +562,26 @@ subscriptions, and replication keep working. LMDB does not shrink `data.mdb`
 when rows are deleted, so when deletions were observed and the file is at or
 above the threshold the daemon writes `.timeseries-compact-requested` and logs a
 warning. The online compactor picks the marker up within
-`NONODB_TS_ONLINE_COMPACT_INTERVAL_SECS`. It removes the database runtime from
-the pool, refuses to swap while any request still holds it, joins the writer and
-maintenance threads (closing the LMDB environment), runs the compacting copy,
-restarts the runtime, and inserts it back under the same database name. Active
-connections therefore finish against the old runtime instead of being
-interrupted; the marker stays until the new file is fsynced, verified, and
-swapped in.
+`NONODB_TS_ONLINE_COMPACT_INTERVAL_SECS`. It covers every known database,
+including `default` and databases found on disk that were never opened (or were
+evicted from the pool): it removes an idle database runtime from the pool,
+refuses to swap while any request still holds it or while the runtime's
+active-request guard is non-zero, joins the writer and maintenance threads
+(closing the LMDB environment), runs the compacting copy, restarts the runtime,
+and inserts it back under the same database name. A database without a runtime
+is compacted directly under the same lock. A marker that is skipped because the
+database is still busy is logged as a warning and counted in
+`nonodb_ts_compaction_skips_total`; the marker stays until the new file is
+fsynced, verified, and swapped in.
 
 ### Crash-safe and memory-bounded compaction
 
-The compacting copy is protected by an exclusive `<database>/.compact.lock`
-file, so two compactions (online, startup, or `nonodb-cli compact`) cannot race
-on one directory. The sequence is:
+The compacting copy is protected by `<database>/.compact.lock`: compaction and
+recovery take it exclusively, while an open `Store` holds it shared for the
+lifetime of the LMDB environment. Two compactions (online, startup, or
+`nonodb-cli compact`) therefore cannot race on one directory, and an offline
+compaction or recovery refuses instead of swapping `data.mdb` underneath a
+running daemon. The sequence is:
 
 1. The request marker is updated with the attempt number, the next retry time,
    and the previous error, and fsynced+renamed into place *before* copying.
@@ -592,28 +599,48 @@ on one directory. The sequence is:
    more. The request marker is removed last.
 
 When the daemon supports the hidden self-exec worker (default; see
-`NONODB_TS_COMPACT_WORKER`), the copy runs in a short-lived child process. A
-cgroup OOM kill or external SIGKILL then terminates only the worker; the parent
-still holds the original `data.mdb` and records the failure in the marker. The
-parent retries with exponential backoff
+`NONODB_TS_COMPACT_WORKER`), the copy runs in a short-lived child process. The
+worker sets `PR_SET_PDEATHSIG(SIGKILL)` on Linux, so if the parent daemon is
+OOM-killed the worker dies too and releases the lock instead of outliving it.
+A cgroup OOM kill or external SIGKILL then terminates only the worker; the
+parent still holds the original `data.mdb` and records the failure in the
+marker. The parent retries with exponential backoff
 (`NONODB_TS_COMPACT_BACKOFF_SECS` .. `NONODB_TS_COMPACT_BACKOFF_MAX_SECS`) and
 stops automatic retries after `NONODB_TS_COMPACT_MAX_ATTEMPTS`. A failed
 compaction never prevents startup: the daemon logs a warning, starts on the
 original data (or a verified backup), and keeps the marker. There is no tight
 restart loop because the attempt and backoff state are durable.
 
-Recovery runs before `Store::open` on startup and in `nonodb-cli compact`. It
-prefers a valid `data.mdb`, otherwise a header-valid backup or staged copy with
-readable metadata, and never deletes the last valid copy. If `data.mdb` is
-missing, empty, or truncated and neither the backup nor the staged copy is
-verifiable, `Store::open` refuses with an error instead of silently creating an
-empty database; the remaining files are kept for inspection. A marker-only
-directory is likewise refused.
+Recovery runs before `Store::open` on startup, at the start of every compaction
+attempt (so a crash between moving `data.mdb` to `data.mdb.before-compact` and
+installing the staged copy is recovered before the attempt can be counted as a
+failure), and in `nonodb-cli compact`. It prefers a valid `data.mdb`, otherwise
+a header-valid backup or staged copy with readable metadata, and never deletes
+the last valid copy. A compaction lock held by a live daemon or compactor is
+reported as "database in use" rather than mistaken for crash artifacts. If
+`data.mdb` is missing, empty, or truncated and neither the backup nor the
+staged copy is verifiable, `Store::open` refuses with an error instead of
+silently creating an empty database; the remaining files are kept for
+inspection. A marker-only directory is likewise refused. An empty `data.mdb`
+created by an interrupted first initialization reports that removing the empty
+file is safe when the database was never initialized.
 
 The same compacting copy is also used before the environment is opened on
 startup, so a marker left by a crash or a disabled compactor is handled on the
 next start. `nonodb-cli compact <data-dir>` remains available while the daemon is
-stopped and uses the same lock, verification, and atomic swap.
+stopped and uses the same recovery, lock, verification, and atomic swap; it
+refuses while the daemon still holds the shared lock. After a successful CLI
+compaction it removes `.timeseries-compact-requested` and fsyncs the directory.
+`data.mdb` that is a bind mount (rename returns `EBUSY`) cannot be swapped
+atomically; the error names the mount point and compaction should be disabled
+or the mount replaced with a regular file.
+
+A marker refresh (`request_compaction` on an already pending marker) updates
+`requested_at_ms` and `data_bytes` without changing `attempts`, `next_retry_ms`,
+or `last_error`. Reaching `NONODB_TS_COMPACT_MAX_ATTEMPTS` logs a warning and
+increments `nonodb_ts_compaction_exhausted_total`; the marker is kept for the
+operator. Compaction request marker temporary files are named with the process id and a
+per-process sequence number, and leftovers from dead processes are removed.
 
 ```json
 {

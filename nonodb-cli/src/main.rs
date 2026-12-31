@@ -3195,10 +3195,39 @@ fn seg_cmd(args: &[String]) -> Result<(), String> {
 /// The daemon must be stopped: the environment is opened read-only and the file
 /// is replaced on disk.
 fn compact(data: &Path, _force: bool) -> Result<(), String> {
+    if !data.is_dir() {
+        return Err(format!("{} is not a database directory", data.display()));
+    }
+    // Recover an interrupted swap first (for example a crash after moving
+    // data.mdb to data.mdb.before-compact); a live daemon holds the shared
+    // compaction lock, so recovery/compaction refuses instead of swapping the
+    // file under an open environment.
+    nonodb_core::store::recover_interrupted_compaction(data).map_err(|error| error.to_string())?;
     if !data.join("data.mdb").is_file() {
         return Err(format!("{} has no data.mdb", data.display()));
     }
     let report = nonodb_core::store::compact_data_dir(data).map_err(|error| error.to_string())?;
+    // The database is compacted; clear any pending request marker and make
+    // the removal durable so the next daemon start does not compact again.
+    let marker = data.join(nonodb_core::store::COMPACT_REQUEST_FILE);
+    match std::fs::remove_file(&marker) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            eprintln!(
+                "warning: compaction succeeded but removing {} failed: {error}",
+                marker.display()
+            );
+        }
+    }
+    if let Ok(dir) = std::fs::File::open(data) {
+        if let Err(error) = dir.sync_all() {
+            eprintln!(
+                "warning: compaction succeeded but syncing {} failed: {error}",
+                data.display()
+            );
+        }
+    }
     eprintln!(
         "compacted {}: {} -> {} bytes ({:.2} MB -> {:.2} MB)",
         data.display(),
@@ -5564,6 +5593,57 @@ mod tests {
         assert!(select_snapshot(&root, "app1", 999).is_err());
         assert!(select_snapshot(&root, "app1", now + 60_000).is_err());
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn compact_recovers_missing_source_and_clears_request_marker() {
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let store = nonodb_core::Store::open(dir.path()).unwrap();
+            let collection = store
+                .create_collection("docs", nonodb_core::vault::CollectionProfile::Standard)
+                .unwrap();
+            collection.insert_one(json!({"_id": "a", "v": 1})).unwrap();
+            store.close();
+        }
+        std::fs::rename(
+            dir.path().join("data.mdb"),
+            dir.path().join(nonodb_core::store::COMPACT_BACKUP_FILE),
+        )
+        .unwrap();
+        let marker = dir.path().join(nonodb_core::store::COMPACT_REQUEST_FILE);
+        std::fs::write(&marker, b"{}").unwrap();
+
+        compact(dir.path(), true).unwrap();
+        assert!(dir.path().join("data.mdb").is_file());
+        assert!(!dir
+            .path()
+            .join(nonodb_core::store::COMPACT_BACKUP_FILE)
+            .exists());
+        assert!(
+            !marker.exists(),
+            "successful CLI compaction must clear the request marker"
+        );
+        let store = nonodb_core::Store::open(dir.path()).unwrap();
+        assert_eq!(
+            store.collection("docs").unwrap().count(&json!({})).unwrap(),
+            1
+        );
+        store.close();
+    }
+
+    #[test]
+    fn compact_refuses_while_the_database_environment_is_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = nonodb_core::Store::open(dir.path()).unwrap();
+        let error = compact(dir.path(), true).unwrap_err();
+        assert!(
+            error.contains("another compaction is already running")
+                || error.contains("database is open"),
+            "unexpected error: {error}"
+        );
+        assert!(dir.path().join("data.mdb").is_file());
+        store.close();
     }
 
     #[test]

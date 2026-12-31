@@ -3271,8 +3271,9 @@ mod sharded_pull_tests {
             let name = entry.file_name().to_string_lossy().to_string();
             if name == "data.mdb"
                 || name == "lock.mdb"
-                || name == ".node"
-                || name.starts_with(".bootstrap-")
+                || name.starts_with('.')
+                || name == "data.mdb.compacting"
+                || name.starts_with("data.mdb.before-")
             {
                 continue;
             }

@@ -1277,9 +1277,9 @@ fn copy_side_files_resumable(
         let name = entry.file_name().to_string_lossy().to_string();
         if (name == "data.mdb" && top)
             || name == "lock.mdb"
-            || name == ".node"
+            || name.starts_with('.')
+            || name == "data.mdb.compacting"
             || name.starts_with("data.mdb.before-")
-            || name.starts_with(".bootstrap-")
             || name.ends_with(".tmp")
             || name.contains(".tmp-")
         {
@@ -1322,12 +1322,12 @@ pub fn copy_tree_consistent(source: &Path, target: &Path) -> Result<()> {
     for entry in fs::read_dir(source)? {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().to_string();
-        if name == ".node"
+        if name.starts_with('.')
             || name == "lock.mdb"
+            || name == "data.mdb.compacting"
             || name.starts_with("data.mdb.before-")
             || name.ends_with(".tmp")
             || name.contains(".tmp-")
-            || name.starts_with(".bootstrap-")
         {
             continue;
         }

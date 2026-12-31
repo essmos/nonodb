@@ -301,22 +301,30 @@ retention is enabled (`NONODB_TS_RETENTION_INTERVAL_SECS` > 0).
 | `nonodb_ts_compaction_requests_total` | Compaction requests written |
 | `nonodb_ts_compaction_attempts_total` | Compaction attempts started (each records durable backoff first) |
 | `nonodb_ts_compaction_errors_total` | Attempts that failed or were OOM-killed |
-| `nonodb_ts_compaction_backoffs_total` | Pending requests deferred by backoff or the attempt limit |
+| `nonodb_ts_compaction_backoffs_total` | Pending requests deferred by backoff or the attempt limit (startup and online checks) |
+| `nonodb_ts_compaction_skips_total` | Pending requests skipped online because the database still had active requests |
+| `nonodb_ts_compaction_exhausted_total` | Pending requests skipped because `NONODB_TS_COMPACT_MAX_ATTEMPTS` was reached |
 | `nonodb_ts_compactions_total` | Compactions completed (startup or online) |
 | `nonodb_ts_compacted_bytes_total` | Bytes reclaimed by compaction |
 
 A rising `nonodb_ts_deleted_rows` with a flat `nonodb_ts_encoded_bytes` means
 bitmap deletes are accumulating; check `NONODB_TS_COMPACT_THRESHOLD_MB`. The
-daemon's online compactor picks up the marker and swaps the file once the
-database has no active runtime (`NONODB_TS_ONLINE_COMPACT_INTERVAL_SECS`).
+daemon's online compactor picks up the marker for any known database
+(including `default` and databases without an open runtime) and swaps the file
+once the database has no active requests (`NONODB_TS_ONLINE_COMPACT_INTERVAL_SECS`).
+A database that is still busy is skipped with a warning and increments
+`nonodb_ts_compaction_skips_total`.
 
 `nonodb_ts_compaction_errors_total` increasing together with
 `nonodb_ts_compaction_backoffs_total` means compaction is failing (often an
 OOM kill of the compaction worker) and the request marker is in backoff. The
 daemon still serves the original `data.mdb`; follow
-[the runbook](runbook.md#time-series-compaction-failures). A marker that stops
-retrying after `NONODB_TS_COMPACT_MAX_ATTEMPTS` still reports backoffs once per
-online-compactor check.
+[the runbook](runbook.md#time-series-compaction-failures). Backoffs are counted
+both when a compaction attempt is skipped at startup and on every online
+check. A marker that stops retrying after `NONODB_TS_COMPACT_MAX_ATTEMPTS`
+logs a warning, increments `nonodb_ts_compaction_backoffs_total` and
+`nonodb_ts_compaction_exhausted_total` once per online-compactor check, and
+keeps the marker for the operator.
 
 ## Stream metrics
 

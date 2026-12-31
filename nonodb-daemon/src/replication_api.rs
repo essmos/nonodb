@@ -4,7 +4,7 @@ use std::path::{Component, Path as FsPath};
 
 use axum::{
     body::Body,
-    extract::{Path, Query, State},
+    extract::{Path, Query},
     http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     Extension, Json,
@@ -106,7 +106,7 @@ pub struct SourceBody {
 }
 
 pub async fn status(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
     Path(database): Path<String>,
@@ -259,7 +259,7 @@ pub async fn status(
 }
 
 pub async fn changes(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
     Path(database): Path<String>,
@@ -313,7 +313,7 @@ pub async fn changes(
 }
 
 pub async fn lease(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
     Json(body): Json<LeaseBody>,
@@ -351,7 +351,7 @@ pub async fn lease(
 }
 
 pub async fn primary(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
 ) -> AuthResponse {
@@ -388,7 +388,7 @@ pub async fn primary(
 }
 
 pub async fn vote(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
     Json(body): Json<VoteBody>,
@@ -421,7 +421,7 @@ pub async fn vote(
 }
 
 pub async fn update_source(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
     Json(body): Json<SourceBody>,
@@ -508,7 +508,7 @@ async fn set_paused(
 }
 
 pub async fn pause(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
 ) -> AuthResponse {
@@ -516,7 +516,7 @@ pub async fn pause(
 }
 
 pub async fn resume(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
 ) -> AuthResponse {
@@ -524,7 +524,7 @@ pub async fn resume(
 }
 
 pub async fn disconnect(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
 ) -> AuthResponse {
@@ -562,7 +562,7 @@ pub async fn disconnect(
 }
 
 pub async fn promote(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
     Json(body): Json<RoleBody>,
@@ -637,7 +637,7 @@ pub async fn promote(
 }
 
 pub async fn demote(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
     Json(body): Json<RoleBody>,
@@ -704,7 +704,7 @@ fn role_failure(
 }
 
 pub async fn snapshot(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
     Path(database): Path<String>,
@@ -818,7 +818,7 @@ pub async fn snapshot(
 }
 
 pub async fn sidecar(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
     Path(database): Path<String>,
@@ -912,7 +912,7 @@ pub async fn sidecar(
 }
 
 pub async fn ack(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
     Path(database): Path<String>,
@@ -1033,7 +1033,7 @@ pub async fn ack(
 }
 
 pub async fn forget_ack(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
     Path((database, node)): Path<(String, String)>,
@@ -1101,13 +1101,13 @@ pub async fn forget_ack(
 }
 
 pub async fn forget_ack_default(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
     Path(node): Path<String>,
 ) -> AuthResponse {
     forget_ack(
-        State(state),
+        Extension(state),
         Extension(connection),
         headers,
         Path((crate::databases::DEFAULT_DATABASE.to_string(), node)),
@@ -1116,7 +1116,7 @@ pub async fn forget_ack_default(
 }
 
 pub async fn acks(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
     Path(database): Path<String>,
@@ -1189,7 +1189,7 @@ pub async fn acks(
 }
 
 pub async fn prune(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
     Path(database): Path<String>,
@@ -1368,13 +1368,13 @@ fn prune_api_failure(error: &nonodb_core::shard_replication::PruneError) -> Auth
 }
 
 pub async fn ack_default(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
     Json(body): Json<AckBody>,
 ) -> AuthResponse {
     ack(
-        State(state),
+        Extension(state),
         Extension(connection),
         headers,
         Path(crate::databases::DEFAULT_DATABASE.to_string()),
@@ -1384,13 +1384,13 @@ pub async fn ack_default(
 }
 
 pub async fn acks_default(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
     Query(query): Query<AcksQuery>,
 ) -> AuthResponse {
     acks(
-        State(state),
+        Extension(state),
         Extension(connection),
         headers,
         Path(crate::databases::DEFAULT_DATABASE.to_string()),
@@ -1400,13 +1400,13 @@ pub async fn acks_default(
 }
 
 pub async fn sidecar_default(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
     Query(query): Query<SidecarQuery>,
 ) -> Response {
     sidecar(
-        State(state),
+        Extension(state),
         Extension(connection),
         headers,
         Path(crate::databases::DEFAULT_DATABASE.to_string()),
@@ -1416,12 +1416,12 @@ pub async fn sidecar_default(
 }
 
 pub async fn snapshot_default(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
 ) -> Response {
     snapshot(
-        State(state),
+        Extension(state),
         Extension(connection),
         headers,
         Path(crate::databases::DEFAULT_DATABASE.to_string()),
@@ -1430,13 +1430,13 @@ pub async fn snapshot_default(
 }
 
 pub async fn prune_default(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
     Json(body): Json<PruneBody>,
 ) -> AuthResponse {
     prune(
-        State(state),
+        Extension(state),
         Extension(connection),
         headers,
         Path(crate::databases::DEFAULT_DATABASE.to_string()),
@@ -1446,12 +1446,12 @@ pub async fn prune_default(
 }
 
 pub async fn status_default(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
 ) -> AuthResponse {
     status(
-        State(state),
+        Extension(state),
         Extension(connection),
         headers,
         Path(crate::databases::DEFAULT_DATABASE.to_string()),
@@ -1460,13 +1460,13 @@ pub async fn status_default(
 }
 
 pub async fn changes_default(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
     Query(query): Query<ChangesQuery>,
 ) -> AuthResponse {
     changes(
-        State(state),
+        Extension(state),
         Extension(connection),
         headers,
         Path(crate::databases::DEFAULT_DATABASE.to_string()),
@@ -1579,7 +1579,7 @@ fn open_shard_store(
 /// routing epoch, missing/degraded shard state and sharded index status so the
 /// GUI can render the same contracts as the standard replication status.
 pub async fn shards(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
     Path(database): Path<String>,
@@ -1653,7 +1653,7 @@ pub async fn shards(
 /// Raw catalog bytes for one shard collection.  The replica writes the file
 /// only after `apply_catalog_bytes` accepts the version/routing epoch.
 pub async fn shard_catalog(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
     Path(database): Path<String>,
@@ -1709,7 +1709,7 @@ pub async fn shard_catalog(
 
 /// Raw changes for one shard log.
 pub async fn shard_changes(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
     Path(database): Path<String>,
@@ -1793,11 +1793,11 @@ fn collect_shard_files(root: &FsPath, relative: &str, out: &mut Vec<String>) {
         let name = entry.file_name().to_string_lossy().to_string();
         if name == "data.mdb"
             || name == "lock.mdb"
-            || name == ".node"
+            || name.starts_with('.')
+            || name == "data.mdb.compacting"
             || name.starts_with("data.mdb.before-")
             || name.ends_with(".tmp")
             || name.contains(".tmp-")
-            || name.starts_with(".bootstrap-")
         {
             continue;
         }
@@ -1818,7 +1818,7 @@ fn collect_shard_files(root: &FsPath, relative: &str, out: &mut Vec<String>) {
 /// Lists data files belonging to one shard (indexes, segments, sidecars) so a
 /// fresh replica can copy the complete shard state, not just `data.mdb`.
 pub async fn shard_sidecars(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
     Path(database): Path<String>,
@@ -1857,7 +1857,7 @@ pub async fn shard_sidecars(
 /// Raw sidecar file for one shard.  The file path is validated as a relative
 /// path below the shard environment selected by the catalog.
 pub async fn shard_sidecar(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
     Path(database): Path<String>,
@@ -1926,7 +1926,7 @@ pub async fn shard_sidecar(
 
 /// Consistent LMDB copy of one shard environment for a fresh replica.
 pub async fn shard_snapshot(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
     Path(database): Path<String>,
@@ -2027,13 +2027,13 @@ pub async fn shard_snapshot(
 }
 
 pub async fn shard_sidecars_default(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
     Query(query): Query<ShardQuery>,
 ) -> AuthResponse {
     shard_sidecars(
-        State(state),
+        Extension(state),
         Extension(connection),
         headers,
         Path(crate::databases::DEFAULT_DATABASE.to_string()),
@@ -2043,13 +2043,13 @@ pub async fn shard_sidecars_default(
 }
 
 pub async fn shard_sidecar_default(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
     Query(query): Query<ShardSidecarQuery>,
 ) -> Response {
     shard_sidecar(
-        State(state),
+        Extension(state),
         Extension(connection),
         headers,
         Path(crate::databases::DEFAULT_DATABASE.to_string()),
@@ -2059,12 +2059,12 @@ pub async fn shard_sidecar_default(
 }
 
 pub async fn shards_default(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
 ) -> AuthResponse {
     shards(
-        State(state),
+        Extension(state),
         Extension(connection),
         headers,
         Path(crate::databases::DEFAULT_DATABASE.to_string()),
@@ -2073,13 +2073,13 @@ pub async fn shards_default(
 }
 
 pub async fn shard_catalog_default(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
     Query(query): Query<ShardQuery>,
 ) -> Response {
     shard_catalog(
-        State(state),
+        Extension(state),
         Extension(connection),
         headers,
         Path(crate::databases::DEFAULT_DATABASE.to_string()),
@@ -2089,13 +2089,13 @@ pub async fn shard_catalog_default(
 }
 
 pub async fn shard_changes_default(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
     Query(query): Query<ShardChangesQuery>,
 ) -> AuthResponse {
     shard_changes(
-        State(state),
+        Extension(state),
         Extension(connection),
         headers,
         Path(crate::databases::DEFAULT_DATABASE.to_string()),
@@ -2105,13 +2105,13 @@ pub async fn shard_changes_default(
 }
 
 pub async fn shard_snapshot_default(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
     Query(query): Query<ShardQuery>,
 ) -> Response {
     shard_snapshot(
-        State(state),
+        Extension(state),
         Extension(connection),
         headers,
         Path(crate::databases::DEFAULT_DATABASE.to_string()),

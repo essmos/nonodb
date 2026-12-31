@@ -12,7 +12,7 @@ use crate::{Store, MAX_DBS};
 use serde_json::{json, Value};
 
 const MANIFEST: &str = "manifest.json";
-const INTERNAL_SKIPPED: &[&str] = &[".node/", "lock.mdb"];
+const INTERNAL_SKIPPED: &[&str] = &[".node/", "lock.mdb", ".compact.lock"];
 
 #[derive(Default, Clone)]
 pub struct Filters {
@@ -718,7 +718,15 @@ pub fn filter_single_collection(
 }
 
 fn remove_internal(path: &Path) {
-    let _ = std::fs::remove_file(path.join("lock.mdb"));
+    for name in [
+        "lock.mdb",
+        ".compact.lock",
+        "data.mdb.before-compact",
+        "data.mdb.compacting",
+        ".timeseries-compact-requested",
+    ] {
+        let _ = std::fs::remove_file(path.join(name));
+    }
     let _ = std::fs::remove_dir_all(path.join(".node"));
 }
 
@@ -791,7 +799,13 @@ fn copy_tree(
     for entry in std::fs::read_dir(source).map_err(|e| e.to_string())? {
         let entry = entry.map_err(|e| e.to_string())?;
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name == ".node" || name == "lock.mdb" {
+        if name == ".node"
+            || name == "lock.mdb"
+            || name == ".compact.lock"
+            || name == "data.mdb.compacting"
+            || name.starts_with("data.mdb.before-")
+            || name.starts_with(".timeseries-compact-requested")
+        {
             continue;
         }
         let from = entry.path();

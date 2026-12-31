@@ -9,7 +9,7 @@
 use std::time::Instant;
 
 use axum::{
-    extract::{Path, State},
+    extract::Path,
     http::{HeaderMap, StatusCode},
     Extension, Json,
 };
@@ -168,7 +168,7 @@ fn finish<T>(
 }
 
 pub async fn summary(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
 ) -> AuthResponse {
@@ -235,7 +235,7 @@ pub async fn summary(
 }
 
 pub async fn create_principal(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
     Json(body): Json<PrincipalBody>,
@@ -276,7 +276,7 @@ pub async fn create_principal(
 }
 
 pub async fn update_principal(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
     Path(name): Path<String>,
@@ -313,7 +313,7 @@ pub async fn update_principal(
 }
 
 pub async fn delete_principal(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
     Path(name): Path<String>,
@@ -356,7 +356,7 @@ pub async fn delete_principal(
 }
 
 pub async fn create_token(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
     Json(body): Json<TokenBody>,
@@ -404,7 +404,7 @@ pub async fn create_token(
 }
 
 pub async fn update_token(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
     Path(kid): Path<String>,
@@ -441,7 +441,7 @@ pub async fn update_token(
 }
 
 pub async fn create_certificate(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
     Json(body): Json<CertificateBody>,
@@ -491,7 +491,7 @@ pub async fn create_certificate(
 }
 
 pub async fn update_certificate(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
     Path(fingerprint): Path<String>,

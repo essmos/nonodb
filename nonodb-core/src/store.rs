@@ -369,7 +369,14 @@ pub const COMPACT_BACKUP_FILE: &str = "data.mdb.before-compact";
 /// Verified compacted copy staged next to the live file.
 pub const COMPACT_STAGING_FILE: &str = "data.mdb.compacting";
 /// Persistent flock file serializing offline compactions of one directory.
-const COMPACT_LOCK_FILE: &str = ".compact.lock";
+///
+/// Compaction and recovery take it exclusively; an open `Store` keeps it
+/// shared for the lifetime of the environment, so a live daemon is protected
+/// from a file swap by `nonodb-cli compact` or startup recovery.
+pub const COMPACT_LOCK_FILE: &str = ".compact.lock";
+
+/// Prefix of the temporary files used to atomically replace the request marker.
+pub const COMPACT_REQUEST_TMP_PREFIX: &str = ".timeseries-compact-requested.tmp.";
 
 const LMDB_MAGIC: u32 = 0xBEEFC0DE;
 const LMDB_DATA_VERSION: u32 = 1;
@@ -379,7 +386,7 @@ const LMDB_PAGE_HDR_MIN: usize = 16;
 /// True when the directory contains a database file or compaction artifacts
 /// that need to be considered during startup discovery/recovery.
 pub fn has_database_artifacts(data: &Path) -> bool {
-    [
+    if [
         "data.mdb",
         COMPACT_BACKUP_FILE,
         COMPACT_STAGING_FILE,
@@ -387,6 +394,17 @@ pub fn has_database_artifacts(data: &Path) -> bool {
     ]
     .iter()
     .any(|name| data.join(name).is_file())
+    {
+        return true;
+    }
+    std::fs::read_dir(data).is_ok_and(|entries| {
+        entries.filter_map(std::result::Result::ok).any(|entry| {
+            entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| name.starts_with(COMPACT_REQUEST_TMP_PREFIX))
+        })
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -495,6 +513,12 @@ fn parse_meta_page(page: &[u8]) -> std::result::Result<ParsedMetaPage, String> {
 fn validate_lmdb_header(path: &Path) -> Result<u64> {
     let mut file = File::open(path)?;
     let file_len = file.metadata()?.len();
+    if file_len == 0 {
+        return Err(Error::Query(format!(
+            "{} is empty or too short to be an LMDB file (0 bytes); if this database was never initialized, removing the empty data.mdb is safe",
+            path.display()
+        )));
+    }
     if file_len < LMDB_PAGE_HDR_MIN as u64 {
         return Err(Error::Query(format!(
             "{} is empty or too short to be an LMDB file ({file_len} bytes)",
@@ -695,24 +719,29 @@ fn sync_dir(data: &Path) -> Result<()> {
     Ok(())
 }
 
+fn open_compaction_lock_file(data: &Path) -> Result<(File, std::path::PathBuf)> {
+    let path = data.join(COMPACT_LOCK_FILE);
+    let file = OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(&path)?;
+    Ok((file, path))
+}
+
 struct CompactionLock {
     file: File,
 }
 
 impl CompactionLock {
     fn acquire(data: &Path) -> Result<Self> {
-        let path = data.join(COMPACT_LOCK_FILE);
-        let file = OpenOptions::new()
-            .create(true)
-            .read(true)
-            .write(true)
-            .truncate(false)
-            .open(&path)?;
+        let (file, path) = open_compaction_lock_file(data)?;
         match fs2::FileExt::try_lock_exclusive(&file) {
             Ok(()) => Ok(Self { file }),
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                 Err(Error::Query(format!(
-                    "another compaction is already running for {} (lock {} is held)",
+                    "another compaction is already running or the database is open for {} (lock {} is held)",
                     data.display(),
                     path.display()
                 )))
@@ -725,6 +754,65 @@ impl CompactionLock {
 impl Drop for CompactionLock {
     fn drop(&mut self) {
         let _ = fs2::FileExt::unlock(&self.file);
+    }
+}
+
+/// Shared lock held by an open `Store` for its lifetime.
+///
+/// It lets compactions/recovery detect a live environment instead of swapping
+/// the file underneath an open LMDB mapping (which would leave the process
+/// writing to an unlinked inode).
+struct SharedStoreLock {
+    file: File,
+}
+
+impl SharedStoreLock {
+    fn acquire(data: &Path) -> Result<Self> {
+        let (file, path) = open_compaction_lock_file(data)?;
+        Self::lock(file, data, &path)
+    }
+
+    fn lock(file: File, data: &Path, path: &Path) -> Result<Self> {
+        match fs2::FileExt::try_lock_shared(&file) {
+            Ok(()) => Ok(Self { file }),
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                Err(Error::Query(format!(
+                    "cannot open {}: a compaction is in progress (lock {} is held exclusively)",
+                    data.display(),
+                    path.display()
+                )))
+            }
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// Shared lock for read-only inspection without creating a lock file in
+    /// directories that were never written (for example backup images).
+    fn acquire_existing(data: &Path) -> Result<Option<Self>> {
+        let path = data.join(COMPACT_LOCK_FILE);
+        let file = match OpenOptions::new().read(true).write(true).open(&path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        Self::lock(file, data, &path).map(Some)
+    }
+}
+
+impl Drop for SharedStoreLock {
+    fn drop(&mut self) {
+        let _ = fs2::FileExt::unlock(&self.file);
+    }
+}
+
+fn is_busy_mount_error(error: &std::io::Error) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        error.raw_os_error() == Some(libc::EBUSY)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        error.raw_os_error() == Some(16)
     }
 }
 
@@ -835,18 +923,37 @@ fn drop_file_cache(_file: &File) {}
 /// header (and, for a promoted backup/staged file, a readable meta database).
 /// It never deletes the last valid copy, and it never lets a missing or empty
 /// `data.mdb` be silently re-initialized as a brand-new empty database.
-fn recover_interrupted_compaction(data: &Path) -> Result<()> {
-    let source = data.join("data.mdb");
+pub fn recover_interrupted_compaction(data: &Path) -> Result<()> {
     let backup = data.join(COMPACT_BACKUP_FILE);
     let tmp = data.join(COMPACT_STAGING_FILE);
     // Recovery mutates the same files a compactor swaps. Serialize it with the
     // compaction lock whenever artifacts exist so a concurrent compaction
-    // cannot be mistaken for a crashed one.
-    let _lock = if backup.exists() || tmp.exists() {
-        Some(CompactionLock::acquire(data)?)
-    } else {
-        None
-    };
+    // cannot be mistaken for a crashed one. A lock held by a live daemon or
+    // compactor is reported as "in use" instead of being treated as a crash.
+    if backup.exists() || tmp.exists() {
+        let lock = CompactionLock::acquire(data).map_err(|error| match error {
+            Error::Query(message) if message.contains("lock") && message.contains("held") => {
+                Error::Query(format!(
+                    "cannot recover interrupted compaction in {}: {}; stop the running compactor or daemon and retry",
+                    data.display(),
+                    message
+                ))
+            }
+            other => other,
+        })?;
+        let result = recover_interrupted_compaction_locked(data);
+        drop(lock);
+        return result;
+    }
+    recover_interrupted_compaction_locked(data)
+}
+
+/// Recovery body that must only run while holding the exclusive compaction
+/// lock (or when no backup/staged artifact exists). It never touches the lock.
+fn recover_interrupted_compaction_locked(data: &Path) -> Result<()> {
+    let source = data.join("data.mdb");
+    let backup = data.join(COMPACT_BACKUP_FILE);
+    let tmp = data.join(COMPACT_STAGING_FILE);
     let source_valid = source.is_file() && validate_lmdb_header(&source).is_ok();
     let mut changed = false;
     if !source_valid {
@@ -878,8 +985,16 @@ fn recover_interrupted_compaction(data: &Path) -> Result<()> {
                 tmp.display()
             )));
         } else if source.exists() {
+            let len = std::fs::metadata(&source)
+                .map(|meta| meta.len())
+                .unwrap_or(0);
+            let hint = if len == 0 {
+                "; if this database was never initialized, removing the empty data.mdb is safe"
+            } else {
+                ""
+            };
             return Err(Error::Query(format!(
-                "{} exists but is empty, truncated or not a valid LMDB file; refusing to initialize an empty database",
+                "{} exists but is empty, truncated or not a valid LMDB file; refusing to initialize an empty database{hint}",
                 source.display()
             )));
         }
@@ -929,6 +1044,10 @@ fn compact_data_dir_inner(data: &Path, failpoint: Option<&str>) -> Result<Compac
         )));
     }
     let _lock = CompactionLock::acquire(data)?;
+    // Recover an interrupted swap (for example a crash after moving data.mdb
+    // to data.mdb.before-compact) before treating a missing data.mdb as a
+    // failed compaction attempt.
+    recover_interrupted_compaction_locked(data)?;
     let source = data.join("data.mdb");
     if !source.is_file() {
         return Err(Error::Query(format!("{} has no data.mdb", data.display())));
@@ -993,7 +1112,16 @@ fn compact_data_dir_inner(data: &Path, failpoint: Option<&str>) -> Result<Compac
     if backup.exists() {
         std::fs::remove_file(&backup)?;
     }
-    std::fs::rename(&source, &backup)?;
+    if let Err(error) = std::fs::rename(&source, &backup) {
+        let _ = std::fs::remove_file(&tmp);
+        if is_busy_mount_error(&error) {
+            return Err(Error::Query(format!(
+                "cannot compact {}: data.mdb is a mount point or busy ({error}); bind-mounted database files cannot be swapped atomically",
+                data.display()
+            )));
+        }
+        return Err(error.into());
+    }
     sync_dir(data)?;
     compaction_failpoint(failpoint, "after-backup-rename")?;
     if let Err(error) = std::fs::rename(&tmp, &source) {
@@ -1157,6 +1285,9 @@ pub struct Store {
     /// would skip its `force_sync` and keep `relaxed` commits in the page cache
     /// indefinitely.
     unsynced: AtomicU64,
+    /// Shared compaction lock held while this environment is open. Declared
+    /// last so it is released only after the LMDB environment is dropped.
+    _compaction_lock: Option<SharedStoreLock>,
 }
 
 thread_local! {
@@ -1339,6 +1470,7 @@ impl Store {
             SyncPolicy::Interval => EnvFlags::NO_SYNC,
             SyncPolicy::PerCommit => EnvFlags::NO_META_SYNC,
         };
+        let compaction_lock = SharedStoreLock::acquire(path)?;
         let env = unsafe {
             EnvOpenOptions::new()
                 .flags(flags)
@@ -1360,6 +1492,7 @@ impl Store {
             storage_stats_cache: Mutex::new(None),
             policy,
             unsynced: AtomicU64::new(0),
+            _compaction_lock: Some(compaction_lock),
         };
         sharded_test_bootstrap(path)?;
         store.ensure_timeseries_bucket_indexes()?;
@@ -1411,6 +1544,7 @@ impl Store {
             storage_stats_cache: Mutex::new(None),
             policy: SyncPolicy::PerCommit,
             unsynced: AtomicU64::new(0),
+            _compaction_lock: None,
         })
     }
 
@@ -1420,6 +1554,7 @@ impl Store {
     /// handle; verification reads those databases directly when present.
     pub fn open_read_only(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
+        let compaction_lock = SharedStoreLock::acquire_existing(path)?;
         // SAFETY: read-only mapping; the environment is not modified.
         let env = unsafe {
             EnvOpenOptions::new()
@@ -1448,6 +1583,7 @@ impl Store {
             storage_stats_cache: Mutex::new(None),
             policy: SyncPolicy::PerCommit,
             unsynced: AtomicU64::new(0),
+            _compaction_lock: compaction_lock,
         })
     }
 
@@ -7187,6 +7323,75 @@ mod tests {
             error.contains("empty, truncated or not a valid LMDB file"),
             "unexpected error: {error}"
         );
+        assert!(
+            error.contains("removing the empty data.mdb is safe"),
+            "missing init hint: {error}"
+        );
+    }
+
+    #[test]
+    fn recovery_reports_busy_lock_instead_of_treating_live_owner_as_crash() {
+        let dir = tempfile::tempdir().unwrap();
+        compaction_fixture(dir.path());
+        let source = dir.path().join("data.mdb");
+        let backup = dir.path().join(super::COMPACT_BACKUP_FILE);
+        std::fs::rename(&source, &backup).unwrap();
+        std::fs::write(dir.path().join(super::COMPACT_REQUEST_FILE), b"{}").unwrap();
+
+        let lock = std::fs::OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(dir.path().join(super::COMPACT_LOCK_FILE))
+            .unwrap();
+        fs2::FileExt::lock_exclusive(&lock).unwrap();
+
+        let error = super::recover_interrupted_compaction(dir.path())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("cannot recover interrupted compaction"),
+            "unexpected error: {error}"
+        );
+        assert!(
+            error.contains("another compaction is already running"),
+            "unexpected error: {error}"
+        );
+        assert!(!source.exists(), "busy recovery must not touch artifacts");
+        assert!(backup.exists(), "busy recovery must keep the backup");
+
+        let error = match super::Store::open(dir.path()) {
+            Ok(_) => panic!("Store::open must not recover while the lock is held"),
+            Err(error) => error.to_string(),
+        };
+        assert!(
+            error.contains("cannot recover interrupted compaction"),
+            "unexpected error: {error}"
+        );
+
+        fs2::FileExt::unlock(&lock).unwrap();
+        drop(lock);
+        super::recover_interrupted_compaction(dir.path()).unwrap();
+        assert!(source.exists());
+        assert!(!backup.exists());
+        assert_compaction_fixture_intact(dir.path(), "after lock released");
+    }
+
+    #[test]
+    fn compact_data_dir_recovers_missing_source_from_verified_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        compaction_fixture(dir.path());
+        let source = dir.path().join("data.mdb");
+        let backup = dir.path().join(super::COMPACT_BACKUP_FILE);
+        std::fs::rename(&source, &backup).unwrap();
+        std::fs::write(dir.path().join(super::COMPACT_REQUEST_FILE), b"{}").unwrap();
+
+        let report = super::compact_data_dir(dir.path()).unwrap();
+        assert!(report.after_bytes > 0);
+        assert!(source.is_file());
+        assert!(!backup.exists());
+        assert_compaction_fixture_intact(dir.path(), "after S2 recovery compaction");
     }
 
     #[test]
