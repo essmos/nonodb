@@ -3029,7 +3029,7 @@ fn try_execute_inner(
                 let collection = cached_sharded(store.env().path(), coll)?;
                 let mut shards = std::collections::BTreeSet::new();
                 for doc in docs {
-                    let Some(id) = doc.get("_id").and_then(Value::as_str) else {
+                    let Some(id) = doc.get("_id").and_then(nonodb_core::id::key_from_value) else {
                         return Err(unsupported_op_error("write_batch", &catalog).with_details(
                             json!({
                                 "operation": "write_batch",
@@ -3042,7 +3042,7 @@ fn try_execute_inner(
                             }),
                         ));
                     };
-                    shards.insert(collection.shard_for(id));
+                    shards.insert(collection.shard_for(&id));
                 }
                 if shards.len() > 1 {
                     return Err(unsupported_op_error("write_batch", &catalog).with_details(
@@ -3074,7 +3074,7 @@ fn try_execute_inner(
                 let _ = drain_sharded_events(store, coll);
                 Ok(Some(json!({
                     "results": [{
-                        "inserted_ids": ids.into_iter().map(Value::String).collect::<Vec<_>>()
+                        "inserted_ids": ids,
                     }]
                 })))
             }
@@ -3851,7 +3851,7 @@ fn try_execute_inner(
             if let Some(reserved) = reserved {
                 publish_stream_seq(store, &reserved, true)?;
             }
-            json!({ "inserted_id": requested_id.unwrap_or(Value::String(id)) })
+            json!({ "inserted_id": requested_id.unwrap_or(id) })
         }
         Request::InsertMany {
             docs, request_id, ..
@@ -3870,7 +3870,7 @@ fn try_execute_inner(
             };
             publish_stream_seqs(store, &reserved)?;
             json!({
-                "inserted_ids": ids.into_iter().map(Value::String).collect::<Vec<_>>()
+                "inserted_ids": ids
             })
         }
         Request::Update {
@@ -3915,13 +3915,13 @@ fn try_execute_inner(
                 let _ = drain_sharded_events(store, coll);
                 return Ok(Some(out));
             }
-            if *upsert {
-                return Err(ApiError::from(nonodb_core::Error::CrossShard(
-                    "upsert needs an exact `_id` and a single shard".into(),
-                )));
-            }
-            let n = collection.update(filter, update, *multi)?;
-            json!({ "matched": n, "modified": n, "upserted_id": Value::Null })
+            let outcome =
+                collection.update_with_options(filter, update, *multi, *upsert, array_filters)?;
+            json!({
+                "matched": outcome.matched,
+                "modified": outcome.modified,
+                "upserted_id": outcome.upserted_id,
+            })
         }
         Request::Delete { filter, multi, .. } => {
             json!({ "deleted": collection.delete(filter, *multi)? })
@@ -4150,8 +4150,11 @@ fn try_execute_inner(
                 return Ok(Some(out));
             }
             let catalog = collection.catalog();
-            if let Some(id) = filter.get("_id").and_then(Value::as_str) {
-                let shard = collection.route_shard(id);
+            if let Some(id) = filter
+                .get("_id")
+                .and_then(nonodb_core::id::key_from_value)
+            {
+                let shard = collection.route_shard(&id);
                 let query = FindQuery {
                     filter: filter.clone(),
                     sort: sort.clone(),

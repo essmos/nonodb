@@ -90,7 +90,7 @@ fn sharded_point_ops_and_scatter_find() {
 }
 
 #[test]
-fn sharded_exact_id_update_upserts_on_one_shard_and_refuses_unanchored_upsert() {
+fn sharded_upserts_route_exact_id_and_unanchored_defaults() {
     let root = tempfile::tempdir().unwrap();
     let docs = ShardedCollection::create(root.path(), "docs", options(3)).unwrap();
 
@@ -103,7 +103,10 @@ fn sharded_exact_id_update_upserts_on_one_shard_and_refuses_unanchored_upsert() 
             &[],
         )
         .unwrap();
-    assert_eq!(outcome.upserted_id.as_deref(), Some("upserted"));
+    assert_eq!(
+        outcome.upserted_id.as_ref().and_then(Value::as_str),
+        Some("upserted")
+    );
     assert_eq!(outcome.matched, 0);
     assert_eq!(
         docs.find_by_key("upserted").unwrap().unwrap()["v"],
@@ -111,50 +114,150 @@ fn sharded_exact_id_update_upserts_on_one_shard_and_refuses_unanchored_upsert() 
     );
     assert_eq!(docs.count(&json!({})).unwrap(), 1);
 
-    let error = docs
+    // An unanchored upsert generates a UUID string and routes to its shard.
+    let unanchored = docs
         .update_with_options(
-            &json!({"v": 7}),
+            &json!({"v": 7, "kind": "unanchored"}),
             &json!({"$set": {"v": 8}}),
             false,
             true,
             &[],
         )
-        .unwrap_err();
-    assert!(
-        matches!(&error, Error::CrossShard(reason) if reason.contains("exact `_id`")),
-        "unexpected error: {error}"
+        .unwrap();
+    let generated = unanchored
+        .upserted_id
+        .as_ref()
+        .and_then(Value::as_str)
+        .expect("unanchored upsert generates a string id");
+    assert!(!generated.is_empty());
+    assert_eq!(
+        docs.find(&FindQuery {
+            filter: json!({"kind": "unanchored"}),
+            ..Default::default()
+        })
+        .unwrap()
+        .len(),
+        1
     );
-    assert_eq!(docs.count(&json!({})).unwrap(), 1);
+
+    // The wire caller can supply an ObjectId default and gets that exact id back.
+    let oid = json!({"$oid": "0000000000000000000000aa"});
+    let anchored = docs
+        .update_with_options_with_id(
+            &json!({"kind": "oid-upsert"}),
+            &json!({"$set": {"v": 9}}),
+            false,
+            true,
+            &[],
+            Some(&oid),
+        )
+        .unwrap();
+    assert_eq!(anchored.upserted_id.as_ref(), Some(&oid));
+    let found = docs
+        .find(&FindQuery {
+            filter: json!({"_id": oid}),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0]["_id"], oid);
+    assert_eq!(docs.count(&json!({})).unwrap(), 3);
+
+    // A non-exact `_id` predicate is still refused for an upsert.
+    let error = docs
+        .update_with_options(
+            &json!({"_id": {"$in": ["a", "b"]}}),
+            &json!({"$set": {"v": 10}}),
+            false,
+            true,
+            &[],
+        )
+        .unwrap_err();
+    assert!(matches!(error, Error::InvalidId), "unexpected error: {error}");
 }
 
 #[test]
-fn sharded_insert_refuses_object_id_id_before_writing() {
+fn sharded_object_id_id_roundtrips_and_mixes_with_string_ids() {
     let root = tempfile::tempdir().unwrap();
     let docs = ShardedCollection::create(root.path(), "docs", options(3)).unwrap();
     let object_id = json!({"$oid": "000000000000000000000001"});
+    let second_oid = json!({"$oid": "ffffffffffffffffffffffff"});
 
-    let error = docs
+    let inserted = docs
         .insert_one(json!({"_id": object_id.clone(), "v": 1}))
-        .unwrap_err();
-    assert!(
-        matches!(&error, Error::InvalidId),
-        "unexpected error: {error}"
-    );
-    assert_eq!(docs.count(&json!({})).unwrap(), 0);
+        .unwrap();
+    assert_eq!(inserted, object_id);
+    assert_eq!(docs.count(&json!({})).unwrap(), 1);
+    let key = nonodb_core::id::key_from_value(&object_id).expect("object id key");
+    assert_eq!(docs.find_by_key(&key).unwrap().unwrap()["_id"], object_id);
 
-    // A mixed batch is refused during routing, before any shard commits.
+    // Mixed string/ObjectId batch preserves BSON order: strings before ObjectIds.
     let batch = vec![
-        json!({"_id": "string-id", "v": 1}),
-        json!({"_id": object_id, "v": 2}),
+        json!({"_id": "string-id", "v": 2}),
+        json!({"_id": second_oid.clone(), "v": 3}),
     ];
-    let error = docs
-        .insert_many_with_request(&batch, Some("object-id-batch"))
-        .unwrap_err();
-    assert!(
-        matches!(&error, Error::InvalidId),
-        "unexpected error: {error}"
+    let ids = docs.insert_many(&batch).unwrap();
+    assert_eq!(ids, vec![Value::String("string-id".into()), second_oid.clone()]);
+    let sorted = docs
+        .find(&FindQuery {
+            filter: json!({}),
+            sort: vec![("_id".into(), 1)],
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(sorted.len(), 3);
+    assert_eq!(sorted[0]["_id"], json!("string-id"));
+    assert_eq!(sorted[1]["_id"], object_id);
+    assert_eq!(sorted[2]["_id"], second_oid);
+
+    // `$in` over mixed types routes to both shards and finds each document.
+    let found = docs
+        .find(&FindQuery {
+            filter: json!({"_id": {"$in": ["string-id", object_id.clone()]}}),
+            sort: vec![("_id".into(), 1)],
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(found.len(), 2);
+
+    // Update and delete by ObjectId route to the owning shard.
+    assert_eq!(
+        docs.update(
+            &json!({"_id": object_id.clone()}),
+            &json!({"$set": {"v": 11}}),
+            false
+        )
+        .unwrap(),
+        1
     );
-    assert_eq!(docs.count(&json!({})).unwrap(), 0);
+    let updated = docs
+        .find(&FindQuery {
+            filter: json!({"_id": object_id.clone()}),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(updated[0]["v"], 11);
+
+    let aggregated = docs
+        .aggregate(&[json!({"$match": {"_id": object_id.clone()}})])
+        .unwrap();
+    assert_eq!(aggregated.len(), 1);
+    assert_eq!(aggregated[0]["v"], 11);
+
+    assert_eq!(
+        docs.delete(&json!({"_id": object_id.clone()}), false)
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        docs.find(&FindQuery {
+            filter: json!({"_id": object_id}),
+            ..Default::default()
+        })
+        .unwrap()
+        .len(),
+        0
+    );
 }
 
 #[test]
@@ -1220,8 +1323,9 @@ fn sharded_insert_assigns_ids_like_the_single_collection_path() {
     let root = tempfile::tempdir().unwrap();
     let docs = ShardedCollection::create(root.path(), "docs", options(2)).unwrap();
     let id = docs.insert_one(json!({"v": 1})).unwrap();
+    let id = id.as_str().expect("generated string id");
     assert!(!id.is_empty());
-    assert_eq!(docs.find_by_key(&id).unwrap().unwrap()["v"], 1);
+    assert_eq!(docs.find_by_key(id).unwrap().unwrap()["v"], 1);
 
     let ids = docs
         .insert_many(&[json!({"v": 2}), json!({"v": 3})])
@@ -1229,7 +1333,8 @@ fn sharded_insert_assigns_ids_like_the_single_collection_path() {
     assert_eq!(ids.len(), 2);
     assert_eq!(docs.count(&json!({})).unwrap(), 3);
     for id in ids {
-        assert!(docs.find_by_key(&id).unwrap().is_some());
+        let id = id.as_str().expect("generated string id");
+        assert!(docs.find_by_key(id).unwrap().is_some());
     }
 }
 
@@ -1961,7 +2066,10 @@ fn sharded_find_and_modify_is_shard_atomic_and_upserts() {
             projection: None,
         })
         .unwrap();
-    assert_eq!(upsert.upserted_id.as_deref(), Some("fm-new"));
+    assert_eq!(
+        upsert.upserted_id.as_ref().and_then(Value::as_str),
+        Some("fm-new")
+    );
     assert_eq!(sharded.find_by_key("fm-new").unwrap().unwrap()["v"], 9);
 
     let generated = sharded
@@ -1977,7 +2085,8 @@ fn sharded_find_and_modify_is_shard_atomic_and_upserts() {
         })
         .unwrap();
     let id = generated.upserted_id.expect("upsert assigns an id");
-    assert_eq!(sharded.find_by_key(&id).unwrap().unwrap()["v"], 11);
+    let key = nonodb_core::id::key_from_value(&id).expect("valid id");
+    assert_eq!(sharded.find_by_key(&key).unwrap().unwrap()["v"], 11);
 
     let removed = sharded
         .find_and_modify(&nonodb_core::FindAndModifyOptions {

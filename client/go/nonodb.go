@@ -66,7 +66,7 @@ type UpdateOptions struct {
 type UpdateResult struct {
 	Matched    int64   `json:"matched"`
 	Modified   int64   `json:"modified"`
-	UpsertedID *string `json:"upserted_id"`
+	UpsertedID any `json:"upserted_id"`
 }
 
 // SortField is one sort key in a FindQuery.

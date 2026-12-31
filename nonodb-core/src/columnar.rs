@@ -11251,7 +11251,7 @@ pub(crate) fn update_with_changes(
             UpdateOutcome {
                 matched: 0,
                 modified: 0,
-                upserted_id: Some(id),
+                upserted_id: Some(crate::id::value_from_key(&id)),
                 moved: Vec::new(),
             },
             plan.changed,
@@ -13265,7 +13265,10 @@ mod tests {
             projection: None,
         };
         let outcome = coll.find_and_modify(&upsert).unwrap();
-        assert_eq!(outcome.upserted_id.as_deref(), Some("upserted"));
+        assert_eq!(
+            outcome.upserted_id.as_ref().and_then(Value::as_str),
+            Some("upserted")
+        );
         assert_eq!(outcome.value.as_ref().unwrap()["value"], 9);
         upsert.new = false;
         let removed = {

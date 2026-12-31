@@ -6922,8 +6922,9 @@ mod tests {
             )
             .unwrap();
         let upserted = out.upserted_id.expect("upserted id");
+        let upserted_key = crate::id::key_from_value(&upserted).expect("valid upserted id");
         assert_eq!(c.count(&json!({})).unwrap(), 4);
-        let doc = c.find_by_key(&upserted).unwrap().unwrap();
+        let doc = c.find_by_key(&upserted_key).unwrap().unwrap();
         assert_eq!(doc["value"], json!(1));
         assert_eq!(doc["device"]["id"], json!("zzz"));
 
@@ -8402,7 +8403,10 @@ mod tests {
             "device": {"id": "a"}
         }});
         let upserted = c.find_and_modify(&opts(&filter, &update, true)).unwrap();
-        assert_eq!(upserted.upserted_id.as_deref(), Some("custom-ts-id"));
+        assert_eq!(
+            upserted.upserted_id.as_ref().and_then(Value::as_str),
+            Some("custom-ts-id")
+        );
         assert_eq!(c.count(&json!({"level": 9})).unwrap(), 1);
     }
 

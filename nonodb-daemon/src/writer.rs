@@ -615,7 +615,11 @@ fn emit_by_id(
     config: &events::EventConfig,
     replication: &mut ReplicationContext,
 ) -> Result<(), ApiError> {
-    let after = target.find_one_stored_in(&*wtxn, &json!({ "_id": id }), None)?;
+    let after = target.find_one_stored_in(
+        &*wtxn,
+        &json!({ "_id": id::value_from_key(id) }),
+        None,
+    )?;
     emit_event(
         store,
         wtxn,
@@ -1945,7 +1949,7 @@ fn execute(
                     replication,
                 )?;
             }
-            let inserted_id = inserted_id.unwrap_or(Value::String(id));
+            let inserted_id = inserted_id.unwrap_or_else(|| id::value_from_key(&id));
             Ok(json!({ "inserted_id": inserted_id }))
         }
         WriteReq::InsertMany {
@@ -1974,7 +1978,7 @@ fn execute(
             }
             let inserted_ids = ids
                 .iter()
-                .map(|id| Value::String(id.clone()))
+                .map(|id| id::value_from_key(id))
                 .collect::<Vec<_>>();
             if let Some(config) = &config {
                 for id in &ids {
@@ -2062,13 +2066,18 @@ fn execute(
             )?;
             if let Some(config) = &config {
                 if let Some(id) = &out.upserted_id {
+                    let key = id::key_from_value(id).ok_or_else(|| ApiError {
+                        code: "invalid_id".into(),
+                        message: "upserted document has no valid _id".into(),
+                        details: None,
+                    })?;
                     emit_by_id(
                         store,
                         wtxn,
                         &c,
                         coll,
                         "insert",
-                        id,
+                        &key,
                         None,
                         config,
                         replication,
@@ -2178,26 +2187,29 @@ fn execute(
             let out = c.find_and_modify_txn_with_id(wtxn, &opts, default_id.as_ref())?;
             if let Some(config) = &config {
                 if let Some(id) = &out.upserted_id {
+                    let key = id::key_from_value(id).ok_or_else(|| ApiError {
+                        code: "invalid_id".into(),
+                        message: "upserted document has no valid _id".into(),
+                        details: None,
+                    })?;
                     emit_by_id(
                         store,
                         wtxn,
                         &c,
                         coll,
                         "insert",
-                        id,
+                        &key,
                         None,
                         config,
                         replication,
                     )?;
                 } else if let Some(before) = &before {
-                    let id = before
-                        .get("_id")
-                        .and_then(Value::as_str)
-                        .ok_or_else(|| ApiError {
-                            code: "invalid_id".into(),
-                            message: "document has no string _id".into(),
-                            details: None,
-                        })?;
+                    let id = id::key_from_document(before).ok_or_else(|| ApiError {
+                        code: "invalid_id".into(),
+                        message: "document has no valid _id".into(),
+                        details: None,
+                    })?;
+                    let id = id.as_str();
                     if *remove {
                         emit_event(
                             store,

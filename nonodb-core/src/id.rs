@@ -54,6 +54,18 @@ pub fn object_id_from_key(key: &str) -> Option<Value> {
     Some(bson_types::object_id_value(bson_types::ObjectId(bytes)))
 }
 
+/// Converts an internal key back to the caller-visible `_id` value.
+///
+/// String keys stay strings; ObjectId keys become the canonical Extended JSON
+/// `{"$oid": "..."}` value, which the wire layer maps to BSON ObjectId.
+pub fn value_from_key(key: &str) -> Value {
+    if is_object_id_key(key) {
+        object_id_from_key(key).unwrap_or(Value::Null)
+    } else {
+        Value::String(key.to_string())
+    }
+}
+
 /// Rejects user string IDs that would collide with the ObjectId key namespace.
 pub fn validate_string_key(value: &str) -> Result<()> {
     if value.starts_with(OBJECT_ID_KEY_PREFIX) {

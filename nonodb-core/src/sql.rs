@@ -411,13 +411,14 @@ impl InsertSql {
                 path::set(&mut doc, column, value.resolve(params)?)?;
             }
             let id = c.insert_one_txn(wtxn, doc)?;
-            if let Some(after) = c.find_one_in(&*wtxn, &json!({ "_id": id }), None)? {
+            let id_value = crate::id::value_from_key(&id);
+            if let Some(after) = c.find_one_in(&*wtxn, &json!({ "_id": id_value }), None)? {
                 c.append_change_event_as(wtxn, event_coll, "insert", &id, None, Some(&after))?;
                 if let Some(items) = &self.returning {
                     returned.push(returning_row(items, &after, params)?);
                 }
             }
-            inserted_ids.push(id);
+            inserted_ids.push(id_value);
         }
         let mut result = json!({
             "inserted": inserted_ids.len(),
@@ -752,8 +753,11 @@ impl DeleteSql {
 }
 
 fn shards_for_filter(c: &ShardedCollection, filter: &Value) -> Vec<usize> {
-    if let Some(id) = filter.get("_id").and_then(Value::as_str) {
-        return vec![c.route_shard(id)];
+    if let Some(id) = filter
+        .get("_id")
+        .and_then(crate::id::key_from_value)
+    {
+        return vec![c.route_shard(&id)];
     }
     if let Some(ids) = filter
         .get("_id")
@@ -762,8 +766,8 @@ fn shards_for_filter(c: &ShardedCollection, filter: &Value) -> Vec<usize> {
     {
         let mut shards: Vec<usize> = ids
             .iter()
-            .filter_map(Value::as_str)
-            .map(|id| c.route_shard(id))
+            .filter_map(crate::id::key_from_value)
+            .map(|id| c.route_shard(&id))
             .collect();
         shards.sort_unstable();
         shards.dedup();

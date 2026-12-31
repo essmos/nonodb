@@ -97,7 +97,7 @@ export interface WatchOptions {
 export interface UpdateResult {
   matched: number;
   modified: number;
-  upserted_id: string | null;
+  upserted_id: string | { $oid: string } | null;
 }
 
 export class NonoDBError extends Error {

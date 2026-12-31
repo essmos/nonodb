@@ -382,7 +382,9 @@ fn parse_json(bytes: &[u8]) -> Result<Value> {
 pub struct UpdateOutcome {
     pub matched: usize,
     pub modified: usize,
-    pub upserted_id: Option<String>,
+    /// Caller-visible `_id` of an upserted document: a string or an Extended
+    /// JSON ObjectId (`{"$oid": "..."}`).
+    pub upserted_id: Option<Value>,
     /// `(old_id, new_id)` rows whose time or series changed (time-series only).
     pub moved: Vec<(String, String)>,
 }
@@ -409,7 +411,9 @@ pub struct FindAndModifyOutcome {
     pub value: Option<Value>,
     pub matched: usize,
     pub modified: usize,
-    pub upserted_id: Option<String>,
+    /// Caller-visible `_id` of an upserted document: a string or an Extended
+    /// JSON ObjectId (`{"$oid": "..."}`).
+    pub upserted_id: Option<Value>,
     /// New synthetic `_id` when a time-series update moved the row.
     pub new_id: Option<String>,
 }
@@ -8468,7 +8472,9 @@ impl<'e> Collection<'e> {
             return Ok(UpdateOutcome {
                 matched: report.matched,
                 modified: report.modified,
-                upserted_id: report.upserted_id,
+                upserted_id: report
+                    .upserted_id
+                    .map(|id| id::value_from_key(&id)),
                 moved: report.moved,
             });
         }
@@ -8499,7 +8505,7 @@ impl<'e> Collection<'e> {
             return Ok(UpdateOutcome {
                 matched: 0,
                 modified: 0,
-                upserted_id: Some(id),
+                upserted_id: Some(id::value_from_key(&id)),
                 moved: Vec::new(),
             });
         }
@@ -8743,7 +8749,7 @@ impl<'e> Collection<'e> {
             value,
             matched: 0,
             modified: 0,
-            upserted_id: Some(id),
+            upserted_id: Some(id::value_from_key(&id)),
             new_id: None,
         })
     }
@@ -8832,7 +8838,7 @@ impl<'e> Collection<'e> {
                     return Ok(UpdateOutcome {
                         matched: 0,
                         modified: 0,
-                        upserted_id: Some(id),
+                        upserted_id: Some(id::value_from_key(&id)),
                         moved: Vec::new(),
                     });
                 }
@@ -8990,7 +8996,12 @@ impl<'e> Collection<'e> {
             self.record_history(wtxn, &id, "update", Some(new))?;
             crate::columnar::failpoint("update_after_history")?;
         }
-        if let Some(id) = outcome.upserted_id.as_deref() {
+        if let Some(id) = outcome
+            .upserted_id
+            .as_ref()
+            .and_then(id::key_from_value)
+        {
+            let id = id.as_str();
             if let Some(mut new) = crate::columnar::find_by_id(&*wtxn, self.env, &self.name, id)? {
                 let ttl_at = ttl::take_insert_ttl_with_field(
                     &mut new,
@@ -9206,7 +9217,7 @@ impl<'e> Collection<'e> {
             value,
             matched: 0,
             modified: 0,
-            upserted_id: Some(id),
+            upserted_id: Some(id::value_from_key(&id)),
             new_id: None,
         })
     }
@@ -9340,7 +9351,7 @@ impl<'e> Collection<'e> {
             value,
             matched: 0,
             modified: 0,
-            upserted_id: Some(id.clone()),
+            upserted_id: Some(id::value_from_key(&id)),
             new_id: Some(id),
         })
     }
@@ -14842,21 +14853,26 @@ impl<'e> Collection<'e> {
             }
             for &value in &unique_values {
                 stats.index_entries_read = stats.index_entries_read.saturating_add(1);
-                let (doc, size) = match value.as_str() {
-                    Some(id) if strict_ttl && self.ttl_expired_at(rtxn, id, now)? => (None, 4),
+                let (doc, size) = match crate::id::key_from_value(value) {
+                    Some(id) if strict_ttl && self.ttl_expired_at(rtxn, &id, now)? => (None, 4),
                     Some(id) => {
                         match crate::columnar::find_by_id_cached(
                             rtxn,
                             self.env,
                             &self.name,
-                            id,
+                            &id,
                             &mut point_cache,
                         )? {
                             Some(doc) => {
                                 if id_only {
                                     stats.bytes_read =
                                         stats.bytes_read.saturating_add(id.len() as u64);
-                                    (Some(serde_json::json!({"_id": id})), id.len())
+                                    (
+                                        Some(serde_json::json!({
+                                            "_id": crate::id::value_from_key(&id)
+                                        })),
+                                        id.len(),
+                                    )
                                 } else {
                                     stats.documents_read = stats.documents_read.saturating_add(1);
                                     size_counter.0 = 0;
@@ -14902,13 +14918,18 @@ impl<'e> Collection<'e> {
             stats.primary = true;
             for &value in &unique_values {
                 stats.index_entries_read = stats.index_entries_read.saturating_add(1);
-                let (doc, size) = match value.as_str() {
-                    Some(id) if strict_ttl && self.ttl_expired_at(rtxn, id, now)? => (None, 4),
+                let (doc, size) = match crate::id::key_from_value(value) {
+                    Some(id) if strict_ttl && self.ttl_expired_at(rtxn, &id, now)? => (None, 4),
                     Some(id) => match self.db.get(rtxn, id.as_bytes())? {
                         Some(bytes) => {
                             if id_only {
                                 stats.bytes_read = stats.bytes_read.saturating_add(id.len() as u64);
-                                (Some(serde_json::json!({"_id": id})), id.len())
+                                (
+                                    Some(serde_json::json!({
+                                        "_id": crate::id::value_from_key(&id)
+                                    })),
+                                    id.len(),
+                                )
                             } else {
                                 stats.documents_read = stats.documents_read.saturating_add(1);
                                 stats.bytes_read =
@@ -19141,7 +19162,7 @@ mod tests {
                 true,
             )
             .unwrap();
-        assert_eq!(out.upserted_id.as_deref(), Some("b"));
+        assert_eq!(out.upserted_id.as_ref().and_then(Value::as_str), Some("b"));
         assert_eq!(
             c.find_one(&json!({"_id": "b"})).unwrap().unwrap(),
             json!({"_id": "b", "tenant": "t", "total": 10})

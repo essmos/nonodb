@@ -2179,8 +2179,10 @@ pub struct FindAndModifyResult {
     pub value: Option<Value>,
     pub matched: u64,
     pub modified: u64,
+    /// Caller-visible `_id` of an upserted document: a string or an Extended
+    /// JSON ObjectId (`{"$oid": "..."}`).
     #[serde(default)]
-    pub upserted_id: Option<String>,
+    pub upserted_id: Option<Value>,
 }
 
 /// Result of an update or upsert.
@@ -2188,8 +2190,10 @@ pub struct FindAndModifyResult {
 pub struct UpdateResult {
     pub matched: u64,
     pub modified: u64,
+    /// Caller-visible `_id` of an upserted document: a string or an Extended
+    /// JSON ObjectId (`{"$oid": "..."}`).
     #[serde(default)]
-    pub upserted_id: Option<String>,
+    pub upserted_id: Option<Value>,
 }
 
 #[cfg(test)]
