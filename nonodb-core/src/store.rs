@@ -560,24 +560,32 @@ fn validate_lmdb_header(path: &Path) -> Result<u64> {
             meta.last_pg
         )));
     }
+    // `mm_last_pg` is the highest page number ever allocated, not the file
+    // length: a page allocated and freed before it was written stays in the
+    // freeDB and the file can end before it (lmdb.h: "Actually the file may be
+    // shorter if the freeDB lists the final pages."). Requiring
+    // `file_len >= (last_pg + 1) * page_size` therefore rejects valid databases
+    // after compaction or bucket sealing; only the pages the header points at
+    // must be inside the file, or the first traversal would touch an unmapped
+    // page beyond EOF.
+    let file_pages = file_len / page_size;
     for (label, root) in [("free", meta.free_root), ("main", meta.main_root)] {
-        if root != invalid_pgno && root > meta.last_pg {
+        if root == invalid_pgno {
+            continue;
+        }
+        if root > meta.last_pg {
             return Err(Error::Query(format!(
                 "{} {label} db root {root} is beyond last page {}",
                 path.display(),
                 meta.last_pg
             )));
         }
-    }
-    let required = (meta.last_pg + 1)
-        .checked_mul(page_size)
-        .ok_or_else(|| Error::Query(format!("{}: page size overflow", path.display())))?;
-    if file_len < required {
-        return Err(Error::Query(format!(
-            "{} is truncated: {file_len} bytes but LMDB meta claims {} pages of {page_size} bytes ({required} bytes)",
-            path.display(),
-            meta.last_pg + 1
-        )));
+        if root >= file_pages {
+            return Err(Error::Query(format!(
+                "{} is truncated: {label} db root page {root} is beyond the {file_pages} pages present in the {file_len}-byte file",
+                path.display()
+            )));
+        }
     }
     Ok(file_len)
 }
@@ -7549,6 +7557,50 @@ mod tests {
             }
         }
         assert_compaction_fixture_intact(dir.path(), "after parallel compactions");
+    }
+
+    #[test]
+    fn store_open_and_compact_accept_valid_database_with_trailing_free_page() {
+        use crate::columnar::{Settings, Storage};
+        use serde_json::json;
+
+        // Sealing a segment-storage collection frees the last allocated LMDB
+        // page in the transaction that allocated it: `mm_last_pg` keeps that
+        // page number while the file ends one page earlier because the page is
+        // listed in the freeDB. That is a valid LMDB state (lmdb.h documents
+        // that the file may be shorter than `mm_last_pg + 1`) and must neither
+        // fail the startup header guard nor the offline compaction pre-check.
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let store = super::Store::open(dir.path()).unwrap();
+            let settings = Settings {
+                storage: Storage::Segment,
+                ..Settings::default()
+            };
+            let coll = store.create_columnar_collection("docs", &settings).unwrap();
+            for index in 0..300 {
+                coll.insert_one(json!({
+                    "_id": format!("id-{index:04}"),
+                    "g": format!("g{}", index % 4),
+                }))
+                .unwrap();
+            }
+            store.seal_columnar("docs").unwrap();
+            store.close();
+        }
+
+        let store = super::Store::open(dir.path()).unwrap();
+        let coll = store.collection("docs").unwrap();
+        assert_eq!(coll.count(&json!({})).unwrap(), 300);
+        assert!(coll.find_by_key("id-0123").unwrap().is_some());
+        store.close();
+
+        super::compact_data_dir(dir.path()).unwrap();
+        let store = super::Store::open(dir.path()).unwrap();
+        let coll = store.collection("docs").unwrap();
+        assert_eq!(coll.count(&json!({})).unwrap(), 300);
+        assert!(coll.find_by_key("id-0123").unwrap().is_some());
+        store.close();
     }
 
     #[test]
