@@ -121,11 +121,27 @@ fn compaction_backoff_ms(attempt: u32) -> u64 {
     CompactionPolicy::from_env().backoff_ms(attempt)
 }
 
+const STALE_MARKER_TMP_AGE: Duration = Duration::from_secs(300);
+
+/// Identity of this process instance: pid plus the time this process first
+/// touched compaction state. A recycled pid produces a different suffix, so a
+/// leftover temporary file from the old process is still recognised as stale.
+fn process_identity() -> String {
+    static START_MS: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    let start = *START_MS.get_or_init(|| {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_millis() as u64)
+            .unwrap_or(0)
+    });
+    format!("{}.{start}", std::process::id())
+}
+
 fn cleanup_stale_marker_tmps(path: &Path) {
     let Ok(entries) = std::fs::read_dir(path) else {
         return;
     };
-    let current_pid = std::process::id().to_string();
+    let current = process_identity();
     for entry in entries.flatten() {
         let name = entry.file_name();
         let Some(name) = name.to_str() else {
@@ -134,10 +150,19 @@ fn cleanup_stale_marker_tmps(path: &Path) {
         let Some(rest) = name.strip_prefix(nonodb_core::store::COMPACT_REQUEST_TMP_PREFIX) else {
             continue;
         };
-        // Only remove temporary markers left by another (dead) process; a
-        // concurrent writer in this process may still be renaming its own file.
-        let owner_pid = rest.split('.').next().unwrap_or("");
-        if owner_pid != current_pid {
+        // Remove temporary markers left by another process instance (dead pid
+        // or recycled pid), or even our own leftovers old enough that no
+        // in-flight rename can still own them.
+        let owned_by_current = rest
+            .strip_prefix(&current)
+            .is_some_and(|tail| tail.starts_with('.'));
+        let stale_by_age = entry
+            .metadata()
+            .ok()
+            .and_then(|meta| meta.modified().ok())
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|age| age >= STALE_MARKER_TMP_AGE);
+        if !owned_by_current || stale_by_age {
             let _ = std::fs::remove_file(entry.path());
         }
     }
@@ -180,7 +205,7 @@ fn write_compaction_marker(path: &Path, marker: &CompactionMarker) -> Result<(),
     let tmp = path.join(format!(
         "{}{}.{}",
         nonodb_core::store::COMPACT_REQUEST_TMP_PREFIX,
-        std::process::id(),
+        process_identity(),
         sequence
     ));
     let payload = format!(
@@ -549,7 +574,16 @@ fn request_compaction(path: &Path) -> Result<(), String> {
 enum WorkerRunError {
     /// The worker binary could not be started; callers may run in-process.
     Spawn(String),
+    /// The directory compaction lock is held by another owner; not a failed attempt.
+    Busy(String),
     /// The worker ran and failed (including SIGKILL/OOM termination).
+    Failed(String),
+}
+
+/// Distinguishes lock contention from a real compaction failure so a busy
+/// database does not burn the durable attempt budget.
+enum CompactionRunError {
+    LockBusy(String),
     Failed(String),
 }
 
@@ -597,6 +631,8 @@ fn run_compaction_worker(path: &Path) -> Result<CompactReport, WorkerRunError> {
             after_bytes,
         });
     }
+    // Exit code 3 is reserved by the hidden worker mode for lock contention.
+    let busy = output.status.code() == Some(3);
     let mut message = format!(
         "compaction worker failed ({})",
         describe_exit(&output.status)
@@ -607,14 +643,23 @@ fn run_compaction_worker(path: &Path) -> Result<CompactReport, WorkerRunError> {
         message.push_str(": ");
         message.push_str(stderr);
     }
-    Err(WorkerRunError::Failed(message))
+    if busy {
+        Err(WorkerRunError::Busy(message))
+    } else {
+        Err(WorkerRunError::Failed(message))
+    }
 }
 
-fn run_compaction(path: &Path) -> Result<CompactReport, String> {
+fn run_compaction(path: &Path) -> Result<CompactReport, CompactionRunError> {
     if COMPACTION_WORKER_SUPPORTED.load(Ordering::Relaxed) && compaction_worker_enabled() {
         match run_compaction_worker(path) {
             Ok(report) => return Ok(report),
-            Err(WorkerRunError::Failed(message)) => return Err(message),
+            Err(WorkerRunError::Busy(message)) => {
+                return Err(CompactionRunError::LockBusy(message))
+            }
+            Err(WorkerRunError::Failed(message)) => {
+                return Err(CompactionRunError::Failed(message))
+            }
             Err(WorkerRunError::Spawn(error)) => {
                 tracing::warn!(
                     path = %path.display(),
@@ -624,7 +669,13 @@ fn run_compaction(path: &Path) -> Result<CompactReport, String> {
             }
         }
     }
-    nonodb_core::store::compact_data_dir(path).map_err(|error| error.to_string())
+    match nonodb_core::store::compact_data_dir(path) {
+        Ok(report) => Ok(report),
+        Err(error @ nonodb_core::Error::CompactionLockBusy { .. }) => {
+            Err(CompactionRunError::LockBusy(error.to_string()))
+        }
+        Err(error) => Err(CompactionRunError::Failed(error.to_string())),
+    }
 }
 
 /// Compacts a database directory before it is opened when the previous run left
@@ -675,6 +726,7 @@ fn compact_if_requested_inner(
         }
         return Ok(None);
     }
+    let previous_marker = marker.clone();
     marker.attempts = marker.attempts.saturating_add(1);
     marker.next_retry_ms = now.saturating_add(compaction_backoff_ms(marker.attempts));
     marker.last_error = None;
@@ -720,7 +772,24 @@ fn compact_if_requested_inner(
             );
             Ok(Some(report))
         }
-        Err(error) => {
+        Err(CompactionRunError::LockBusy(error)) => {
+            // Another owner (live Store or compactor) holds the directory lock.
+            // Do not count this as a failed attempt; preserve the durable
+            // marker state so a later check can retry immediately.
+            let current = read_compaction_marker(path);
+            let mut restored = previous_marker;
+            restored.requested_at_ms = current.requested_at_ms;
+            restored.data_bytes = current.data_bytes;
+            let _ = write_compaction_marker(path, &restored);
+            metrics::sub(&metrics::TS_COMPACTION_ATTEMPTS, 1);
+            tracing::info!(
+                path = %path.display(),
+                error = %error,
+                "skipping time-series compaction: database is busy or the compaction lock is held"
+            );
+            Ok(None)
+        }
+        Err(CompactionRunError::Failed(error)) => {
             marker.last_error = Some(error.clone());
             let _ = write_compaction_marker(path, &marker);
             metrics::inc(&metrics::TS_COMPACTION_ERRORS);
@@ -1099,8 +1168,31 @@ mod tests {
             .contains("backoff"));
     }
 
+    #[test]
+    fn stale_marker_tmps_with_foreign_identity_are_cleaned_and_current_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let stale = dir.path().join(format!(
+            "{}999999.1.0",
+            nonodb_core::store::COMPACT_REQUEST_TMP_PREFIX
+        ));
+        let current = dir.path().join(format!(
+            "{}{}.0",
+            nonodb_core::store::COMPACT_REQUEST_TMP_PREFIX,
+            process_identity()
+        ));
+        std::fs::write(&stale, b"{}").unwrap();
+        std::fs::write(&current, b"{}").unwrap();
+        let _ = read_compaction_marker(dir.path());
+        assert!(
+            !stale.exists(),
+            "stale tmp from another process must be removed"
+        );
+        assert!(current.exists(), "fresh tmp of this process must be kept");
+        let _ = std::fs::remove_file(&current);
+    }
+
     #[tokio::test]
-    async fn failed_compaction_keeps_original_marker_and_backoff_then_startup_continues() {
+    async fn lock_contention_is_deferred_without_burning_attempts_and_startup_continues() {
         use serde_json::json;
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join(crate::databases::DEFAULT_DATABASE);
@@ -1115,8 +1207,8 @@ mod tests {
         request_compaction(&path).unwrap();
         assert!(path.join(COMPACT_REQUEST_FILE).is_file());
 
-        // Force a failure that leaves the original data.mdb valid: a concurrent
-        // compactor already holds the directory lock.
+        // A concurrent compactor or a live reader already holds the directory
+        // lock: this is contention, not a failed attempt.
         let lock = std::fs::OpenOptions::new()
             .create(true)
             .read(true)
@@ -1125,35 +1217,25 @@ mod tests {
             .open(path.join(".compact.lock"))
             .unwrap();
         fs2::FileExt::lock_exclusive(&lock).unwrap();
-        let error = compact_if_requested(&path).unwrap_err();
-        assert!(error.contains("another compaction"), "unexpected: {error}");
-
+        assert!(
+            compact_if_requested(&path).unwrap().is_none(),
+            "lock contention must defer instead of failing"
+        );
         let marker = read_compaction_marker(&path);
-        assert_eq!(marker.attempts, 1);
-        assert!(marker.next_retry_ms > ttl::now_ms());
-        assert!(marker
-            .last_error
-            .as_deref()
-            .unwrap_or("")
-            .contains("another compaction"));
+        assert_eq!(marker.attempts, 0, "contention must not burn an attempt");
+        assert_eq!(marker.next_retry_ms, 0, "contention must not set backoff");
+        assert!(marker.last_error.is_none());
         assert!(path.join(COMPACT_REQUEST_FILE).is_file());
 
-        // Immediate retry is skipped by the durable backoff and does not
-        // touch the database or increment attempts again.
-        assert!(compact_if_requested(&path).unwrap().is_none());
-        assert_eq!(read_compaction_marker(&path).attempts, 1);
-
-        // The simulated concurrent compactor has finished; release its lock.
+        // Release the lock; startup consumes the marker and compacts the
+        // original database, which remains intact.
         fs2::FileExt::unlock(&lock).unwrap();
         drop(lock);
-
-        // Startup continues against the original database despite the failed
-        // compaction and the retained marker/backoff.
         let databases = crate::databases::Databases::open(root.path()).unwrap();
         let runtime = databases
             .default_runtime()
             .await
-            .expect("startup continues after compaction failure");
+            .expect("startup continues after deferred compaction");
         assert_eq!(
             runtime
                 .store
@@ -1163,15 +1245,17 @@ mod tests {
                 .unwrap(),
             1
         );
-        assert!(path.join(COMPACT_REQUEST_FILE).is_file());
+        assert!(!path.join(COMPACT_REQUEST_FILE).is_file());
         drop(runtime);
         drop(databases);
 
         // Once the attempt limit is reached the marker is retained for an
         // operator but automatic compaction stops retrying.
-        let mut capped = read_compaction_marker(&path);
-        capped.attempts = compact_max_attempts();
-        capped.next_retry_ms = 0;
+        let capped = CompactionMarker {
+            attempts: compact_max_attempts(),
+            next_retry_ms: 0,
+            ..Default::default()
+        };
         write_compaction_marker(&path, &capped).unwrap();
         assert!(compact_if_requested(&path).unwrap().is_none());
         assert!(path.join(COMPACT_REQUEST_FILE).is_file());

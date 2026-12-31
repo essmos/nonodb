@@ -566,13 +566,19 @@ warning. The online compactor picks the marker up within
 including `default` and databases found on disk that were never opened (or were
 evicted from the pool): it removes an idle database runtime from the pool,
 refuses to swap while any request still holds it or while the runtime's
-active-request guard is non-zero, joins the writer and maintenance threads
-(closing the LMDB environment), runs the compacting copy, restarts the runtime,
-and inserts it back under the same database name. A database without a runtime
-is compacted directly under the same lock. A marker that is skipped because the
-database is still busy is logged as a warning and counted in
-`nonodb_ts_compaction_skips_total`; the marker stays until the new file is
-fsynced, verified, and swapped in.
+active-request guard is non-zero, joins the writer and maintenance threads off
+the async worker thread (closing the LMDB environment), runs the compacting
+copy, restarts the runtime, and inserts it back under the same database name.
+A database without a runtime is compacted directly under the same lock. While
+the copy runs, requests for that database fail fast with the typed
+`database_compacting` error (HTTP 503) instead of waiting on the database lock;
+`/healthz`, `/readyz`, `/metrics`, and admin endpoints do not resolve a
+database runtime and keep responding. A marker skipped because the database is
+still busy (active requests/streams or a held compaction lock) is counted in
+`nonodb_ts_compaction_skips_total`, warning-logged at most once every five
+minutes per database (debug in between); the marker stays until the new file is
+fsynced, verified, and swapped in. Databases are compacted by one online task
+per database, so a long copy for one database does not delay the others.
 
 ### Crash-safe and memory-bounded compaction
 
@@ -602,6 +608,10 @@ When the daemon supports the hidden self-exec worker (default; see
 `NONODB_TS_COMPACT_WORKER`), the copy runs in a short-lived child process. The
 worker sets `PR_SET_PDEATHSIG(SIGKILL)` on Linux, so if the parent daemon is
 OOM-killed the worker dies too and releases the lock instead of outliving it.
+On non-Linux platforms there is no parent-death signal or `getppid()` check;
+correctness still relies on the shared/exclusive `.compact.lock` (a surviving
+worker keeps the exclusive lock until it exits) and the parent token is only a
+startup guard, not an authentication boundary.
 A cgroup OOM kill or external SIGKILL then terminates only the worker; the
 parent still holds the original `data.mdb` and records the failure in the
 marker. The parent retries with exponential backoff
@@ -639,8 +649,14 @@ A marker refresh (`request_compaction` on an already pending marker) updates
 `requested_at_ms` and `data_bytes` without changing `attempts`, `next_retry_ms`,
 or `last_error`. Reaching `NONODB_TS_COMPACT_MAX_ATTEMPTS` logs a warning and
 increments `nonodb_ts_compaction_exhausted_total`; the marker is kept for the
-operator. Compaction request marker temporary files are named with the process id and a
-per-process sequence number, and leftovers from dead processes are removed.
+operator. Lock contention (a live `Store` holding the shared lock or another
+compactor holding the exclusive lock) is deferred as `Ok(None)` without
+incrementing `attempts` or setting backoff; the worker reports it with a
+dedicated exit code (3) rather than a generic failure. Compaction request marker
+temporary files are named with the process id, process start time, and a
+per-process sequence number; leftovers from dead processes or recycled pids, or
+files older than five minutes, are removed. A lone temporary marker file is not
+treated as database evidence during startup discovery.
 
 ```json
 {

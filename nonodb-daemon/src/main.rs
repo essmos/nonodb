@@ -156,7 +156,24 @@ pub(crate) struct RootState {
 impl RootState {
     fn app_for(&self, runtime: Arc<databases::DatabaseRuntime>) -> AppState {
         AppState {
-            runtime: runtime.request_guard(),
+            runtime: Some(runtime.request_guard()),
+            databases: self.databases.clone(),
+            backups: self.backups.clone(),
+            imports: self.imports.clone(),
+            auth: self.auth.clone(),
+            audit: self.audit.clone(),
+            pairings: self.pairings.clone(),
+            cursors: self.cursors.clone(),
+            shutdown_tx: self.shutdown_tx.clone(),
+        }
+    }
+
+    /// Runtime-independent per-request context injected by middleware before
+    /// authentication. Handlers that need a database resolve it after
+    /// authenticating the request via `for_database`.
+    fn root_app(&self) -> AppState {
+        AppState {
+            runtime: None,
             databases: self.databases.clone(),
             backups: self.backups.clone(),
             imports: self.imports.clone(),
@@ -174,11 +191,12 @@ impl RootState {
     }
 }
 
-/// Per-request state: shared fields plus one active-request guard on the
-/// resolved database runtime. Field access to `store`, `write_tx`, `cache`,
-/// `auto_index`, `quota` and `analytics` derefs to `DatabaseRuntime`.
+/// Per-request state: shared fields plus, once the handler has resolved and
+/// authenticated its database, one active-request guard on that runtime. Field
+/// access to `store`, `write_tx`, `cache`, `auto_index`, `quota` and
+/// `analytics` derefs to `DatabaseRuntime`.
 pub struct AppState {
-    runtime: databases::RuntimeRequestGuard,
+    runtime: Option<databases::RuntimeRequestGuard>,
     databases: Arc<databases::Databases>,
     pub(crate) backups: Arc<backups::BackupManager>,
     pub(crate) imports: Arc<imports::ImportManager>,
@@ -192,7 +210,7 @@ pub struct AppState {
 impl Clone for AppState {
     fn clone(&self) -> Self {
         Self {
-            runtime: self.runtime.clone_guard(),
+            runtime: self.runtime.as_ref().map(|guard| guard.clone_guard()),
             databases: self.databases.clone(),
             backups: self.backups.clone(),
             imports: self.imports.clone(),
@@ -209,7 +227,12 @@ impl std::ops::Deref for AppState {
     type Target = databases::DatabaseRuntime;
 
     fn deref(&self) -> &Self::Target {
-        self.runtime.runtime()
+        self.runtime
+            .as_ref()
+            .expect(
+                "AppState database runtime was used before authentication resolved the database",
+            )
+            .runtime()
     }
 }
 
@@ -288,6 +311,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Ok(_) => std::process::exit(0),
             Err(error) => {
                 eprintln!("nonodb-daemon compaction worker: {error}");
+                // Exit code 3 tells the parent this was lock contention (a
+                // live owner), not a failed compaction attempt.
+                if matches!(error, nonodb_core::Error::CompactionLockBusy { .. }) {
+                    std::process::exit(3);
+                }
                 std::process::exit(2);
             }
         }
@@ -1589,28 +1617,20 @@ async fn sharded_http_guard(
     next.run(req).await
 }
 
-/// Resolves the request's database runtime asynchronously (waiting for an
-/// in-progress compaction/reopen of that database) and attaches the
-/// per-request `AppState` with its active-request guard.
+/// Attaches the runtime-independent per-request `AppState`.
+///
+/// No database is resolved here: resolving a user-supplied database name before
+/// the handler authenticates the request leaks database existence (404 vs 401)
+/// and lets unauthenticated clients open or evict databases. Database handlers
+/// authenticate first and then call `AppState::for_database`, which also keeps
+/// health/metrics/admin endpoints responsive while a database is compacted.
 async fn inject_app_state(
     State(root): State<RootState>,
     mut request: AxumRequest,
     next: Next,
 ) -> Response {
-    let path = request.uri().path();
-    if path == "/healthz" || path == "/v1/capabilities" || path.ends_with("/v1/capabilities") {
-        // These handlers take no state; keep liveness/capability probes
-        // responsive while a database is being compacted or reopened.
-        return next.run(request).await;
-    }
-    let database = database_from_uri(request.uri());
-    match root.for_database(&database).await {
-        Ok(state) => {
-            request.extensions_mut().insert(state);
-            next.run(request).await
-        }
-        Err(err) => respond(Err(err)).into_response(),
-    }
+    request.extensions_mut().insert(root.root_app());
+    next.run(request).await
 }
 
 async fn capabilities() -> Json<Value> {
@@ -1645,24 +1665,56 @@ async fn server(
 }
 
 /// Readiness checks the writer and a real LMDB read transaction. Liveness stays
-/// cheap and public at `/healthz`; orchestrators should use `/readyz`.
+/// cheap and public at `/healthz`; orchestrators should use `/readyz`. While
+/// the default database is being compacted online the check stays ready
+/// without waiting for the copy: the live `data.mdb` remains intact and the
+/// runtime is reopened when compaction finishes.
 async fn ready(Extension(state): Extension<AppState>) -> (StatusCode, Json<Value>) {
     let role = replicator::role();
     let writable = replicator::writable();
     let lease_valid = replicator::lease_valid();
     let read_only = !writable;
     let writer_required = replicator::role_is_primary();
-    let writer_ok = !writer_required || (writable && state.writer_alive());
-    let store = state.store.clone();
-    let storage = tokio::task::spawn_blocking(move || {
-        let txn = store.read_txn().map_err(|err| err.to_string())?;
-        txn.commit().map_err(|err| err.to_string())
-    })
-    .await;
-    let (storage_ok, storage_error) = match storage {
-        Ok(Ok(())) => (true, None),
-        Ok(Err(err)) => (false, Some(err)),
-        Err(err) => (false, Some(format!("readiness task failed: {err}"))),
+    let default_name = databases::DEFAULT_DATABASE;
+    let mut compacting = state.databases.is_compacting(default_name);
+    let runtime = if compacting {
+        None
+    } else {
+        match state.databases.runtime_if_open(default_name).await {
+            Some(runtime) => Some(runtime),
+            None => match state.databases.get(default_name).await {
+                Ok(runtime) => Some(runtime),
+                Err(error) if error.code == "database_compacting" => {
+                    compacting = true;
+                    None
+                }
+                Err(_) => None,
+            },
+        }
+    };
+    let (writer_ok, storage_ok, storage_error) = if compacting {
+        (true, true, None)
+    } else if let Some(runtime) = runtime {
+        let writer_ok = !writer_required || (writable && runtime.writer_alive());
+        let store = runtime.store.clone();
+        drop(runtime);
+        let storage = tokio::task::spawn_blocking(move || {
+            let txn = store.read_txn().map_err(|err| err.to_string())?;
+            txn.commit().map_err(|err| err.to_string())
+        })
+        .await;
+        let (storage_ok, storage_error) = match storage {
+            Ok(Ok(())) => (true, None),
+            Ok(Err(err)) => (false, Some(err)),
+            Err(err) => (false, Some(format!("readiness task failed: {err}"))),
+        };
+        (writer_ok, storage_ok, storage_error)
+    } else {
+        (
+            false,
+            false,
+            Some("default database runtime is not available".to_string()),
+        )
     };
     let root = state.databases.root().to_path_buf();
     let sharded =
@@ -1897,47 +1949,56 @@ async fn metrics_handler(
     }
     let mut snapshot = metrics::snapshot();
     let mut columnar = Vec::new();
-    for name in state.store.collections().unwrap_or_default() {
-        if state
-            .store
-            .sharded_names()
-            .unwrap_or_default()
-            .contains(&name)
-        {
-            continue;
-        }
-        if let Ok(Some(stats)) = state.store.columnar_stats(&name) {
-            columnar.push(json!({
-                "collection": name,
-                "rows": stats.rows,
-                "buckets": stats.buckets,
-                "open_buckets": stats.open_buckets,
-                "sealed_buckets": stats.sealed_buckets,
-                "id_entries": stats.id_entries,
-                "deletes": stats.deletes,
-                "data_bytes": stats.data_bytes,
-                "open_bytes": stats.open_bytes,
-                "sealed_bytes": stats.sealed_bytes,
-                "id_bytes": stats.id_bytes,
-            }));
-        }
-    }
-    for name in state.store.sharded_names().unwrap_or_default() {
-        if let Ok(collection) =
-            crate::sharding::cached_sharded_read(state.store.env().path(), &name)
-        {
-            if let Ok(stats) = collection.stats() {
+    let default_store = match state
+        .databases
+        .runtime_if_open(databases::DEFAULT_DATABASE)
+        .await
+    {
+        Some(runtime) => Some(runtime.store.clone()),
+        None => state
+            .databases
+            .get(databases::DEFAULT_DATABASE)
+            .await
+            .ok()
+            .map(|runtime| runtime.store.clone()),
+    };
+    if let Some(store) = &default_store {
+        for name in store.collections().unwrap_or_default() {
+            if store.sharded_names().unwrap_or_default().contains(&name) {
+                continue;
+            }
+            if let Ok(Some(stats)) = store.columnar_stats(&name) {
                 columnar.push(json!({
                     "collection": name,
-                    "sharded": true,
-                    "shards": stats.shards,
                     "rows": stats.rows,
                     "buckets": stats.buckets,
+                    "open_buckets": stats.open_buckets,
+                    "sealed_buckets": stats.sealed_buckets,
+                    "id_entries": stats.id_entries,
+                    "deletes": stats.deletes,
                     "data_bytes": stats.data_bytes,
                     "open_bytes": stats.open_bytes,
                     "sealed_bytes": stats.sealed_bytes,
                     "id_bytes": stats.id_bytes,
                 }));
+            }
+        }
+        for name in store.sharded_names().unwrap_or_default() {
+            if let Ok(collection) = crate::sharding::cached_sharded_read(store.env().path(), &name)
+            {
+                if let Ok(stats) = collection.stats() {
+                    columnar.push(json!({
+                        "collection": name,
+                        "sharded": true,
+                        "shards": stats.shards,
+                        "rows": stats.rows,
+                        "buckets": stats.buckets,
+                        "data_bytes": stats.data_bytes,
+                        "open_bytes": stats.open_bytes,
+                        "sealed_bytes": stats.sealed_bytes,
+                        "id_bytes": stats.id_bytes,
+                    }));
+                }
             }
         }
     }
@@ -2010,7 +2071,13 @@ async fn prometheus_handler(
     let mut shard_readiness_rows: Vec<metrics::ShardReadinessRow> = Vec::new();
     let origin = writer::replication_origin();
     for name in state.databases.names().await {
-        if let Ok(runtime) = state.databases.get(&name).await {
+        // Never wait for an in-progress compaction: skip that database in this
+        // scrape instead of blocking the whole metrics endpoint.
+        let runtime = match state.databases.runtime_if_open(&name).await {
+            Some(runtime) => Some(runtime),
+            None => state.databases.get(&name).await.ok(),
+        };
+        if let Some(runtime) = runtime {
             if let Ok(head) = runtime.store.replication_head() {
                 heads.push((name.clone(), head));
             }
@@ -2188,30 +2255,40 @@ async fn prometheus_handler(
         &applied,
         &acks,
     );
-    for name in state.store.collections().unwrap_or_default() {
-        if state
-            .store
-            .sharded_names()
-            .unwrap_or_default()
-            .contains(&name)
-        {
-            continue;
-        }
-        if let Ok(Some(stats)) = state.store.columnar_stats(&name) {
-            let fields = [
-                ("nonodb_columnar_rows", stats.rows),
-                ("nonodb_columnar_buckets", stats.buckets),
-                ("nonodb_columnar_open_buckets", stats.open_buckets),
-                ("nonodb_columnar_sealed_buckets", stats.sealed_buckets),
-                ("nonodb_columnar_id_entries", stats.id_entries),
-                ("nonodb_columnar_deletes", stats.deletes),
-                ("nonodb_columnar_data_bytes", stats.data_bytes),
-                ("nonodb_columnar_open_bytes", stats.open_bytes),
-                ("nonodb_columnar_sealed_bytes", stats.sealed_bytes),
-                ("nonodb_columnar_id_bytes", stats.id_bytes),
-            ];
-            for (metric, value) in fields {
-                body.push_str(&format!("{metric}{{collection=\"{name}\"}} {value}\n"));
+    let default_store = match state
+        .databases
+        .runtime_if_open(databases::DEFAULT_DATABASE)
+        .await
+    {
+        Some(runtime) => Some(runtime.store.clone()),
+        None => state
+            .databases
+            .get(databases::DEFAULT_DATABASE)
+            .await
+            .ok()
+            .map(|runtime| runtime.store.clone()),
+    };
+    if let Some(store) = default_store {
+        for name in store.collections().unwrap_or_default() {
+            if store.sharded_names().unwrap_or_default().contains(&name) {
+                continue;
+            }
+            if let Ok(Some(stats)) = store.columnar_stats(&name) {
+                let fields = [
+                    ("nonodb_columnar_rows", stats.rows),
+                    ("nonodb_columnar_buckets", stats.buckets),
+                    ("nonodb_columnar_open_buckets", stats.open_buckets),
+                    ("nonodb_columnar_sealed_buckets", stats.sealed_buckets),
+                    ("nonodb_columnar_id_entries", stats.id_entries),
+                    ("nonodb_columnar_deletes", stats.deletes),
+                    ("nonodb_columnar_data_bytes", stats.data_bytes),
+                    ("nonodb_columnar_open_bytes", stats.open_bytes),
+                    ("nonodb_columnar_sealed_bytes", stats.sealed_bytes),
+                    ("nonodb_columnar_id_bytes", stats.id_bytes),
+                ];
+                for (metric, value) in fields {
+                    body.push_str(&format!("{metric}{{collection=\"{name}\"}} {value}\n"));
+                }
             }
         }
     }
@@ -8733,6 +8810,11 @@ mod stream_error_status_tests {
         assert_eq!(status("unavailable_shard"), StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(status("shard_limit"), StatusCode::INSUFFICIENT_STORAGE);
         assert_eq!(status("catalog_busy"), StatusCode::CONFLICT);
+        assert_eq!(status("database_busy"), StatusCode::CONFLICT);
+        assert_eq!(
+            status("database_compacting"),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
         // Unknown codes stay server faults.
         assert_eq!(status("weird"), StatusCode::INTERNAL_SERVER_ERROR);
     }
@@ -8774,6 +8856,7 @@ pub(crate) fn error_status(err: &ApiError) -> StatusCode {
         "shard_limit" => StatusCode::INSUFFICIENT_STORAGE,
         "database_limit" => StatusCode::SERVICE_UNAVAILABLE,
         "database_busy" => StatusCode::CONFLICT,
+        "database_compacting" => StatusCode::SERVICE_UNAVAILABLE,
         "wal_full" | "quota_exceeded" => StatusCode::INSUFFICIENT_STORAGE,
         "storage_full" => StatusCode::INSUFFICIENT_STORAGE,
         "unsafe_durability_disabled" => StatusCode::BAD_REQUEST,

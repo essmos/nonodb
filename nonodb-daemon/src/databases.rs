@@ -149,7 +149,43 @@ pub struct Databases {
     /// Per-database lock serializing open/close/compaction/restore for one
     /// name without blocking operations on other databases.
     name_locks: std::sync::Mutex<HashMap<String, Arc<AsyncMutex<()>>>>,
+    /// Names whose online compaction currently owns the runtime/name lock.
+    /// `get` returns a typed busy error instead of waiting for the copy.
+    compacting: std::sync::Mutex<HashSet<String>>,
     max_open: usize,
+}
+
+struct CompactingGuard<'a> {
+    databases: &'a Databases,
+    name: String,
+}
+
+impl<'a> CompactingGuard<'a> {
+    fn new(databases: &'a Databases, name: &str) -> Self {
+        if let Ok(mut compacting) = databases.compacting.lock() {
+            compacting.insert(name.to_string());
+        }
+        Self {
+            databases,
+            name: name.to_string(),
+        }
+    }
+}
+
+impl Drop for CompactingGuard<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut compacting) = self.databases.compacting.lock() {
+            compacting.remove(&self.name);
+        }
+    }
+}
+
+fn database_compacting(name: &str) -> ApiError {
+    ApiError {
+        code: "database_compacting".into(),
+        message: format!("database `{name}` is being compacted; retry shortly"),
+        details: None,
+    }
 }
 
 impl Databases {
@@ -171,6 +207,7 @@ impl Databases {
             known: RwLock::new(HashSet::new()),
             runtimes: RwLock::new(HashMap::new()),
             name_locks: std::sync::Mutex::new(HashMap::new()),
+            compacting: std::sync::Mutex::new(HashSet::new()),
             max_open: max_open_databases(),
         });
 
@@ -200,16 +237,61 @@ impl Databases {
         &self.root
     }
 
+    pub(crate) fn is_compacting(&self, name: &str) -> bool {
+        self.compacting
+            .lock()
+            .map(|compacting| compacting.contains(name))
+            .unwrap_or(false)
+    }
+
+    /// Returns the open runtime without opening/evicting anything or waiting
+    /// for a compaction. Used by health/metrics endpoints during maintenance.
+    pub(crate) async fn runtime_if_open(&self, name: &str) -> Option<Arc<DatabaseRuntime>> {
+        self.runtimes.read().await.get(name).cloned()
+    }
+
     pub async fn get(&self, name: &str) -> Result<Arc<DatabaseRuntime>, ApiError> {
         validate_name(name).map_err(invalid)?;
         if let Some(runtime) = self.runtimes.read().await.get(name).cloned() {
             return Ok(runtime);
         }
+        if self.is_compacting(name) {
+            return Err(database_compacting(name));
+        }
 
         let name_lock = self.database_lock(name);
-        let _open_guard = name_lock.lock().await;
+        let _open_guard = match name_lock.try_lock() {
+            Ok(guard) => guard,
+            Err(_) => {
+                if self.is_compacting(name) {
+                    return Err(database_compacting(name));
+                }
+                // An ordinary concurrent open/restore may finish shortly; wait
+                // briefly but never block for a whole compaction.
+                let deadline = Instant::now() + Duration::from_secs(5);
+                loop {
+                    if self.is_compacting(name) {
+                        return Err(database_compacting(name));
+                    }
+                    match tokio::time::timeout(Duration::from_millis(50), name_lock.lock()).await {
+                        Ok(guard) => break guard,
+                        Err(_) if Instant::now() >= deadline => {
+                            return Err(ApiError {
+                                code: "database_busy".into(),
+                                message: format!("database `{name}` is busy; retry shortly"),
+                                details: None,
+                            });
+                        }
+                        Err(_) => {}
+                    }
+                }
+            }
+        };
         if let Some(runtime) = self.runtimes.read().await.get(name).cloned() {
             return Ok(runtime);
+        }
+        if self.is_compacting(name) {
+            return Err(database_compacting(name));
         }
         if !self.known.read().await.contains(name) {
             return Err(ApiError {
@@ -223,7 +305,7 @@ impl Databases {
             let mut guard = self.runtimes.write().await;
             let mut evicted = Vec::new();
             if guard.len() >= self.max_open {
-                let candidates: Vec<String> = guard
+                let mut candidates: Vec<String> = guard
                     .iter()
                     .filter(|(candidate, runtime)| {
                         candidate.as_str() != name
@@ -236,6 +318,9 @@ impl Databases {
                     })
                     .map(|(candidate, _)| candidate.clone())
                     .collect();
+                // Prefer evicting a non-default database: default is the most
+                // frequently used and reopening it triggers compaction checks.
+                candidates.sort_by_key(|candidate| candidate == DEFAULT_DATABASE);
                 for candidate in candidates {
                     if guard.len() < self.max_open {
                         break;
@@ -257,7 +342,11 @@ impl Databases {
             }
             evicted
         };
-        drop(evicted);
+        if !evicted.is_empty() {
+            tokio::task::spawn_blocking(move || drop(evicted))
+                .await
+                .map_err(|e| ApiError::internal(format!("database eviction join error: {e}")))?;
+        }
 
         let root = self.root.clone();
         let name_owned = name.to_string();
@@ -285,9 +374,15 @@ impl Databases {
         name: &str,
     ) -> Result<Option<nonodb_core::store::CompactReport>, String> {
         validate_name(name)?;
+        let path = self.root.join(name);
+        if !path
+            .join(crate::maintenance::COMPACT_REQUEST_FILE)
+            .is_file()
+        {
+            return Ok(None);
+        }
         let name_lock = self.database_lock(name);
         let _open_guard = name_lock.lock().await;
-        let path = self.root.join(name);
         if !path
             .join(crate::maintenance::COMPACT_REQUEST_FILE)
             .is_file()
@@ -306,10 +401,21 @@ impl Databases {
                 }
                 return Ok(None);
             }
-            let runtime = removed.take().expect("checked runtime");
-            let env = runtime.store.env().clone();
-            drop(runtime);
-            env.prepare_for_closing().wait();
+        }
+        // The runtime is idle and removed: mark the database compacting now so
+        // a concurrent `get` fails fast with `database_compacting` instead of
+        // waiting for the whole copy and reopen under `name_lock`.
+        let _compacting = CompactingGuard::new(self, name);
+        if let Some(runtime) = removed.take() {
+            // Joining the runtime threads and waiting for every Store handle
+            // to close can block; keep it off the async worker thread.
+            tokio::task::spawn_blocking(move || {
+                let env = runtime.store.env().clone();
+                drop(runtime);
+                env.prepare_for_closing().wait();
+            })
+            .await
+            .map_err(|e| format!("database teardown join error: {e}"))?;
         }
         let compact_path = path.clone();
         let report = tokio::task::spawn_blocking(move || {
@@ -360,8 +466,11 @@ impl Databases {
         }
         let databases = self.clone();
         tokio::spawn(async move {
+            let in_flight = Arc::new(std::sync::Mutex::new(HashSet::<String>::new()));
+            let skip_warn_state =
+                Arc::new(std::sync::Mutex::new(HashMap::<String, Instant>::new()));
             loop {
-                tokio::time::sleep(std::time::Duration::from_secs(interval)).await;
+                tokio::time::sleep(Duration::from_secs(interval)).await;
                 let names: Vec<String> = databases.known.read().await.iter().cloned().collect();
                 for name in names {
                     let path = databases.root.join(&name);
@@ -387,28 +496,65 @@ impl Databases {
                         }
                         continue;
                     }
-                    match databases.compact_idle_database(&name).await {
-                        Ok(Some(report)) => tracing::info!(
-                            database = %name,
-                            before = report.before_bytes,
-                            after = report.after_bytes,
-                            "compacted idle database online"
-                        ),
-                        Ok(None) => {
-                            if marker.is_file() {
-                                crate::metrics::inc(&crate::metrics::TS_COMPACTION_SKIPS);
-                                tracing::warn!(
-                                    database = %name,
-                                    "skipping online compaction: database is not idle (active requests or runtime still in use)"
-                                );
-                            }
+                    {
+                        let mut flight = in_flight.lock().expect("online compaction in-flight set");
+                        if flight.contains(&name) {
+                            continue;
                         }
-                        Err(error) => tracing::warn!(
-                            database = %name,
-                            error = %error,
-                            "online compaction failed; keeping request marker"
-                        ),
+                        flight.insert(name.clone());
                     }
+                    let databases = databases.clone();
+                    let in_flight = in_flight.clone();
+                    let skip_warn_state = skip_warn_state.clone();
+                    tokio::spawn(async move {
+                        let result = databases.compact_idle_database(&name).await;
+                        in_flight
+                            .lock()
+                            .expect("online compaction in-flight set")
+                            .remove(&name);
+                        match result {
+                            Ok(Some(report)) => tracing::info!(
+                                database = %name,
+                                before = report.before_bytes,
+                                after = report.after_bytes,
+                                "compacted idle database online"
+                            ),
+                            Ok(None) => {
+                                if marker.is_file() {
+                                    let should_warn = {
+                                        let mut last = skip_warn_state
+                                            .lock()
+                                            .expect("online compaction skip log state");
+                                        let now = Instant::now();
+                                        let warn = last.get(&name).is_none_or(|at| {
+                                            now.duration_since(*at) >= Duration::from_secs(300)
+                                        });
+                                        if warn {
+                                            last.insert(name.clone(), now);
+                                        }
+                                        warn
+                                    };
+                                    if should_warn {
+                                        crate::metrics::inc(&crate::metrics::TS_COMPACTION_SKIPS);
+                                        tracing::warn!(
+                                            database = %name,
+                                            "skipping online compaction: database is not idle (active requests, streams or lock contention)"
+                                        );
+                                    } else {
+                                        tracing::debug!(
+                                            database = %name,
+                                            "still skipping online compaction: database is not idle"
+                                        );
+                                    }
+                                }
+                            }
+                            Err(error) => tracing::warn!(
+                                database = %name,
+                                error = %error,
+                                "online compaction failed; keeping request marker"
+                            ),
+                        }
+                    });
                 }
             }
         });
@@ -515,8 +661,8 @@ impl Databases {
 
     /// Replace a database with a verified native backup while the daemon is
     /// running. The previous directory is kept as a restore safety snapshot.
-    /// Only non-default databases are supported because the default runtime is
-    /// permanently owned by the instance state.
+    /// Only non-default databases are supported; replacing `default` in place
+    /// requires stopping the daemon and using `nonodb-cli restore`.
     pub async fn restore_database(
         &self,
         name: &str,
@@ -559,7 +705,9 @@ impl Databases {
                 }
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
-            drop(runtime);
+            tokio::task::spawn_blocking(move || drop(runtime))
+                .await
+                .map_err(|error| ApiError::internal(format!("restore close task: {error}")))?;
         }
 
         let path = self.root.join(name);
@@ -730,10 +878,15 @@ impl Databases {
         };
         // Close the root environment explicitly and wait for every reference
         // to drop, so the recreated database opens a fresh environment instead
-        // of the one bound to the renamed (then deleted) directory.
-        let env = runtime.store.env().clone();
-        drop(runtime);
-        env.prepare_for_closing().wait();
+        // of the one bound to the renamed (then deleted) directory. Joining the
+        // runtime threads happens off the async worker thread.
+        tokio::task::spawn_blocking(move || {
+            let env = runtime.store.env().clone();
+            drop(runtime);
+            env.prepare_for_closing().wait();
+        })
+        .await
+        .map_err(|e| ApiError::internal(format!("drop close task: {e}")))?;
         let trash = self
             .root
             .join(format!(".dropped-{name}-{}", std::process::id()));
@@ -1342,6 +1495,44 @@ mod tests {
             1
         );
         store.close();
+    }
+
+    #[tokio::test]
+    async fn get_returns_typed_busy_while_database_is_compacting() {
+        let dir = temp_root();
+        let databases = Databases::open(dir.path()).unwrap();
+        let compacting = CompactingGuard::new(&databases, DEFAULT_DATABASE);
+        let removed = databases
+            .runtimes
+            .write()
+            .await
+            .remove(DEFAULT_DATABASE)
+            .expect("default runtime present");
+
+        // `get` must fail fast with a typed 503-mapped error instead of waiting
+        // on the name lock that the online compactor holds for the whole copy.
+        let started = Instant::now();
+        let error = match databases.get(DEFAULT_DATABASE).await {
+            Ok(_) => panic!("compacting database must be busy"),
+            Err(error) => error,
+        };
+        assert_eq!(error.code, "database_compacting");
+        assert!(
+            started.elapsed() < Duration::from_millis(500),
+            "busy get waited {:?}",
+            started.elapsed()
+        );
+
+        databases
+            .runtimes
+            .write()
+            .await
+            .insert(DEFAULT_DATABASE.to_string(), removed);
+        drop(compacting);
+        assert!(
+            databases.get(DEFAULT_DATABASE).await.is_ok(),
+            "get works again after compaction"
+        );
     }
 
     #[tokio::test]

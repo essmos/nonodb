@@ -302,7 +302,7 @@ retention is enabled (`NONODB_TS_RETENTION_INTERVAL_SECS` > 0).
 | `nonodb_ts_compaction_attempts_total` | Compaction attempts started (each records durable backoff first) |
 | `nonodb_ts_compaction_errors_total` | Attempts that failed or were OOM-killed |
 | `nonodb_ts_compaction_backoffs_total` | Pending requests deferred by backoff or the attempt limit (startup and online checks) |
-| `nonodb_ts_compaction_skips_total` | Pending requests skipped online because the database still had active requests |
+| `nonodb_ts_compaction_skips_total` | Pending requests skipped online because the database still had active requests or the compaction lock was busy (warning log is throttled per database) |
 | `nonodb_ts_compaction_exhausted_total` | Pending requests skipped because `NONODB_TS_COMPACT_MAX_ATTEMPTS` was reached |
 | `nonodb_ts_compactions_total` | Compactions completed (startup or online) |
 | `nonodb_ts_compacted_bytes_total` | Bytes reclaimed by compaction |
@@ -312,8 +312,12 @@ bitmap deletes are accumulating; check `NONODB_TS_COMPACT_THRESHOLD_MB`. The
 daemon's online compactor picks up the marker for any known database
 (including `default` and databases without an open runtime) and swaps the file
 once the database has no active requests (`NONODB_TS_ONLINE_COMPACT_INTERVAL_SECS`).
-A database that is still busy is skipped with a warning and increments
-`nonodb_ts_compaction_skips_total`.
+A database that is still busy (active requests/streams or a held compaction
+lock) is skipped and increments `nonodb_ts_compaction_skips_total`; the warning
+log is emitted at most once every five minutes per database, with debug logs in
+between. While `default` is being compacted online, `/readyz`, `/metrics`, and
+admin endpoints keep responding, and database requests receive a prompt
+`database_compacting` (503) instead of waiting for the copy.
 
 `nonodb_ts_compaction_errors_total` increasing together with
 `nonodb_ts_compaction_backoffs_total` means compaction is failing (often an

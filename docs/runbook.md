@@ -100,9 +100,10 @@ daemon or trigger a restart loop.
    `nonodb_ts_compaction_attempts_total` (started attempts),
    `nonodb_ts_compaction_backoffs_total` (checks deferred by backoff or the
    attempt limit, startup and online),
-   `nonodb_ts_compaction_skips_total` (database busy with active requests), and
-   `nonodb_ts_compaction_exhausted_total` (attempt limit reached, automatic
-   retries stopped).
+   `nonodb_ts_compaction_skips_total` (database busy with active requests/streams
+   or a held compaction lock), and `nonodb_ts_compaction_exhausted_total`
+   (attempt limit reached, automatic retries stopped). Lock contention is
+   deferred without incrementing attempts or setting backoff.
 2. Read the marker for the used attempt state and last error:
    `cat /var/lib/nonodb/<db>/.timeseries-compact-requested`.
 3. If the worker was killed with SIGKILL (common in a memory cgroup), keep
@@ -128,7 +129,9 @@ daemon or trigger a restart loop.
    and kept for inspection. If a compaction or recovery reports that the lock is
    held ("another compaction is already running or the database is open"), a
    live daemon or compactor owns the directory: stop it and retry instead of
-   deleting artifacts. If the error says `data.mdb is a mount point or busy`
+   deleting artifacts. During an online compaction, normal requests for that
+   database receive `database_compacting` (HTTP 503) while `/healthz`,
+   `/readyz`, `/metrics`, and admin endpoints remain responsive. If the error says `data.mdb is a mount point or busy`
    (`EBUSY`), the file is a bind mount and cannot be swapped atomically;
    replace it with a regular file or disable compaction for that database. A
    zero-byte `data.mdb` from an interrupted first initialization can be removed

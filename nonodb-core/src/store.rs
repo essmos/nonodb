@@ -386,7 +386,10 @@ const LMDB_PAGE_HDR_MIN: usize = 16;
 /// True when the directory contains a database file or compaction artifacts
 /// that need to be considered during startup discovery/recovery.
 pub fn has_database_artifacts(data: &Path) -> bool {
-    if [
+    // A stale marker temporary file alone is not evidence of a database; it is
+    // removed on the next marker write/recovery and must not create a known
+    // (possibly empty) database during discovery.
+    [
         "data.mdb",
         COMPACT_BACKUP_FILE,
         COMPACT_STAGING_FILE,
@@ -394,17 +397,6 @@ pub fn has_database_artifacts(data: &Path) -> bool {
     ]
     .iter()
     .any(|name| data.join(name).is_file())
-    {
-        return true;
-    }
-    std::fs::read_dir(data).is_ok_and(|entries| {
-        entries.filter_map(std::result::Result::ok).any(|entry| {
-            entry
-                .file_name()
-                .to_str()
-                .is_some_and(|name| name.starts_with(COMPACT_REQUEST_TMP_PREFIX))
-        })
-    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -740,11 +732,13 @@ impl CompactionLock {
         match fs2::FileExt::try_lock_exclusive(&file) {
             Ok(()) => Ok(Self { file }),
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                Err(Error::Query(format!(
-                    "another compaction is already running or the database is open for {} (lock {} is held)",
-                    data.display(),
-                    path.display()
-                )))
+                Err(Error::CompactionLockBusy {
+                    path: data.display().to_string(),
+                    reason: format!(
+                        "another compaction is already running or the database is open (lock {} is held)",
+                        path.display()
+                    ),
+                })
             }
             Err(error) => Err(error.into()),
         }
@@ -776,11 +770,14 @@ impl SharedStoreLock {
         match fs2::FileExt::try_lock_shared(&file) {
             Ok(()) => Ok(Self { file }),
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                Err(Error::Query(format!(
-                    "cannot open {}: a compaction is in progress (lock {} is held exclusively)",
-                    data.display(),
-                    path.display()
-                )))
+                Err(Error::CompactionLockBusy {
+                    path: data.display().to_string(),
+                    reason: format!(
+                        "cannot open {}: a compaction is in progress (lock {} is held exclusively)",
+                        data.display(),
+                        path.display()
+                    ),
+                })
             }
             Err(error) => Err(error.into()),
         }
@@ -790,7 +787,9 @@ impl SharedStoreLock {
     /// directories that were never written (for example backup images).
     fn acquire_existing(data: &Path) -> Result<Option<Self>> {
         let path = data.join(COMPACT_LOCK_FILE);
-        let file = match OpenOptions::new().read(true).write(true).open(&path) {
+        // A shared flock does not require write access; read-only images and
+        // copies made by another user stay inspectable.
+        let file = match OpenOptions::new().read(true).open(&path) {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error.into()),
@@ -924,28 +923,36 @@ fn drop_file_cache(_file: &File) {}
 /// It never deletes the last valid copy, and it never lets a missing or empty
 /// `data.mdb` be silently re-initialized as a brand-new empty database.
 pub fn recover_interrupted_compaction(data: &Path) -> Result<()> {
-    let backup = data.join(COMPACT_BACKUP_FILE);
-    let tmp = data.join(COMPACT_STAGING_FILE);
-    // Recovery mutates the same files a compactor swaps. Serialize it with the
-    // compaction lock whenever artifacts exist so a concurrent compaction
-    // cannot be mistaken for a crashed one. A lock held by a live daemon or
-    // compactor is reported as "in use" instead of being treated as a crash.
-    if backup.exists() || tmp.exists() {
-        let lock = CompactionLock::acquire(data).map_err(|error| match error {
-            Error::Query(message) if message.contains("lock") && message.contains("held") => {
-                Error::Query(format!(
-                    "cannot recover interrupted compaction in {}: {}; stop the running compactor or daemon and retry",
-                    data.display(),
-                    message
-                ))
+    // Recovery mutates the same files a compactor swaps, so always serialize it
+    // with the exclusive compaction lock. A live daemon holds the shared lock
+    // and a concurrent compactor holds it exclusively: only when the lock is
+    // busy and a re-check finds no recovery artifacts is a lock-free no-op
+    // safe (the subsequent Store::open shared lock still rejects a racing
+    // compactor).
+    match CompactionLock::acquire(data) {
+        Ok(lock) => {
+            let result = recover_interrupted_compaction_locked(data);
+            drop(lock);
+            result
+        }
+        Err(Error::CompactionLockBusy { reason, .. }) => {
+            let backup = data.join(COMPACT_BACKUP_FILE);
+            let tmp = data.join(COMPACT_STAGING_FILE);
+            if backup.exists() || tmp.exists() {
+                Err(Error::CompactionLockBusy {
+                    path: data.display().to_string(),
+                    reason: format!(
+                        "cannot recover interrupted compaction in {}: {}; stop the running compactor or daemon and retry",
+                        data.display(),
+                        reason
+                    ),
+                })
+            } else {
+                Ok(())
             }
-            other => other,
-        })?;
-        let result = recover_interrupted_compaction_locked(data);
-        drop(lock);
-        return result;
+        }
+        Err(other) => Err(other),
     }
-    recover_interrupted_compaction_locked(data)
 }
 
 /// Recovery body that must only run while holding the exclusive compaction
@@ -1044,6 +1051,15 @@ fn compact_data_dir_inner(data: &Path, failpoint: Option<&str>) -> Result<Compac
         )));
     }
     let _lock = CompactionLock::acquire(data)?;
+    // Test hook: deterministic window for HTTP integration tests that verify
+    // readiness/metrics and typed busy responses while compaction is running.
+    if let Some(ms) = std::env::var("NONODB_TEST_COMPACT_PAUSE_MS")
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .filter(|ms| *ms > 0)
+    {
+        std::thread::sleep(Duration::from_millis(ms));
+    }
     // Recover an interrupted swap (for example a crash after moving data.mdb
     // to data.mdb.before-compact) before treating a missing data.mdb as a
     // failed compaction attempt.
@@ -7347,9 +7363,12 @@ mod tests {
             .unwrap();
         fs2::FileExt::lock_exclusive(&lock).unwrap();
 
-        let error = super::recover_interrupted_compaction(dir.path())
-            .unwrap_err()
-            .to_string();
+        let error = super::recover_interrupted_compaction(dir.path()).unwrap_err();
+        assert!(
+            matches!(error, crate::Error::CompactionLockBusy { .. }),
+            "expected typed lock-busy error, got: {error}"
+        );
+        let error = error.to_string();
         assert!(
             error.contains("cannot recover interrupted compaction"),
             "unexpected error: {error}"
@@ -7376,6 +7395,84 @@ mod tests {
         assert!(source.exists());
         assert!(!backup.exists());
         assert_compaction_fixture_intact(dir.path(), "after lock released");
+    }
+
+    #[test]
+    fn store_open_reports_busy_lock_and_creates_no_database_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let lock = std::fs::OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(dir.path().join(super::COMPACT_LOCK_FILE))
+            .unwrap();
+        fs2::FileExt::lock_exclusive(&lock).unwrap();
+
+        let error = match super::Store::open(dir.path()) {
+            Ok(_) => panic!("Store::open must fail while the lock is held exclusively"),
+            Err(error) => error,
+        };
+        assert!(
+            matches!(error, crate::Error::CompactionLockBusy { .. }),
+            "expected typed lock-busy error, got: {error}"
+        );
+        let message = error.to_string();
+        assert!(
+            message.contains("a compaction is in progress"),
+            "unexpected error: {message}"
+        );
+        assert!(
+            !dir.path().join("data.mdb").exists(),
+            "a busy open must not create data.mdb"
+        );
+
+        fs2::FileExt::unlock(&lock).unwrap();
+        drop(lock);
+        let store = super::Store::open(dir.path()).unwrap();
+        assert!(dir.path().join("data.mdb").is_file());
+        store.close();
+    }
+
+    #[test]
+    fn recovery_with_live_shared_lock_is_noop_without_artifacts_and_busy_with_artifacts() {
+        let dir = tempfile::tempdir().unwrap();
+        compaction_fixture(dir.path());
+        let source = dir.path().join("data.mdb");
+        let backup = dir.path().join(super::COMPACT_BACKUP_FILE);
+        let store = super::Store::open(dir.path()).unwrap();
+
+        // No backup/staged artifact: a live shared lock needs no recovery.
+        super::recover_interrupted_compaction(dir.path()).unwrap();
+        assert!(source.is_file());
+
+        // With an artifact, recovery must not touch it without the exclusive lock.
+        std::fs::rename(&source, &backup).unwrap();
+        let error = super::recover_interrupted_compaction(dir.path()).unwrap_err();
+        assert!(
+            matches!(error, crate::Error::CompactionLockBusy { .. }),
+            "expected typed lock-busy error, got: {error}"
+        );
+        assert!(!source.exists(), "busy recovery must not touch artifacts");
+        assert!(backup.exists(), "busy recovery must keep the backup");
+
+        store.close();
+        super::recover_interrupted_compaction(dir.path()).unwrap();
+        assert!(source.exists());
+        assert!(!backup.exists());
+        assert_compaction_fixture_intact(dir.path(), "after live store closed");
+    }
+
+    #[test]
+    fn lone_marker_tmp_is_not_a_database_artifact() {
+        let dir = tempfile::tempdir().unwrap();
+        let tmp = dir
+            .path()
+            .join(format!("{}1234.5678.0", super::COMPACT_REQUEST_TMP_PREFIX));
+        std::fs::write(&tmp, b"{}").unwrap();
+        assert!(!super::has_database_artifacts(dir.path()));
+        std::fs::write(dir.path().join(super::COMPACT_REQUEST_FILE), b"{}").unwrap();
+        assert!(super::has_database_artifacts(dir.path()));
     }
 
     #[test]

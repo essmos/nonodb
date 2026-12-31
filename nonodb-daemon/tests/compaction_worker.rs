@@ -89,6 +89,39 @@ fn worker_mode_with_invalid_directory_exits_with_code_2() {
 }
 
 #[test]
+fn worker_mode_reports_lock_contention_with_dedicated_exit_code() {
+    let dir = tempfile::tempdir().unwrap();
+    seed_database(dir.path());
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(dir.path().join(".compact.lock"))
+        .unwrap();
+    fs2::FileExt::lock_exclusive(&lock).unwrap();
+    let output = Command::new(daemon_bin())
+        .env("NONODB_COMPACT_WORKER_DIR", dir.path())
+        .env("NONODB_COMPACT_WORKER_TOKEN", "test-token")
+        .env(
+            "NONODB_COMPACT_WORKER_PARENT_PID",
+            std::process::id().to_string(),
+        )
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(3),
+        "stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(dir.path().join("data.mdb").is_file());
+    fs2::FileExt::unlock(&lock).unwrap();
+    drop(lock);
+}
+
+#[test]
 fn empty_worker_dir_env_does_not_take_over_startup() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().join("data");
