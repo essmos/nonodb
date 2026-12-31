@@ -2,6 +2,36 @@
 
 Full release notes: https://github.com/essmos/nonodb/releases
 
+## v0.39.0-rc.4 - 2026-12-31
+
+Re-release of v0.39.0-rc.3 with a deterministic automatic-shard-grow test.
+v0.39.0-rc.3 was not published because its release workflow failed on Linux in
+`nonodb-daemon/tests/auto_shard_grow.rs::default_create_is_one_shard_and_daemon_grows_it_automatically`.
+The test configured `NONODB_AUTO_SHARD_MIN_BYTES=0` with a 32 KiB growth
+threshold, while a freshly created shard already uses about 40 KiB of LMDB
+pages, so CI maintenance could grow the collection before `create_index` and
+the unique non-`_id` index was rejected on a two-shard catalog.
+
+### Fixes
+
+- **Deterministic auto-grow test.** `nonodb-daemon/tests/auto_shard_grow.rs`
+  now sets `NONODB_AUTO_SHARD_MIN_BYTES` to 512 KiB: a fresh shard uses ~40 KiB
+  and the two early writes reach ~56 KiB, so the collection cannot grow before
+  `create_index` regardless of CI scheduling, while the 802 documents with 2 KiB
+  payloads use ~1.4 MiB and still trigger growth. The test also serialises
+  process spawning against the in-process `NONODB_RESHARD_STOP_PHASE` failpoint
+  and removes that variable from spawned daemons, eliminating an environment
+  race between the two tests in the file. No product code changed.
+
+### Full changes from v0.39.0-rc.3
+
+All other changes are identical to v0.39.0-rc.3; see the v0.39.0-rc.3 section
+below for crash-safe time-series compaction, ObjectId `_id` support on sharded
+collections, the columnar query-planner and crash-test fixes, breaking changes
+and upgrade notes. Version references are updated to `0.39.0-rc.4` in the
+Cargo workspace, `0.39.0rc4` in the Python client, and `0.39.0-rc.4` in the
+npm client.
+
 ## v0.39.0-rc.3 - 2026-12-31
 
 Prerelease for v0.39 that makes automatic time-series compaction crash-safe and
