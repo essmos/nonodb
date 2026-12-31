@@ -1,6 +1,6 @@
 {
   "name": "nonodb-client",
-  "version": "0.39.0-rc.4",
+  "version": "0.39.0-rc.5",
   "description": "Thin Node.js client for nonodb over Unix sockets or TCP/TLS",
   "license": "MIT",
   "type": "commonjs",
