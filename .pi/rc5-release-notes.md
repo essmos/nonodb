@@ -48,3 +48,12 @@ NonoDB 0.39.0-rc.5 is a CI-clean re-release of v0.39.0-rc.4. It contains the sam
 ### Full changelog
 
 https://github.com/essmos/nonodb/compare/v0.39.0-rc.4...v0.39.0-rc.5
+
+### LiveAPISec.com
+**LiveAPISec.com tests: passed**
+- Scan: 6b36cc384a9b18ca4e0ed783
+- Workflow run: https://github.com/essmos/nonodb/actions/runs/53042767920
+- Commit: e36ba4390405229e226f7b8827369dd0d3f4c9e7
+- Findings: {"info": 9, "low": 5}
+- Tests run: 400
+- Report artifact: liveapisec-report
