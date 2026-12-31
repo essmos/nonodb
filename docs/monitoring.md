@@ -51,7 +51,12 @@ curl -fsS http://127.0.0.1:7878/readyz
 ```
 
 `/readyz` checks that the writer thread is still running and opens a real LMDB
-read transaction. On replicas the writer is not required. It also checks every
+read transaction. On replicas the writer is not required. While `default` is
+being compacted online, `/readyz` returns `200` with `"compacting": true`
+without opening a read transaction (the live `data.mdb` stays intact and the
+runtime is reopened afterwards); requests for that database get
+`database_compacting` (HTTP `503`), and a failed reopen makes the next check
+return `503`. It also checks every
 open shard of every sharded collection with a real read transaction and returns
 HTTP `503` when any shard cannot be read. The body's
 `sharded.failing_shards[]` names each failing shard as
@@ -299,13 +304,36 @@ retention is enabled (`NONODB_TS_RETENTION_INTERVAL_SECS` > 0).
 | `nonodb_ts_retention_boundary_buckets_total` | Boundary buckets marked by retention |
 | `nonodb_ts_retention_errors_total` | Failed retention passes |
 | `nonodb_ts_compaction_requests_total` | Compaction requests written |
+| `nonodb_ts_compaction_attempts_total` | Compaction attempts started (each records durable backoff first) |
+| `nonodb_ts_compaction_errors_total` | Attempts that failed or were OOM-killed |
+| `nonodb_ts_compaction_backoffs_total` | Pending requests deferred by backoff or the attempt limit (startup and online checks) |
+| `nonodb_ts_compaction_skips_total` | Pending requests skipped online because the database still had active requests or the compaction lock was busy (warning log is throttled per database) |
+| `nonodb_ts_compaction_exhausted_total` | Pending requests skipped because `NONODB_TS_COMPACT_MAX_ATTEMPTS` was reached |
 | `nonodb_ts_compactions_total` | Compactions completed (startup or online) |
 | `nonodb_ts_compacted_bytes_total` | Bytes reclaimed by compaction |
 
 A rising `nonodb_ts_deleted_rows` with a flat `nonodb_ts_encoded_bytes` means
 bitmap deletes are accumulating; check `NONODB_TS_COMPACT_THRESHOLD_MB`. The
-daemon's online compactor picks up the marker and swaps the file once the
-database has no active runtime (`NONODB_TS_ONLINE_COMPACT_INTERVAL_SECS`).
+daemon's online compactor picks up the marker for any known database
+(including `default` and databases without an open runtime) and swaps the file
+once the database has no active requests (`NONODB_TS_ONLINE_COMPACT_INTERVAL_SECS`).
+A database that is still busy (active requests/streams or a held compaction
+lock) is skipped and increments `nonodb_ts_compaction_skips_total`; the warning
+log is emitted at most once every five minutes per database, with debug logs in
+between. While `default` is being compacted online, `/readyz`, `/metrics`, and
+admin endpoints keep responding, and database requests receive a prompt
+`database_compacting` (503) instead of waiting for the copy.
+
+`nonodb_ts_compaction_errors_total` increasing together with
+`nonodb_ts_compaction_backoffs_total` means compaction is failing (often an
+OOM kill of the compaction worker) and the request marker is in backoff. The
+daemon still serves the original `data.mdb`; follow
+[the runbook](runbook.md#time-series-compaction-failures). Backoffs are counted
+both when a compaction attempt is skipped at startup and on every online
+check. A marker that stops retrying after `NONODB_TS_COMPACT_MAX_ATTEMPTS`
+logs a warning, increments `nonodb_ts_compaction_backoffs_total` and
+`nonodb_ts_compaction_exhausted_total` once per online-compactor check, and
+keeps the marker for the operator.
 
 ## Stream metrics
 

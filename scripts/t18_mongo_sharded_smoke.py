@@ -27,6 +27,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "client"))
 
+from bson import ObjectId  # noqa: E402
 from nonodb import NonoDB  # noqa: E402
 from pymongo import MongoClient  # noqa: E402
 from pymongo.errors import OperationFailure, PyMongoError  # noqa: E402
@@ -362,16 +363,29 @@ def main() -> int:
 
         rows.check("typed error: cross-shard update", typed_cross_shard_update)
 
-        def typed_upsert() -> str:
-            try:
-                coll.update_one({"n": 999}, {"$set": {"tag": "upsert"}}, upsert=True)
-            except PyMongoError as error:
-                code = getattr(error, "code", None)
-                assert code == 2, f"{type(error).__name__} code={code}: {error}"
-                return f"{type(error).__name__} code={code}: {str(error)[:120]}"
-            raise AssertionError("sharded upsert was accepted")
+        def sharded_object_id() -> str:
+            oid = ObjectId()
+            coll.insert_one({"_id": oid, "group": 8, "n": 888})
+            assert coll.find_one({"_id": oid})["n"] == 888
+            assert coll.update_one({"_id": oid}, {"$set": {"n": 889}}).modified_count == 1
+            assert coll.find_one({"_id": oid})["n"] == 889
+            coll.delete_one({"_id": oid})
+            assert coll.find_one({"_id": oid}) is None
+            return f"ObjectId {oid} insert/find/update/delete routed"
 
-        rows.check("typed error: sharded upsert", typed_upsert)
+        rows.check("ObjectId _id roundtrip", sharded_object_id)
+
+        def sharded_upsert_without_exact_id() -> str:
+            result = coll.update_one(
+                {"n": 999}, {"$set": {"tag": "upsert"}}, upsert=True
+            )
+            assert isinstance(result.upserted_id, ObjectId), result.upserted_id
+            stored = coll.find_one({"_id": result.upserted_id})
+            assert stored and stored["tag"] == "upsert", stored
+            coll.delete_one({"_id": result.upserted_id})
+            return f"upserted_id={result.upserted_id} (ObjectId), routed and deleted"
+
+        rows.check("sharded upsert without exact _id", sharded_upsert_without_exact_id)
 
         def typed_text() -> str:
             try:

@@ -117,7 +117,11 @@ fn find_ids(port: u16, request_id: i32) -> Vec<String> {
         .unwrap()
         .iter()
         .map(|item| match item {
-            Bson::Document(document) => document.get_str("_id").unwrap().to_string(),
+            Bson::Document(document) => match document.get("_id") {
+                Some(Bson::String(id)) => id.clone(),
+                Some(Bson::ObjectId(id)) => format!("oid:{}", id.to_hex()),
+                other => panic!("unexpected _id {other:?} in {document:?}"),
+            },
             other => panic!("unexpected document {other:?}"),
         })
         .collect()

@@ -467,12 +467,46 @@ def scenario_copy_path(tmp: Path, socket: str) -> None:
             skip_unsupported_indexes=False,
         )
         assert resume_plan.count == count // 2, resume_plan.count
-        checkpoint = {
+        sharded_shape = {"shards": 3, "shard_key": "hash"}
+        checkpoint_file = tmp / "orders-resume-checkpoint.json"
+        state = migrate.new_resume_state(False, sharded_shape)
+        state["collections"][resume_name] = {
             "docs": resume_plan.count,
             "bytes": resume_plan.bytes,
             "content": resume_plan.content,
             "last_id": resume_plan.last_id,
+            "preserve_object_ids": False,
+            "sharded": True,
         }
+        migrate.atomic_write_json(checkpoint_file, state)
+        loaded = migrate.load_json_state(checkpoint_file)
+        migrate.validate_resume_options(
+            loaded, preserve_object_ids=False, sharded=sharded_shape
+        )
+        try:
+            migrate.validate_resume_options(
+                loaded, preserve_object_ids=True, sharded=sharded_shape
+            )
+        except migrate.MigrationFailure as exc:
+            assert "preserve_object_ids" in str(exc), exc
+        else:
+            raise AssertionError("mismatched checkpoint options were accepted")
+        legacy_file = tmp / "legacy-checkpoint.json"
+        migrate.atomic_write_json(
+            legacy_file,
+            {"version": 1, "collections": {resume_name: {"complete": True}}},
+        )
+        try:
+            migrate.validate_resume_options(
+                migrate.load_json_state(legacy_file),
+                preserve_object_ids=False,
+                sharded=sharded_shape,
+            )
+        except migrate.MigrationFailure as exc:
+            assert "missing target options" in str(exc), exc
+        else:
+            raise AssertionError("legacy checkpoint without options was accepted")
+        checkpoint = loaded["collections"][resume_name]
         full = FakeSource({resume_name: FakeCollection(resume_name, docs)})
         resumed = fake_plan(migrate, resume_name)
         migrate.copy_collection(
@@ -550,6 +584,81 @@ def scenario_copy_path(tmp: Path, socket: str) -> None:
         events = db.collection_info("events")
         assert events["profile"] == "timeseries" and events["sharded"] is True, events
         assert db.collection("events").count() == len(ts_docs)
+
+        # Single-store native time-series target: source ObjectId `_id`
+        # values are converted to 24-hex strings before insert.
+        ts_oid_docs = [
+            {
+                "_id": ObjectId(f"{index + 1:024x}"),
+                "t": datetime(2024, 1, 1 + index % 2, tzinfo=timezone.utc),
+                "m": f"m{index % 3}",
+                "v": index,
+            }
+            for index in range(40)
+        ]
+        ts_oid_source = FakeSource(
+            {"events_single": FakeCollection("events_single", ts_oid_docs)}
+        )
+        ts_oid_plan = fake_plan(
+            migrate,
+            "events_single",
+            timeseries={"timeField": "t", "metaField": "m"},
+        )
+        migrate.copy_collection(
+            ts_oid_source,
+            db,
+            ts_oid_plan,
+            batch_size=10,
+            max_bytes=3_000_000,
+            drop=False,
+            profile="columnar",
+            columnar=None,
+            sharded=None,
+            resume_state=None,
+            skip_unsupported_indexes=False,
+        )
+        single_events = db.collection_info("events_single")
+        assert single_events["profile"] == "timeseries", single_events
+        assert not single_events.get("sharded"), single_events
+        assert db.collection("events_single").count() == len(ts_oid_docs)
+        restored_ts = db.collection("events_single").find_one(
+            {"_id": f"{1:024x}"}
+        )
+        assert restored_ts is not None, restored_ts
+
+        # Preserving ObjectId `_id` is refused for time-series before creating
+        # the target or copying any document.
+        preserve_plan = fake_plan(
+            migrate,
+            "events_single_preserve",
+            timeseries={"timeField": "t", "metaField": "m"},
+        )
+        try:
+            migrate.copy_collection(
+                FakeSource(
+                    {
+                        "events_single_preserve": FakeCollection(
+                            "events_single_preserve", ts_oid_docs
+                        )
+                    }
+                ),
+                db,
+                preserve_plan,
+                batch_size=10,
+                max_bytes=3_000_000,
+                drop=False,
+                profile="columnar",
+                columnar=None,
+                sharded=None,
+                resume_state=None,
+                skip_unsupported_indexes=False,
+                preserve_object_ids=True,
+            )
+        except migrate.MigrationFailure as exc:
+            assert "time-series" in str(exc) and "preserve-object-ids" in str(exc), exc
+        else:
+            raise AssertionError("time-series preserve_object_ids was accepted")
+        assert db.collection_info("events_single_preserve") is None
     finally:
         db.close()
     print(

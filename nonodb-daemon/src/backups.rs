@@ -251,6 +251,20 @@ fn is_typed_job_error(error: &str) -> bool {
     error.starts_with(SHARDED_REFUSED)
 }
 
+/// Prefix for a run deferred because a database it captures is being compacted
+/// online. The job is rescheduled shortly instead of recording an error or a
+/// `NOT_RUN` refusal.
+const DATABASE_COMPACTING_DEFERRED: &str = "database_compacting";
+const DATABASE_COMPACTING_DEFER_SECS: u64 = 15;
+
+fn compacting_deferral(database: &str, message: &str) -> String {
+    format!("{DATABASE_COMPACTING_DEFERRED} database={database} detail={message}")
+}
+
+fn is_compacting_job_error(error: &str) -> bool {
+    error.starts_with(DATABASE_COMPACTING_DEFERRED)
+}
+
 fn atomic_json(path: &Path, value: &impl Serialize) -> Result<(), String> {
     let dir = path
         .parent()
@@ -664,6 +678,19 @@ impl BackupManager {
         let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         let state = inner.state.jobs.entry(id.to_string()).or_default();
         state.running = false;
+        if let Err(error) = &result {
+            if is_compacting_job_error(error) {
+                // The database is being compacted online and will be available
+                // shortly. Keep the job scheduled instead of recording a
+                // failure or a NOT_RUN refusal.
+                state.last_status = "deferred".into();
+                state.last_error = Some(error.clone());
+                state.next_run_unix = now_unix().saturating_add(DATABASE_COMPACTING_DEFER_SECS);
+                tracing::info!(job = %id, %error, "backup deferred while database is compacted");
+                let _ = self.save(&inner);
+                return;
+            }
+        }
         state.last_run_unix = now_unix();
         state.next_run_unix = now_unix().saturating_add(job.every_minutes * 60);
         state.last_duration_ms = started.elapsed().as_millis() as u64;
@@ -741,7 +768,13 @@ impl BackupManager {
             let (size, destination) = self
                 .run_database_job(job, database, stamp, multi)
                 .await
-                .map_err(|error| format!("database `{database}`: {error}"))?;
+                .map_err(|error| {
+                    if is_compacting_job_error(&error) {
+                        error
+                    } else {
+                        format!("database `{database}`: {error}")
+                    }
+                })?;
             total = total.saturating_add(size);
             if first_destination.is_empty() {
                 first_destination = destination;
@@ -833,11 +866,13 @@ impl BackupManager {
             // second (read-only) open of the same environment is refused by
             // heed, so the scheduled job must never open the database or its
             // shards again.
-            let runtime = self
-                .databases
-                .get(database)
-                .await
-                .map_err(|err| refuse("database_open_failed", &err.message))?;
+            let runtime = match self.databases.get(database).await {
+                Ok(runtime) => runtime,
+                Err(error) if error.code == "database_compacting" => {
+                    return Err(compacting_deferral(database, &error.message));
+                }
+                Err(error) => return Err(refuse("database_open_failed", &error.message)),
+            };
             let store = runtime.store.clone();
             let mut handles = Vec::with_capacity(nested.len());
             for (collection, _) in nested {
@@ -1150,11 +1185,13 @@ impl BackupManager {
         stamp: u64,
         multi: bool,
     ) -> Result<(u64, String), String> {
-        let runtime = self
-            .databases
-            .get(database)
-            .await
-            .map_err(|err| err.message)?;
+        let runtime = self.databases.get(database).await.map_err(|error| {
+            if error.code == "database_compacting" {
+                compacting_deferral(database, &error.message)
+            } else {
+                error.message
+            }
+        })?;
         let store = runtime.store.clone();
         let staging = self
             .staging_root
@@ -2383,5 +2420,69 @@ mod tests {
         let mut archives = Vec::new();
         find_archives(&destinations, &mut archives);
         assert!(archives.is_empty(), "refused job published: {archives:?}");
+    }
+
+    #[tokio::test]
+    async fn scheduled_backup_defers_while_its_database_is_compacting() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join("data");
+        let destinations = tmp.path().join("backups");
+        let app = data.join("app");
+        {
+            let store = Store::open(&app).unwrap();
+            store
+                .create_collection("docs", CollectionProfile::Standard)
+                .unwrap()
+                .insert_one(json!({"_id": "a", "v": 1}))
+                .unwrap();
+            store.close();
+        }
+        let databases = Databases::open(&data).unwrap();
+        let manager = BackupManager::open(&data, databases.clone()).unwrap();
+        let job = BackupJob {
+            id: "deferred".into(),
+            database: String::new(),
+            databases: vec!["app".into()],
+            enabled: true,
+            every_minutes: 60,
+            destination: Destination::Local {
+                path: destinations.display().to_string(),
+            },
+            encryption: None,
+            keep_last: 1,
+            verify: false,
+            compression: Compression::None,
+            include_search_sidecars: true,
+            exclude_collections: Vec::new(),
+        };
+
+        let compacting = databases.begin_compacting_for_test("app");
+        run_job(&manager, job.clone()).await;
+        let state = job_state(&manager, "deferred");
+        assert_eq!(state["last_status"], json!("deferred"), "{state}");
+        assert_eq!(state["running"], json!(false), "{state}");
+        let error = state["last_error"].as_str().unwrap();
+        assert!(
+            error.starts_with("database_compacting database=app"),
+            "{error}"
+        );
+        assert!(
+            state["next_run_unix"].as_u64().unwrap() > 0,
+            "deferred job must stay scheduled: {state}"
+        );
+        assert!(
+            !destinations.exists(),
+            "deferred job must not create staging output"
+        );
+
+        drop(compacting);
+        run_job(&manager, job).await;
+        let state = job_state(&manager, "deferred");
+        assert_eq!(state["last_status"], json!("ok"), "{state}");
+        let destination = state["last_destination"].as_str().unwrap();
+        assert!(
+            Path::new(destination).join("data.mdb").is_file(),
+            "backup did not run after compaction: {destination}"
+        );
     }
 }

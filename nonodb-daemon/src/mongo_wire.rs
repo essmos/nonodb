@@ -324,7 +324,7 @@ struct ScramChallenge {
 /// Starts the experimental MongoDB wire listener.
 pub async fn serve(
     addr: &str,
-    state: super::AppState,
+    state: super::RootState,
     auth: Option<MongoAuth>,
     tls: Option<TlsAcceptor>,
     mut shutdown: watch::Receiver<bool>,
@@ -425,7 +425,7 @@ pub async fn serve(
 
 async fn handle_connection<S>(
     mut stream: S,
-    state: super::AppState,
+    state: super::RootState,
     auth: Option<Arc<MongoAuth>>,
     mut shutdown: watch::Receiver<bool>,
     read_timeout: Option<Duration>,
@@ -578,7 +578,7 @@ fn shadow_index_names(
 }
 
 async fn shadow_prepare(
-    state: &super::AppState,
+    state: &super::RootState,
     command: &str,
     body: &Document,
 ) -> Option<ShadowCtx> {
@@ -1155,7 +1155,7 @@ async fn shadow_record(
 }
 
 async fn dispatch_command(
-    state: &super::AppState,
+    state: &super::RootState,
     connection_id: u64,
     auth: Option<&MongoAuth>,
     session: &mut WireSession,
@@ -1315,11 +1315,11 @@ async fn dispatch_command(
 /// default store. Returns the database runtime and the cached shard handle, or
 /// `None` when the name is an ordinary collection (or its database is absent).
 async fn sharded_target(
-    state: &super::AppState,
+    state: &super::RootState,
     database: &str,
     coll: &str,
 ) -> Result<Option<(super::AppState, Arc<nonodb_core::shard::ShardedCollection>)>, ApiError> {
-    let Some(runtime) = database_for_read(state, database).await else {
+    let Some(runtime) = database_for_read(state, database).await? else {
         return Ok(None);
     };
     if !runtime.store.is_sharded(coll)? {
@@ -1332,11 +1332,11 @@ async fn sharded_target(
 /// Read-only variant of [`sharded_target`]: status and query commands must not
 /// take the catalog writer lock from a background job publishing progress.
 async fn sharded_target_read(
-    state: &super::AppState,
+    state: &super::RootState,
     database: &str,
     coll: &str,
 ) -> Result<Option<(super::AppState, Arc<nonodb_core::shard::ShardedCollection>)>, ApiError> {
-    let Some(runtime) = database_for_read(state, database).await else {
+    let Some(runtime) = database_for_read(state, database).await? else {
         return Ok(None);
     };
     if !runtime.store.is_sharded(coll)? {
@@ -1358,7 +1358,7 @@ fn sharded_unsupported(operation: &str, reason: &str) -> ApiError {
 }
 
 async fn sharded_insert_command(
-    state: &super::AppState,
+    state: &super::RootState,
     body: &Document,
 ) -> Result<Option<Document>, ApiError> {
     let coll = body
@@ -1372,13 +1372,6 @@ async fn sharded_insert_command(
     let documents = body
         .get_array("documents")
         .map_err(|_| bad_value("insert requires a documents array"))?;
-    let mut values = Vec::with_capacity(documents.len());
-    for item in documents {
-        let Bson::Document(doc) = item else {
-            return Err(bad_value("insert document must be a document"));
-        };
-        values.push(bson_doc_json(doc));
-    }
     // The command document has no standard idempotency field. Accept the
     // same explicit `request_id` as the HTTP API so a retried sharded insert
     // can skip committed shards instead of duplicating documents.
@@ -1386,6 +1379,33 @@ async fn sharded_insert_command(
         .get_str("request_id")
         .ok()
         .or_else(|| body.get_str("requestId").ok());
+    // Time-series `_id` values are strings, so the wire must not inject a
+    // driver-style ObjectId `_id` into a time-series collection. A batch with
+    // a `request_id` also keeps `_id` unset here so the core's deterministic
+    // `deterministic_insert_id(request_id, index)` drives both the shard
+    // routing and the retry fingerprint; injecting a random ObjectId would
+    // make a retry look like a different batch.
+    let timeseries = collection.catalog().is_native_timeseries();
+    let mut values = Vec::with_capacity(documents.len());
+    for item in documents {
+        let Bson::Document(doc) = item else {
+            return Err(bad_value("insert document must be a document"));
+        };
+        let mut value = bson_doc_json(doc);
+        if !timeseries && request_id.is_none() && value.get("_id").is_none() {
+            if let Some(object) = value.as_object_mut() {
+                object.insert("_id".to_string(), new_object_id());
+            }
+        }
+        values.push(value);
+    }
+    if timeseries {
+        // Reject an invalid time-series `_id` before any shard commits so a
+        // mixed batch fails atomically instead of returning `partial_commit`.
+        for value in &values {
+            nonodb_core::timeseries::reject_non_string_id(value).map_err(ApiError::from)?;
+        }
+    }
     let inserted = collection.insert_many_with_request(&values, request_id)?;
     let mut reply = Document::new();
     reply.insert("n", Bson::Int32(inserted.len() as i32));
@@ -1394,7 +1414,7 @@ async fn sharded_insert_command(
 }
 
 async fn sharded_aggregate_command(
-    state: &super::AppState,
+    state: &super::RootState,
     connection_id: u64,
     body: &Document,
 ) -> Result<Option<Document>, ApiError> {
@@ -1457,7 +1477,7 @@ async fn sharded_aggregate_command(
 }
 
 async fn sharded_create_indexes_command(
-    state: &super::AppState,
+    state: &super::RootState,
     body: &Document,
 ) -> Result<Option<Document>, ApiError> {
     let coll = body
@@ -1606,9 +1626,9 @@ fn sharded_index_specs(
     Ok((specs, ttl))
 }
 
-async fn db_stats_command(state: &super::AppState, body: &Document) -> Result<Document, ApiError> {
+async fn db_stats_command(state: &super::RootState, body: &Document) -> Result<Document, ApiError> {
     let database = database_name(body);
-    let Some(runtime) = database_for_read(state, &database).await else {
+    let Some(runtime) = database_for_read(state, &database).await? else {
         return Ok(bson::doc! {
             "db": database,
             "collections": 0i32,
@@ -1650,7 +1670,7 @@ async fn db_stats_command(state: &super::AppState, body: &Document) -> Result<Do
 }
 
 async fn coll_stats_command(
-    state: &super::AppState,
+    state: &super::RootState,
     body: &Document,
 ) -> Result<Document, ApiError> {
     let coll = body
@@ -1666,7 +1686,7 @@ async fn coll_stats_command(
                 ApiError::internal(format!("sharded collStats join error: {error}"))
             })?? as i64
     } else {
-        let Some(runtime) = database_for_read(state, &database).await else {
+        let Some(runtime) = database_for_read(state, &database).await? else {
             return Ok(bson::doc! {
                 "ns": format!("{database}.{coll}"),
                 "count": 0i64,
@@ -1943,7 +1963,7 @@ fn database_name(body: &Document) -> String {
 }
 
 async fn database_for_write(
-    root: &super::AppState,
+    root: &super::RootState,
     database: &str,
 ) -> Result<super::AppState, ApiError> {
     match root.databases.get(database).await {
@@ -1956,20 +1976,26 @@ async fn database_for_write(
     }
 }
 
-async fn database_for_read(root: &super::AppState, database: &str) -> Option<super::AppState> {
+async fn database_for_read(
+    root: &super::RootState,
+    database: &str,
+) -> Result<Option<super::AppState>, ApiError> {
     match root.for_database(database).await {
-        Ok(state) => Some(state),
-        Err(error) if error.code == "not_found" => None,
-        Err(_) => None,
+        Ok(state) => Ok(Some(state)),
+        // Only a missing database is an empty namespace; transient database
+        // state (for example `database_compacting`) must reach the client as a
+        // typed error instead of looking like an empty collection.
+        Err(error) if error.code == "not_found" => Ok(None),
+        Err(error) => Err(error),
     }
 }
 
-fn wire_insert_document(item: &Bson) -> Result<serde_json::Value, ApiError> {
+fn wire_insert_document(item: &Bson, assign_id: bool) -> Result<serde_json::Value, ApiError> {
     let Bson::Document(document) = item else {
         return Err(bad_value("insert document must be a BSON document"));
     };
     let mut value = bson_map::document_to_value(document).map_err(bad_value)?;
-    if value.get("_id").is_none() {
+    if assign_id && value.get("_id").is_none() {
         let oid = bson::oid::ObjectId::new();
         value
             .as_object_mut()
@@ -1979,7 +2005,7 @@ fn wire_insert_document(item: &Bson) -> Result<serde_json::Value, ApiError> {
     Ok(value)
 }
 
-async fn insert_command(state: &super::AppState, body: &Document) -> Result<Document, ApiError> {
+async fn insert_command(state: &super::RootState, body: &Document) -> Result<Document, ApiError> {
     let collection = body
         .get_str("insert")
         .map_err(|_| bad_value("insert must name a collection"))?
@@ -1997,6 +2023,17 @@ async fn insert_command(state: &super::AppState, body: &Document) -> Result<Docu
     }
     let ordered = body.get_bool("ordered").unwrap_or(true);
     let runtime = database_for_write(state, &database).await?;
+    // Time-series collections own their synthetic string `_id`; only ordinary
+    // and columnar collections get a driver-style BSON ObjectId `_id` when the
+    // document omits one.
+    let timeseries = {
+        let store = runtime.store.clone();
+        let name = collection.clone();
+        tokio::task::spawn_blocking(move || store.timeseries_settings(&name))
+            .await
+            .map_err(|error| ApiError::internal(format!("timeseries settings join: {error}")))??
+            .is_some()
+    };
 
     // Fast path: a batch that needs no per-document error handling becomes one
     // core write transaction. If the transaction fails, fall back to the
@@ -2005,7 +2042,7 @@ async fn insert_command(state: &super::AppState, body: &Document) -> Result<Docu
     let mut prepared = Vec::with_capacity(documents.len());
     let mut can_batch = true;
     for item in documents {
-        match wire_insert_document(item) {
+        match wire_insert_document(item, !timeseries) {
             Ok(value) => prepared.push(value),
             Err(_) => {
                 can_batch = false;
@@ -2038,7 +2075,7 @@ async fn insert_command(state: &super::AppState, body: &Document) -> Result<Docu
     let mut inserted = 0i32;
     let mut errors = Vec::new();
     for (index, item) in documents.iter().enumerate() {
-        let value = match wire_insert_document(item) {
+        let value = match wire_insert_document(item, !timeseries) {
             Ok(value) => value,
             Err(error) => {
                 errors.push(write_error(index, &error));
@@ -2077,7 +2114,7 @@ async fn insert_command(state: &super::AppState, body: &Document) -> Result<Docu
     Ok(reply)
 }
 
-async fn update_command(state: &super::AppState, body: &Document) -> Result<Document, ApiError> {
+async fn update_command(state: &super::RootState, body: &Document) -> Result<Document, ApiError> {
     let collection = body
         .get_str("update")
         .map_err(|_| bad_value("update must name a collection"))?
@@ -2190,12 +2227,11 @@ async fn update_command(state: &super::AppState, body: &Document) -> Result<Docu
         let operation_matched = result["matched"].as_u64().unwrap_or(0) as i64;
         matched += operation_matched;
         modified += result["modified"].as_u64().unwrap_or(0) as i64;
-        if let Some(key) = result["upserted_id"].as_str() {
+        if let Some(id) = result.get("upserted_id").filter(|value| !value.is_null()) {
             matched += 1;
-            let id = resolve_internal_id(&runtime, &collection, key).await;
             upserted.push(bson::doc! {
                 "index": index as i32,
-                "_id": id.map(|value| bson_map::value_to_bson(&value).unwrap_or(Bson::Null)).unwrap_or(Bson::Null),
+                "_id": bson_map::value_to_bson(id).unwrap_or(Bson::Null),
             });
         }
     }
@@ -2216,7 +2252,7 @@ async fn update_command(state: &super::AppState, body: &Document) -> Result<Docu
     Ok(reply)
 }
 
-async fn delete_command(state: &super::AppState, body: &Document) -> Result<Document, ApiError> {
+async fn delete_command(state: &super::RootState, body: &Document) -> Result<Document, ApiError> {
     let collection = body
         .get_str("delete")
         .map_err(|_| bad_value("delete must name a collection"))?
@@ -2386,24 +2422,6 @@ async fn sharded_update_command(
                 continue;
             }
         };
-        let exact_id = parsed
-            .filter
-            .as_object()
-            .and_then(|filter| filter.get("_id"))
-            .and_then(serde_json::Value::as_str)
-            .is_some();
-        if parsed.upsert && !exact_id {
-            errors.push(write_error(
-                index,
-                &ApiError::from(nonodb_core::Error::CrossShard(
-                    "upsert needs an exact `_id` and a single shard".into(),
-                )),
-            ));
-            if ordered {
-                break;
-            }
-            continue;
-        }
         if !parsed.array_filters.is_empty() {
             errors.push(write_error(
                 index,
@@ -2422,8 +2440,16 @@ async fn sharded_update_command(
             array_filters,
         } = parsed;
         let handle = collection.clone();
+        let default_id = upsert.then(new_object_id);
         let result = tokio::task::spawn_blocking(move || {
-            handle.update_with_options(&filter, &update, multi, upsert, &array_filters)
+            handle.update_with_options_with_id(
+                &filter,
+                &update,
+                multi,
+                upsert,
+                &array_filters,
+                default_id.as_ref(),
+            )
         })
         .await
         .map_err(|error| ApiError::internal(format!("sharded update join error: {error}")))?;
@@ -2432,9 +2458,10 @@ async fn sharded_update_command(
                 matched += outcome.matched as i64;
                 modified += outcome.modified as i64;
                 if let Some(id) = outcome.upserted_id {
+                    matched += 1;
                     upserted.push(bson::doc! {
                         "index": Bson::Int32(index as i32),
-                        "_id": id,
+                        "_id": bson_map::value_to_bson(&id).map_err(ApiError::internal)?,
                     });
                 }
             }
@@ -2535,7 +2562,7 @@ async fn sharded_delete_command(
 }
 
 async fn find_and_modify_command(
-    state: &super::AppState,
+    state: &super::RootState,
     body: &Document,
 ) -> Result<Document, ApiError> {
     let collection = body
@@ -2584,17 +2611,21 @@ async fn find_and_modify_command(
     let new = body.get_bool("new").unwrap_or(false);
     if let Some((_runtime, handle)) = sharded_target(state, &database, &collection).await? {
         crate::sharding::ensure_writable()?;
+        let default_id = (!remove && upsert).then(new_object_id);
         let outcome = tokio::task::spawn_blocking(move || {
-            handle.find_and_modify(&nonodb_core::FindAndModifyOptions {
-                filter: &filter,
-                update: update.as_ref(),
-                sort: &sort,
-                new,
-                upsert,
-                remove,
-                array_filters: &array_filters,
-                projection: projection.as_ref(),
-            })
+            handle.find_and_modify_with_id(
+                &nonodb_core::FindAndModifyOptions {
+                    filter: &filter,
+                    update: update.as_ref(),
+                    sort: &sort,
+                    new,
+                    upsert,
+                    remove,
+                    array_filters: &array_filters,
+                    projection: projection.as_ref(),
+                },
+                default_id.as_ref(),
+            )
         })
         .await
         .map_err(|error| {
@@ -2605,7 +2636,10 @@ async fn find_and_modify_command(
             "updatedExisting": outcome.matched > 0,
         };
         if let Some(id) = &outcome.upserted_id {
-            last_error.insert("upserted", Bson::String(id.clone()));
+            last_error.insert(
+                "upserted",
+                bson_map::value_to_bson(id).map_err(ApiError::internal)?,
+            );
             last_error.insert("n", 1i32);
             last_error.insert("updatedExisting", false);
         }
@@ -2649,13 +2683,11 @@ async fn find_and_modify_command(
         "n": matched,
         "updatedExisting": matched > 0,
     };
-    if let Some(key) = result["upserted_id"].as_str() {
-        if let Some(id) = resolve_internal_id(&runtime, &collection, key).await {
-            last_error.insert(
-                "upserted",
-                bson_map::value_to_bson(&id).unwrap_or(Bson::Null),
-            );
-        }
+    if let Some(id) = result.get("upserted_id").filter(|value| !value.is_null()) {
+        last_error.insert(
+            "upserted",
+            bson_map::value_to_bson(id).unwrap_or(Bson::Null),
+        );
         last_error.insert("n", 1i32);
         last_error.insert("updatedExisting", false);
     }
@@ -2671,7 +2703,7 @@ async fn find_and_modify_command(
     })
 }
 
-async fn count_command(state: &super::AppState, body: &Document) -> Result<Document, ApiError> {
+async fn count_command(state: &super::RootState, body: &Document) -> Result<Document, ApiError> {
     let collection = body
         .get_str("count")
         .map_err(|_| bad_value("count must name a collection"))?
@@ -2703,7 +2735,7 @@ async fn count_command(state: &super::AppState, body: &Document) -> Result<Docum
             "ok": 1.0,
         });
     }
-    let Some(runtime) = database_for_read(state, &database).await else {
+    let Some(runtime) = database_for_read(state, &database).await? else {
         return Ok(bson::doc! {"n": 0i64, "ok": 1.0});
     };
     let store = runtime.store.clone();
@@ -2752,7 +2784,7 @@ async fn count_command(state: &super::AppState, body: &Document) -> Result<Docum
     })
 }
 
-async fn distinct_command(state: &super::AppState, body: &Document) -> Result<Document, ApiError> {
+async fn distinct_command(state: &super::RootState, body: &Document) -> Result<Document, ApiError> {
     let collection = body
         .get_str("distinct")
         .map_err(|_| bad_value("distinct must name a collection"))?
@@ -2810,7 +2842,7 @@ async fn distinct_command(state: &super::AppState, body: &Document) -> Result<Do
             "ok": 1.0,
         });
     }
-    let Some(runtime) = database_for_read(state, &database).await else {
+    let Some(runtime) = database_for_read(state, &database).await? else {
         return Ok(bson::doc! {"values": Bson::Array(Vec::new()), "ok": 1.0});
     };
     let field = format!("${key}");
@@ -2884,7 +2916,7 @@ async fn distinct_command(state: &super::AppState, body: &Document) -> Result<Do
 }
 
 async fn aggregate_command(
-    state: &super::AppState,
+    state: &super::RootState,
     connection_id: u64,
     body: &Document,
 ) -> Result<Document, ApiError> {
@@ -2948,7 +2980,7 @@ async fn aggregate_command(
             return Err(bad_value("$out and $merge are not supported with $text"));
         }
         let namespace = format!("{database}.{collection}");
-        let Some(runtime) = database_for_read(state, &database).await else {
+        let Some(runtime) = database_for_read(state, &database).await? else {
             return Ok(cursor_reply(0, &namespace, Vec::new(), true));
         };
         if runtime.store.is_sharded(&collection)? {
@@ -3036,7 +3068,7 @@ async fn aggregate_command(
         ));
     }
     let namespace = format!("{database}.{collection}");
-    let Some(runtime) = database_for_read(state, &database).await else {
+    let Some(runtime) = database_for_read(state, &database).await? else {
         return Ok(cursor_reply(0, &namespace, Vec::new(), true));
     };
     let owner = format!("mongo:{connection_id}");
@@ -3092,7 +3124,7 @@ async fn aggregate_command(
 }
 
 async fn aggregate_cursor_page(
-    state: &super::AppState,
+    state: &super::RootState,
     runtime: &super::AppState,
     namespace: &str,
     mut cursor_state: cursor::State,
@@ -3305,7 +3337,7 @@ fn columnar_options_doc(settings: &nonodb_core::columnar::Settings) -> Document 
 }
 
 async fn create_collection_command(
-    state: &super::AppState,
+    state: &super::RootState,
     body: &Document,
 ) -> Result<Document, ApiError> {
     let collection = body
@@ -3387,7 +3419,7 @@ async fn create_collection_command(
 }
 
 async fn drop_collection_command(
-    state: &super::AppState,
+    state: &super::RootState,
     body: &Document,
 ) -> Result<Document, ApiError> {
     let collection = body
@@ -3467,13 +3499,13 @@ fn timeseries_options_doc(settings: &nonodb_core::timeseries::Settings) -> Docum
 }
 
 async fn list_collections_command(
-    state: &super::AppState,
+    state: &super::RootState,
     body: &Document,
     principal: Option<&Principal>,
 ) -> Result<Document, ApiError> {
     let database = database_name(body);
     let namespace = format!("{database}.$cmd.listCollections");
-    let Some(runtime) = database_for_read(state, &database).await else {
+    let Some(runtime) = database_for_read(state, &database).await? else {
         return Ok(cursor_reply(0, &namespace, Vec::new(), true));
     };
     let store = runtime.store.clone();
@@ -3562,7 +3594,7 @@ async fn list_collections_command(
 }
 
 async fn drop_database_command(
-    state: &super::AppState,
+    state: &super::RootState,
     body: &Document,
 ) -> Result<Document, ApiError> {
     let database = database_name(body);
@@ -3576,7 +3608,7 @@ async fn drop_database_command(
 }
 
 async fn list_databases_command(
-    state: &super::AppState,
+    state: &super::RootState,
     body: &Document,
     principal: Option<&Principal>,
 ) -> Result<Document, ApiError> {
@@ -3639,7 +3671,7 @@ async fn mongo_index_count(runtime: &super::AppState, coll: &str) -> Result<i32,
 }
 
 async fn create_indexes_command(
-    state: &super::AppState,
+    state: &super::RootState,
     body: &Document,
 ) -> Result<Document, ApiError> {
     let collection = body
@@ -4045,7 +4077,7 @@ fn secondary_index_docs(namespace: &str, defs: Vec<nonodb_core::IndexDef>) -> Ve
 }
 
 async fn list_indexes_command(
-    state: &super::AppState,
+    state: &super::RootState,
     body: &Document,
 ) -> Result<Document, ApiError> {
     let collection = body
@@ -4067,7 +4099,7 @@ async fn list_indexes_command(
             true,
         ));
     }
-    let Some(runtime) = database_for_read(state, &database).await else {
+    let Some(runtime) = database_for_read(state, &database).await? else {
         return Ok(cursor_reply(0, &namespace, Vec::new(), true));
     };
     let store = runtime.store.clone();
@@ -4211,7 +4243,7 @@ async fn sharded_drop_indexes_command(
 }
 
 async fn drop_indexes_command(
-    state: &super::AppState,
+    state: &super::RootState,
     body: &Document,
 ) -> Result<Document, ApiError> {
     let collection = body
@@ -4382,26 +4414,6 @@ fn sort_fields(body: &Document) -> Result<Vec<(String, i32)>, ApiError> {
     Ok(fields)
 }
 
-async fn resolve_internal_id(
-    runtime: &super::AppState,
-    collection: &str,
-    key: &str,
-) -> Option<Value> {
-    let store = runtime.store.clone();
-    let collection = collection.to_string();
-    let key = key.to_string();
-    tokio::task::spawn_blocking(move || {
-        store
-            .collection(&collection)
-            .ok()
-            .and_then(|c| c.find_by_key(&key).ok().flatten())
-            .and_then(|doc| doc.get("_id").cloned())
-    })
-    .await
-    .ok()
-    .flatten()
-}
-
 fn value_contains_text(value: &Value) -> bool {
     match value {
         Value::Object(map) => {
@@ -4528,7 +4540,7 @@ fn projection_uses_text_score(value: &Value) -> bool {
 }
 
 async fn find_command(
-    state: &super::AppState,
+    state: &super::RootState,
     connection_id: u64,
     body: &Document,
 ) -> Result<Document, ApiError> {
@@ -4580,7 +4592,7 @@ async fn find_command(
     }
     let namespace = format!("{database}.{collection}");
     let owner = format!("mongo:{connection_id}");
-    let Some(runtime) = database_for_read(state, &database).await else {
+    let Some(runtime) = database_for_read(state, &database).await? else {
         return Ok(cursor_reply(0, &namespace, Vec::new(), true));
     };
     if text_query.is_some() && runtime.store.is_sharded(&collection)? {
@@ -4749,7 +4761,7 @@ async fn find_command(
 }
 
 async fn get_more_command(
-    state: &super::AppState,
+    state: &super::RootState,
     connection_id: u64,
     body: &Document,
 ) -> Result<Document, ApiError> {
@@ -4766,7 +4778,7 @@ async fn get_more_command(
     let database = cursor_state.database.clone();
     let collection = cursor_state.kind.coll().to_string();
     let namespace = format!("{database}.{collection}");
-    let Some(runtime) = database_for_read(state, &database).await else {
+    let Some(runtime) = database_for_read(state, &database).await? else {
         state.cursors.finish(cursor_id as u64, cursor_state, false);
         return Err(cursor_not_found());
     };
@@ -4795,7 +4807,7 @@ async fn get_more_command(
 }
 
 fn kill_cursors_command(
-    state: &super::AppState,
+    state: &super::RootState,
     connection_id: u64,
     body: &Document,
 ) -> Result<Document, ApiError> {
@@ -5294,6 +5306,12 @@ fn mongo_code(error: &ApiError) -> (i32, &'static str) {
         "resource_exhausted" => (1, "ResourceExhausted"),
         "shard_limit" => (2, "ShardLimit"),
         "catalog_busy" | "catalog_stale" => (1, "CatalogConflict"),
+        // Online compaction and restore-in-place make one database briefly
+        // unavailable. MongoDB has no native transient database-busy code, so
+        // these get dedicated names (like CatalogConflict) that clients can
+        // retry on, instead of falling through to the generic InternalError.
+        "database_busy" => (1, "DatabaseBusy"),
+        "database_compacting" => (1, "DatabaseCompacting"),
         _ => (1, "InternalError"),
     }
 }
@@ -5705,6 +5723,21 @@ mod tests {
         assert_eq!(
             mongo_code(&ApiError::new("unavailable_shard", "closed")),
             (6, "HostUnreachable")
+        );
+    }
+
+    #[test]
+    fn database_availability_errors_have_explicit_mongo_mappings() {
+        assert_eq!(
+            mongo_code(&ApiError::new(
+                "database_compacting",
+                "database `default` is being compacted; retry shortly"
+            )),
+            (1, "DatabaseCompacting")
+        );
+        assert_eq!(
+            mongo_code(&ApiError::new("database_busy", "database `app` is busy")),
+            (1, "DatabaseBusy")
         );
     }
 

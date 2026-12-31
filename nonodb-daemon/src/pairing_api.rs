@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use axum::{
-    extract::{Path, State},
+    extract::Path,
     http::{HeaderMap, StatusCode},
     Extension, Json,
 };
@@ -68,7 +68,7 @@ fn auth_state(state: &AppState) -> Result<std::sync::Arc<auth::AuthState>, ApiRe
 }
 
 pub async fn create(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
     Json(body): Json<CreatePairingBody>,
@@ -108,7 +108,7 @@ pub async fn create(
 }
 
 pub async fn list(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
 ) -> ApiResponse {
@@ -132,7 +132,7 @@ pub async fn list(
 }
 
 pub async fn revoke(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
     Path(code): Path<String>,
@@ -158,7 +158,7 @@ pub async fn revoke(
 
 /// Public endpoint protected only by the short-lived, single-use code.
 pub async fn pair(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
     Json(body): Json<PairBody>,
@@ -262,7 +262,7 @@ pub async fn pair(
 
 /// Local-only endpoint used by `nonodb-cli replication join`.
 pub async fn join(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
     Json(body): Json<JoinBody>,

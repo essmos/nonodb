@@ -1,7 +1,7 @@
 //! Admin-only HTTP API for staged backup import.
 
 use axum::{
-    extract::{Path, State},
+    extract::Path,
     http::{HeaderMap, StatusCode},
     Extension, Json,
 };
@@ -15,7 +15,7 @@ use crate::{
 };
 
 pub async fn view(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
 ) -> AuthResponse {
@@ -37,7 +37,7 @@ pub async fn view(
 }
 
 pub async fn browse(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
     Json(request): Json<BrowseRequest>,
@@ -77,7 +77,7 @@ pub async fn browse(
 }
 
 pub async fn run(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
     Json(request): Json<RunImportRequest>,
@@ -151,7 +151,7 @@ pub struct RestorePreflightRequest {
 }
 
 pub async fn restore_preflight(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
     Json(request): Json<RestorePreflightRequest>,
@@ -200,7 +200,7 @@ pub async fn restore_preflight(
 }
 
 pub async fn restore(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
     Json(request): Json<RestoreRequest>,
@@ -245,7 +245,7 @@ pub async fn restore(
 }
 
 pub async fn status(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
     Path(id): Path<String>,

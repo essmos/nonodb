@@ -10,6 +10,7 @@ use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -108,25 +109,40 @@ fn start_daemon(data: &Path) -> Daemon {
     start_daemon_with(data, true)
 }
 
+/// Serialises child-process spawning against the in-process reshard failpoint
+/// environment variable so one test cannot inherit another's interruption.
+static SPAWN_ENV_LOCK: Mutex<()> = Mutex::new(());
+
 fn start_daemon_with(data: &Path, auto_grow: bool) -> Daemon {
     let sock = data.join("nonodb.sock");
-    let child = Command::new(env!("CARGO_BIN_EXE_nonodb-daemon"))
-        .env("NONODB_DATA", data)
-        .env("NONODB_SOCK", &sock)
-        .env("NONODB_MAP_SIZE", (16 * 1024 * 1024).to_string())
-        .env("NONODB_AUTO_SHARD_GROW", if auto_grow { "1" } else { "0" })
-        .env("NONODB_AUTO_SHARD_TARGET_BYTES", (64 * 1024).to_string())
-        .env("NONODB_AUTO_SHARD_GROW_PERCENT", "50")
-        .env("NONODB_AUTO_SHARD_MIN_BYTES", "0")
-        .env("NONODB_AUTO_SHARD_COOLDOWN_SECS", "0")
-        .env("NONODB_AUTO_SHARD_MAX_COUNT", "2")
-        .env("NONODB_AUTO_SHARD_INTERVAL_SECS", "1")
-        .env("NONODB_MAINTENANCE_INTERVAL_MS", "200")
-        .env("RUST_LOG", "error")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("spawn nonodb-daemon");
+    let child = {
+        let _env_guard = SPAWN_ENV_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        Command::new(env!("CARGO_BIN_EXE_nonodb-daemon"))
+            .env("NONODB_DATA", data)
+            .env("NONODB_SOCK", &sock)
+            .env("NONODB_MAP_SIZE", (16 * 1024 * 1024).to_string())
+            .env("NONODB_AUTO_SHARD_GROW", if auto_grow { "1" } else { "0" })
+            .env("NONODB_AUTO_SHARD_TARGET_BYTES", (64 * 1024).to_string())
+            .env("NONODB_AUTO_SHARD_GROW_PERCENT", "50")
+            // A freshly created shard uses ~40 KiB of LMDB pages and two
+            // small writes reach ~56 KiB, while 802 documents with 2 KiB
+            // payloads use ~1.4 MiB. A 512 KiB floor keeps maintenance from
+            // growing the collection before `create_index` regardless of CI
+            // scheduling, yet still grows it once the bulk insert lands.
+            .env("NONODB_AUTO_SHARD_MIN_BYTES", (512 * 1024).to_string())
+            .env("NONODB_AUTO_SHARD_COOLDOWN_SECS", "0")
+            .env("NONODB_AUTO_SHARD_MAX_COUNT", "2")
+            .env("NONODB_AUTO_SHARD_INTERVAL_SECS", "1")
+            .env("NONODB_MAINTENANCE_INTERVAL_MS", "200")
+            .env_remove("NONODB_RESHARD_STOP_PHASE")
+            .env("RUST_LOG", "error")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn nonodb-daemon")
+    };
     let daemon = Daemon { child, sock };
     let deadline = Instant::now() + Duration::from_secs(60);
     while Instant::now() < deadline {
@@ -328,9 +344,15 @@ fn auto_grow_resumes_after_a_daemon_restart_with_a_journal() {
     // would, then restart the daemon and require the maintenance path to
     // finish it without losing documents.
     let database_root = data.path().join("default");
-    std::env::set_var("NONODB_RESHARD_STOP_PHASE", "copying");
-    let interrupted = nonodb_core::shard::add_shard(&database_root, "docs");
-    std::env::remove_var("NONODB_RESHARD_STOP_PHASE");
+    let interrupted = {
+        let _env_guard = SPAWN_ENV_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        std::env::set_var("NONODB_RESHARD_STOP_PHASE", "copying");
+        let interrupted = nonodb_core::shard::add_shard(&database_root, "docs");
+        std::env::remove_var("NONODB_RESHARD_STOP_PHASE");
+        interrupted
+    };
     assert!(interrupted.is_err(), "the failpoint must leave a journal");
     let journal = nonodb_core::shard::read_catalog(&database_root.join("docs")).unwrap();
     assert!(

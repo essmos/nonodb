@@ -17,6 +17,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let db = Client::unix("/run/nonodb.sock")?;
     let users = db.collection("users");
 
+    // `id` is a serde_json::Value: a string, or {"$oid": ...} for ObjectId ids.
     let id = users.insert(&json!({"name": "Ada", "age": 36}))?;
     let adults = users.find(&FindQuery::new(json!({"age": {"$gte": 18}})))?;
     println!("{id}: {adults:?}");

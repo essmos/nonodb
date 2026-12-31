@@ -374,3 +374,76 @@ fn columnar_filtered_topk_columns_match_standard() {
         .windows(2)
         .all(|pair| { pair[0]["ts"].as_i64().unwrap() >= pair[1]["ts"].as_i64().unwrap() }));
 }
+
+#[test]
+fn columnar_sorted_index_scan_applies_residual_before_skip_and_limit() {
+    let sd = tempfile::tempdir().unwrap();
+    let cd = tempfile::tempdir().unwrap();
+    let ss = Store::open(sd.path()).unwrap();
+    let cs = Store::open(cd.path()).unwrap();
+    let sc = standard(&ss);
+    let cc = columnar(&cs);
+    // For each `seq`, ids order `src=2`, `src=1`, `src=0`. A sorted index scan
+    // on `seq` therefore sees non-matching sources first, so capping the
+    // candidate ids to `skip + limit` before the residual `src` filter would
+    // return an empty page.
+    let docs: Vec<Value> = (0..3)
+        .flat_map(|src| {
+            (0..20).map(move |seq| {
+                json!({
+                    "_id": format!("d{}-{seq:03}", 2 - src),
+                    "src": src,
+                    "seq": seq,
+                })
+            })
+        })
+        .collect();
+    for doc in &docs {
+        sc.insert_one(doc.clone()).unwrap();
+        cc.insert_one(doc.clone()).unwrap();
+    }
+    for coll in [&sc, &cc] {
+        coll.create_index("src", false).unwrap();
+        coll.create_index("seq", false).unwrap();
+    }
+
+    let cases = [
+        (
+            query(
+                json!({"src": 0, "seq": {"$gte": 10, "$lt": 20}}),
+                vec![("seq", 1)],
+                0,
+                Some(5),
+                None,
+            ),
+            vec![10, 11, 12, 13, 14],
+        ),
+        (
+            query(
+                json!({"src": 0, "seq": {"$gte": 10, "$lt": 20}}),
+                vec![("seq", 1)],
+                2,
+                Some(3),
+                None,
+            ),
+            vec![12, 13, 14],
+        ),
+        (
+            query(
+                json!({"src": 0, "seq": {"$gte": 10, "$lt": 20}}),
+                vec![("seq", -1)],
+                1,
+                Some(2),
+                None,
+            ),
+            vec![18, 17],
+        ),
+    ];
+    for (q, want) in cases {
+        let seqs = |docs: Vec<Value>| -> Vec<i64> {
+            docs.iter().map(|d| d["seq"].as_i64().unwrap()).collect()
+        };
+        assert_eq!(seqs(sc.find(&q).unwrap()), want);
+        assert_eq!(seqs(cc.find(&q).unwrap()), want);
+    }
+}

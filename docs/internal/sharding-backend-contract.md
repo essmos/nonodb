@@ -219,14 +219,14 @@ deterministic merge, and `catalog_version` echoed in the result.
 
 | Op | Status | Contract |
 | --- | --- | --- |
-| `insert` | supported | Document must carry a string `_id` (routing requires it). An explicit or driver-generated ObjectId `_id` is refused with `invalid_id` (message: document `_id` must be a string), not converted on the wire. Missing `_id`: the daemon normally lets the core generate a UUID; for sharded it must generate the id **before** routing. One shard, one transaction, full durability semantics preserved. |
+| `insert` | supported | Document carries a string or ObjectId `_id`; ObjectIds use the reserved internal key prefix and route by the encoded key. Mixed string/ObjectId collections are allowed. Missing `_id`: the core defaults to a UUID string, while the MongoDB wire frontend generates an ObjectId **before** routing. One shard, one transaction, full durability semantics preserved. |
 | `insert_many` | adapter | Partition by shard, one transaction per shard, each committing (and syncing) on its own. Response adds `partial` + per-shard status (§6). Duplicate `_id` inside one shard keeps today's `duplicate_key`. |
 | `update` (filter with exact `_id`, `multi=false`) | supported | Routed. Same result shape as today. |
 | `update` with exact `_id` and `multi=true` | supported | Routed to the owning shard, where `multi` behaves exactly as it does on a single store (one shard's documents). |
 | `update` without exact `_id`, `multi=true` | adapter (implemented) | Fans out to every shard, one transaction per shard, `$currentDate` resolved **once** for the whole logical write. A failure after another shard committed is a typed `partial_commit` naming `committed_shards`/`failed_shards`; never a plain `ok`. |
 | `update` without exact `_id`, `multi=false` | refused | `unsupported_operation` (`without exact _id touches multiple shards (multi=false)`): a single-document update cannot pick one shard without a shard key. |
 | `upsert=true` with an exact `_id` | supported | Routed to the owning shard, which runs the ordinary one-shard upsert transaction. An exact-`_id` upsert cannot touch a second shard. |
-| `upsert=true` without an exact `_id` | refused | `cross_shard` with `upsert needs an exact \`_id\` and a single shard`: the shard cannot be chosen, so it is never silently turned into an insert on an arbitrary shard. `find_and_modify` with `upsert` **is** supported without an `_id` because it generates one first (see its row). |
+| `upsert=true` without an exact `_id` | supported | Generates an id **before** routing (BSON ObjectId on the wire, UUID string on the HTTP/core path) and routes to that id's shard, so the insert lands on exactly one shard and the generated id is returned in `upserted_id`. A filter with a non-exact `_id` predicate (for example `$in`) is still refused with `invalid_id`. |
 | `find_and_modify` with exact `_id` | supported | Routed. `sort` ignored (single document). |
 | `find_and_modify` without `_id` | refused, except `upsert` | Without `_id` and without `upsert`: `without exact _id could match more than one shard`. With `upsert` the daemon generates the id first, then routes it, so the document lands on exactly one shard. A native time-series shard refuses `find_and_modify` outright (`_id` is synthetic). |
 | `delete` with exact `_id` | supported | Routed. |
@@ -1000,7 +1000,7 @@ Additional rules:
 
 | Code | HTTP | Retryable | Raised when | `details` |
 | --- | --- | --- | --- | --- |
-| `cross_shard` | 400 | no | the request asks for cross-shard semantics that are not implemented: `upsert` on a sharded collection (`upsert needs an exact \`_id\` and a single shard`) | `{operation, reason}` |
+| `cross_shard` | 400 | no | the request asks for cross-shard semantics that are not implemented on a multi-shard catalog: `multi=false` update/delete or non-exact `findAndModify` without an exact `_id` | `{operation, reason}` |
 | `resource_exhausted` | 422 | yes, backoff | memory budget, per-shard queue bound, open-shard cap, fan-out cap | `{operation, requested_bytes, used_bytes, limit_bytes}` (mirrors core `Error::ResourceExhausted`) |
 | `partial_commit` | 200 with `ok:false` (see §6.3) | yes, only with `request_id` | ≥1 shard committed and ≥1 failed | `{operation, catalog_version, committed_shards, written, failed_shards, retry_safe, retry_hint}` |
 | `unavailable_shard` | 503 | yes, backoff | routed shard env missing, failed, or not openable | `{shard, shard_count, catalog_version, health}` |
@@ -1097,7 +1097,7 @@ and that every op a task wires is listed.
 | `batch` (read batch) | supported — every entry is routed through the sharded dispatch |
 | `cursor_find`, `get_more`, `close_cursor`, `cursor_aggregate` | supported — `_id`-ordered keyset pages plus `shard_positions` in the resume token; `cursor_aggregate` accepts only row-local stages |
 | `write_batch` | supported when the whole batch fits one shard: a one-shard catalog accepts multi-operation batches, a multi-shard catalog only a single `insert`/`insert_many` confined to one shard; any other shape is refused (`multi_write`) |
-| `update`/`delete` with `multi=false` and no exact `_id` | refused on multi-shard catalogs (`unsupported_operation`, reason names the shape); one-shard catalogs delete/update the first match only; `multi=true` fans out per shard with `partial_commit`, and `upsert` without an exact `_id` is refused with `cross_shard` |
+| `update`/`delete` with `multi=false` and no exact `_id` | refused on multi-shard catalogs (`unsupported_operation`, reason names the shape); one-shard catalogs delete/update the first match only; `multi=true` fans out per shard with `partial_commit`; `upsert` without an exact `_id` generates an id first (BSON ObjectId on the wire, UUID string over HTTP) and routes it to that id's shard |
 | `create_index*`, `drop_index`, `list_indexes`, `index_status`, `reindex` | supported — fan-out to every shard, catalog republished, per-shard drift reported |
 | `describe_collection` | not wired for sharded collections — use `list_indexes`/`index_status`. The core helper exists, but the daemon dispatch does not (the request reads the root single-store path) |
 | automatic indexes (`NONODB_AUTO_INDEX`) | supported for sharded logical collections — a successful sharded read is recorded at dispatch before the response returns (failed, unsupported and write requests are not recorded; sharded vault collections are excluded); readiness uses the total count across shards and the per-shard index intersection; creation and TTL eviction fan out through `create_index`/`drop_index` so every reachable shard is updated and the catalog `indexes` metadata is republished; a failed shard copy, including a failed rollback of copies created by that call, is reported as a typed error and retried. Only non-unique secondary indexes are created |

@@ -411,13 +411,14 @@ impl InsertSql {
                 path::set(&mut doc, column, value.resolve(params)?)?;
             }
             let id = c.insert_one_txn(wtxn, doc)?;
-            if let Some(after) = c.find_one_in(&*wtxn, &json!({ "_id": id }), None)? {
+            let id_value = crate::id::value_from_key(&id);
+            if let Some(after) = c.find_one_in(&*wtxn, &json!({ "_id": id_value }), None)? {
                 c.append_change_event_as(wtxn, event_coll, "insert", &id, None, Some(&after))?;
                 if let Some(items) = &self.returning {
                     returned.push(returning_row(items, &after, params)?);
                 }
             }
-            inserted_ids.push(id);
+            inserted_ids.push(id_value);
         }
         let mut result = json!({
             "inserted": inserted_ids.len(),
@@ -493,15 +494,16 @@ impl UpdateSql {
                 for before in &before_docs {
                     let id = before
                         .get("_id")
-                        .and_then(Value::as_str)
+                        .and_then(crate::id::key_from_value)
                         .ok_or(Error::InvalidId)?;
-                    let after = c.find_one_in(&*wtxn, &json!({ "_id": id }), None)?;
+                    let id_value = crate::id::value_from_key(&id);
+                    let after = c.find_one_in(&*wtxn, &json!({ "_id": id_value }), None)?;
                     if events_enabled {
                         c.append_change_event_as(
                             wtxn,
                             event_coll,
                             "update",
-                            id,
+                            &id,
                             Some(before),
                             after.as_ref(),
                         )?;
@@ -543,19 +545,19 @@ impl UpdateSql {
             }
             let id = doc
                 .get("_id")
-                .and_then(Value::as_str)
-                .ok_or(Error::InvalidId)?
-                .to_string();
+                .and_then(crate::id::key_from_value)
+                .ok_or(Error::InvalidId)?;
+            let id_value = crate::id::value_from_key(&id);
             let out = c.update_opts_txn_filtered(
                 wtxn,
-                &json!({ "_id": id }),
+                &json!({ "_id": id_value }),
                 &json!({ "$set": set }),
                 false,
                 false,
                 &[],
             )?;
             let after = if out.modified > 0 || self.returning.is_some() {
-                c.find_one_in(&*wtxn, &json!({ "_id": id }), None)?
+                c.find_one_in(&*wtxn, &json!({ "_id": id_value }), None)?
             } else {
                 None
             };
@@ -630,10 +632,10 @@ impl DeleteSql {
             for before in &before_docs {
                 let id = before
                     .get("_id")
-                    .and_then(Value::as_str)
+                    .and_then(crate::id::key_from_value)
                     .ok_or(Error::InvalidId)?;
                 if events_enabled {
-                    c.append_change_event_as(wtxn, event_coll, "delete", id, Some(before), None)?;
+                    c.append_change_event_as(wtxn, event_coll, "delete", &id, Some(before), None)?;
                 }
                 if let Some(items) = &self.returning {
                     returned.push(returning_row(items, before, params)?);
@@ -752,8 +754,8 @@ impl DeleteSql {
 }
 
 fn shards_for_filter(c: &ShardedCollection, filter: &Value) -> Vec<usize> {
-    if let Some(id) = filter.get("_id").and_then(Value::as_str) {
-        return vec![c.route_shard(id)];
+    if let Some(id) = filter.get("_id").and_then(crate::id::key_from_value) {
+        return vec![c.route_shard(&id)];
     }
     if let Some(ids) = filter
         .get("_id")
@@ -762,8 +764,8 @@ fn shards_for_filter(c: &ShardedCollection, filter: &Value) -> Vec<usize> {
     {
         let mut shards: Vec<usize> = ids
             .iter()
-            .filter_map(Value::as_str)
-            .map(|id| c.route_shard(id))
+            .filter_map(crate::id::key_from_value)
+            .map(|id| c.route_shard(&id))
             .collect();
         shards.sort_unstable();
         shards.dedup();

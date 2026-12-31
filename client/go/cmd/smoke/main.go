@@ -132,7 +132,7 @@ func main() {
 		log.Fatalf("write_batch: %v %v", entries, err)
 	}
 
-	if _, err := users.GetMany(ctx, []string{id}); err != nil {
+	if _, err := users.GetMany(ctx, []any{id}); err != nil {
 		log.Fatal(err)
 	}
 	chunked, err := users.LookupChunked(ctx, "_id", []any{id, "missing", id},

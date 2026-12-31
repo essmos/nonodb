@@ -12,21 +12,27 @@ rm -rf "$D"
 mkdir -p "$D"
 
 start() {
+  # A `kill -9` leaves the old socket file behind; remove it so readiness
+  # checks connect to the restarted daemon instead of the stale path.
+  rm -f "$S"
   NONODB_DATA="$D/data" NONODB_SOCK="$S" RUST_LOG=warn "$BIN" >"$D/daemon.log" 2>&1 &
   echo $!
 }
 
-wait_sock() {
-  for _ in $(seq 1 100); do
-    [ -S "$S" ] && return 0
+wait_ready() {
+  for _ in $(seq 1 200); do
+    if [ -S "$S" ] &&
+      curl -sf --unix-socket "$S" http://localhost/healthz >/dev/null 2>&1; then
+      return 0
+    fi
     sleep 0.05
   done
-  echo "socket nie powstał" >&2
+  echo "daemon nie jest gotowy (healthz)" >&2
   return 1
 }
 
 PID="$(start)"
-wait_sock
+wait_ready
 
 curl -s --unix-socket "$S" -H 'content-type: application/json' -X POST \
   http://localhost/v1/exec \
@@ -55,7 +61,7 @@ wait "$PID" 2>/dev/null || true
 wait "$CLIENT" 2>/dev/null || true
 
 PID2="$(start)"
-wait_sock
+wait_ready
 
 COUNT="$(curl -s --unix-socket "$S" -H 'content-type: application/json' -X POST \
   http://localhost/v1/exec -d '{"op":"count","coll":"w","filter":{}}')"

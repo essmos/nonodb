@@ -94,6 +94,51 @@ def fail(message: str) -> None:
     raise MigrationFailure(message)
 
 
+def new_resume_state(
+    preserve_object_ids: bool, sharded: dict[str, Any] | None
+) -> dict[str, Any]:
+    """Initial resume checkpoint including the target-shaping options."""
+    return {
+        "version": 1,
+        "options": {
+            "preserve_object_ids": bool(preserve_object_ids),
+            "sharded": sharded,
+        },
+        "collections": {},
+    }
+
+
+def validate_resume_options(
+    state: dict[str, Any],
+    *,
+    preserve_object_ids: bool,
+    sharded: dict[str, Any] | None,
+) -> None:
+    """Refuse to resume with target options that differ from the checkpoint."""
+    saved = state.get("options")
+    if saved is None:
+        if state.get("collections"):
+            fail(
+                "resume checkpoint is missing target options "
+                "(preserve_object_ids/sharded); restart the migration with a fresh "
+                "target or remove the checkpoint"
+            )
+        return
+    saved_preserve = bool(saved.get("preserve_object_ids", False))
+    if saved_preserve != bool(preserve_object_ids):
+        fail(
+            "resume checkpoint was created with "
+            f"preserve_object_ids={saved_preserve}, but this run uses "
+            f"--preserve-object-ids={bool(preserve_object_ids)}; mixing shapes "
+            "would store string and ObjectId `_id` values for the same migration"
+        )
+    if saved.get("sharded") != sharded:
+        fail(
+            "resume checkpoint was created for a different sharded target "
+            f"({saved.get('sharded')!r} vs {sharded!r})"
+        )
+
+
 def redact_uri(uri: str) -> str:
     """Remove userinfo from a MongoDB URI before putting it in a report."""
     parts = urlsplit(uri)
@@ -279,6 +324,7 @@ def copy_collection(
     sharded: dict[str, Any] | None = None,
     resume_state: dict[str, Any] | None = None,
     skip_unsupported_indexes: bool = False,
+    preserve_object_ids: bool = False,
 ) -> None:
     target_names = set(target_db.collections())
     existing = target_db.collection_info(plan.name)
@@ -313,6 +359,38 @@ def copy_collection(
             f"collection {plan.name!r}: a sharded time-series target requires a "
             "source `metaField`; the shard key is hash(metaField)"
         )
+    if timeseries is not None and preserve_object_ids:
+        fail(
+            f"collection {plan.name!r}: time-series targets require string `_id` values; "
+            "omit --preserve-object-ids so source ObjectId `_id` values are converted to "
+            "24-hex strings"
+        )
+    rejected: list[dict[str, Any]] = []
+    for index in plan.indexes:
+        reason = sharded_index_rejection(
+            {
+                "fields": index.fields,
+                "unique": index.unique,
+            }
+        )
+        if reason is not None:
+            rejected.append({"fields": index.fields, "reason": reason})
+    # `create_collection` wraps an ordinary columnar collection in a one-shard
+    # sharded catalog, so a unique non-_id index would be rejected only after
+    # the target is created. Predict that shape before creating anything so the
+    # documented pre-copy rejection leaves no half-created target behind.
+    predicted_sharded = existing.get("sharded") is True if existing is not None else (
+        sharded is not None
+        or (timeseries is None and profile != "standard")
+    )
+    if predicted_sharded and rejected and not skip_unsupported_indexes:
+        fields = ", ".join("+".join(item["fields"]) for item in rejected)
+        fail(
+            f"collection {plan.name!r}: a sharded collection cannot enforce a "
+            f"unique index on {fields} globally; pass "
+            "--skip-unsupported-indexes to migrate the documents and record "
+            "the index as skipped"
+        )
     created = create_target(
         target_db,
         plan.name,
@@ -324,33 +402,20 @@ def copy_collection(
         ),
         columnar=columnar if (sharded is not None or timeseries is None) else None,
     )
-    # `create_collection` wraps an ordinary columnar collection in a one-shard
-    # sharded catalog, so a target is sharded even when the caller did not pass
-    # `--target-sharded`. Read the effective shape back from the daemon instead
-    # of guessing from the request: the same ObjectId-to-string conversion and
-    # unique-index rules apply to an implicit one-shard catalog.
+    # Read the effective shape back from the daemon instead of guessing from
+    # the request: the same ObjectId-to-string conversion and unique-index
+    # rules apply to an implicit one-shard catalog.
     effective_sharded = created.get("sharded") is True
     plan.sharded = effective_sharded
-
-    rejected: list[dict[str, Any]] = []
+    if effective_sharded and rejected and not skip_unsupported_indexes:
+        fields = ", ".join("+".join(item["fields"]) for item in rejected)
+        fail(
+            f"collection {plan.name!r}: a sharded collection cannot enforce a "
+            f"unique index on {fields} globally; pass "
+            "--skip-unsupported-indexes to migrate the documents and record "
+            "the index as skipped"
+        )
     if effective_sharded:
-        for index in plan.indexes:
-            reason = sharded_index_rejection(
-                {
-                    "fields": index.fields,
-                    "unique": index.unique,
-                }
-            )
-            if reason is not None:
-                rejected.append({"fields": index.fields, "reason": reason})
-        if rejected and not skip_unsupported_indexes:
-            fields = ", ".join("+".join(item["fields"]) for item in rejected)
-            fail(
-                f"collection {plan.name!r}: a sharded collection cannot enforce a "
-                f"unique index on {fields} globally; pass "
-                "--skip-unsupported-indexes to migrate the documents and record "
-                "the index as skipped"
-            )
         for item in rejected:
             plan.warnings.append(f"index {item['fields']}: skipped ({item['reason']})")
 
@@ -417,10 +482,14 @@ def copy_collection(
         for doc in cursor:
             validate_id(doc, f"collection {plan.name!r}")
             converted = extended(doc)
-            if effective_sharded:
-                # A sharded collection routes by a string `_id`; the shard
-                # writer rejects an ObjectId-shaped `_id`. The canonical
-                # 24-hex form keeps the value and the routing stable.
+            if (effective_sharded or plan.timeseries is not None) and not preserve_object_ids:
+                # Default keeps the historical migration shape: an ObjectId
+                # `_id` becomes its canonical 24-hex string on a sharded
+                # target. Pass --preserve-object-ids to keep the Extended JSON
+                # `{"$oid": ...}` form (supported by sharded collections) and
+                # avoid rewriting reference fields. Time-series targets only
+                # accept string `_id` values, so ObjectId ids are converted
+                # there too.
                 oid = converted.get("_id")
                 if isinstance(oid, dict) and set(oid) == {"$oid"}:
                     converted["_id"] = oid["$oid"]
@@ -573,6 +642,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="on a sharded target, migrate documents and record unique non-_id indexes as skipped",
     )
     parser.add_argument(
+        "--preserve-object-ids",
+        action="store_true",
+        help=(
+            "keep ObjectId `_id` values as Extended JSON `$oid` on sharded "
+            "targets instead of converting them to canonical 24-hex strings "
+            "(not supported for time-series targets)"
+        ),
+    )
+    parser.add_argument(
         "--resume-state",
         type=Path,
         help="checkpoint file; resume each collection after its last committed _id",
@@ -632,9 +710,11 @@ def main(argv: list[str] | None = None) -> int:
         if args.target_sharded is not None
         else None
     )
-    resume_state: dict[str, Any] = {"version": 1, "collections": {}}
+    resume_state: dict[str, Any] = new_resume_state(args.preserve_object_ids, sharded)
     if args.resume_state is not None:
-        resume_state = load_json_state(args.resume_state) or resume_state
+        loaded = load_json_state(args.resume_state)
+        if loaded is not None:
+            resume_state = loaded
         resume_state.setdefault("collections", {})
     report: dict[str, Any] = {
         "version": 1,
@@ -648,11 +728,26 @@ def main(argv: list[str] | None = None) -> int:
             "profile": args.target_profile,
             "dry_run": args.dry_run,
             "sharded": sharded,
+            "preserve_object_ids": args.preserve_object_ids,
         },
         "collections": [],
         "ok": False,
     }
     try:
+        if args.resume_state is not None and not args.dry_run:
+            validate_resume_options(
+                resume_state,
+                preserve_object_ids=args.preserve_object_ids,
+                sharded=sharded,
+            )
+            resume_state.setdefault(
+                "options",
+                {
+                    "preserve_object_ids": bool(args.preserve_object_ids),
+                    "sharded": sharded,
+                },
+            )
+            atomic_write_json(args.resume_state, resume_state)
         source_client.admin.command("ping")
         plans = discover(source, include, exclude)
         if not plans:
@@ -703,6 +798,11 @@ def main(argv: list[str] | None = None) -> int:
                         f"collection {plan.name!r}: a sharded time-series target "
                         "requires a source `metaField`"
                     )
+                if plan.timeseries is not None and args.preserve_object_ids:
+                    fail(
+                        f"collection {plan.name!r}: time-series targets require string `_id` "
+                        "values; omit --preserve-object-ids"
+                    )
                 print(f"  dry-run: {plan.count} documents", flush=True)
             elif collection_state is not None and collection_state.get("complete"):
                 plan.count = int(collection_state.get("docs", 0))
@@ -739,6 +839,7 @@ def main(argv: list[str] | None = None) -> int:
                     sharded=sharded,
                     resume_state=collection_state,
                     skip_unsupported_indexes=args.skip_unsupported_indexes,
+                    preserve_object_ids=args.preserve_object_ids,
                 )
                 print(
                     f"  copied {plan.count} documents, {plan.bytes} bytes, "
@@ -757,6 +858,8 @@ def main(argv: list[str] | None = None) -> int:
                         "bytes": plan.bytes,
                         "content": plan.content,
                         "last_id": plan.last_id,
+                        "preserve_object_ids": bool(args.preserve_object_ids),
+                        "sharded": plan.sharded,
                     }
                     atomic_write_json(args.resume_state, resume_state)
             report["collections"].append(

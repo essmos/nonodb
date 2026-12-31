@@ -230,3 +230,47 @@ func TestShardedCreateDefaultsToNoStorageProfile(t *testing.T) {
 		t.Fatalf("sharded = %v", body["sharded"])
 	}
 }
+
+func TestInsertReturnsObjectID(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("content-type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true,"result":{"inserted_id":{"$oid":"000000000000000000000001"}}}`))
+	}))
+	defer server.Close()
+
+	c := New(WithBaseURL(server.URL), WithToken("test"))
+	id, err := c.Collection("c").Insert(context.Background(), map[string]any{
+		"_id": map[string]any{"$oid": "000000000000000000000001"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	oid, ok := id.(map[string]any)
+	if !ok || oid["$oid"] != "000000000000000000000001" {
+		t.Fatalf("inserted id = %#v", id)
+	}
+}
+
+func TestInsertManyReturnsObjectIDsAndStrings(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("content-type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true,"result":{"inserted_ids":["doc-1",{"$oid":"000000000000000000000001"}]}}`))
+	}))
+	defer server.Close()
+
+	c := New(WithBaseURL(server.URL), WithToken("test"))
+	ids, err := c.Collection("c").InsertMany(context.Background(), []any{
+		map[string]any{"_id": "doc-1"},
+		map[string]any{"_id": map[string]any{"$oid": "000000000000000000000001"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ids) != 2 || ids[0] != "doc-1" {
+		t.Fatalf("inserted ids = %#v", ids)
+	}
+	oid, ok := ids[1].(map[string]any)
+	if !ok || oid["$oid"] != "000000000000000000000001" {
+		t.Fatalf("object id = %#v", ids[1])
+	}
+}

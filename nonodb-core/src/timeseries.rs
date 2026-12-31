@@ -2005,6 +2005,7 @@ pub fn insert(
     mut doc: Value,
 ) -> Result<String> {
     settings.validate()?;
+    reject_non_string_id(&doc)?;
     crate::date::normalize_document(&mut doc)?;
     let object = doc
         .as_object()
@@ -2083,8 +2084,7 @@ pub fn insert(
 
     let id = match object.get("_id") {
         Some(Value::String(id)) => id.clone(),
-        Some(other) => crate::id::key_from_value(other).ok_or(Error::InvalidId)?,
-        None => row_id(hash, salt, window, serial, count),
+        _ => row_id(hash, salt, window, serial, count),
     };
     remember_user_id(&db, wtxn, &id, hash, salt, window, serial, count)?;
     update_rollups_for_doc(wtxn, env, name, settings, &doc)?;
@@ -2124,6 +2124,7 @@ pub fn insert_many(
     let mut ids = Vec::with_capacity(docs.len());
     for doc in docs {
         let mut doc = doc.clone();
+        reject_non_string_id(&doc)?;
         crate::date::normalize_document(&mut doc)?;
         let object = doc
             .as_object()
@@ -2194,8 +2195,7 @@ pub fn insert_many(
         )?;
         let id = match object.get("_id") {
             Some(Value::String(id)) => id.clone(),
-            Some(other) => crate::id::key_from_value(other).ok_or(Error::InvalidId)?,
-            None => row_id(hash, state.salt, window, serial, state.count),
+            _ => row_id(hash, state.salt, window, serial, state.count),
         };
         remember_user_id(
             &db,
@@ -4877,6 +4877,31 @@ fn normalize_doc(doc: &mut Value) -> Result<()> {
     Ok(())
 }
 
+/// Time-series `_id`s address the physical bucket locator, so user-supplied
+/// ids must be strings. ObjectId ids are rejected explicitly instead of
+/// silently succeeding on insert and failing on later update/lookup paths.
+///
+/// Public so the wire layer can validate every document of a sharded batch
+/// before any shard commits.
+pub fn reject_non_string_id(doc: &Value) -> Result<()> {
+    match doc.get("_id") {
+        None => Ok(()),
+        Some(Value::String(id)) => crate::id::validate_string_key(id),
+        Some(_) => Err(Error::Query(
+            "time-series `_id` must be a string; ObjectId ids are not supported".into(),
+        )),
+    }
+}
+
+/// Rejects an update that changes or removes the row `_id`, and re-checks the
+/// resulting `_id` after update operators ran.
+fn validate_update_id(doc: &Value, next: &Value) -> Result<()> {
+    if next.get("_id") != doc.get("_id") {
+        return Err(Error::Query("update cannot change `_id`".into()));
+    }
+    reject_non_string_id(next)
+}
+
 /// Removes a synthetic `_id` that was derived from the row location.
 fn strip_derived_id(doc: &mut Value) {
     let derived = doc
@@ -5060,6 +5085,7 @@ fn update_inner(
             let mut next = doc.clone();
             apply_with_options(&mut next, update, filter, array_filters)?;
             normalize_doc(&mut next)?;
+            validate_update_id(&doc, &next)?;
             let new_time = extract_time(&next, &settings.time_field).ok_or_else(|| {
                 Error::Query(format!(
                     "time-series update cannot remove or invalidate `{}`",
@@ -5165,6 +5191,7 @@ fn update_inner(
             let mut next = doc.clone();
             apply_with_options(&mut next, update, filter, array_filters)?;
             normalize_doc(&mut next)?;
+            validate_update_id(&doc, &next)?;
             let new_time = extract_time(&next, &settings.time_field).ok_or_else(|| {
                 Error::Query(format!(
                     "time-series update cannot remove or invalidate `{}`",
@@ -5230,6 +5257,7 @@ pub fn replace_by_id(
         env.create_database::<Bytes, Bytes>(wtxn, Some(&format!("{BUCKET_DB_PREFIX}{name}")))?;
     let mut next = after.clone();
     strip_derived_id(&mut next);
+    reject_non_string_id(&next)?;
     normalize_doc(&mut next)?;
     let Some((hash, salt, window, serial, seq)) = parse_row_id(id) else {
         // User-supplied `_id`: fall back to delete+insert semantics.
@@ -5342,6 +5370,7 @@ pub fn insert_replicated(
 ) -> Result<String> {
     let mut doc = doc.clone();
     strip_derived_id(&mut doc);
+    reject_non_string_id(&doc)?;
     normalize_doc(&mut doc)?;
     let Some((hash, salt, window, serial, seq)) = parse_row_id(id) else {
         return insert(wtxn, env, name, settings, doc);
@@ -6922,8 +6951,9 @@ mod tests {
             )
             .unwrap();
         let upserted = out.upserted_id.expect("upserted id");
+        let upserted_key = crate::id::key_from_value(&upserted).expect("valid upserted id");
         assert_eq!(c.count(&json!({})).unwrap(), 4);
-        let doc = c.find_by_key(&upserted).unwrap().unwrap();
+        let doc = c.find_by_key(&upserted_key).unwrap().unwrap();
         assert_eq!(doc["value"], json!(1));
         assert_eq!(doc["device"]["id"], json!("zzz"));
 
@@ -8402,7 +8432,10 @@ mod tests {
             "device": {"id": "a"}
         }});
         let upserted = c.find_and_modify(&opts(&filter, &update, true)).unwrap();
-        assert_eq!(upserted.upserted_id.as_deref(), Some("custom-ts-id"));
+        assert_eq!(
+            upserted.upserted_id.as_ref().and_then(Value::as_str),
+            Some("custom-ts-id")
+        );
         assert_eq!(c.count(&json!({"level": 9})).unwrap(), 1);
     }
 

@@ -376,7 +376,10 @@ fn build_with_quantization(
     if let Some((id, _values)) = vectors.iter().find(|(_, values)| values.len() != dims) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            format!("vector `{id}` has the wrong dimension"),
+            format!(
+                "vector `{}` has the wrong dimension",
+                crate::id::display_key(id)
+            ),
         ));
     }
     let sample = training_vectors(metric, vectors);

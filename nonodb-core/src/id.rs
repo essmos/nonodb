@@ -13,6 +13,12 @@ use crate::error::{Error, Result};
 /// Reserved internal key prefix for ObjectId `_id` values.
 pub const OBJECT_ID_KEY_PREFIX: &str = "\u{10ffff}\u{10ffff}oid:";
 
+/// Smallest key that sorts after every ObjectId key.
+///
+/// The prefix ends with `:` (0x3a); `;` (0x3b) is the next byte, so all
+/// ObjectId keys (`prefix` + 24 hex digits) sort strictly below this bound.
+pub const OBJECT_ID_KEY_LIMIT: &str = "\u{10ffff}\u{10ffff}oid;";
+
 /// Encodes a document `_id` value as an LMDB key.
 pub fn key_from_value(value: &Value) -> Option<String> {
     if let Some(value) = value.as_str() {
@@ -54,6 +60,31 @@ pub fn object_id_from_key(key: &str) -> Option<Value> {
     Some(bson_types::object_id_value(bson_types::ObjectId(bytes)))
 }
 
+/// Converts an internal key back to the caller-visible `_id` value.
+///
+/// String keys stay strings; ObjectId keys become the canonical Extended JSON
+/// `{"$oid": "..."}` value, which the wire layer maps to BSON ObjectId.
+pub fn value_from_key(key: &str) -> Value {
+    if is_object_id_key(key) {
+        object_id_from_key(key).unwrap_or(Value::Null)
+    } else {
+        Value::String(key.to_string())
+    }
+}
+
+/// Caller-visible label for an internal key, used in error messages and
+/// reports that carry a plain string.
+///
+/// ObjectId keys become the canonical `{"$oid":"..."}` text instead of
+/// leaking the reserved internal prefix.
+pub fn display_key(key: &str) -> String {
+    if is_object_id_key(key) {
+        value_from_key(key).to_string()
+    } else {
+        key.to_string()
+    }
+}
+
 /// Rejects user string IDs that would collide with the ObjectId key namespace.
 pub fn validate_string_key(value: &str) -> Result<()> {
     if value.starts_with(OBJECT_ID_KEY_PREFIX) {
@@ -85,5 +116,8 @@ mod tests {
         let value = format!("{OBJECT_ID_KEY_PREFIX}000000000000000000000001");
         assert!(key_from_value(&json!(value)).is_none());
         assert!(validate_string_key(&value).is_err());
+        let object = key_from_value(&json!({"$oid": "ffffffffffffffffffffffff"})).unwrap();
+        assert!(object.as_str() < OBJECT_ID_KEY_LIMIT);
+        assert!(OBJECT_ID_KEY_PREFIX < OBJECT_ID_KEY_LIMIT);
     }
 }

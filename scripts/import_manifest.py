@@ -189,15 +189,19 @@ def _load_manifest(path: Path) -> dict[str, Any]:
 # NDJSON reading
 # --------------------------------------------------------------------------
 def _stringify_id(value: Any, where: str) -> str:
-    """Map common source _id types to a stable string.
+    """Map common source _id types to a stable string for this importer.
 
-    nonodb requires _id to be a string. ObjectId and UUID values are converted
-    to their canonical text form; integer ids become decimal strings.
+    The NDJSON importer normalises `_id` to text for historical compatibility.
+    ObjectId and UUID values are converted to their canonical text form;
+    integer ids become decimal strings. Use scripts/nonodb-migrate.py
+    --preserve-object-ids when the ObjectId `_id` type must be kept.
     """
     if isinstance(value, str):
         return value
     if isinstance(value, bool) or value is None:
-        _fail(f"{where}: _id must be a string, ObjectId, UUID, binary, or number")
+        _fail(
+            f"{where}: _id must be a string, ObjectId, UUID, binary, or number"
+        )
     if isinstance(value, int):
         return str(value)
     if isinstance(value, float):

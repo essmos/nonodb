@@ -382,7 +382,9 @@ fn parse_json(bytes: &[u8]) -> Result<Value> {
 pub struct UpdateOutcome {
     pub matched: usize,
     pub modified: usize,
-    pub upserted_id: Option<String>,
+    /// Caller-visible `_id` of an upserted document: a string or an Extended
+    /// JSON ObjectId (`{"$oid": "..."}`).
+    pub upserted_id: Option<Value>,
     /// `(old_id, new_id)` rows whose time or series changed (time-series only).
     pub moved: Vec<(String, String)>,
 }
@@ -409,7 +411,9 @@ pub struct FindAndModifyOutcome {
     pub value: Option<Value>,
     pub matched: usize,
     pub modified: usize,
-    pub upserted_id: Option<String>,
+    /// Caller-visible `_id` of an upserted document: a string or an Extended
+    /// JSON ObjectId (`{"$oid": "..."}`).
+    pub upserted_id: Option<Value>,
     /// New synthetic `_id` when a time-series update moved the row.
     pub new_id: Option<String>,
 }
@@ -1801,8 +1805,8 @@ impl<'e> Collection<'e> {
     }
 
     fn ttl_doc_visible(&self, txn: &RoTxn<'_>, doc: &Value, now: u64) -> Result<bool> {
-        match doc.get("_id").and_then(Value::as_str) {
-            Some(id) => Ok(!self.ttl_expired_at(txn, id, now)?),
+        match doc.get("_id").and_then(id::key_from_value) {
+            Some(id) => Ok(!self.ttl_expired_at(txn, &id, now)?),
             None => Ok(true),
         }
     }
@@ -1825,8 +1829,8 @@ impl<'e> Collection<'e> {
         let now = ttl::now_ms();
         let mut out = Vec::with_capacity(docs.len());
         for doc in docs {
-            let visible = match doc.get("_id").and_then(Value::as_str) {
-                Some(id) => !self.ttl_expired_at(txn, id, now)?,
+            let visible = match doc.get("_id").and_then(id::key_from_value) {
+                Some(id) => !self.ttl_expired_at(txn, &id, now)?,
                 None => true,
             };
             if visible {
@@ -2425,7 +2429,9 @@ impl<'e> Collection<'e> {
                                     index::decode_index_entry(existing_key, existing_value)
                                 {
                                     if existing_id != id {
-                                        return Err(Error::DuplicateKey(id));
+                                        return Err(Error::DuplicateKey(crate::id::display_key(
+                                            &id,
+                                        )));
                                     }
                                 }
                             }
@@ -2577,7 +2583,9 @@ impl<'e> Collection<'e> {
                                     index::decode_index_entry(existing_key, existing_value)
                                 {
                                     if existing_id != entry.id {
-                                        return Err(Error::DuplicateKey(entry.id.clone()));
+                                        return Err(Error::DuplicateKey(crate::id::display_key(
+                                            &entry.id,
+                                        )));
                                     }
                                 }
                             }
@@ -2811,7 +2819,9 @@ impl<'e> Collection<'e> {
                                             index::decode_index_entry(existing_key, existing_value)
                                         {
                                             if existing_id != entry.id {
-                                                return Err(Error::DuplicateKey(entry.id));
+                                                return Err(Error::DuplicateKey(
+                                                    crate::id::display_key(&entry.id),
+                                                ));
                                             }
                                         }
                                     }
@@ -2892,7 +2902,9 @@ impl<'e> Collection<'e> {
                                         if index::decode_index_entry(existing_key, existing)
                                             .is_some_and(|(existing_id, _)| existing_id != *id)
                                         {
-                                            return Err(Error::DuplicateKey(id.clone()));
+                                            return Err(Error::DuplicateKey(
+                                                crate::id::display_key(id),
+                                            ));
                                         }
                                     }
                                 }
@@ -2912,7 +2924,7 @@ impl<'e> Collection<'e> {
                             std::iter::once((locator, seq)).collect();
                         for vb in keys.keys {
                             if def.unique && posting_conflict(db, &*wtxn, &vb, &allowed)? {
-                                return Err(Error::DuplicateKey(id.clone()));
+                                return Err(Error::DuplicateKey(crate::id::display_key(id)));
                             }
                             posting_update(db, wtxn, &vb, locator, seq, true)?;
                         }
@@ -3170,7 +3182,9 @@ impl<'e> Collection<'e> {
                                     index::decode_index_entry(existing_key, existing_value)
                                 {
                                     if existing_id != id {
-                                        return Err(Error::DuplicateKey(id));
+                                        return Err(Error::DuplicateKey(crate::id::display_key(
+                                            &id,
+                                        )));
                                     }
                                 }
                             }
@@ -3284,7 +3298,7 @@ impl<'e> Collection<'e> {
                         .collect();
                 for vb in keys.keys {
                     if posting_conflict(&db, txn, &vb, &allowed)? {
-                        return Err(Error::DuplicateKey(id.to_string()));
+                        return Err(Error::DuplicateKey(crate::id::display_key(id)));
                     }
                 }
                 continue;
@@ -3295,7 +3309,7 @@ impl<'e> Collection<'e> {
                     if index::decode_index_entry(key, existing)
                         .is_some_and(|(existing_id, _)| existing_id != id)
                     {
-                        return Err(Error::DuplicateKey(id.to_string()));
+                        return Err(Error::DuplicateKey(crate::id::display_key(id)));
                     }
                 }
             }
@@ -3323,11 +3337,11 @@ impl<'e> Collection<'e> {
                 let keys = index::encode_index_keys(&def, doc)?;
                 for vb in keys.keys {
                     if !seen.insert(vb.clone()) {
-                        return Err(Error::DuplicateKey(id));
+                        return Err(Error::DuplicateKey(crate::id::display_key(&id)));
                     }
                     if def.postings && !def.geo {
                         if posting_conflict(&db, txn, &vb, &no_locators)? {
-                            return Err(Error::DuplicateKey(id));
+                            return Err(Error::DuplicateKey(crate::id::display_key(&id)));
                         }
                         continue;
                     }
@@ -3336,7 +3350,7 @@ impl<'e> Collection<'e> {
                         if index::decode_index_entry(key, existing)
                             .is_some_and(|(existing_id, _)| existing_id != id)
                         {
-                            return Err(Error::DuplicateKey(id));
+                            return Err(Error::DuplicateKey(crate::id::display_key(&id)));
                         }
                     }
                 }
@@ -3372,11 +3386,11 @@ impl<'e> Collection<'e> {
                 let keys = index::encode_index_keys(&def, doc)?;
                 for vb in keys.keys {
                     if !seen.insert(vb.clone()) {
-                        return Err(Error::DuplicateKey(id.clone()));
+                        return Err(Error::DuplicateKey(crate::id::display_key(id)));
                     }
                     if def.postings && !def.geo {
                         if posting_conflict(&db, txn, &vb, &allowed)? {
-                            return Err(Error::DuplicateKey(id.clone()));
+                            return Err(Error::DuplicateKey(crate::id::display_key(id)));
                         }
                         continue;
                     }
@@ -3384,7 +3398,7 @@ impl<'e> Collection<'e> {
                         let (key, existing) = item?;
                         if let Some((existing_id, _)) = index::decode_index_entry(key, existing) {
                             if existing_id != *id && !updated.contains(&existing_id) {
-                                return Err(Error::DuplicateKey(id.clone()));
+                                return Err(Error::DuplicateKey(crate::id::display_key(id)));
                             }
                         }
                     }
@@ -3462,7 +3476,7 @@ impl<'e> Collection<'e> {
                 continue;
             }
             if def.unique && posting_conflict(&idx_db, &*wtxn, vb, &allowed)? {
-                return Err(Error::DuplicateKey(id.to_string()));
+                return Err(Error::DuplicateKey(crate::id::display_key(id)));
             }
             posting_update(&idx_db, wtxn, vb, locator, seq, true)?;
         }
@@ -7521,6 +7535,11 @@ impl<'e> Collection<'e> {
         )
     }
 
+    /// Inserts one document and returns its internal LMDB key.
+    ///
+    /// String ids are returned unchanged. ObjectId ids use the reserved
+    /// internal key prefix and must be converted with
+    /// [`crate::id::value_from_key`] before being exposed to callers.
     pub fn insert_one(&self, doc: Value) -> Result<String> {
         let mut wtxn = self.write_txn()?;
         let id = self.insert_one_txn(&mut wtxn, doc)?;
@@ -7586,6 +7605,8 @@ impl<'e> Collection<'e> {
         Ok(out)
     }
 
+    /// Inserts many documents in one writer transaction and returns their
+    /// internal LMDB keys. Convert ObjectId keys with [`crate::id::value_from_key`].
     pub fn insert_many_txn(&self, wtxn: &mut RwTxn<'_>, docs: &[Value]) -> Result<Vec<String>> {
         if self.profile.is_columnar() {
             if docs.len() <= 2048
@@ -7648,7 +7669,7 @@ impl<'e> Collection<'e> {
                     .and_then(id::key_from_value)
                     .ok_or(Error::InvalidId)?;
                 if !seen_ids.insert(id.clone()) {
-                    return Err(Error::DuplicateKey(id));
+                    return Err(Error::DuplicateKey(crate::id::display_key(&id)));
                 }
             }
             let validated_at = started.elapsed();
@@ -7761,7 +7782,9 @@ impl<'e> Collection<'e> {
         Ok(ids)
     }
 
-    /// Inserts a document in the given transaction. Assigns `_id` (UUID v4) if missing.
+    /// Inserts a document in the given transaction. Assigns `_id` (UUID v4) if
+    /// missing and returns the internal LMDB key (convert with
+    /// [`crate::id::value_from_key`] for ObjectId ids).
     pub fn insert_one_txn(&self, wtxn: &mut RwTxn<'_>, doc: Value) -> Result<String> {
         self.insert_one_txn_with_seq(wtxn, doc, None)
     }
@@ -7935,7 +7958,7 @@ impl<'e> Collection<'e> {
 
         let doc = self.field_vault_encrypt(doc, &id)?;
         if self.db.get(&*wtxn, id.as_bytes())?.is_some() {
-            return Err(Error::DuplicateKey(id));
+            return Err(Error::DuplicateKey(crate::id::display_key(&id)));
         }
         self.validate_unique(&*wtxn, &doc, &id)?;
 
@@ -8069,7 +8092,7 @@ impl<'e> Collection<'e> {
                                 wtxn,
                                 self.env,
                                 &self.name,
-                                &serde_json::json!({"_id": id}),
+                                &serde_json::json!({"_id": id::value_from_key(id)}),
                                 false,
                             )?;
                         }
@@ -8092,7 +8115,7 @@ impl<'e> Collection<'e> {
                     match op {
                         "insert" => {
                             if before.is_some() {
-                                return Err(Error::DuplicateKey(id.to_string()));
+                                return Err(Error::DuplicateKey(crate::id::display_key(id)));
                             }
                             let inserted = crate::columnar::insert(
                                 wtxn,
@@ -8237,7 +8260,7 @@ impl<'e> Collection<'e> {
                     ));
                 }
                 if op == "insert" && old.is_some() {
-                    return Err(Error::DuplicateKey(id.to_string()));
+                    return Err(Error::DuplicateKey(crate::id::display_key(id)));
                 }
                 if op == "update" && old.is_none() {
                     return Err(Error::Query(format!(
@@ -8468,7 +8491,7 @@ impl<'e> Collection<'e> {
             return Ok(UpdateOutcome {
                 matched: report.matched,
                 modified: report.modified,
-                upserted_id: report.upserted_id,
+                upserted_id: report.upserted_id.map(|id| id::value_from_key(&id)),
                 moved: report.moved,
             });
         }
@@ -8499,7 +8522,7 @@ impl<'e> Collection<'e> {
             return Ok(UpdateOutcome {
                 matched: 0,
                 modified: 0,
-                upserted_id: Some(id),
+                upserted_id: Some(id::value_from_key(&id)),
                 moved: Vec::new(),
             });
         }
@@ -8743,7 +8766,7 @@ impl<'e> Collection<'e> {
             value,
             matched: 0,
             modified: 0,
-            upserted_id: Some(id),
+            upserted_id: Some(id::value_from_key(&id)),
             new_id: None,
         })
     }
@@ -8832,7 +8855,7 @@ impl<'e> Collection<'e> {
                     return Ok(UpdateOutcome {
                         matched: 0,
                         modified: 0,
-                        upserted_id: Some(id),
+                        upserted_id: Some(id::value_from_key(&id)),
                         moved: Vec::new(),
                     });
                 }
@@ -8990,7 +9013,8 @@ impl<'e> Collection<'e> {
             self.record_history(wtxn, &id, "update", Some(new))?;
             crate::columnar::failpoint("update_after_history")?;
         }
-        if let Some(id) = outcome.upserted_id.as_deref() {
+        if let Some(id) = outcome.upserted_id.as_ref().and_then(id::key_from_value) {
+            let id = id.as_str();
             if let Some(mut new) = crate::columnar::find_by_id(&*wtxn, self.env, &self.name, id)? {
                 let ttl_at = ttl::take_insert_ttl_with_field(
                     &mut new,
@@ -9206,7 +9230,7 @@ impl<'e> Collection<'e> {
             value,
             matched: 0,
             modified: 0,
-            upserted_id: Some(id),
+            upserted_id: Some(id::value_from_key(&id)),
             new_id: None,
         })
     }
@@ -9340,7 +9364,7 @@ impl<'e> Collection<'e> {
             value,
             matched: 0,
             modified: 0,
-            upserted_id: Some(id.clone()),
+            upserted_id: Some(id::value_from_key(&id)),
             new_id: Some(id),
         })
     }
@@ -13903,9 +13927,9 @@ impl<'e> Collection<'e> {
                     .as_object()
                     .filter(|object| object.len() == 1)
                     .and_then(|object| object.get("_id"))
-                    .and_then(Value::as_str)
+                    .and_then(id::key_from_value)
                 {
-                    if let Some(doc) = crate::columnar::find_by_id(rtxn, self.env, &self.name, id)?
+                    if let Some(doc) = crate::columnar::find_by_id(rtxn, self.env, &self.name, &id)?
                     {
                         // The point fast path must honour strict read-time TTL
                         // exactly like the scan/index paths below; otherwise
@@ -14144,19 +14168,18 @@ impl<'e> Collection<'e> {
                     } else {
                         Box::new(plan.db.range(rtxn, &range)?)
                     };
-                    let want = query.skip.saturating_add(limit);
-                    let mut ids = Vec::with_capacity(want.min(1024));
+                    // The index order already satisfies the sort, so rows can
+                    // be streamed until `skip + limit` matches are found.
+                    // Candidates must not be capped before the residual filter
+                    // and TTL visibility check: the plan may be on a different
+                    // index than the equality predicate, and rejected
+                    // candidates do not count toward `skip`/`limit`.
                     for item in iter {
+                        check_find_deadline(deadline)?;
                         let (key, value) = item?;
                         let Some((id, _)) = index::decode_index_entry(key, value) else {
                             continue;
                         };
-                        ids.push(id);
-                        if ids.len() >= want {
-                            break;
-                        }
-                    }
-                    for id in ids {
                         let Some(doc) = crate::columnar::find_by_id_cached(
                             rtxn, self.env, &self.name, &id, &mut cache,
                         )?
@@ -14842,21 +14865,26 @@ impl<'e> Collection<'e> {
             }
             for &value in &unique_values {
                 stats.index_entries_read = stats.index_entries_read.saturating_add(1);
-                let (doc, size) = match value.as_str() {
-                    Some(id) if strict_ttl && self.ttl_expired_at(rtxn, id, now)? => (None, 4),
+                let (doc, size) = match crate::id::key_from_value(value) {
+                    Some(id) if strict_ttl && self.ttl_expired_at(rtxn, &id, now)? => (None, 4),
                     Some(id) => {
                         match crate::columnar::find_by_id_cached(
                             rtxn,
                             self.env,
                             &self.name,
-                            id,
+                            &id,
                             &mut point_cache,
                         )? {
                             Some(doc) => {
                                 if id_only {
                                     stats.bytes_read =
                                         stats.bytes_read.saturating_add(id.len() as u64);
-                                    (Some(serde_json::json!({"_id": id})), id.len())
+                                    (
+                                        Some(serde_json::json!({
+                                            "_id": crate::id::value_from_key(&id)
+                                        })),
+                                        id.len(),
+                                    )
                                 } else {
                                     stats.documents_read = stats.documents_read.saturating_add(1);
                                     size_counter.0 = 0;
@@ -14902,13 +14930,18 @@ impl<'e> Collection<'e> {
             stats.primary = true;
             for &value in &unique_values {
                 stats.index_entries_read = stats.index_entries_read.saturating_add(1);
-                let (doc, size) = match value.as_str() {
-                    Some(id) if strict_ttl && self.ttl_expired_at(rtxn, id, now)? => (None, 4),
+                let (doc, size) = match crate::id::key_from_value(value) {
+                    Some(id) if strict_ttl && self.ttl_expired_at(rtxn, &id, now)? => (None, 4),
                     Some(id) => match self.db.get(rtxn, id.as_bytes())? {
                         Some(bytes) => {
                             if id_only {
                                 stats.bytes_read = stats.bytes_read.saturating_add(id.len() as u64);
-                                (Some(serde_json::json!({"_id": id})), id.len())
+                                (
+                                    Some(serde_json::json!({
+                                        "_id": crate::id::value_from_key(&id)
+                                    })),
+                                    id.len(),
+                                )
                             } else {
                                 stats.documents_read = stats.documents_read.saturating_add(1);
                                 stats.bytes_read =
@@ -15033,7 +15066,10 @@ impl<'e> Collection<'e> {
                     // the document when the index does not cover the request.
                     let (doc, size) = if id_only {
                         stats.bytes_read = stats.bytes_read.saturating_add(raw_size as u64);
-                        (serde_json::json!({"_id": id}), raw_size)
+                        (
+                            serde_json::json!({"_id": id::value_from_key(&id)}),
+                            raw_size,
+                        )
                     } else if let Some(doc) =
                         covering_doc(&id, inc.as_ref(), &filter, &projection.cloned())
                     {
@@ -15138,7 +15174,10 @@ impl<'e> Collection<'e> {
                 let filter = Value::Object(filter);
                 let (doc, size) = if id_only {
                     stats.bytes_read = stats.bytes_read.saturating_add(raw_size as u64);
-                    (serde_json::json!({"_id": id}), raw_size)
+                    (
+                        serde_json::json!({"_id": id::value_from_key(&id)}),
+                        raw_size,
+                    )
                 } else if let Some(doc) =
                     covering_doc(&id, inc.as_ref(), &filter, &covering_projection)
                 {
@@ -15251,7 +15290,7 @@ impl<'e> Collection<'e> {
                 .as_object()
                 .filter(|object| object.len() == 1)
                 .and_then(|object| object.get("_id"))
-                .and_then(Value::as_str)
+                .and_then(id::key_from_value)
             {
                 return Ok(serde_json::json!({
                     "collection": self.name,
@@ -15260,7 +15299,7 @@ impl<'e> Collection<'e> {
                     "access_path": "id_lookup",
                     "index_used": true,
                     "index": {"fields": ["_id"], "primary": true},
-                    "bounds": {"_id": id},
+                    "bounds": {"_id": id::value_from_key(&id)},
                     "candidates": 1,
                     "documents_scanned": 1,
                     "estimated_documents": 1,
@@ -15845,29 +15884,24 @@ impl<'e> Collection<'e> {
         if let Some(id) = direct_id(filter) {
             return Ok(usize::from(self.db.get(rtxn, id.as_bytes())?.is_some()));
         }
-        // `_id` range over the primary key. When the filter contains only conditions on
-        // `_id`, counting range entries without parsing JSON is enough.
-        if let Some((lower, upper)) = id_bounds(filter) {
-            let range = (as_bound(&lower), as_bound(&upper));
-            if filter.as_object().is_some_and(|o| o.len() == 1) {
-                let mut n = 0usize;
+        // `_id` range over the primary key, split by the string/ObjectId key
+        // bracket so a string bound never parses ObjectId-keyed documents (and
+        // vice versa). The residual matcher keeps `count` equal to
+        // `find(...).len()` for mixed string/ObjectId `_id` collections.
+        if let Some(plan) = id_bounds_plan(filter) {
+            let raw = raw_prefilter(filter);
+            let mut n = 0usize;
+            for (lower, upper) in id_count_ranges(&plan) {
+                let range = (as_bound(&lower), as_bound(&upper));
                 for item in self.db.range(rtxn, &range)? {
                     check_find_deadline(deadline)?;
-                    item?;
-                    n += 1;
-                }
-                return Ok(n);
-            }
-            let mut n = 0usize;
-            let raw = raw_prefilter(filter);
-            for item in self.db.range(rtxn, &range)? {
-                check_find_deadline(deadline)?;
-                let (_key, bytes) = item?;
-                let Some(doc) = parse_prefiltered(bytes, raw.as_ref())? else {
-                    continue;
-                };
-                if matches(&doc, filter) {
-                    n += 1;
+                    let (_key, bytes) = item?;
+                    let Some(doc) = parse_prefiltered(bytes, raw.as_ref())? else {
+                        continue;
+                    };
+                    if matches(&doc, filter) {
+                        n += 1;
+                    }
                 }
             }
             return Ok(n);
@@ -15990,18 +16024,24 @@ impl<'e> Collection<'e> {
                     Error::Query(format!("invalid document key in `{}`: {e}", self.name))
                 })?;
                 let doc: Value = serde_json::from_slice(raw).map_err(|e| {
-                    Error::Query(format!("invalid JSON for `{}`/`{id}`: {e}", self.name))
+                    Error::Query(format!(
+                        "invalid JSON for `{}`/`{}`: {e}",
+                        self.name,
+                        id::display_key(id)
+                    ))
                 })?;
                 let Some(obj) = doc.as_object() else {
                     return Err(Error::Query(format!(
-                        "document `{}`/`{id}` is not a JSON object",
-                        self.name
+                        "document `{}`/`{}` is not a JSON object",
+                        self.name,
+                        id::display_key(id)
                     )));
                 };
                 if obj.get("_id").and_then(id::key_from_value).as_deref() != Some(id) {
                     return Err(Error::Query(format!(
-                        "document `{}`/`{id}` has a missing or mismatched _id",
-                        self.name
+                        "document `{}`/`{}` has a missing or mismatched _id",
+                        self.name,
+                        id::display_key(id)
                     )));
                 }
                 docs.push((id.to_string(), doc, raw.len() as u64));
@@ -16822,14 +16862,54 @@ fn direct_ids_in(filter: &Value) -> Option<Vec<String>> {
     Some(ids)
 }
 
+/// Key type bracket for an `_id` range filter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum IdKeyKind {
+    String,
+    ObjectId,
+    Mixed,
+}
+
+struct IdBoundsPlan {
+    bounds: IdBounds,
+    kind: IdKeyKind,
+}
+
+impl IdKeyKind {
+    fn of(key: &str) -> Self {
+        if id::is_object_id_key(key) {
+            Self::ObjectId
+        } else {
+            Self::String
+        }
+    }
+}
+
 /// Builds a primary-key `_id` range from `$gt/$gte/$lt/$lte` conditions.
 /// An exact `_id` (string or `{"$eq": ...}`) is also a range, which allows
 /// combining it with additional conditions without a full scan.
 fn id_bounds(filter: &Value) -> Option<IdBounds> {
+    let plan = id_bounds_plan(filter)?;
+    match plan.kind {
+        IdKeyKind::ObjectId => clip_bounds(
+            &plan.bounds,
+            Bound::Included(id::OBJECT_ID_KEY_PREFIX.as_bytes().to_vec()),
+            Bound::Excluded(id::OBJECT_ID_KEY_LIMIT.as_bytes().to_vec()),
+        )
+        .or(Some(plan.bounds)),
+        IdKeyKind::String | IdKeyKind::Mixed => Some(plan.bounds),
+    }
+}
+
+fn id_bounds_plan(filter: &Value) -> Option<IdBoundsPlan> {
     let cond = filter.as_object()?.get("_id")?;
     if let Some(id) = id::key_from_value(cond) {
+        let kind = IdKeyKind::of(&id);
         let key = id.into_bytes();
-        return Some((Bound::Included(key.clone()), Bound::Included(key)));
+        return Some(IdBoundsPlan {
+            bounds: (Bound::Included(key.clone()), Bound::Included(key)),
+            kind,
+        });
     }
     let ops = cond.as_object()?;
     if ops.is_empty() {
@@ -16839,15 +16919,28 @@ fn id_bounds(filter: &Value) -> Option<IdBounds> {
         if ops.len() != 1 {
             return None;
         }
-        let key = id::key_from_value(eq)?.into_bytes();
-        return Some((Bound::Included(key.clone()), Bound::Included(key)));
+        let id = id::key_from_value(eq)?;
+        let kind = IdKeyKind::of(&id);
+        let key = id.into_bytes();
+        return Some(IdBoundsPlan {
+            bounds: (Bound::Included(key.clone()), Bound::Included(key)),
+            kind,
+        });
     }
 
     let mut lower = Bound::Unbounded;
     let mut upper = Bound::Unbounded;
     let mut saw = false;
+    let mut saw_string = false;
+    let mut saw_object_id = false;
     for (op, value) in ops {
-        let key = id::key_from_value(value)?.into_bytes();
+        let id = id::key_from_value(value)?;
+        match IdKeyKind::of(&id) {
+            IdKeyKind::ObjectId => saw_object_id = true,
+            IdKeyKind::String => saw_string = true,
+            IdKeyKind::Mixed => {}
+        }
+        let key = id.into_bytes();
         match op.as_str() {
             "$gt" => lower = tighter_lower(lower, Bound::Excluded(key)),
             "$gte" => lower = tighter_lower(lower, Bound::Included(key)),
@@ -16857,7 +16950,81 @@ fn id_bounds(filter: &Value) -> Option<IdBounds> {
         }
         saw = true;
     }
-    saw.then_some((lower, upper))
+    if !saw {
+        return None;
+    }
+    let kind = match (saw_string, saw_object_id) {
+        (true, true) => IdKeyKind::Mixed,
+        (false, true) => IdKeyKind::ObjectId,
+        _ => IdKeyKind::String,
+    };
+    Some(IdBoundsPlan {
+        bounds: (lower, upper),
+        kind,
+    })
+}
+
+/// Splits an `_id` range into the key intervals that can hold a matching type.
+///
+/// The key space is partitioned into three contiguous regions: ordinary
+/// strings (`< OBJECT_ID_KEY_PREFIX`), ObjectId keys
+/// (`[OBJECT_ID_KEY_PREFIX, OBJECT_ID_KEY_LIMIT)`), and strings that sort
+/// after the ObjectId prefix. Range operators are BSON type-bracketed, so a
+/// string filter only needs the two string regions and an ObjectId filter only
+/// the middle one; mixed operand types match nothing.
+fn id_count_ranges(plan: &IdBoundsPlan) -> Vec<IdBounds> {
+    let prefix = id::OBJECT_ID_KEY_PREFIX.as_bytes().to_vec();
+    let limit = id::OBJECT_ID_KEY_LIMIT.as_bytes().to_vec();
+    match plan.kind {
+        IdKeyKind::String => {
+            let mut ranges = Vec::with_capacity(2);
+            if let Some(bounds) =
+                clip_bounds(&plan.bounds, Bound::Unbounded, Bound::Excluded(prefix))
+            {
+                ranges.push(bounds);
+            }
+            if let Some(bounds) =
+                clip_bounds(&plan.bounds, Bound::Included(limit), Bound::Unbounded)
+            {
+                ranges.push(bounds);
+            }
+            ranges
+        }
+        IdKeyKind::ObjectId => clip_bounds(
+            &plan.bounds,
+            Bound::Included(prefix),
+            Bound::Excluded(limit),
+        )
+        .into_iter()
+        .collect(),
+        IdKeyKind::Mixed => Vec::new(),
+    }
+}
+
+fn clip_bounds(
+    bounds: &IdBounds,
+    lower: Bound<Vec<u8>>,
+    upper: Bound<Vec<u8>>,
+) -> Option<IdBounds> {
+    let clipped = (
+        tighter_lower(bounds.0.clone(), lower),
+        tighter_upper(bounds.1.clone(), upper),
+    );
+    if bounds_empty(&clipped.0, &clipped.1) {
+        None
+    } else {
+        Some(clipped)
+    }
+}
+
+fn bounds_empty(lower: &Bound<Vec<u8>>, upper: &Bound<Vec<u8>>) -> bool {
+    match (lower, upper) {
+        (Bound::Unbounded, _) | (_, Bound::Unbounded) => false,
+        (Bound::Included(a), Bound::Included(b)) => a > b,
+        (Bound::Included(a), Bound::Excluded(b))
+        | (Bound::Excluded(a), Bound::Included(b))
+        | (Bound::Excluded(a), Bound::Excluded(b)) => a >= b,
+    }
 }
 
 fn tighter_lower(a: Bound<Vec<u8>>, b: Bound<Vec<u8>>) -> Bound<Vec<u8>> {
@@ -17164,7 +17331,7 @@ fn covering_doc(
         }
     }
     let mut obj = inc.clone();
-    obj.insert("_id".to_string(), Value::String(id.to_string()));
+    obj.insert("_id".to_string(), crate::id::value_from_key(id));
     Some(Value::Object(obj))
 }
 
@@ -19141,7 +19308,7 @@ mod tests {
                 true,
             )
             .unwrap();
-        assert_eq!(out.upserted_id.as_deref(), Some("b"));
+        assert_eq!(out.upserted_id.as_ref().and_then(Value::as_str), Some("b"));
         assert_eq!(
             c.find_one(&json!({"_id": "b"})).unwrap().unwrap(),
             json!({"_id": "b", "tenant": "t", "total": 10})
@@ -21930,6 +22097,49 @@ mod tests {
         assert!(!c
             .ttl_expired_in(&store.read_txn().unwrap(), &id, u64::MAX)
             .unwrap());
+    }
+}
+
+#[cfg(test)]
+mod id_range_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn id_count_ranges_split_brackets_and_skip_other_id_types() {
+        let prefix = id::OBJECT_ID_KEY_PREFIX.as_bytes().to_vec();
+        let limit = id::OBJECT_ID_KEY_LIMIT.as_bytes().to_vec();
+
+        let plan = id_bounds_plan(&json!({"_id": {"$gte": "a"}})).unwrap();
+        assert_eq!(plan.kind, IdKeyKind::String);
+        let ranges = id_count_ranges(&plan);
+        assert_eq!(
+            ranges,
+            vec![
+                (
+                    Bound::Included(b"a".to_vec()),
+                    Bound::Excluded(prefix.clone())
+                ),
+                (Bound::Included(limit.clone()), Bound::Unbounded),
+            ]
+        );
+
+        let oid = json!({"$oid": "0000000000000000000000ff"});
+        let oid_key = id::key_from_value(&oid).unwrap().into_bytes();
+        let plan = id_bounds_plan(&json!({"_id": {"$lte": oid}})).unwrap();
+        assert_eq!(plan.kind, IdKeyKind::ObjectId);
+        let bounds = id_bounds(&json!({"_id": {"$lte": oid}})).unwrap();
+        assert_eq!(bounds.0, Bound::Included(prefix.clone()));
+        assert_eq!(bounds.1, Bound::Included(oid_key.clone()));
+
+        let bounds = id_bounds(&json!({"_id": {"$gte": oid}})).unwrap();
+        assert_eq!(bounds.0, Bound::Included(oid_key));
+        assert_eq!(bounds.1, Bound::Excluded(limit));
+
+        let mixed = json!({"_id": {"$gte": "a", "$lte": oid}});
+        let plan = id_bounds_plan(&mixed).unwrap();
+        assert_eq!(plan.kind, IdKeyKind::Mixed);
+        assert!(id_count_ranges(&plan).is_empty());
     }
 }
 

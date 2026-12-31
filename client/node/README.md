@@ -12,6 +12,7 @@ const { NonoDB } = require('nonodb-client');
 const db = new NonoDB(); // NONODB_SOCK on Unix, NONODB_URL on Windows
 const users = db.collection('users');
 
+// `id` is a string, or { $oid: '...' } for ObjectId ids.
 const id = await users.insert({ name: 'Ada', age: 36 });
 const adults = await users.find(
   { age: { $gte: 18 } },

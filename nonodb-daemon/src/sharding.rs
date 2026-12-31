@@ -3029,7 +3029,7 @@ fn try_execute_inner(
                 let collection = cached_sharded(store.env().path(), coll)?;
                 let mut shards = std::collections::BTreeSet::new();
                 for doc in docs {
-                    let Some(id) = doc.get("_id").and_then(Value::as_str) else {
+                    let Some(id) = doc.get("_id").and_then(nonodb_core::id::key_from_value) else {
                         return Err(unsupported_op_error("write_batch", &catalog).with_details(
                             json!({
                                 "operation": "write_batch",
@@ -3042,7 +3042,7 @@ fn try_execute_inner(
                             }),
                         ));
                     };
-                    shards.insert(collection.shard_for(id));
+                    shards.insert(collection.shard_for(&id));
                 }
                 if shards.len() > 1 {
                     return Err(unsupported_op_error("write_batch", &catalog).with_details(
@@ -3074,7 +3074,7 @@ fn try_execute_inner(
                 let _ = drain_sharded_events(store, coll);
                 Ok(Some(json!({
                     "results": [{
-                        "inserted_ids": ids.into_iter().map(Value::String).collect::<Vec<_>>()
+                        "inserted_ids": ids,
                     }]
                 })))
             }
@@ -3775,11 +3775,15 @@ fn try_execute_inner(
             limit,
             include_docs,
             ..
-        } => json!({
-            "revisions": collection.history(id, *limit, *include_docs)?
-        }),
+        } => {
+            let key = nonodb_core::id::key_from_value(id).ok_or(nonodb_core::Error::InvalidId)?;
+            json!({
+                "revisions": collection.history(&key, *limit, *include_docs)?
+            })
+        }
         Request::GetVersion { id, version, .. } => {
-            let entry = collection.get_version(id, *version)?;
+            let key = nonodb_core::id::key_from_value(id).ok_or(nonodb_core::Error::InvalidId)?;
+            let entry = collection.get_version(&key, *version)?;
             serde_json::to_value(entry).map_err(nonodb_core::Error::from)?
         }
         Request::Find {
@@ -3851,7 +3855,7 @@ fn try_execute_inner(
             if let Some(reserved) = reserved {
                 publish_stream_seq(store, &reserved, true)?;
             }
-            json!({ "inserted_id": requested_id.unwrap_or(Value::String(id)) })
+            json!({ "inserted_id": requested_id.unwrap_or(id) })
         }
         Request::InsertMany {
             docs, request_id, ..
@@ -3870,7 +3874,7 @@ fn try_execute_inner(
             };
             publish_stream_seqs(store, &reserved)?;
             json!({
-                "inserted_ids": ids.into_iter().map(Value::String).collect::<Vec<_>>()
+                "inserted_ids": ids
             })
         }
         Request::Update {
@@ -3915,13 +3919,13 @@ fn try_execute_inner(
                 let _ = drain_sharded_events(store, coll);
                 return Ok(Some(out));
             }
-            if *upsert {
-                return Err(ApiError::from(nonodb_core::Error::CrossShard(
-                    "upsert needs an exact `_id` and a single shard".into(),
-                )));
-            }
-            let n = collection.update(filter, update, *multi)?;
-            json!({ "matched": n, "modified": n, "upserted_id": Value::Null })
+            let outcome =
+                collection.update_with_options(filter, update, *multi, *upsert, array_filters)?;
+            json!({
+                "matched": outcome.matched,
+                "modified": outcome.modified,
+                "upserted_id": outcome.upserted_id,
+            })
         }
         Request::Delete { filter, multi, .. } => {
             json!({ "deleted": collection.delete(filter, *multi)? })
@@ -4150,8 +4154,8 @@ fn try_execute_inner(
                 return Ok(Some(out));
             }
             let catalog = collection.catalog();
-            if let Some(id) = filter.get("_id").and_then(Value::as_str) {
-                let shard = collection.route_shard(id);
+            if let Some(id) = filter.get("_id").and_then(nonodb_core::id::key_from_value) {
+                let shard = collection.route_shard(&id);
                 let query = FindQuery {
                     filter: filter.clone(),
                     sort: sort.clone(),
@@ -4895,35 +4899,43 @@ mod tests {
     }
 
     #[test]
-    fn implicit_create_on_write_materialises_one_shard_and_refuses_object_id_id() {
+    fn implicit_create_on_write_materialises_one_shard_and_accepts_object_id_id() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path()).unwrap();
         ensure_implicit_sharded_collection(&store, "docs").unwrap();
         let catalog = store.sharded_catalog("docs").unwrap().unwrap();
         assert_eq!(catalog.shard_count(), 1);
 
-        // The implicit one-shard path is still a sharded catalog, so the
-        // migration helper must treat it exactly like an explicit target.
+        // The implicit one-shard path is still a sharded catalog; it accepts an
+        // ObjectId `_id` and returns the caller-visible Extended JSON form.
+        let oid = json!({"$oid": "000000000000000000000001"});
         let object_id = request(json!({
             "op": "insert",
             "coll": "docs",
-            "doc": {"_id": {"$oid": "000000000000000000000001"}, "v": 1}
+            "doc": {"_id": oid, "v": 1}
         }));
-        let error = try_execute(&store, &object_id, None).unwrap_err();
-        assert_eq!(error.code, "invalid_id");
+        let inserted = try_execute(&store, &object_id, None).unwrap().unwrap();
+        assert_eq!(inserted["inserted_id"], oid);
         let count = request(json!({"op": "count", "coll": "docs", "filter": {}}));
         assert_eq!(
             try_execute(&store, &count, None).unwrap().unwrap()["count"],
-            json!(0)
+            json!(1)
         );
 
+        // A string with the same 24-hex text is a distinct document; it must
+        // not collide with the ObjectId key namespace.
         insert_docs(
             &store,
             "docs",
-            &[json!({"_id": "000000000000000000000001", "v": 1})],
+            &[json!({"_id": "000000000000000000000001", "v": 2})],
         );
         assert_eq!(
             try_execute(&store, &count, None).unwrap().unwrap()["count"],
+            json!(2)
+        );
+        let find_oid = request(json!({"op": "find_one", "coll": "docs", "filter": {"_id": oid}}));
+        assert_eq!(
+            try_execute(&store, &find_oid, None).unwrap().unwrap()["v"],
             json!(1)
         );
     }

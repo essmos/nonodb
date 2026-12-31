@@ -1,5 +1,5 @@
 use nonodb_core::{sql, Store};
-use serde_json::json;
+use serde_json::{json, Value};
 use tempfile::TempDir;
 
 fn fixture() -> (TempDir, Store) {
@@ -697,4 +697,128 @@ fn join_inner_left_filters_grouping_and_explain() {
         .unwrap()
         .iter()
         .any(|stage| stage.get("$lookup").is_some()));
+}
+
+#[test]
+fn sql_update_and_delete_handle_object_id_documents_with_events_and_returning() {
+    use nonodb_core::events::EventConfig;
+
+    let (_dir, store) = fixture();
+    let c = store.collection("users").unwrap();
+    let oid = json!({"$oid": "64b64c000000000000000055"});
+    c.insert_one(json!({"_id": oid.clone(), "name": "Object", "age": 1, "team": "oid"}))
+        .unwrap();
+    store
+        .set_collection_events(
+            "users",
+            &EventConfig {
+                enabled: true,
+                ..EventConfig::default()
+            },
+        )
+        .unwrap();
+
+    let update =
+        sql::PreparedSql::parse("UPDATE users SET age = ? WHERE _id = ? RETURNING _id, name, age")
+            .unwrap();
+    let mut wtxn = store.write_txn().unwrap();
+    let out = update
+        .execute_write(&c, &mut wtxn, &[json!(42), oid.clone()])
+        .unwrap();
+    wtxn.commit().unwrap();
+    assert_eq!(out["matched"], json!(1));
+    assert_eq!(out["modified"], json!(1));
+    assert_eq!(
+        out["returned"],
+        json!([{"_id": oid, "name": "Object", "age": 42}])
+    );
+
+    // An update that reads the document also works with ObjectId `_id`.
+    let update_expr =
+        sql::PreparedSql::parse("UPDATE users SET age = age + 1 WHERE team = 'oid' RETURNING age")
+            .unwrap();
+    let mut wtxn = store.write_txn().unwrap();
+    let out = update_expr.execute_write(&c, &mut wtxn, &[]).unwrap();
+    wtxn.commit().unwrap();
+    assert_eq!(out["returned"], json!([{"age": 43}]));
+
+    let delete =
+        sql::PreparedSql::parse("DELETE FROM users WHERE _id = ? RETURNING _id, age").unwrap();
+    let mut wtxn = store.write_txn().unwrap();
+    let out = delete
+        .execute_write(&c, &mut wtxn, std::slice::from_ref(&oid))
+        .unwrap();
+    wtxn.commit().unwrap();
+    assert_eq!(out["deleted"], json!(1));
+    assert_eq!(out["returned"], json!([{"_id": oid, "age": 43}]));
+
+    let events = store.collection("_events").unwrap();
+    let mut events = events.find(&nonodb_core::FindQuery::default()).unwrap();
+    events.sort_by(|a, b| {
+        a["payload"]["op"]
+            .as_str()
+            .cmp(&b["payload"]["op"].as_str())
+    });
+    assert_eq!(events.len(), 3, "{events:?}");
+    for event in &events {
+        assert_eq!(event["doc_id"], oid, "{event}");
+        assert_eq!(event["payload"]["before"]["_id"], oid, "{event}");
+    }
+}
+
+#[test]
+fn sharded_sql_update_and_delete_handle_object_id_with_events_and_returning() {
+    use nonodb_core::events::EventConfig;
+    use nonodb_core::shard::{ShardOptions, ShardedCollection};
+
+    let root = tempfile::tempdir().unwrap();
+    let docs = ShardedCollection::create(
+        root.path(),
+        "orders",
+        ShardOptions {
+            shards: 3,
+            map_size: 32 * 1024 * 1024,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let oid = json!({"$oid": "64b64c000000000000000066"});
+    docs.insert_one(json!({"_id": oid.clone(), "status": "new", "total": 5}))
+        .unwrap();
+    let mut docs = docs;
+    docs.set_events(&EventConfig {
+        enabled: true,
+        ..EventConfig::default()
+    })
+    .unwrap();
+
+    let update =
+        sql::PreparedSql::parse("UPDATE orders SET status = ? WHERE _id = ? RETURNING _id, status")
+            .unwrap();
+    let out = update
+        .execute_write_sharded(&docs, &[json!("paid"), oid.clone()])
+        .unwrap();
+    assert_eq!(out["matched"], json!(1));
+    assert_eq!(out["modified"], json!(1));
+    assert_eq!(out["returned"], json!([{"_id": oid, "status": "paid"}]));
+
+    let delete =
+        sql::PreparedSql::parse("DELETE FROM orders WHERE _id = ? RETURNING _id, status").unwrap();
+    let out = delete
+        .execute_write_sharded(&docs, std::slice::from_ref(&oid))
+        .unwrap();
+    assert_eq!(out["deleted"], json!(1));
+    assert_eq!(out["returned"], json!([{"_id": oid, "status": "paid"}]));
+
+    let events: Vec<Value> = docs
+        .staged_events_all(1_000)
+        .unwrap()
+        .into_iter()
+        .flat_map(|(_, events)| events)
+        .collect();
+    assert_eq!(events.len(), 2, "{events:?}");
+    for event in &events {
+        assert_eq!(event["doc_id"], oid, "{event}");
+        assert_eq!(event["payload"]["coll"], json!("orders"), "{event}");
+    }
 }

@@ -327,6 +327,11 @@ Response:
 - If `_id` is present it must be a string or an Extended JSON ObjectId
   (`{"$oid": "..."}`). String IDs keep their existing format; ObjectId IDs are
   returned as Extended JSON.
+- Embedded core callers: `nonodb_core::Collection::insert_one` and
+  `insert_many_txn` return the internal LMDB key string (string ids unchanged,
+  ObjectId keys prefixed). Convert with `nonodb_core::id::value_from_key`
+  before exposing an id; sharded collections and the HTTP/Mongo APIs already
+  return the caller-visible value.
 - A duplicate `_id` or a unique-index conflict fails with `duplicate_key`.
 - `_id` is the primary key. Treat it as immutable.
 - The reserved top-level `_ttl` field sets a per-document expiry in seconds.
@@ -4191,11 +4196,17 @@ log when audit logging is enabled.
 Public. Checks the writer thread and a real LMDB read transaction.
 
 ```json
-{"ok":true,"checks":{"writer":true,"storage":true,"storage_error":null}}
+{"ok":true,"compacting":false,"checks":{"writer":true,"storage":true,"storage_error":null}}
 ```
 
 Returns HTTP `503` with the same shape when the writer has stopped or LMDB
 cannot serve a read transaction.
+
+While the `default` database is being compacted online, `/readyz` stays `200`
+and reports `"compacting": true` without opening a read transaction: the live
+`data.mdb` remains intact and the runtime is reopened when compaction
+finishes. Requests that need `default` fail fast with `database_compacting`
+(HTTP `503`), and if the reopen fails the next check returns `503`.
 
 ## Backup jobs API
 
@@ -4405,6 +4416,7 @@ collection, op, id, and before/after documents. Replicas reject stale epochs. Re
 | `unsafe_durability_disabled` | 400 | `durability:"unsafe"` without `NONODB_ALLOW_UNSAFE_WRITES=1` |
 | `database_limit` | 503 | Too many open databases and no idle environment can be evicted |
 | `database_busy` | 409 | Restore-in-place could not obtain exclusive access; close clients and retry |
+| `database_compacting` | 503 | Online time-series compaction currently holds the database; retry shortly |
 | `wal_full` | 507 | PITR WAL reached its size or age limit; reads continue until snapshot retention frees covered history |
 | `quota_exceeded` | 507 | A growing write would cross a database data/index/history/sidecar quota; deletes, drops, and pruning remain allowed |
 | `invalid_sql` | 400 | SQL parse/planning error or unsupported SQL clause |
