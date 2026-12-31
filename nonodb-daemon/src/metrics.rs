@@ -136,6 +136,9 @@ pub static TS_RETENTION_DROPPED_BUCKETS: AtomicU64 = AtomicU64::new(0);
 pub static TS_RETENTION_BOUNDARY_BUCKETS: AtomicU64 = AtomicU64::new(0);
 pub static TS_RETENTION_ERRORS: AtomicU64 = AtomicU64::new(0);
 pub static TS_COMPACTION_REQUESTS: AtomicU64 = AtomicU64::new(0);
+pub static TS_COMPACTION_ATTEMPTS: AtomicU64 = AtomicU64::new(0);
+pub static TS_COMPACTION_ERRORS: AtomicU64 = AtomicU64::new(0);
+pub static TS_COMPACTION_BACKOFFS: AtomicU64 = AtomicU64::new(0);
 pub static TS_COMPACTIONS: AtomicU64 = AtomicU64::new(0);
 pub static TS_COMPACTED_BYTES: AtomicU64 = AtomicU64::new(0);
 /// Client-certificate revocation refresh and decisions.
@@ -858,6 +861,9 @@ pub fn snapshot() -> Value {
         "ts_retention_boundary_buckets_total": TS_RETENTION_BOUNDARY_BUCKETS.load(Relaxed),
         "ts_retention_errors_total": TS_RETENTION_ERRORS.load(Relaxed),
         "ts_compaction_requests_total": TS_COMPACTION_REQUESTS.load(Relaxed),
+        "ts_compaction_attempts_total": TS_COMPACTION_ATTEMPTS.load(Relaxed),
+        "ts_compaction_errors_total": TS_COMPACTION_ERRORS.load(Relaxed),
+        "ts_compaction_backoffs_total": TS_COMPACTION_BACKOFFS.load(Relaxed),
         "ts_compactions_total": TS_COMPACTIONS.load(Relaxed),
         "ts_compacted_bytes_total": TS_COMPACTED_BYTES.load(Relaxed),
         "tls_revocation_refresh_total": TLS_REVOCATION_REFRESH_TOTAL.load(Relaxed),
@@ -1906,9 +1912,24 @@ pub fn prometheus() -> String {
             "Offline time-series compaction requests written.",
         ),
         (
+            "nonodb_ts_compaction_attempts_total",
+            "ts_compaction_attempts_total",
+            "Time-series compaction attempts started (each has durable backoff recorded first).",
+        ),
+        (
+            "nonodb_ts_compaction_errors_total",
+            "ts_compaction_errors_total",
+            "Time-series compaction attempts that failed or were OOM-killed.",
+        ),
+        (
+            "nonodb_ts_compaction_backoffs_total",
+            "ts_compaction_backoffs_total",
+            "Pending compaction checks deferred by backoff or the attempt limit.",
+        ),
+        (
             "nonodb_ts_compactions_total",
             "ts_compactions_total",
-            "Time-series compactions completed at startup.",
+            "Time-series compactions completed at startup or online.",
         ),
         (
             "nonodb_ts_compacted_bytes_total",

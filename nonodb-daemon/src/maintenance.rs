@@ -4,12 +4,16 @@
 //! pruning, and auto-index builds are submitted to the single writer thread so
 //! the daemon remains the only LMDB writer.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
-use std::sync::Arc;
+use std::process::{Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
+use nonodb_core::store::CompactReport;
 use nonodb_core::{ttl, Store};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::oneshot;
 
@@ -23,8 +27,144 @@ const HISTORY_PRUNE_LIMIT: usize = 1000;
 const SUBSCRIPTION_PRUNE_INTERVAL: Duration = Duration::from_secs(60);
 /// Marker written when deleted time-series pages exceed the compaction threshold.
 /// The actual file swap happens before the environment is opened on the next
-/// startup, so no live connection is interrupted.
-pub const COMPACT_REQUEST_FILE: &str = ".timeseries-compact-requested";
+/// startup, so no live connection is interrupted. The constant lives in core so
+/// `Store::open` can refuse to initialize an empty database when the marker
+/// survives without `data.mdb`.
+pub use nonodb_core::store::COMPACT_REQUEST_FILE;
+
+/// Persistent state of a pending compaction request.
+///
+/// Fields are additive: older markers containing only `requested_at_ms` and
+/// `data_bytes` parse with zero attempts and retry immediately. Attempts and
+/// the next retry time are persisted *before* starting the copy so a process
+/// OOM-killed mid-compaction cannot spin in a tight restart loop.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct CompactionMarker {
+    #[serde(default)]
+    pub requested_at_ms: u64,
+    #[serde(default)]
+    pub data_bytes: u64,
+    #[serde(default)]
+    pub attempts: u32,
+    #[serde(default)]
+    pub next_retry_ms: u64,
+    #[serde(default)]
+    pub last_error: Option<String>,
+}
+
+static COMPACTION_WORKER_SUPPORTED: AtomicBool = AtomicBool::new(false);
+
+/// Enables the daemon's self-exec compaction worker. Set by `main` after it
+/// verified the hidden worker mode is handled before runtime startup.
+pub fn enable_compaction_worker() {
+    COMPACTION_WORKER_SUPPORTED.store(true, Ordering::Relaxed);
+}
+
+fn compaction_worker_enabled() -> bool {
+    !std::env::var("NONODB_TS_COMPACT_WORKER")
+        .ok()
+        .is_some_and(|value| matches!(value.trim(), "0" | "false" | "no" | "off"))
+}
+
+fn compact_max_attempts() -> u32 {
+    env_u64("NONODB_TS_COMPACT_MAX_ATTEMPTS", 5).min(u32::MAX as u64) as u32
+}
+
+fn compact_backoff_base_secs() -> u64 {
+    env_u64("NONODB_TS_COMPACT_BACKOFF_SECS", 60)
+}
+
+fn compact_backoff_max_secs() -> u64 {
+    env_u64("NONODB_TS_COMPACT_BACKOFF_MAX_SECS", 3600).max(compact_backoff_base_secs())
+}
+
+fn compaction_backoff_ms(attempt: u32) -> u64 {
+    let base = compact_backoff_base_secs();
+    if base == 0 {
+        return 0;
+    }
+    let max = compact_backoff_max_secs();
+    let shift = attempt.saturating_sub(1).min(20);
+    let multiplier = 1u64 << shift;
+    base.saturating_mul(multiplier).min(max).saturating_mul(1000)
+}
+
+fn read_compaction_marker(path: &Path) -> CompactionMarker {
+    let marker = path.join(COMPACT_REQUEST_FILE);
+    match std::fs::read(&marker) {
+        Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|_| CompactionMarker {
+            data_bytes: data_file_bytes(path).unwrap_or(0),
+            ..Default::default()
+        }),
+        Err(_) => CompactionMarker {
+            data_bytes: data_file_bytes(path).unwrap_or(0),
+            ..Default::default()
+        },
+    }
+}
+
+fn sync_directory(path: &Path) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        let dir = std::fs::File::open(path).map_err(|e| e.to_string())?;
+        dir.sync_all().map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+    Ok(())
+}
+
+fn write_compaction_marker(path: &Path, marker: &CompactionMarker) -> Result<(), String> {
+    let marker_path = path.join(COMPACT_REQUEST_FILE);
+    let tmp = path.join(format!(
+        "{COMPACT_REQUEST_FILE}.tmp.{}",
+        std::process::id()
+    ));
+    let payload = format!(
+        "{}
+",
+        serde_json::to_string(marker).map_err(|e| e.to_string())?
+    );
+    let mut file = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
+    file.write_all(payload.as_bytes())
+        .map_err(|e| e.to_string())?;
+    file.sync_all().map_err(|e| e.to_string())?;
+    drop(file);
+    std::fs::rename(&tmp, &marker_path).map_err(|e| e.to_string())?;
+    sync_directory(path)?;
+    Ok(())
+}
+
+fn compaction_skip_reason(marker: &CompactionMarker, now_ms: u64) -> Option<String> {
+    let max = compact_max_attempts();
+    if max > 0 && marker.attempts >= max {
+        return Some(format!(
+            "attempt limit reached ({}/{max}); raise NONODB_TS_COMPACT_MAX_ATTEMPTS or remove the marker after fixing the cause",
+            marker.attempts
+        ));
+    }
+    if marker.next_retry_ms > now_ms {
+        return Some(format!(
+            "backoff until {} (now {now_ms})",
+            marker.next_retry_ms
+        ));
+    }
+    None
+}
+
+/// Returns why a pending compaction marker is currently deferred, if any.
+/// Used by the online compactor to avoid taking an idle database offline while
+/// a failed compaction is in backoff or has hit its attempt limit.
+pub fn compaction_backoff_reason(path: &Path) -> Option<String> {
+    let marker = path.join(COMPACT_REQUEST_FILE);
+    if !marker.is_file() {
+        return None;
+    }
+    let state = read_compaction_marker(path);
+    compaction_skip_reason(&state, ttl::now_ms())
+}
 
 #[derive(Debug, Clone)]
 struct Config {
@@ -324,44 +464,183 @@ fn request_compaction(path: &Path) -> Result<(), String> {
     if marker.exists() {
         return Ok(());
     }
-    let payload = format!(
-        "{{\"requested_at_ms\":{},\"data_bytes\":{}}}\n",
-        ttl::now_ms(),
-        data_file_bytes(path).unwrap_or(0)
-    );
-    std::fs::write(&marker, payload).map_err(|e| e.to_string())?;
+    write_compaction_marker(
+        path,
+        &CompactionMarker {
+            requested_at_ms: ttl::now_ms(),
+            data_bytes: data_file_bytes(path).unwrap_or(0),
+            ..Default::default()
+        },
+    )?;
     metrics::inc(&metrics::TS_COMPACTION_REQUESTS);
     tracing::warn!(
         path = %path.display(),
-        "time-series deletions exceeded the compaction threshold; data.mdb will be compacted on next startup"
+        "time-series deletions exceeded the compaction threshold; data.mdb will be compacted when the database is idle or on next startup"
     );
     Ok(())
+}
+
+enum WorkerRunError {
+    /// The worker binary could not be started; callers may run in-process.
+    Spawn(String),
+    /// The worker ran and failed (including SIGKILL/OOM termination).
+    Failed(String),
+}
+
+fn describe_exit(status: &ExitStatus) -> String {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        if let Some(signal) = status.signal() {
+            if signal == 9 {
+                return "terminated by SIGKILL (OOM killer or external kill)".into();
+            }
+            return format!("terminated by signal {signal}");
+        }
+    }
+    status
+        .code()
+        .map(|code| format!("exit code {code}"))
+        .unwrap_or_else(|| "unknown status".into())
+}
+
+/// Runs compaction in a short-lived child process when the daemon supports the
+/// hidden worker mode. A cgroup OOM kill then kills only the worker; the parent
+/// keeps the original `data.mdb` and reports the failure instead of restarting
+/// while holding the database open. The worker inherits the same page-cache
+/// pacing in `compact_data_dir`, so even the worker stays memory bounded.
+fn run_compaction_worker(path: &Path) -> Result<CompactReport, WorkerRunError> {
+    let exe = std::env::current_exe()
+        .map_err(|error| WorkerRunError::Spawn(format!("resolve current executable: {error}")))?;
+    let before_bytes = data_file_bytes(path).unwrap_or(0);
+    let output = Command::new(&exe)
+        .env("NONODB_COMPACT_WORKER_DIR", path)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| {
+            WorkerRunError::Spawn(format!("spawn {}: {error}", exe.display()))
+        })?;
+    if output.status.success() {
+        let after_bytes = data_file_bytes(path).unwrap_or(0);
+        return Ok(CompactReport {
+            before_bytes,
+            after_bytes,
+        });
+    }
+    let mut message = format!(
+        "compaction worker failed ({})",
+        describe_exit(&output.status)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = stderr.trim();
+    if !stderr.is_empty() {
+        message.push_str(": ");
+        message.push_str(stderr);
+    }
+    Err(WorkerRunError::Failed(message))
+}
+
+fn run_compaction(path: &Path) -> Result<CompactReport, String> {
+    if COMPACTION_WORKER_SUPPORTED.load(Ordering::Relaxed) && compaction_worker_enabled() {
+        match run_compaction_worker(path) {
+            Ok(report) => return Ok(report),
+            Err(WorkerRunError::Failed(message)) => return Err(message),
+            Err(WorkerRunError::Spawn(error)) => {
+                tracing::warn!(
+                    path = %path.display(),
+                    error = %error,
+                    "cannot start compaction worker; falling back to in-process page-cache-paced compaction"
+                );
+            }
+        }
+    }
+    nonodb_core::store::compact_data_dir(path).map_err(|error| error.to_string())
 }
 
 /// Compacts a database directory before it is opened when the previous run left
 /// a compaction request. Safe by construction: no environment is open and the
 /// caller has not started the writer or listeners yet.
-pub fn compact_if_requested(
+///
+/// Attempts and exponential backoff are durably recorded in the marker before
+/// the copy starts. A failed or OOM-killed compaction leaves the original
+/// `data.mdb` (or its verified backup) in place, keeps the marker, and returns
+/// an error; callers log it and continue starting rather than looping.
+pub fn compact_if_requested(path: &Path) -> Result<Option<CompactReport>, String> {
+    compact_if_requested_inner(path, None)
+}
+
+fn compact_if_requested_inner(
     path: &Path,
-) -> Result<Option<nonodb_core::store::CompactReport>, String> {
-    let marker = path.join(COMPACT_REQUEST_FILE);
-    if !marker.exists() {
+    failpoint: Option<&str>,
+) -> Result<Option<CompactReport>, String> {
+    let marker_path = path.join(COMPACT_REQUEST_FILE);
+    if !marker_path.is_file() {
         return Ok(None);
     }
-    let report = nonodb_core::store::compact_data_dir(path).map_err(|e| e.to_string())?;
-    std::fs::remove_file(&marker).map_err(|e| e.to_string())?;
-    metrics::inc(&metrics::TS_COMPACTIONS);
-    metrics::add(
-        &metrics::TS_COMPACTED_BYTES,
-        report.before_bytes.saturating_sub(report.after_bytes),
-    );
+    let now = ttl::now_ms();
+    let mut marker = read_compaction_marker(path);
+    if let Some(reason) = compaction_skip_reason(&marker, now) {
+        metrics::inc(&metrics::TS_COMPACTION_BACKOFFS);
+        tracing::info!(
+            path = %path.display(),
+            attempts = marker.attempts,
+            reason = %reason,
+            "skipping time-series compaction"
+        );
+        return Ok(None);
+    }
+    marker.attempts = marker.attempts.saturating_add(1);
+    marker.next_retry_ms = now.saturating_add(compaction_backoff_ms(marker.attempts));
+    marker.last_error = None;
+    write_compaction_marker(path, &marker)
+        .map_err(|error| format!("update compaction marker: {error}"))?;
+    metrics::inc(&metrics::TS_COMPACTION_ATTEMPTS);
     tracing::info!(
         path = %path.display(),
-        before = report.before_bytes,
-        after = report.after_bytes,
-        "compacted time-series database on startup"
+        attempt = marker.attempts,
+        next_retry_ms = marker.next_retry_ms,
+        "starting time-series compaction"
     );
-    Ok(Some(report))
+    match run_compaction(path) {
+        Ok(report) => {
+            if failpoint == Some("before-marker-removal") {
+                return Err("simulated compaction interruption before marker removal".into());
+            }
+            std::fs::remove_file(&marker_path).map_err(|error| {
+                format!(
+                    "compaction succeeded but removing {} failed: {error}",
+                    marker_path.display()
+                )
+            })?;
+            sync_directory(path)?;
+            metrics::inc(&metrics::TS_COMPACTIONS);
+            metrics::add(
+                &metrics::TS_COMPACTED_BYTES,
+                report.before_bytes.saturating_sub(report.after_bytes),
+            );
+            tracing::info!(
+                path = %path.display(),
+                before = report.before_bytes,
+                after = report.after_bytes,
+                attempts = marker.attempts,
+                "compacted time-series database"
+            );
+            Ok(Some(report))
+        }
+        Err(error) => {
+            marker.last_error = Some(error.clone());
+            let _ = write_compaction_marker(path, &marker);
+            metrics::inc(&metrics::TS_COMPACTION_ERRORS);
+            tracing::warn!(
+                path = %path.display(),
+                attempt = marker.attempts,
+                next_retry_ms = marker.next_retry_ms,
+                error = %error,
+                "time-series compaction failed; original data kept and request marker retained"
+            );
+            Err(error)
+        }
+    }
 }
 
 fn step_graph_rebuilds(
@@ -688,4 +967,172 @@ mod tests {
         assert_eq!(c.count(&json!({"value": 1999})).unwrap(), 1);
         assert!(c.find_by_key("missing").unwrap().is_none());
     }
+    #[test]
+    fn compaction_marker_is_backward_compatible_and_uses_durable_backoff() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path();
+        std::fs::write(
+            path.join(COMPACT_REQUEST_FILE),
+            b"{\"requested_at_ms\":123,\"data_bytes\":456}\n",
+        )
+        .unwrap();
+        let marker = read_compaction_marker(path);
+        assert_eq!(marker.requested_at_ms, 123);
+        assert_eq!(marker.data_bytes, 456);
+        assert_eq!(marker.attempts, 0);
+        assert_eq!(marker.next_retry_ms, 0);
+        assert!(compaction_skip_reason(&marker, ttl::now_ms()).is_none());
+
+        // Backoff grows exponentially and is capped.
+        let first = compaction_backoff_ms(1);
+        let second = compaction_backoff_ms(2);
+        assert!(first > 0, "default backoff must be non-zero");
+        assert!(second >= first, "backoff should not shrink");
+        let capped = CompactionMarker {
+            attempts: compact_max_attempts(),
+            next_retry_ms: 0,
+            ..Default::default()
+        };
+        assert!(compaction_skip_reason(&capped, ttl::now_ms())
+            .unwrap_or_default()
+            .contains("attempt limit"));
+        let deferred = CompactionMarker {
+            attempts: 1,
+            next_retry_ms: ttl::now_ms() + 60_000,
+            ..Default::default()
+        };
+        assert!(compaction_skip_reason(&deferred, ttl::now_ms())
+            .unwrap_or_default()
+            .contains("backoff"));
+    }
+
+    #[tokio::test]
+    async fn failed_compaction_keeps_original_marker_and_backoff_then_startup_continues() {
+        use serde_json::json;
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join(crate::databases::DEFAULT_DATABASE);
+        {
+            let store = Store::open(&path).unwrap();
+            let c = store
+                .create_collection("docs", nonodb_core::vault::CollectionProfile::Standard)
+                .unwrap();
+            c.insert_one(json!({"_id": "a", "v": 1})).unwrap();
+            store.close();
+        }
+        request_compaction(&path).unwrap();
+        assert!(path.join(COMPACT_REQUEST_FILE).is_file());
+
+        // Force a failure that leaves the original data.mdb valid: a concurrent
+        // compactor already holds the directory lock.
+        let lock = std::fs::OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(path.join(".compact.lock"))
+            .unwrap();
+        fs2::FileExt::lock_exclusive(&lock).unwrap();
+        let error = compact_if_requested(&path).unwrap_err();
+        assert!(error.contains("another compaction"), "unexpected: {error}");
+
+        let marker = read_compaction_marker(&path);
+        assert_eq!(marker.attempts, 1);
+        assert!(marker.next_retry_ms > ttl::now_ms());
+        assert!(marker
+            .last_error
+            .as_deref()
+            .unwrap_or("")
+            .contains("another compaction"));
+        assert!(path.join(COMPACT_REQUEST_FILE).is_file());
+
+        // Immediate retry is skipped by the durable backoff and does not
+        // touch the database or increment attempts again.
+        assert!(compact_if_requested(&path).unwrap().is_none());
+        assert_eq!(read_compaction_marker(&path).attempts, 1);
+
+        // Startup continues against the original database despite the failed
+        // compaction and the retained marker/backoff.
+        let databases = crate::databases::Databases::open(root.path()).unwrap();
+        let runtime = databases
+            .default_runtime()
+            .await
+            .expect("startup continues after compaction failure");
+        assert_eq!(
+            runtime
+                .store
+                .collection("docs")
+                .unwrap()
+                .count(&json!({}))
+                .unwrap(),
+            1
+        );
+        assert!(path.join(COMPACT_REQUEST_FILE).is_file());
+        fs2::FileExt::unlock(&lock).unwrap();
+        drop(lock);
+        drop(runtime);
+        drop(databases);
+
+        // Once the attempt limit is reached the marker is retained for an
+        // operator but automatic compaction stops retrying.
+        let mut capped = read_compaction_marker(&path);
+        capped.attempts = compact_max_attempts();
+        capped.next_retry_ms = 0;
+        write_compaction_marker(&path, &capped).unwrap();
+        assert!(compact_if_requested(&path).unwrap().is_none());
+        assert!(path.join(COMPACT_REQUEST_FILE).is_file());
+        assert_eq!(read_compaction_marker(&path).attempts, compact_max_attempts());
+    }
+
+    #[test]
+    fn interruption_before_marker_removal_keeps_marker_and_compacted_data() {
+        use serde_json::json;
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let store = Store::open(dir.path()).unwrap();
+            let settings = nonodb_core::timeseries::Settings {
+                time_field: "ts".into(),
+                meta_field: Some("device".into()),
+                ..Default::default()
+            };
+            let c = store
+                .create_timeseries_collection("metrics", &settings)
+                .unwrap();
+            for idx in 0..500i64 {
+                c.insert_one(json!({
+                    "ts": idx * 1000,
+                    "device": {"id": "a"},
+                    "value": idx,
+                    "payload": "x".repeat(200),
+                }))
+                .unwrap();
+            }
+            store.seal_timeseries("metrics").unwrap();
+            c.delete(&json!({"value": {"$lt": 450}}), true).unwrap();
+            store.close();
+        }
+        request_compaction(dir.path()).unwrap();
+        let error = compact_if_requested_inner(dir.path(), Some("before-marker-removal"))
+            .unwrap_err();
+        assert!(error.contains("simulated"), "unexpected: {error}");
+        assert!(dir.path().join(COMPACT_REQUEST_FILE).is_file());
+        let marker = read_compaction_marker(dir.path());
+        assert_eq!(marker.attempts, 1);
+
+        // Startup sees valid compacted data, keeps the marker for retry, and
+        // serves all surviving rows.
+        let store = Store::open(dir.path()).unwrap();
+        let c = store.collection("metrics").unwrap();
+        assert_eq!(c.count(&json!({})).unwrap(), 50);
+        assert_eq!(
+            store.collection_profile("metrics").unwrap(),
+            Some(nonodb_core::vault::CollectionProfile::TimeSeries)
+        );
+        store.close();
+        assert!(dir.path().join(COMPACT_REQUEST_FILE).is_file());
+
+        // The next startup respects the recorded backoff.
+        assert!(compact_if_requested(dir.path()).unwrap().is_none());
+        assert!(dir.path().join(COMPACT_REQUEST_FILE).is_file());
+    }
+
 }

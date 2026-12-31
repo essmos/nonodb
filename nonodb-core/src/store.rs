@@ -2,10 +2,13 @@
 
 use std::cell::Cell;
 use std::collections::HashMap;
+use std::fs::{File, OpenOptions};
+use std::io::{Read, Seek, SeekFrom};
 use std::ops::{Deref, DerefMut};
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Condvar, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
 
 use heed::types::Bytes;
 use heed::{Database, Env, EnvFlags, EnvOpenOptions, RoTxn, RwTxn};
@@ -354,26 +357,529 @@ pub struct CompactReport {
     pub after_bytes: u64,
 }
 
-/// Restores the database if a previous compaction crashed between its two swaps.
+/// Marker left by the daemon when time-series deletions cross the threshold.
 ///
-/// The normal compaction sequence is:
-/// `data.mdb -> data.mdb.before-compact` then `data.mdb.compacting -> data.mdb`.
-/// A crash can leave only the backup or the compacting copy in place.
-fn recover_interrupted_compaction(data: &Path) -> Result<()> {
-    let source = data.join("data.mdb");
-    let backup = data.join("data.mdb.before-compact");
-    let tmp = data.join("data.mdb.compacting");
-    let mut changed = false;
-    if !source.exists() {
-        if backup.is_file() {
-            std::fs::rename(&backup, &source)?;
-            changed = true;
-        } else if tmp.is_file() {
-            std::fs::rename(&tmp, &source)?;
-            changed = true;
+/// It is removed only after a verified compaction has been durably swapped in.
+/// `Store::open` refuses to initialize a brand-new empty database when the
+/// marker exists without `data.mdb`, so a lost `data.mdb` cannot silently turn
+/// into an empty database.
+pub const COMPACT_REQUEST_FILE: &str = ".timeseries-compact-requested";
+/// Previous `data.mdb` kept until the replacement is durably installed.
+pub const COMPACT_BACKUP_FILE: &str = "data.mdb.before-compact";
+/// Verified compacted copy staged next to the live file.
+pub const COMPACT_STAGING_FILE: &str = "data.mdb.compacting";
+/// Persistent flock file serializing offline compactions of one directory.
+const COMPACT_LOCK_FILE: &str = ".compact.lock";
+
+const LMDB_MAGIC: u32 = 0xBEEFC0DE;
+const LMDB_DATA_VERSION: u32 = 1;
+const LMDB_PAGE_META: u16 = 0x08;
+const LMDB_PAGE_HDR_MIN: usize = 16;
+
+/// True when the directory contains a database file or compaction artifacts
+/// that need to be considered during startup discovery/recovery.
+pub fn has_database_artifacts(data: &Path) -> bool {
+    [
+        "data.mdb",
+        COMPACT_BACKUP_FILE,
+        COMPACT_STAGING_FILE,
+        COMPACT_REQUEST_FILE,
+    ]
+    .iter()
+    .any(|name| data.join(name).is_file())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct LmdbFingerprint {
+    meta_entries: u64,
+    meta_hash: u32,
+    main_entries: u64,
+    databases: Vec<(String, u64)>,
+}
+
+fn meta_layout() -> (usize, usize, usize, usize, usize) {
+    // LMDB stores `pgno_t`, `mdb_size_t` and pointers as `size_t`/usize and
+    // uses the host byte order. Derive the MDB_meta offsets from the pointer
+    // width instead of hardcoding a 64-bit layout.
+    let ptr = std::mem::size_of::<usize>();
+    let page_hdr = ptr + 8;
+    let meta = page_hdr;
+    let dbs = meta + 8 + 2 * ptr;
+    let db_size = 8 + 5 * ptr;
+    let last_pg = dbs + 2 * db_size;
+    let txnid = last_pg + ptr;
+    (page_hdr, meta, dbs, last_pg, txnid)
+}
+
+fn read_ne_u16(bytes: &[u8], offset: usize) -> Option<u16> {
+    let slice = bytes.get(offset..offset + 2)?;
+    Some(u16::from_ne_bytes([slice[0], slice[1]]))
+}
+
+fn read_ne_u32(bytes: &[u8], offset: usize) -> Option<u32> {
+    let slice = bytes.get(offset..offset + 4)?;
+    Some(u32::from_ne_bytes([slice[0], slice[1], slice[2], slice[3]]))
+}
+
+fn read_ne_u64(bytes: &[u8], offset: usize) -> Option<u64> {
+    let slice = bytes.get(offset..offset + 8)?;
+    let mut value = [0u8; 8];
+    value.copy_from_slice(slice);
+    Some(u64::from_ne_bytes(value))
+}
+
+fn read_ne_usize(bytes: &[u8], offset: usize) -> Option<u64> {
+    let ptr = std::mem::size_of::<usize>();
+    if ptr == 8 {
+        read_ne_u64(bytes, offset)
+    } else {
+        read_ne_u32(bytes, offset).map(u64::from)
+    }
+}
+
+struct ParsedMetaPage {
+    page_size: u64,
+    last_pg: u64,
+    txnid: u64,
+    free_root: u64,
+    main_root: u64,
+}
+
+fn parse_meta_page(page: &[u8]) -> std::result::Result<ParsedMetaPage, String> {
+    let ptr = std::mem::size_of::<usize>();
+    let (page_hdr, _meta, dbs, last_pg_off, txnid_off) = meta_layout();
+    if page.len() < txnid_off + ptr {
+        return Err("LMDB meta page is truncated".into());
+    }
+    let flags = read_ne_u16(page, ptr + 2).ok_or_else(|| "missing page flags".to_string())?;
+    if flags & LMDB_PAGE_META == 0 {
+        return Err(format!("page is not an LMDB meta page (flags=0x{flags:x})"));
+    }
+    let magic = read_ne_u32(page, page_hdr).ok_or_else(|| "missing magic".to_string())?;
+    if magic != LMDB_MAGIC {
+        return Err(format!("invalid LMDB magic 0x{magic:08x}"));
+    }
+    let version = read_ne_u32(page, page_hdr + 4).ok_or_else(|| "missing version".to_string())?;
+    if version != LMDB_DATA_VERSION {
+        return Err(format!("unsupported LMDB data version {version}"));
+    }
+    let page_size = read_ne_u32(page, dbs).ok_or_else(|| "missing page size".to_string())? as u64;
+    if !(4096..=65536).contains(&page_size) || !page_size.is_power_of_two() {
+        return Err(format!("invalid LMDB page size {page_size}"));
+    }
+    let db_size = 8 + 5 * ptr;
+    let root_off = 8 + 4 * ptr;
+    let free_root = read_ne_usize(page, dbs + root_off)
+        .ok_or_else(|| "missing free db root".to_string())?;
+    let main_root = read_ne_usize(page, dbs + db_size + root_off)
+        .ok_or_else(|| "missing main db root".to_string())?;
+    let last_pg =
+        read_ne_usize(page, last_pg_off).ok_or_else(|| "missing last page number".to_string())?;
+    let txnid = read_ne_usize(page, txnid_off).ok_or_else(|| "missing txnid".to_string())?;
+    Ok(ParsedMetaPage {
+        page_size,
+        last_pg,
+        txnid,
+        free_root,
+        main_root,
+    })
+}
+
+/// Validates the LMDB meta headers and that the file is long enough for every
+/// page its meta page claims to contain.
+///
+/// This catches empty/truncated files before LMDB can mistake them for a fresh
+/// environment (`mdb_env_read_header` returns `ENOENT` for a zero-byte file),
+/// and before any traversal can touch pages beyond EOF (which would SIGBUS on a
+/// read-only mmap).
+fn validate_lmdb_header(path: &Path) -> Result<u64> {
+    let mut file = File::open(path)?;
+    let file_len = file.metadata()?.len();
+    if file_len < LMDB_PAGE_HDR_MIN as u64 {
+        return Err(Error::Query(format!(
+            "{} is empty or too short to be an LMDB file ({file_len} bytes)",
+            path.display()
+        )));
+    }
+    let mut page0 = [0u8; 4096];
+    let read = file.read(&mut page0)?;
+    if read < LMDB_PAGE_HDR_MIN {
+        return Err(Error::Query(format!(
+            "{} is too short to contain an LMDB meta page",
+            path.display()
+        )));
+    }
+    let meta0 = parse_meta_page(&page0[..read])
+        .map_err(|reason| Error::Query(format!("{}: {reason}", path.display())))?;
+    let page_size = meta0.page_size;
+    if file_len < page_size * 2 {
+        return Err(Error::Query(format!(
+            "{} is truncated: {file_len} bytes for two {page_size}-byte meta pages",
+            path.display()
+        )));
+    }
+    let mut page1 = vec![0u8; (meta_layout().4 + std::mem::size_of::<usize>()).max(512)];
+    file.seek(SeekFrom::Start(page_size))?;
+    file.read_exact(&mut page1)?;
+    let meta1 = parse_meta_page(&page1)
+        .map_err(|reason| Error::Query(format!("{} second meta page: {reason}", path.display())))?;
+    if meta1.page_size != page_size {
+        return Err(Error::Query(format!(
+            "{} meta pages disagree on page size ({} vs {})",
+            path.display(),
+            meta0.page_size,
+            meta1.page_size
+        )));
+    }
+    let meta = if meta1.txnid > meta0.txnid {
+        meta1
+    } else {
+        meta0
+    };
+    let invalid_pgno = usize::MAX as u64;
+    if meta.last_pg < 1 {
+        return Err(Error::Query(format!(
+            "{} meta page has invalid last page {}",
+            path.display(),
+            meta.last_pg
+        )));
+    }
+    for (label, root) in [("free", meta.free_root), ("main", meta.main_root)] {
+        if root != invalid_pgno && root > meta.last_pg {
+            return Err(Error::Query(format!(
+                "{} {label} db root {root} is beyond last page {}",
+                path.display(),
+                meta.last_pg
+            )));
         }
     }
-    if source.exists() {
+    let required = (meta.last_pg + 1)
+        .checked_mul(page_size)
+        .ok_or_else(|| Error::Query(format!("{}: page size overflow", path.display())))?;
+    if file_len < required {
+        return Err(Error::Query(format!(
+            "{} is truncated: {file_len} bytes but LMDB meta claims {} pages of {page_size} bytes ({required} bytes)",
+            path.display(),
+            meta.last_pg + 1
+        )));
+    }
+    Ok(file_len)
+}
+
+fn database_fingerprint(env: &Env, rtxn: &RoTxn<'_>, require_schema: bool) -> Result<LmdbFingerprint> {
+    let meta = env
+        .open_database::<Bytes, Bytes>(rtxn, Some(META_DB))?
+        .ok_or_else(|| Error::Query("meta database missing in LMDB file".into()))?;
+    if require_schema {
+        let schema_version = meta
+            .get(rtxn, b"schema_version")?
+            .and_then(|raw| std::str::from_utf8(raw).ok()?.parse::<u32>().ok())
+            .ok_or_else(|| Error::Query("missing or invalid schema_version".into()))?;
+        if schema_version > SCHEMA_VERSION {
+            return Err(Error::Query(format!(
+                "database schema version {schema_version} is newer than supported {SCHEMA_VERSION}"
+            )));
+        }
+    }
+    let meta_entries = meta.stat(rtxn)?.entries as u64;
+    let mut hasher = crc32fast::Hasher::new();
+    for item in meta.iter(rtxn)? {
+        let (key, value) = item?;
+        hasher.update(&(key.len() as u64).to_ne_bytes());
+        hasher.update(key);
+        hasher.update(&(value.len() as u64).to_ne_bytes());
+        hasher.update(value);
+    }
+    let main = env
+        .open_database::<Bytes, Bytes>(rtxn, None)?
+        .ok_or_else(|| Error::Query("main database missing in LMDB file".into()))?;
+    let main_entries = main.stat(rtxn)?.entries as u64;
+    let mut databases = Vec::new();
+    for item in main.iter(rtxn)? {
+        let (key, _) = item?;
+        let name = std::str::from_utf8(key).map_err(|_| {
+            Error::Query(format!(
+                "LMDB named database key is not valid UTF-8: {key:?}"
+            ))
+        })?;
+        let db = env
+            .open_database::<Bytes, Bytes>(rtxn, Some(name))?
+            .ok_or_else(|| Error::Query(format!("named database `{name}` is missing")))?;
+        let entries = db.stat(rtxn)?.entries as u64;
+        databases.push((name.to_string(), entries));
+    }
+    databases.sort();
+    Ok(LmdbFingerprint {
+        meta_entries,
+        meta_hash: hasher.finalize(),
+        main_entries,
+        databases,
+    })
+}
+
+fn close_env(env: Env) {
+    env.prepare_for_closing().wait();
+}
+
+fn open_single_file_read_only(path: &Path) -> Result<Env> {
+    let env = unsafe {
+        EnvOpenOptions::new()
+            .flags(EnvFlags::READ_ONLY | EnvFlags::NO_LOCK | EnvFlags::NO_SUB_DIR)
+            .max_dbs(MAX_DBS)
+            .open(path)
+            .map_err(|e| Error::Query(format!("open {}: {e}", path.display())))?
+    };
+    Ok(env)
+}
+
+/// Checks that a single LMDB file (backup or staged copy) has valid headers and
+/// an openable, non-empty structure. Used before promoting an interrupted copy.
+fn verify_lmdb_standalone(path: &Path) -> Result<LmdbFingerprint> {
+    validate_lmdb_header(path)?;
+    let env = open_single_file_read_only(path)?;
+    let result = (|| -> Result<LmdbFingerprint> {
+        let rtxn = env.read_txn()?;
+        let fingerprint = database_fingerprint(&env, &rtxn, false)?;
+        rtxn.commit()?;
+        Ok(fingerprint)
+    })();
+    close_env(env);
+    result
+}
+
+fn verify_compacted_copy(source_env: &Env, source: &Path, tmp: &Path) -> Result<()> {
+    let source_fp = {
+        let rtxn = source_env.read_txn()?;
+        let fingerprint = database_fingerprint(source_env, &rtxn, true)?;
+        rtxn.commit()?;
+        fingerprint
+    };
+    validate_lmdb_header(tmp)?;
+    let tmp_env = open_single_file_read_only(tmp)?;
+    let tmp_fp = (|| -> Result<LmdbFingerprint> {
+        let rtxn = tmp_env.read_txn()?;
+        let fingerprint = database_fingerprint(&tmp_env, &rtxn, true)?;
+        rtxn.commit()?;
+        Ok(fingerprint)
+    })();
+    close_env(tmp_env);
+    let tmp_fp = tmp_fp?;
+    if tmp_fp != source_fp {
+        return Err(Error::Query(format!(
+            "compacted copy {} failed verification against {}: source meta={} dbs={} vs copy meta={} dbs={}",
+            tmp.display(),
+            source.display(),
+            source_fp.meta_entries,
+            source_fp.databases.len(),
+            tmp_fp.meta_entries,
+            tmp_fp.databases.len(),
+        )));
+    }
+    Ok(())
+}
+
+fn sync_dir(data: &Path) -> Result<()> {
+    #[cfg(unix)]
+    {
+        let dir = File::open(data)?;
+        dir.sync_all()?;
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = data;
+    }
+    Ok(())
+}
+
+struct CompactionLock {
+    file: File,
+}
+
+impl CompactionLock {
+    fn acquire(data: &Path) -> Result<Self> {
+        let path = data.join(COMPACT_LOCK_FILE);
+        let file = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(&path)?;
+        match fs2::FileExt::try_lock_exclusive(&file) {
+            Ok(()) => Ok(Self { file }),
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                Err(Error::Query(format!(
+                    "another compaction is already running for {} (lock {} is held)",
+                    data.display(),
+                    path.display()
+                )))
+            }
+            Err(error) => Err(error.into()),
+        }
+    }
+}
+
+impl Drop for CompactionLock {
+    fn drop(&mut self) {
+        let _ = fs2::FileExt::unlock(&self.file);
+    }
+}
+
+/// Flushes and drops dirty page cache for the staged copy while LMDB writes it,
+/// keeping a large compaction from filling a memory-cgroup dirty page budget
+/// and triggering an OOM kill. The copy itself uses LMDB's small fixed buffers.
+struct PageCachePacer {
+    stop: Arc<AtomicBool>,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+impl PageCachePacer {
+    fn start(source: &Path, tmp: &Path) -> Self {
+        let interval_ms = std::env::var("NONODB_COMPACT_CACHE_FLUSH_MS")
+            .ok()
+            .and_then(|value| value.trim().parse::<u64>().ok())
+            .unwrap_or(100);
+        if interval_ms == 0 {
+            return Self {
+                stop: Arc::new(AtomicBool::new(false)),
+                handle: None,
+            };
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread_stop = stop.clone();
+        let source = source.to_path_buf();
+        let tmp = tmp.to_path_buf();
+        let handle = std::thread::Builder::new()
+            .name("nonodb-compact-pacer".into())
+            .spawn(move || {
+                let mut tmp_file: Option<File> = None;
+                let mut flushed = 0u64;
+                let mut source_file: Option<File> = None;
+                while !thread_stop.load(Ordering::Relaxed) {
+                    std::thread::sleep(Duration::from_millis(interval_ms));
+                    if thread_stop.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    if tmp_file.is_none() {
+                        tmp_file = OpenOptions::new().read(true).write(true).open(&tmp).ok();
+                    }
+                    if let Some(file) = tmp_file.as_ref() {
+                        let len = file.metadata().map(|meta| meta.len()).unwrap_or(0);
+                        if len > flushed {
+                            flush_and_drop_cache(file, flushed, len - flushed);
+                            flushed = len;
+                        }
+                    }
+                    if source_file.is_none() {
+                        source_file = File::open(&source).ok();
+                    }
+                    if let Some(file) = source_file.as_ref() {
+                        drop_file_cache(file);
+                    }
+                }
+            })
+            .ok();
+        Self { stop, handle }
+    }
+}
+
+impl Drop for PageCachePacer {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn flush_and_drop_cache(file: &File, offset: u64, len: u64) {
+    use std::os::fd::AsRawFd;
+    let fd = file.as_raw_fd();
+    let len = len.min(i64::MAX as u64) as i64;
+    let offset = offset.min(i64::MAX as u64) as i64;
+    unsafe {
+        libc::sync_file_range(
+            fd,
+            offset,
+            len,
+            libc::SYNC_FILE_RANGE_WRITE | libc::SYNC_FILE_RANGE_WAIT_AFTER,
+        );
+        libc::posix_fadvise(fd, offset, len, libc::POSIX_FADV_DONTNEED);
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn flush_and_drop_cache(_file: &File, _offset: u64, _len: u64) {}
+
+#[cfg(target_os = "linux")]
+fn drop_file_cache(file: &File) {
+    use std::os::fd::AsRawFd;
+    let fd = file.as_raw_fd();
+    unsafe {
+        libc::posix_fadvise(fd, 0, 0, libc::POSIX_FADV_DONTNEED);
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn drop_file_cache(_file: &File) {}
+
+/// Restores the database if a previous compaction crashed between its swaps.
+///
+/// The normal compaction sequence is durable and verifies the copy first:
+/// `data.mdb -> data.mdb.before-compact` then `data.mdb.compacting -> data.mdb`.
+/// Recovery only promotes a `data.mdb`/backup/staged file that has a valid LMDB
+/// header (and, for a promoted backup/staged file, a readable meta database).
+/// It never deletes the last valid copy, and it never lets a missing or empty
+/// `data.mdb` be silently re-initialized as a brand-new empty database.
+fn recover_interrupted_compaction(data: &Path) -> Result<()> {
+    let source = data.join("data.mdb");
+    let backup = data.join(COMPACT_BACKUP_FILE);
+    let tmp = data.join(COMPACT_STAGING_FILE);
+    // Recovery mutates the same files a compactor swaps. Serialize it with the
+    // compaction lock whenever artifacts exist so a concurrent compaction
+    // cannot be mistaken for a crashed one.
+    let _lock = if backup.exists() || tmp.exists() {
+        Some(CompactionLock::acquire(data)?)
+    } else {
+        None
+    };
+    let source_valid = source.is_file() && validate_lmdb_header(&source).is_ok();
+    let mut changed = false;
+    if !source_valid {
+        let backup_valid = backup.is_file() && verify_lmdb_standalone(&backup).is_ok();
+        let tmp_valid = tmp.is_file() && verify_lmdb_standalone(&tmp).is_ok();
+        if backup_valid {
+            if source.exists() {
+                std::fs::remove_file(&source)?;
+            }
+            std::fs::rename(&backup, &source)?;
+            changed = true;
+            if tmp.exists() {
+                std::fs::remove_file(&tmp)?;
+            }
+        } else if tmp_valid {
+            if source.exists() {
+                std::fs::remove_file(&source)?;
+            }
+            std::fs::rename(&tmp, &source)?;
+            changed = true;
+            if backup.exists() {
+                std::fs::remove_file(&backup)?;
+            }
+        } else if backup.exists() || tmp.exists() {
+            return Err(Error::Query(format!(
+                "interrupted compaction in {} left no verifiable data.mdb (backup/tmp are partial or corrupt); refusing to create an empty database. Inspect {} and {}",
+                data.display(),
+                backup.display(),
+                tmp.display()
+            )));
+        } else if source.exists() {
+            return Err(Error::Query(format!(
+                "{} exists but is empty, truncated or not a valid LMDB file; refusing to initialize an empty database",
+                source.display()
+            )));
+        }
+    } else {
         if tmp.exists() {
             std::fs::remove_file(&tmp)?;
             changed = true;
@@ -384,9 +890,16 @@ fn recover_interrupted_compaction(data: &Path) -> Result<()> {
         }
     }
     if changed {
-        if let Ok(dir) = std::fs::File::open(data) {
-            let _ = dir.sync_all();
-        }
+        sync_dir(data)?;
+    }
+    Ok(())
+}
+
+fn compaction_failpoint(phase: Option<&str>, name: &str) -> Result<()> {
+    if phase == Some(name) {
+        return Err(Error::Query(format!(
+            "simulated compaction interruption at {name}"
+        )));
     }
     Ok(())
 }
@@ -394,46 +907,108 @@ fn recover_interrupted_compaction(data: &Path) -> Result<()> {
 /// Rewrites `data.mdb` through LMDB's compacting copy and swaps it in.
 ///
 /// LMDB never shrinks the file when rows are deleted; this is the offline way
-/// to return freed pages to the filesystem. The environment must be closed:
-/// the directory is opened read-only, a compacted copy is written to
-/// `data.mdb.compacting`, fsynced, and atomically swapped in. The previous file
-/// is kept as `data.mdb.before-compact` until the swap succeeds.
+/// to return freed pages to the filesystem. The directory is protected by an
+/// exclusive file lock against concurrent compactions. The environment must be
+/// closed: the directory is opened read-only, a compacted copy is written to
+/// `data.mdb.compacting`, fsynced, verified against the source's metadata and
+/// per-database entry counts, and durably swapped in. The previous file is kept
+/// as `data.mdb.before-compact` until the new file is durable, then removed.
 pub fn compact_data_dir(data: &Path) -> Result<CompactReport> {
+    compact_data_dir_inner(data, None)
+}
+
+fn compact_data_dir_inner(data: &Path, failpoint: Option<&str>) -> Result<CompactReport> {
+    if !data.is_dir() {
+        return Err(Error::Query(format!(
+            "{} is not a database directory",
+            data.display()
+        )));
+    }
+    let _lock = CompactionLock::acquire(data)?;
     let source = data.join("data.mdb");
     if !source.is_file() {
         return Err(Error::Query(format!("{} has no data.mdb", data.display())));
     }
+    // Never overwrite a file that is not a complete, readable LMDB database.
+    validate_lmdb_header(&source)?;
     let before_bytes = std::fs::metadata(&source)?.len();
-    let tmp = data.join("data.mdb.compacting");
+    let tmp = data.join(COMPACT_STAGING_FILE);
+    let backup = data.join(COMPACT_BACKUP_FILE);
     if tmp.exists() {
         std::fs::remove_file(&tmp)?;
+    }
+    if backup.exists() {
+        std::fs::remove_file(&backup)?;
+    }
+    compaction_failpoint(failpoint, "before-copy")?;
+    if failpoint == Some("mid-copy") {
+        let prefix_len = std::fs::metadata(&source)?.len().min(4096) as usize;
+        let mut prefix = vec![0u8; prefix_len];
+        let mut file = File::open(&source)?;
+        file.read_exact(&mut prefix)?;
+        std::fs::write(&tmp, &prefix)?;
+        return Err(Error::Query(
+            "simulated compaction interruption at mid-copy".into(),
+        ));
     }
     let env = unsafe {
         EnvOpenOptions::new()
             .flags(EnvFlags::READ_ONLY)
+            .max_dbs(MAX_DBS)
             .open(data)
             .map_err(|e| Error::Query(format!("open {}: {e}", data.display())))?
     };
-    let file = env.copy_to_file(&tmp, heed::CompactionOption::Enabled)?;
-    file.sync_all()?;
-    env.prepare_for_closing().wait();
-
-    let backup = data.join("data.mdb.before-compact");
+    let copied: Result<()> = (|| {
+        let _pacer = PageCachePacer::start(&source, &tmp);
+        let file = env.copy_to_file(&tmp, heed::CompactionOption::Enabled)?;
+        file.sync_all()?;
+        Ok(())
+    })();
+    if let Err(error) = copied {
+        close_env(env);
+        let _ = std::fs::remove_file(&tmp);
+        return Err(error);
+    }
+    if failpoint == Some("truncated-copy") {
+        let file = OpenOptions::new().write(true).open(&tmp)?;
+        file.set_len(4096)?;
+        file.sync_all()?;
+    }
+    if let Err(error) = compaction_failpoint(failpoint, "after-fsync") {
+        close_env(env);
+        return Err(error);
+    }
+    let verified = verify_compacted_copy(&env, &source, &tmp);
+    close_env(env);
+    if let Err(error) = verified {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(error);
+    }
+    compaction_failpoint(failpoint, "after-copy")?;
+    compaction_failpoint(failpoint, "after-verify")?;
     if backup.exists() {
         std::fs::remove_file(&backup)?;
     }
     std::fs::rename(&source, &backup)?;
+    sync_dir(data)?;
+    compaction_failpoint(failpoint, "after-backup-rename")?;
     if let Err(error) = std::fs::rename(&tmp, &source) {
-        let _ = std::fs::rename(&backup, &source);
-        return Err(Error::Query(format!(
-            "compaction swap failed, original restored: {error}"
-        )));
+        let restored = std::fs::rename(&backup, &source);
+        let _ = sync_dir(data);
+        let _ = std::fs::remove_file(&tmp);
+        return Err(Error::Query(match restored {
+            Ok(()) => format!("compaction swap failed, original restored: {error}"),
+            Err(restore_error) => format!(
+                "compaction swap failed ({error}) and restoring backup failed ({restore_error}); original data remains at {}",
+                backup.display()
+            ),
+        }));
     }
+    sync_dir(data)?;
+    compaction_failpoint(failpoint, "after-install-rename")?;
+    compaction_failpoint(failpoint, "before-backup-remove")?;
     std::fs::remove_file(&backup)?;
-    // Persist the directory entry so a crash cannot resurrect the old inode.
-    if let Ok(dir) = std::fs::File::open(data) {
-        let _ = dir.sync_all();
-    }
+    sync_dir(data)?;
     let after_bytes = std::fs::metadata(&source)?.len();
     Ok(CompactReport {
         before_bytes,
@@ -722,6 +1297,21 @@ impl Store {
         let path = redirected.as_deref().unwrap_or(original);
         std::fs::create_dir_all(path)?;
         recover_interrupted_compaction(path)?;
+        if !path.join("data.mdb").is_file() {
+            let artifact = [
+                COMPACT_REQUEST_FILE,
+                COMPACT_BACKUP_FILE,
+                COMPACT_STAGING_FILE,
+            ]
+            .iter()
+            .find(|name| path.join(name).exists());
+            if let Some(name) = artifact {
+                return Err(Error::Query(format!(
+                    "refusing to open {} as a new empty database: data.mdb is missing but {name} remains from an interrupted compaction; recover the original data.mdb or remove the marker manually",
+                    path.display()
+                )));
+            }
+        }
 
         // SAFETY: the file is not modified outside LMDB and is not opened
         // concurrently with another `map_size` (the daemon is the sole owner).
@@ -6326,6 +6916,7 @@ mod tests {
         let source = dir.path().join("data.mdb");
         let backup = dir.path().join("data.mdb.before-compact");
         std::fs::rename(&source, &backup).unwrap();
+        std::fs::write(dir.path().join(super::COMPACT_REQUEST_FILE), b"{}").unwrap();
         assert!(!source.exists());
 
         let store = super::Store::open(dir.path()).unwrap();
@@ -6395,6 +6986,299 @@ mod tests {
             .unwrap();
         let id = docs[0]["_id"].as_str().unwrap();
         assert!(c.find_by_key(id).unwrap().is_some());
+    }
+
+    fn compaction_fixture(dir: &std::path::Path) {
+        use serde_json::json;
+        let store = super::Store::open(dir).unwrap();
+        let docs = store
+            .create_collection("docs", crate::vault::CollectionProfile::Standard)
+            .unwrap();
+        docs.create_index("kind", false).unwrap();
+        for idx in 0..200 {
+            docs.insert_one(json!({
+                "_id": format!("d-{idx}"),
+                "kind": if idx % 2 == 0 { "keep" } else { "drop" },
+                "payload": "x".repeat(128),
+            }))
+            .unwrap();
+        }
+        let settings = crate::timeseries::Settings {
+            time_field: "ts".into(),
+            meta_field: Some("device".into()),
+            ..Default::default()
+        };
+        let ts = store
+            .create_timeseries_collection("metrics", &settings)
+            .unwrap();
+        for idx in 0..100i64 {
+            ts.insert_one(json!({
+                "ts": idx * 1000,
+                "device": {"id": "a"},
+                "value": idx,
+            }))
+            .unwrap();
+        }
+        store.seal_timeseries("metrics").unwrap();
+        store.close();
+    }
+
+    fn assert_compaction_fixture_intact(dir: &std::path::Path, context: &str) {
+        use serde_json::json;
+        let store = super::Store::open(dir).unwrap();
+        let docs = store.collection("docs").unwrap();
+        assert_eq!(
+            docs.count(&json!({})).unwrap(),
+            200,
+            "{context}: docs rows lost"
+        );
+        assert_eq!(
+            docs.count(&json!({"kind": "keep"})).unwrap(),
+            100,
+            "{context}: indexed rows lost"
+        );
+        assert_eq!(
+            store.collection_profile("metrics").unwrap(),
+            Some(crate::vault::CollectionProfile::TimeSeries),
+            "{context}: metrics profile changed"
+        );
+        let metrics = store.collection("metrics").unwrap();
+        assert_eq!(
+            metrics.count(&json!({})).unwrap(),
+            100,
+            "{context}: timeseries rows lost"
+        );
+        assert!(
+            metrics.find_by_key("missing").unwrap().is_none(),
+            "{context}: lookup failed"
+        );
+        store.close();
+    }
+
+    #[test]
+    fn interrupted_compaction_at_every_phase_never_loses_data() {
+        for phase in [
+            "before-copy",
+            "mid-copy",
+            "truncated-copy",
+            "after-fsync",
+            "after-copy",
+            "after-verify",
+            "after-backup-rename",
+            "after-install-rename",
+            "before-backup-remove",
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            compaction_fixture(dir.path());
+            std::fs::write(dir.path().join(super::COMPACT_REQUEST_FILE), b"{}").unwrap();
+            let error = super::compact_data_dir_inner(dir.path(), Some(phase))
+                .expect_err("failpoint must interrupt compaction");
+            if phase == "truncated-copy" {
+                assert!(
+                    error.to_string().contains("truncated"),
+                    "{phase}: unexpected error {error}"
+                );
+            } else {
+                assert!(
+                    error.to_string().contains("simulated"),
+                    "{phase}: unexpected error {error}"
+                );
+            }
+            // The next startup runs recovery, must not promote partial files,
+            // must keep the request marker (so the compaction is retried), and
+            // must serve the original rows/indexes/profile.
+            assert!(
+                dir.path().join(super::COMPACT_REQUEST_FILE).exists(),
+                "{phase}: marker lost"
+            );
+            assert_compaction_fixture_intact(dir.path(), phase);
+            assert!(
+                !dir.path().join(super::COMPACT_STAGING_FILE).exists(),
+                "{phase}: staged file left behind"
+            );
+            assert!(
+                !dir.path().join(super::COMPACT_BACKUP_FILE).exists(),
+                "{phase}: backup left behind"
+            );
+            assert!(dir.path().join("data.mdb").is_file(), "{phase}");
+        }
+    }
+
+    #[test]
+    fn store_open_restores_valid_backup_over_empty_or_truncated_source() {
+        for len in [0usize, 128] {
+            let dir = tempfile::tempdir().unwrap();
+            compaction_fixture(dir.path());
+            let source = dir.path().join("data.mdb");
+            let backup = dir.path().join(super::COMPACT_BACKUP_FILE);
+            std::fs::rename(&source, &backup).unwrap();
+            std::fs::write(&source, vec![0u8; len]).unwrap();
+            std::fs::write(dir.path().join(super::COMPACT_REQUEST_FILE), b"{}").unwrap();
+
+            assert_compaction_fixture_intact(dir.path(), &format!("empty source len={len}"));
+            assert!(std::fs::metadata(&source).unwrap().len() > 8192);
+            assert!(!backup.exists());
+        }
+    }
+
+    #[test]
+    fn store_open_refuses_empty_database_when_marker_or_partial_tmp_remains() {
+        // Only the marker remains: the old code silently created a fresh 44 KB
+        // empty database here.
+        let dir = tempfile::tempdir().unwrap();
+        compaction_fixture(dir.path());
+        let source = dir.path().join("data.mdb");
+        let full = std::fs::read(&source).unwrap();
+        std::fs::remove_file(&source).unwrap();
+        std::fs::write(dir.path().join(super::COMPACT_REQUEST_FILE), b"{}").unwrap();
+        let error = match super::Store::open(dir.path()) {
+            Ok(_) => panic!("Store::open created an empty database from a marker only"),
+            Err(error) => error.to_string(),
+        };
+        assert!(
+            error.contains("refusing to open"),
+            "unexpected error: {error}"
+        );
+        assert!(!source.exists(), "Store::open created an empty data.mdb");
+
+        // Partial staged copy must not be promoted as if it were a database.
+        let tmp = dir.path().join(super::COMPACT_STAGING_FILE);
+        std::fs::write(&tmp, &full[..4096]).unwrap();
+        let error = match super::Store::open(dir.path()) {
+            Ok(_) => panic!("Store::open promoted a partial/empty staged copy"),
+            Err(error) => error.to_string(),
+        };
+        assert!(
+            error.contains("no verifiable data.mdb"),
+            "unexpected error: {error}"
+        );
+        assert!(!source.exists(), "partial tmp was promoted to data.mdb");
+        assert!(tmp.exists(), "partial tmp should be kept for inspection");
+
+        // A zero-byte staged copy is rejected too.
+        std::fs::write(&tmp, b"").unwrap();
+        let error = match super::Store::open(dir.path()) {
+            Ok(_) => panic!("Store::open promoted a partial/empty staged copy"),
+            Err(error) => error.to_string(),
+        };
+        assert!(
+            error.contains("no verifiable data.mdb"),
+            "unexpected error: {error}"
+        );
+        assert!(!source.exists());
+    }
+
+    #[test]
+    fn store_open_refuses_invalid_source_without_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        compaction_fixture(dir.path());
+        let source = dir.path().join("data.mdb");
+        std::fs::write(&source, b"").unwrap();
+        std::fs::write(dir.path().join(super::COMPACT_REQUEST_FILE), b"{}").unwrap();
+        let error = match super::Store::open(dir.path()) {
+            Ok(_) => panic!("Store::open initialized an invalid data.mdb"),
+            Err(error) => error.to_string(),
+        };
+        assert!(
+            error.contains("empty, truncated or not a valid LMDB file"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn compact_data_dir_serializes_parallel_callers_and_keeps_data() {
+        let dir = tempfile::tempdir().unwrap();
+        compaction_fixture(dir.path());
+
+        // A held lock is reported clearly instead of racing the copy/swap.
+        let lock = std::fs::OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(dir.path().join(super::COMPACT_LOCK_FILE))
+            .unwrap();
+        fs2::FileExt::lock_exclusive(&lock).unwrap();
+        let error = super::compact_data_dir(dir.path())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("another compaction is already running"),
+            "unexpected error: {error}"
+        );
+        fs2::FileExt::unlock(&lock).unwrap();
+        drop(lock);
+        assert_compaction_fixture_intact(dir.path(), "after locked compaction rejection");
+
+        // Parallel callers either win the lock or fail fast with the same
+        // message; none may leave a corrupted database.
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(4));
+        let results: Vec<_> = std::thread::scope(|scope| {
+            (0..4)
+                .map(|_| {
+                    let barrier = barrier.clone();
+                    let path = dir.path().to_path_buf();
+                    scope.spawn(move || {
+                        barrier.wait();
+                        super::compact_data_dir(&path).map(|_| ()).map_err(|e| e.to_string())
+                    })
+                })
+                .collect::<Vec<_>>()
+                .into_iter()
+                .map(|handle| handle.join().unwrap())
+                .collect()
+        });
+        assert!(
+            results.iter().any(Result::is_ok),
+            "no compaction succeeded: {results:?}"
+        );
+        for result in results {
+            if let Err(error) = result {
+                assert!(
+                    error.contains("another compaction is already running"),
+                    "unexpected parallel error: {error}"
+                );
+            }
+        }
+        assert_compaction_fixture_intact(dir.path(), "after parallel compactions");
+    }
+
+    #[test]
+    fn compact_data_dir_reclaims_space_and_preserves_secondary_indexes() {
+        use serde_json::json;
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let store = super::Store::open(dir.path()).unwrap();
+            let docs = store
+                .create_collection("docs", crate::vault::CollectionProfile::Standard)
+                .unwrap();
+            docs.create_index("kind", false).unwrap();
+            for idx in 0..2000 {
+                docs.insert_one(json!({
+                    "_id": format!("d-{idx}"),
+                    "kind": if idx % 2 == 0 { "keep" } else { "drop" },
+                    "payload": "x".repeat(200),
+                }))
+                .unwrap();
+            }
+            assert_eq!(docs.delete(&json!({"kind": "drop"}), true).unwrap(), 1000);
+            store.close();
+        }
+        let before = std::fs::metadata(dir.path().join("data.mdb"))
+            .unwrap()
+            .len();
+        let report = super::compact_data_dir(dir.path()).unwrap();
+        assert!(report.after_bytes < before, "space was not reclaimed");
+        assert!(!dir.path().join(super::COMPACT_STAGING_FILE).exists());
+        assert!(!dir.path().join(super::COMPACT_BACKUP_FILE).exists());
+
+        let store = super::Store::open(dir.path()).unwrap();
+        let docs = store.collection("docs").unwrap();
+        assert_eq!(docs.count(&json!({})).unwrap(), 1000);
+        assert_eq!(docs.count(&json!({"kind": "keep"})).unwrap(), 1000);
+        assert_eq!(docs.count(&json!({"kind": "drop"})).unwrap(), 0);
+        assert!(docs.find_by_key("d-0").unwrap().is_some());
+        store.close();
     }
 
     // ----------------------------------------------------------------

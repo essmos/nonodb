@@ -1915,6 +1915,7 @@ dependencies = [
  "heed",
  "hkdf",
  "hmac",
+ "libc",
  "lz4_flex",
  "memchr",
  "memmap2",

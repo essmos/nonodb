@@ -126,7 +126,9 @@ impl Databases {
                 continue;
             }
             let name = entry.file_name().to_string_lossy().to_string();
-            if validate_name(&name).is_ok() && entry.path().join("data.mdb").is_file() {
+            if validate_name(&name).is_ok()
+                && nonodb_core::store::has_database_artifacts(&entry.path())
+            {
                 known.insert(name);
             }
         }
@@ -266,11 +268,17 @@ impl Databases {
                 tokio::time::sleep(std::time::Duration::from_secs(interval)).await;
                 let names: Vec<String> = databases.known.read().await.iter().cloned().collect();
                 for name in names {
-                    let marker = databases
-                        .root
-                        .join(&name)
-                        .join(crate::maintenance::COMPACT_REQUEST_FILE);
+                    let path = databases.root.join(&name);
+                    let marker = path.join(crate::maintenance::COMPACT_REQUEST_FILE);
                     if !marker.is_file() {
+                        continue;
+                    }
+                    if let Some(reason) = crate::maintenance::compaction_backoff_reason(&path) {
+                        tracing::debug!(
+                            database = %name,
+                            reason = %reason,
+                            "skipping online compaction while request is in backoff"
+                        );
                         continue;
                     }
                     match databases.compact_idle_database(&name).await {
@@ -1155,4 +1163,110 @@ mod tests {
         }
         drop(databases);
     }
+    #[tokio::test]
+    async fn startup_recovers_named_database_from_backup_after_compaction_crash() {
+        use serde_json::json;
+        let dir = temp_root();
+        let path = dir.path().join("app");
+        {
+            let store = Store::open(&path).unwrap();
+            let c = store
+                .create_collection("docs", nonodb_core::vault::CollectionProfile::Standard)
+                .unwrap();
+            c.insert_one(json!({"_id": "a", "v": 1})).unwrap();
+            store.close();
+        }
+        std::fs::rename(
+            path.join("data.mdb"),
+            path.join(nonodb_core::store::COMPACT_BACKUP_FILE),
+        )
+        .unwrap();
+        std::fs::write(
+            path.join(crate::maintenance::COMPACT_REQUEST_FILE),
+            b"{}",
+        )
+        .unwrap();
+
+        let databases = Databases::open(dir.path()).unwrap();
+        // Discovery sees the backup artifact, so the database is not lost from
+        // the known set and can be recovered when first opened.
+        assert!(databases.names().await.contains(&"app".to_string()));
+        let runtime = databases.get("app").await.expect("app opens after recovery");
+        assert_eq!(
+            runtime
+                .store
+                .collection("docs")
+                .unwrap()
+                .count(&json!({}))
+                .unwrap(),
+            1
+        );
+        assert!(path.join("data.mdb").is_file());
+        assert!(!path
+            .join(nonodb_core::store::COMPACT_BACKUP_FILE)
+            .exists());
+    }
+
+    #[tokio::test]
+    async fn startup_refuses_to_create_empty_default_database_when_marker_remains() {
+        use serde_json::json;
+        let dir = temp_root();
+        let path = dir.path().join(DEFAULT_DATABASE);
+        {
+            let store = Store::open(&path).unwrap();
+            let c = store
+                .create_collection("docs", nonodb_core::vault::CollectionProfile::Standard)
+                .unwrap();
+            c.insert_one(json!({"_id": "a", "v": 1})).unwrap();
+            store.close();
+        }
+        std::fs::remove_file(path.join("data.mdb")).unwrap();
+        std::fs::write(
+            path.join(crate::maintenance::COMPACT_REQUEST_FILE),
+            b"{}",
+        )
+        .unwrap();
+
+        let error = match Databases::open(dir.path()) {
+            Ok(_) => panic!("startup must not silently create an empty database"),
+            Err(error) => error,
+        };
+        assert!(error.contains("refusing to open"), "unexpected: {error}");
+        assert!(!path.join("data.mdb").exists());
+    }
+
+    #[tokio::test]
+    async fn startup_refuses_unverified_staged_copy_without_data_mdb() {
+        let dir = temp_root();
+        let path = dir.path().join(DEFAULT_DATABASE);
+        {
+            let store = Store::open(&path).unwrap();
+            store
+                .create_collection("docs", nonodb_core::vault::CollectionProfile::Standard)
+                .unwrap();
+            store.close();
+        }
+        let full = std::fs::read(path.join("data.mdb")).unwrap();
+        std::fs::remove_file(path.join("data.mdb")).unwrap();
+        std::fs::write(
+            path.join(nonodb_core::store::COMPACT_STAGING_FILE),
+            &full[..4096],
+        )
+        .unwrap();
+        std::fs::write(
+            path.join(crate::maintenance::COMPACT_REQUEST_FILE),
+            b"{}",
+        )
+        .unwrap();
+        let error = match Databases::open(dir.path()) {
+            Ok(_) => panic!("startup must not promote a partial staged copy"),
+            Err(error) => error,
+        };
+        assert!(
+            error.contains("no verifiable data.mdb") || error.contains("refusing to open"),
+            "unexpected: {error}"
+        );
+        assert!(!path.join("data.mdb").exists());
+    }
+
 }

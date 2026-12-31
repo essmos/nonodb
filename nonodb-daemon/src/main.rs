@@ -193,6 +193,21 @@ fn database_from_uri(uri: &Uri) -> String {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Hidden self-exec mode used by the maintenance compactor: isolate the
+    // LMDB compacting copy in a child process so a cgroup OOM kill takes only
+    // the worker, while the parent keeps the original data.mdb and retries
+    // according to the request marker's durable backoff.
+    if let Some(dir) = std::env::var_os("NONODB_COMPACT_WORKER_DIR") {
+        let dir = PathBuf::from(dir);
+        match nonodb_core::store::compact_data_dir(&dir) {
+            Ok(_) => std::process::exit(0),
+            Err(error) => {
+                eprintln!("nonodb-daemon compaction worker: {error}");
+                std::process::exit(2);
+            }
+        }
+    }
+    maintenance::enable_compaction_worker();
     let result = run();
     if replicator::restart_requested() {
         tracing::warn!("restart requested; exiting with status 75");

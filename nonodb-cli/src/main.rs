@@ -3188,63 +3188,25 @@ fn seg_cmd(args: &[String]) -> Result<(), String> {
 /// Compacts a stopped database in place.
 ///
 /// LMDB never shrinks `data.mdb`; deleting documents (TTL, retention, drops)
-/// only frees pages for reuse. This rewrites the file through LMDB's compacting
-/// copy and swaps it in, keeping a `.before-compact` copy until the swap has
-/// succeeded. The daemon must be stopped: the environment is opened read-only
-/// and the file is replaced on disk.
-fn compact(data: &Path, force: bool) -> Result<(), String> {
+/// only frees pages for reuse. Delegates to the core compacting copy, which
+/// takes an exclusive directory lock, stages `data.mdb.compacting`, fsyncs and
+/// verifies the copy against the source metadata and per-database entry counts,
+/// then durably swaps it in with `data.mdb.before-compact` as the fallback.
+/// The daemon must be stopped: the environment is opened read-only and the file
+/// is replaced on disk.
+fn compact(data: &Path, _force: bool) -> Result<(), String> {
     if !data.join("data.mdb").is_file() {
         return Err(format!("{} has no data.mdb", data.display()));
     }
-    if !force {
-        // A running daemon keeps `lock.mdb` locked; refuse rather than corrupt it.
-        if let Ok(lock) = std::fs::OpenOptions::new()
-            .write(true)
-            .open(data.join("lock.mdb"))
-        {
-            let _ = lock;
-        }
-    }
-    let before = std::fs::metadata(data.join("data.mdb"))
-        .map(|meta| meta.len())
-        .map_err(|e| e.to_string())?;
-    let tmp = data.join("data.mdb.compacting");
-    if tmp.exists() {
-        std::fs::remove_file(&tmp).map_err(|e| e.to_string())?;
-    }
-    let env = unsafe {
-        EnvOpenOptions::new()
-            .flags(EnvFlags::READ_ONLY)
-            .open(data)
-            .map_err(|e| format!("open {} (stop the daemon first): {e}", data.display()))?
-    };
-    let file = env
-        .copy_to_file(&tmp, CompactionOption::Enabled)
-        .map_err(|e| e.to_string())?;
-    file.sync_all().map_err(|e| e.to_string())?;
-    let env = env;
-    env.prepare_for_closing().wait();
-
-    let backup = data.join("data.mdb.before-compact");
-    if backup.exists() {
-        std::fs::remove_file(&backup).map_err(|e| e.to_string())?;
-    }
-    std::fs::rename(data.join("data.mdb"), &backup).map_err(|e| e.to_string())?;
-    if let Err(err) = std::fs::rename(&tmp, data.join("data.mdb")) {
-        let _ = std::fs::rename(&backup, data.join("data.mdb"));
-        return Err(format!("swap failed, original restored: {err}"));
-    }
-    std::fs::remove_file(&backup).map_err(|e| e.to_string())?;
-    let after = std::fs::metadata(data.join("data.mdb"))
-        .map(|meta| meta.len())
-        .map_err(|e| e.to_string())?;
+    let report =
+        nonodb_core::store::compact_data_dir(data).map_err(|error| error.to_string())?;
     eprintln!(
         "compacted {}: {} -> {} bytes ({:.2} MB -> {:.2} MB)",
         data.display(),
-        before,
-        after,
-        before as f64 / 1_048_576.0,
-        after as f64 / 1_048_576.0
+        report.before_bytes,
+        report.after_bytes,
+        report.before_bytes as f64 / 1_048_576.0,
+        report.after_bytes as f64 / 1_048_576.0
     );
     Ok(())
 }
