@@ -8755,3 +8755,67 @@ mod shutdown_tests {
         assert!(started.elapsed() < Duration::from_secs(1));
     }
 }
+
+#[cfg(test)]
+mod shard_position_tests {
+    use super::*;
+    use nonodb_core::shard::{ShardOptions, ShardedCollection};
+    use serde_json::json;
+
+    fn state() -> cursor::State {
+        cursor::State::new(
+            "owner".to_string(),
+            "default".to_string(),
+            cursor::Kind::Find {
+                coll: "docs".to_string(),
+                filter: json!({}),
+                projection: None,
+                ascending: true,
+                sort: Vec::new(),
+                skip: 0,
+                comment: None,
+                max_time_ms: None,
+                hint: None,
+            },
+            None,
+            Some(10),
+        )
+    }
+
+    #[test]
+    fn record_shard_positions_keys_object_id_ids_and_keeps_visible_ids() {
+        let root = tempfile::tempdir().unwrap();
+        let sharded = ShardedCollection::create(
+            root.path(),
+            "docs",
+            ShardOptions {
+                shards: 2,
+                map_size: 32 * 1024 * 1024,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let oid = json!({"$oid": "64b64c0000000000000000aa"});
+        let mut oid_state = state();
+        record_shard_positions(&mut oid_state, &sharded, &[json!({"_id": oid.clone()})]);
+        let oid_key = nonodb_core::id::key_from_value(&oid).unwrap();
+        let oid_shard = sharded.shard_for(&oid_key).to_string();
+        assert_eq!(oid_state.shard_positions.get(&oid_shard), Some(&oid));
+
+        let token = oid_state.resume_token(7);
+        assert!(
+            !token.contains("10ffff") && !token.contains("oid:"),
+            "{token}"
+        );
+        let raw: cursor::ResumeToken = serde_json::from_str(&token).unwrap();
+        assert_eq!(raw.shard_positions.get(&oid_shard), Some(&oid));
+
+        let mut string_state = state();
+        record_shard_positions(&mut string_state, &sharded, &[json!({"_id": "str"})]);
+        let string_shard = sharded.shard_for("str").to_string();
+        assert_eq!(
+            string_state.shard_positions.get(&string_shard),
+            Some(&json!("str"))
+        );
+    }
+}

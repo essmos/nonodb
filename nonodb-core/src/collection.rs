@@ -15885,23 +15885,24 @@ impl<'e> Collection<'e> {
         if let Some(id) = direct_id(filter) {
             return Ok(usize::from(self.db.get(rtxn, id.as_bytes())?.is_some()));
         }
-        // `_id` range over the primary key. The primary-key range is only a
-        // superset: a string bound also covers ObjectId keys (and vice versa),
-        // while MongoDB range comparisons are type-bracketed. The residual
-        // matcher is therefore required so `count` equals `find(...).len()`
-        // for mixed string/ObjectId `_id` collections.
-        if let Some((lower, upper)) = id_bounds(filter) {
-            let range = (as_bound(&lower), as_bound(&upper));
-            let mut n = 0usize;
+        // `_id` range over the primary key, split by the string/ObjectId key
+        // bracket so a string bound never parses ObjectId-keyed documents (and
+        // vice versa). The residual matcher keeps `count` equal to
+        // `find(...).len()` for mixed string/ObjectId `_id` collections.
+        if let Some(plan) = id_bounds_plan(filter) {
             let raw = raw_prefilter(filter);
-            for item in self.db.range(rtxn, &range)? {
-                check_find_deadline(deadline)?;
-                let (_key, bytes) = item?;
-                let Some(doc) = parse_prefiltered(bytes, raw.as_ref())? else {
-                    continue;
-                };
-                if matches(&doc, filter) {
-                    n += 1;
+            let mut n = 0usize;
+            for (lower, upper) in id_count_ranges(&plan) {
+                let range = (as_bound(&lower), as_bound(&upper));
+                for item in self.db.range(rtxn, &range)? {
+                    check_find_deadline(deadline)?;
+                    let (_key, bytes) = item?;
+                    let Some(doc) = parse_prefiltered(bytes, raw.as_ref())? else {
+                        continue;
+                    };
+                    if matches(&doc, filter) {
+                        n += 1;
+                    }
                 }
             }
             return Ok(n);
@@ -16024,18 +16025,24 @@ impl<'e> Collection<'e> {
                     Error::Query(format!("invalid document key in `{}`: {e}", self.name))
                 })?;
                 let doc: Value = serde_json::from_slice(raw).map_err(|e| {
-                    Error::Query(format!("invalid JSON for `{}`/`{id}`: {e}", self.name))
+                    Error::Query(format!(
+                        "invalid JSON for `{}`/`{}`: {e}",
+                        self.name,
+                        id::display_key(id)
+                    ))
                 })?;
                 let Some(obj) = doc.as_object() else {
                     return Err(Error::Query(format!(
-                        "document `{}`/`{id}` is not a JSON object",
-                        self.name
+                        "document `{}`/`{}` is not a JSON object",
+                        self.name,
+                        id::display_key(id)
                     )));
                 };
                 if obj.get("_id").and_then(id::key_from_value).as_deref() != Some(id) {
                     return Err(Error::Query(format!(
-                        "document `{}`/`{id}` has a missing or mismatched _id",
-                        self.name
+                        "document `{}`/`{}` has a missing or mismatched _id",
+                        self.name,
+                        id::display_key(id)
                     )));
                 }
                 docs.push((id.to_string(), doc, raw.len() as u64));
@@ -16856,14 +16863,54 @@ fn direct_ids_in(filter: &Value) -> Option<Vec<String>> {
     Some(ids)
 }
 
+/// Key type bracket for an `_id` range filter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum IdKeyKind {
+    String,
+    ObjectId,
+    Mixed,
+}
+
+struct IdBoundsPlan {
+    bounds: IdBounds,
+    kind: IdKeyKind,
+}
+
+impl IdKeyKind {
+    fn of(key: &str) -> Self {
+        if id::is_object_id_key(key) {
+            Self::ObjectId
+        } else {
+            Self::String
+        }
+    }
+}
+
 /// Builds a primary-key `_id` range from `$gt/$gte/$lt/$lte` conditions.
 /// An exact `_id` (string or `{"$eq": ...}`) is also a range, which allows
 /// combining it with additional conditions without a full scan.
 fn id_bounds(filter: &Value) -> Option<IdBounds> {
+    let plan = id_bounds_plan(filter)?;
+    match plan.kind {
+        IdKeyKind::ObjectId => clip_bounds(
+            &plan.bounds,
+            Bound::Included(id::OBJECT_ID_KEY_PREFIX.as_bytes().to_vec()),
+            Bound::Excluded(id::OBJECT_ID_KEY_LIMIT.as_bytes().to_vec()),
+        )
+        .or(Some(plan.bounds)),
+        IdKeyKind::String | IdKeyKind::Mixed => Some(plan.bounds),
+    }
+}
+
+fn id_bounds_plan(filter: &Value) -> Option<IdBoundsPlan> {
     let cond = filter.as_object()?.get("_id")?;
     if let Some(id) = id::key_from_value(cond) {
+        let kind = IdKeyKind::of(&id);
         let key = id.into_bytes();
-        return Some((Bound::Included(key.clone()), Bound::Included(key)));
+        return Some(IdBoundsPlan {
+            bounds: (Bound::Included(key.clone()), Bound::Included(key)),
+            kind,
+        });
     }
     let ops = cond.as_object()?;
     if ops.is_empty() {
@@ -16873,15 +16920,28 @@ fn id_bounds(filter: &Value) -> Option<IdBounds> {
         if ops.len() != 1 {
             return None;
         }
-        let key = id::key_from_value(eq)?.into_bytes();
-        return Some((Bound::Included(key.clone()), Bound::Included(key)));
+        let id = id::key_from_value(eq)?;
+        let kind = IdKeyKind::of(&id);
+        let key = id.into_bytes();
+        return Some(IdBoundsPlan {
+            bounds: (Bound::Included(key.clone()), Bound::Included(key)),
+            kind,
+        });
     }
 
     let mut lower = Bound::Unbounded;
     let mut upper = Bound::Unbounded;
     let mut saw = false;
+    let mut saw_string = false;
+    let mut saw_object_id = false;
     for (op, value) in ops {
-        let key = id::key_from_value(value)?.into_bytes();
+        let id = id::key_from_value(value)?;
+        match IdKeyKind::of(&id) {
+            IdKeyKind::ObjectId => saw_object_id = true,
+            IdKeyKind::String => saw_string = true,
+            IdKeyKind::Mixed => {}
+        }
+        let key = id.into_bytes();
         match op.as_str() {
             "$gt" => lower = tighter_lower(lower, Bound::Excluded(key)),
             "$gte" => lower = tighter_lower(lower, Bound::Included(key)),
@@ -16891,7 +16951,81 @@ fn id_bounds(filter: &Value) -> Option<IdBounds> {
         }
         saw = true;
     }
-    saw.then_some((lower, upper))
+    if !saw {
+        return None;
+    }
+    let kind = match (saw_string, saw_object_id) {
+        (true, true) => IdKeyKind::Mixed,
+        (false, true) => IdKeyKind::ObjectId,
+        _ => IdKeyKind::String,
+    };
+    Some(IdBoundsPlan {
+        bounds: (lower, upper),
+        kind,
+    })
+}
+
+/// Splits an `_id` range into the key intervals that can hold a matching type.
+///
+/// The key space is partitioned into three contiguous regions: ordinary
+/// strings (`< OBJECT_ID_KEY_PREFIX`), ObjectId keys
+/// (`[OBJECT_ID_KEY_PREFIX, OBJECT_ID_KEY_LIMIT)`), and strings that sort
+/// after the ObjectId prefix. Range operators are BSON type-bracketed, so a
+/// string filter only needs the two string regions and an ObjectId filter only
+/// the middle one; mixed operand types match nothing.
+fn id_count_ranges(plan: &IdBoundsPlan) -> Vec<IdBounds> {
+    let prefix = id::OBJECT_ID_KEY_PREFIX.as_bytes().to_vec();
+    let limit = id::OBJECT_ID_KEY_LIMIT.as_bytes().to_vec();
+    match plan.kind {
+        IdKeyKind::String => {
+            let mut ranges = Vec::with_capacity(2);
+            if let Some(bounds) =
+                clip_bounds(&plan.bounds, Bound::Unbounded, Bound::Excluded(prefix))
+            {
+                ranges.push(bounds);
+            }
+            if let Some(bounds) =
+                clip_bounds(&plan.bounds, Bound::Included(limit), Bound::Unbounded)
+            {
+                ranges.push(bounds);
+            }
+            ranges
+        }
+        IdKeyKind::ObjectId => clip_bounds(
+            &plan.bounds,
+            Bound::Included(prefix),
+            Bound::Excluded(limit),
+        )
+        .into_iter()
+        .collect(),
+        IdKeyKind::Mixed => Vec::new(),
+    }
+}
+
+fn clip_bounds(
+    bounds: &IdBounds,
+    lower: Bound<Vec<u8>>,
+    upper: Bound<Vec<u8>>,
+) -> Option<IdBounds> {
+    let clipped = (
+        tighter_lower(bounds.0.clone(), lower),
+        tighter_upper(bounds.1.clone(), upper),
+    );
+    if bounds_empty(&clipped.0, &clipped.1) {
+        None
+    } else {
+        Some(clipped)
+    }
+}
+
+fn bounds_empty(lower: &Bound<Vec<u8>>, upper: &Bound<Vec<u8>>) -> bool {
+    match (lower, upper) {
+        (Bound::Unbounded, _) | (_, Bound::Unbounded) => false,
+        (Bound::Included(a), Bound::Included(b)) => a > b,
+        (Bound::Included(a), Bound::Excluded(b))
+        | (Bound::Excluded(a), Bound::Included(b))
+        | (Bound::Excluded(a), Bound::Excluded(b)) => a >= b,
+    }
 }
 
 fn tighter_lower(a: Bound<Vec<u8>>, b: Bound<Vec<u8>>) -> Bound<Vec<u8>> {
@@ -21964,6 +22098,49 @@ mod tests {
         assert!(!c
             .ttl_expired_in(&store.read_txn().unwrap(), &id, u64::MAX)
             .unwrap());
+    }
+}
+
+#[cfg(test)]
+mod id_range_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn id_count_ranges_split_brackets_and_skip_other_id_types() {
+        let prefix = id::OBJECT_ID_KEY_PREFIX.as_bytes().to_vec();
+        let limit = id::OBJECT_ID_KEY_LIMIT.as_bytes().to_vec();
+
+        let plan = id_bounds_plan(&json!({"_id": {"$gte": "a"}})).unwrap();
+        assert_eq!(plan.kind, IdKeyKind::String);
+        let ranges = id_count_ranges(&plan);
+        assert_eq!(
+            ranges,
+            vec![
+                (
+                    Bound::Included(b"a".to_vec()),
+                    Bound::Excluded(prefix.clone())
+                ),
+                (Bound::Included(limit.clone()), Bound::Unbounded),
+            ]
+        );
+
+        let oid = json!({"$oid": "0000000000000000000000ff"});
+        let oid_key = id::key_from_value(&oid).unwrap().into_bytes();
+        let plan = id_bounds_plan(&json!({"_id": {"$lte": oid}})).unwrap();
+        assert_eq!(plan.kind, IdKeyKind::ObjectId);
+        let bounds = id_bounds(&json!({"_id": {"$lte": oid}})).unwrap();
+        assert_eq!(bounds.0, Bound::Included(prefix.clone()));
+        assert_eq!(bounds.1, Bound::Included(oid_key.clone()));
+
+        let bounds = id_bounds(&json!({"_id": {"$gte": oid}})).unwrap();
+        assert_eq!(bounds.0, Bound::Included(oid_key));
+        assert_eq!(bounds.1, Bound::Excluded(limit));
+
+        let mixed = json!({"_id": {"$gte": "a", "$lte": oid}});
+        let plan = id_bounds_plan(&mixed).unwrap();
+        assert_eq!(plan.kind, IdKeyKind::Mixed);
+        assert!(id_count_ranges(&plan).is_empty());
     }
 }
 

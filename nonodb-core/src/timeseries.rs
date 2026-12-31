@@ -4882,11 +4882,21 @@ fn normalize_doc(doc: &mut Value) -> Result<()> {
 /// silently succeeding on insert and failing on later update/lookup paths.
 fn reject_non_string_id(doc: &Value) -> Result<()> {
     match doc.get("_id") {
-        None | Some(Value::String(_)) => Ok(()),
+        None => Ok(()),
+        Some(Value::String(id)) => crate::id::validate_string_key(id),
         Some(_) => Err(Error::Query(
             "time-series `_id` must be a string; ObjectId ids are not supported".into(),
         )),
     }
+}
+
+/// Rejects an update that changes or removes the row `_id`, and re-checks the
+/// resulting `_id` after update operators ran.
+fn validate_update_id(doc: &Value, next: &Value) -> Result<()> {
+    if next.get("_id") != doc.get("_id") {
+        return Err(Error::Query("update cannot change `_id`".into()));
+    }
+    reject_non_string_id(next)
 }
 
 /// Removes a synthetic `_id` that was derived from the row location.
@@ -5072,6 +5082,7 @@ fn update_inner(
             let mut next = doc.clone();
             apply_with_options(&mut next, update, filter, array_filters)?;
             normalize_doc(&mut next)?;
+            validate_update_id(&doc, &next)?;
             let new_time = extract_time(&next, &settings.time_field).ok_or_else(|| {
                 Error::Query(format!(
                     "time-series update cannot remove or invalidate `{}`",
@@ -5177,6 +5188,7 @@ fn update_inner(
             let mut next = doc.clone();
             apply_with_options(&mut next, update, filter, array_filters)?;
             normalize_doc(&mut next)?;
+            validate_update_id(&doc, &next)?;
             let new_time = extract_time(&next, &settings.time_field).ok_or_else(|| {
                 Error::Query(format!(
                     "time-series update cannot remove or invalidate `{}`",

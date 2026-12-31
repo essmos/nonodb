@@ -253,3 +253,38 @@ fn count_equals_find_for_mixed_string_and_object_id_ranges() {
         assert_eq!(count, found.len(), "count vs find for {filter}");
     }
 }
+
+#[test]
+fn count_id_ranges_preserve_string_ids_that_sort_after_the_object_id_prefix() {
+    let dir = TempDir::new().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let c = store
+        .create_collection("mixed_ids", nonodb_core::CollectionProfile::Standard)
+        .unwrap();
+    let limit = nonodb_core::id::OBJECT_ID_KEY_LIMIT;
+    // A valid string id that sorts after every ObjectId key; count must not
+    // drop it when it skips the ObjectId key namespace.
+    let tail_string = format!("{limit}tail");
+    let oid = json!({"$oid": "000000000000000000000001"});
+    for id in [json!("a"), json!("m"), json!(tail_string), oid.clone()] {
+        c.insert_one(json!({"_id": id, "v": 1})).unwrap();
+    }
+    for (filter, expected) in [
+        (json!({"_id": {"$gte": "a"}}), 3usize),
+        (json!({"_id": {"$lte": "z"}}), 2),
+        (json!({"_id": {"$gte": "m"}}), 2),
+        (json!({"_id": {"$lte": oid}}), 1),
+        (json!({"_id": {"$gte": oid}}), 1),
+        (json!({"_id": {"$gt": "a", "$lte": oid}}), 0),
+    ] {
+        let found = c
+            .find(&FindQuery {
+                filter: filter.clone(),
+                ..Default::default()
+            })
+            .unwrap();
+        let count = c.count(&filter).unwrap();
+        assert_eq!(found.len(), expected, "find {filter}");
+        assert_eq!(count, found.len(), "count vs find for {filter}");
+    }
+}

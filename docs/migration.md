@@ -132,10 +132,13 @@ What the helper does:
 
 - discovers collections and common scalar, compound, unique, geo, and
   single-field text indexes;
-- preserves `_id` strings and, on a sharded target, converts an ObjectId `_id`
-  to its canonical 24-hex string by default; pass `--preserve-object-ids` to
-  keep the Extended JSON ObjectId `_id` instead. BSON dates, Decimal128, binary
-  values, and other supported values are converted to Extended JSON;
+- preserves `_id` strings and, on a sharded target or a time-series target,
+  converts an ObjectId `_id` to its canonical 24-hex string by default; pass
+  `--preserve-object-ids` to keep the Extended JSON ObjectId `_id` on sharded
+  (non-time-series) targets instead. Time-series targets require string `_id`
+  values, so `--preserve-object-ids` with a time-series source is rejected
+  before copying. BSON dates, Decimal128, binary values, and other supported
+  values are converted to Extended JSON;
 - maps `expireAfterSeconds` to date-field TTL on the indexed field, backfills
   existing documents, and preserves `sparse` and `partialFilterExpression` on
   translated indexes;
@@ -162,7 +165,7 @@ Useful options:
 | `--target-sharded N` | Choose the initial shard count for every target collection (ordinary targets are sharded with one shard by default) |
 | `--shard-key hash\|suffix` | Shard key for `--target-sharded` (default `hash`) |
 | `--skip-unsupported-indexes` | Migrate documents and record unique non-`_id` indexes as skipped |
-| `--preserve-object-ids` | Keep ObjectId `_id` values as Extended JSON `{"$oid": ...}` on sharded targets instead of converting them to 24-hex strings |
+| `--preserve-object-ids` | Keep ObjectId `_id` values as Extended JSON `{"$oid": ...}` on sharded (non-time-series) targets instead of converting them to 24-hex strings; rejected for time-series targets |
 | `--resume-state PATH` | Checkpoint file; resume each collection after its last committed `_id` |
 | `--timeout SECONDS` | NonoDB request timeout (default 120) |
 
@@ -208,6 +211,12 @@ fields keep their BSON types, a field that referenced that ObjectId stays
 reference fields; mixed string/ObjectId collections and BSON sort order
 (strings before ObjectIds) are supported on sharded targets.
 
+A time-series target (single-store or sharded) only accepts string `_id`
+values. The helper converts source ObjectId `_id` values to 24-hex strings for
+time-series collections as well; passing `--preserve-object-ids` with a
+time-series source is refused before the target is created or any document is
+copied.
+
 Two index shapes are rejected before any document is copied:
 
 - a **unique index on any field other than `_id`**, because it would only be
@@ -224,7 +233,11 @@ committed before its checkpoint idempotent, so a resume creates no duplicates.
 Re-running with the same state file skips collections already marked complete.
 The checkpoint also records `preserve_object_ids` and the sharded target shape;
 resuming with different `--preserve-object-ids`/`--target-sharded` options is
-refused so one migration cannot mix string and `{"$oid": ...}` ids.
+refused so one migration cannot mix string and `{"$oid": ...}` ids. Legacy
+checkpoints written before these options were recorded fail closed when any
+collection state is present: the helper refuses to resume and asks for a fresh
+target or removal of the checkpoint, because the original target shape cannot
+be verified.
 
 ## Important limits
 
@@ -274,7 +287,8 @@ collections and the implicit one-shard catalog created by the MongoDB wire
 listener (a driver-generated ObjectId `_id` is accepted). The NDJSON
 `import_manifest.py` pipeline still converts an ObjectId `_id` to its canonical
 24-hex string for historical compatibility; `scripts/nonodb-migrate.py` does
-the same by default but can preserve the ObjectId with `--preserve-object-ids`.
+the same by default but can preserve the ObjectId with `--preserve-object-ids`
+(except time-series targets, which only accept string `_id` values).
 When `_id` is converted but other fields keep `{"$oid": ...}`, rewrite
 reference fields in the application or use `--preserve-object-ids`.
 

@@ -13,6 +13,12 @@ use crate::error::{Error, Result};
 /// Reserved internal key prefix for ObjectId `_id` values.
 pub const OBJECT_ID_KEY_PREFIX: &str = "\u{10ffff}\u{10ffff}oid:";
 
+/// Smallest key that sorts after every ObjectId key.
+///
+/// The prefix ends with `:` (0x3a); `;` (0x3b) is the next byte, so all
+/// ObjectId keys (`prefix` + 24 hex digits) sort strictly below this bound.
+pub const OBJECT_ID_KEY_LIMIT: &str = "\u{10ffff}\u{10ffff}oid;";
+
 /// Encodes a document `_id` value as an LMDB key.
 pub fn key_from_value(value: &Value) -> Option<String> {
     if let Some(value) = value.as_str() {
@@ -110,5 +116,8 @@ mod tests {
         let value = format!("{OBJECT_ID_KEY_PREFIX}000000000000000000000001");
         assert!(key_from_value(&json!(value)).is_none());
         assert!(validate_string_key(&value).is_err());
+        let object = key_from_value(&json!({"$oid": "ffffffffffffffffffffffff"})).unwrap();
+        assert!(object.as_str() < OBJECT_ID_KEY_LIMIT);
+        assert!(OBJECT_ID_KEY_PREFIX < OBJECT_ID_KEY_LIMIT);
     }
 }

@@ -64,12 +64,15 @@ fn graph_store() -> (TempDir, Store, Value, Value, Value, Value, Value) {
     (dir, store, a, b, c, e1, e2)
 }
 
-fn assert_no_internal_key(value: &Value) {
-    let text = value.to_string();
+fn assert_no_internal_key_text(text: &str) {
     assert!(
         !text.contains("10ffff") && !text.contains("oid:"),
         "internal key leaked into output: {text}"
     );
+}
+
+fn assert_no_internal_key(value: &Value) {
+    assert_no_internal_key_text(&value.to_string());
 }
 
 #[test]
@@ -410,4 +413,85 @@ fn cypher_preserves_object_id_values_and_resolves_start_end_nodes() {
         .all(|row| row["nodeId"].is_object()));
 
     let _ = (e2, assert_no_internal_key(&e1));
+}
+
+#[test]
+fn weighted_shortest_path_errors_use_visible_edge_ids() {
+    let dir = TempDir::new().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let nodes = store
+        .create_collection("nodes", CollectionProfile::Standard)
+        .unwrap();
+    let edges = store
+        .create_collection("edges", CollectionProfile::Standard)
+        .unwrap();
+    let (a, b, c) = (oid(1), oid(2), oid(3));
+    let missing_weight = oid(0x21);
+    let invalid_weight = oid(0x22);
+    let def: GraphDef = serde_json::from_value(json!({
+        "node_collection": "nodes",
+        "edge_collection": "edges"
+    }))
+    .unwrap();
+    nodes.set_graph(def).unwrap();
+    for id in [&a, &b, &c] {
+        nodes
+            .insert_one(json!({"_id": id.clone(), "name": id["$oid"]}))
+            .unwrap();
+    }
+    edges
+        .insert_one(json!({
+            "_id": missing_weight.clone(),
+            "from": a.clone(),
+            "to": b.clone(),
+            "label": "KNOWS",
+        }))
+        .unwrap();
+    edges
+        .insert_one(json!({
+            "_id": invalid_weight.clone(),
+            "from": b.clone(),
+            "to": c.clone(),
+            "label": "KNOWS",
+            "weight": -1.0,
+        }))
+        .unwrap();
+
+    let error = nodes
+        .graph_shortest_path(
+            serde_json::from_value(json!({
+                "start": a,
+                "target": b,
+                "max_depth": 4,
+                "weighted": true,
+            }))
+            .unwrap(),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("has no numeric weight"), "{error}");
+    assert!(
+        error.contains(&missing_weight.to_string()),
+        "error must name the caller-visible edge id: {error}"
+    );
+    assert_no_internal_key_text(&error);
+
+    let error = nodes
+        .graph_shortest_path(
+            serde_json::from_value(json!({
+                "start": b,
+                "target": c,
+                "max_depth": 4,
+                "weighted": true,
+            }))
+            .unwrap(),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("has invalid weight"), "{error}");
+    assert!(
+        error.contains(&invalid_weight.to_string()),
+        "error must name the caller-visible edge id: {error}"
+    );
+    assert_no_internal_key_text(&error);
 }

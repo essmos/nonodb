@@ -419,7 +419,10 @@ stored with an internal UTF-8 key prefix, route by their encoded key, and are
 returned as BSON ObjectIds on the wire and Extended JSON `{"$oid": "..."}` over
 HTTP. Mixed string/ObjectId collections are allowed and sort in BSON type order
 (strings before ObjectIds, ObjectIds by bytes). Other BSON types are not
-accepted as `_id`.
+accepted as `_id`. Time-series collections are the exception: their `_id` is
+optional and string-only, so the wire `insert` path does not inject an
+ObjectId when a document omits `_id`, and a client-supplied ObjectId `_id`
+returns a write error (`time-series _id must be a string`).
 
 **Upsert id contract.** An upsert whose filter has an exact `_id` keeps that id
 (string or ObjectId) and returns it in `upserted_id` / wire `upserted` and

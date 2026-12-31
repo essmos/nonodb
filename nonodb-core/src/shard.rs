@@ -6626,7 +6626,7 @@ impl ShardedCollection {
         if self.catalog.is_native_timeseries() && filter_id(filter).is_some() {
             return Err(Error::ShardedUnsupported {
                 operation: "update".into(),
-                reason: "timeseries_id_not_routable: a time-series `_id` is synthetic, so an `_id` update cannot target one shard; update by another filter or use `multi: true` (per-shard, not atomic)"
+                reason: "timeseries_id_not_routable: a time-series `_id` is synthetic, so an `_id` update cannot target one shard; update by another filter (use `multi: true` only when the filter does not pin `_id`; per-shard, not atomic)"
                     .into(),
             });
         }
@@ -6855,7 +6855,7 @@ impl ShardedCollection {
             if self.catalog.is_native_timeseries() {
                 return Err(Error::ShardedUnsupported {
                     operation: "update".into(),
-                    reason: "timeseries_id_not_routable: a time-series `_id` is synthetic, so an `_id` update cannot target one shard; update by another filter or use `multi: true` (per-shard, not atomic)"
+                    reason: "timeseries_id_not_routable: a time-series `_id` is synthetic, so an `_id` update cannot target one shard; update by another filter (use `multi: true` only when the filter does not pin `_id`; per-shard, not atomic)"
                         .into(),
                 });
             }
@@ -6970,7 +6970,7 @@ impl ShardedCollection {
         if self.catalog.is_native_timeseries() && filter_id(filter).is_some() {
             return Err(Error::ShardedUnsupported {
                 operation: "delete".into(),
-                reason: "timeseries_id_not_routable: a time-series `_id` is synthetic, so an `_id` delete cannot target one shard; delete by another filter or use `multi: true` (per-shard, not atomic)"
+                reason: "timeseries_id_not_routable: a time-series `_id` is synthetic, so an `_id` delete cannot target one shard; delete by another filter (use `multi: true` only when the filter does not pin `_id`; per-shard, not atomic)"
                     .into(),
             });
         }

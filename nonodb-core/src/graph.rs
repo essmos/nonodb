@@ -1160,9 +1160,12 @@ pub(crate) fn edge_matches(
     if !active_filter(filter) {
         return Ok(true);
     }
-    let doc = view
-        .edge(&edge.edge_id)?
-        .ok_or_else(|| Error::Query(format!("graph edge `{}` is missing", edge.edge_id)))?;
+    let doc = view.edge(&edge.edge_id)?.ok_or_else(|| {
+        Error::Query(format!(
+            "graph edge `{}` is missing",
+            id::display_key(&edge.edge_id)
+        ))
+    })?;
     Ok(matches(&doc, filter.as_ref().expect("filter checked")))
 }
 
@@ -1588,12 +1591,15 @@ pub fn shortest_path(view: &dyn GraphView, options: &ShortestPathOptions) -> Res
                     _ => continue,
                 }
                 let weight = edge.weight.ok_or_else(|| {
-                    Error::Query(format!("edge `{}` has no numeric weight", edge.edge_id))
+                    Error::Query(format!(
+                        "edge `{}` has no numeric weight",
+                        id::display_key(&edge.edge_id)
+                    ))
                 })?;
                 if !weight.is_finite() || weight < 0.0 {
                     return Err(Error::Query(format!(
                         "edge `{}` has invalid weight",
-                        edge.edge_id
+                        id::display_key(&edge.edge_id)
                     )));
                 }
                 let distance = entry.distance + weight;
@@ -1864,12 +1870,15 @@ pub fn all_shortest_paths(
                     _ => continue,
                 }
                 let weight = edge.weight.ok_or_else(|| {
-                    Error::Query(format!("edge `{}` has no numeric weight", edge.edge_id))
+                    Error::Query(format!(
+                        "edge `{}` has no numeric weight",
+                        id::display_key(&edge.edge_id)
+                    ))
                 })?;
                 if !weight.is_finite() || weight < 0.0 {
                     return Err(Error::Query(format!(
                         "edge `{}` has invalid weight",
-                        edge.edge_id
+                        id::display_key(&edge.edge_id)
                     )));
                 }
                 let distance = entry.distance + weight;

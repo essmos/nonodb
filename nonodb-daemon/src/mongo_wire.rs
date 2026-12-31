@@ -1372,13 +1372,16 @@ async fn sharded_insert_command(
     let documents = body
         .get_array("documents")
         .map_err(|_| bad_value("insert requires a documents array"))?;
+    // Time-series `_id` values are strings, so the wire must not inject a
+    // driver-style ObjectId `_id` into a time-series collection.
+    let timeseries = collection.catalog().is_native_timeseries();
     let mut values = Vec::with_capacity(documents.len());
     for item in documents {
         let Bson::Document(doc) = item else {
             return Err(bad_value("insert document must be a document"));
         };
         let mut value = bson_doc_json(doc);
-        if value.get("_id").is_none() {
+        if !timeseries && value.get("_id").is_none() {
             if let Some(object) = value.as_object_mut() {
                 object.insert("_id".to_string(), new_object_id());
             }
@@ -1970,12 +1973,12 @@ async fn database_for_read(root: &super::AppState, database: &str) -> Option<sup
     }
 }
 
-fn wire_insert_document(item: &Bson) -> Result<serde_json::Value, ApiError> {
+fn wire_insert_document(item: &Bson, assign_id: bool) -> Result<serde_json::Value, ApiError> {
     let Bson::Document(document) = item else {
         return Err(bad_value("insert document must be a BSON document"));
     };
     let mut value = bson_map::document_to_value(document).map_err(bad_value)?;
-    if value.get("_id").is_none() {
+    if assign_id && value.get("_id").is_none() {
         let oid = bson::oid::ObjectId::new();
         value
             .as_object_mut()
@@ -2003,6 +2006,17 @@ async fn insert_command(state: &super::AppState, body: &Document) -> Result<Docu
     }
     let ordered = body.get_bool("ordered").unwrap_or(true);
     let runtime = database_for_write(state, &database).await?;
+    // Time-series collections own their synthetic string `_id`; only ordinary
+    // and columnar collections get a driver-style BSON ObjectId `_id` when the
+    // document omits one.
+    let timeseries = {
+        let store = runtime.store.clone();
+        let name = collection.clone();
+        tokio::task::spawn_blocking(move || store.timeseries_settings(&name))
+            .await
+            .map_err(|error| ApiError::internal(format!("timeseries settings join: {error}")))??
+            .is_some()
+    };
 
     // Fast path: a batch that needs no per-document error handling becomes one
     // core write transaction. If the transaction fails, fall back to the
@@ -2011,7 +2025,7 @@ async fn insert_command(state: &super::AppState, body: &Document) -> Result<Docu
     let mut prepared = Vec::with_capacity(documents.len());
     let mut can_batch = true;
     for item in documents {
-        match wire_insert_document(item) {
+        match wire_insert_document(item, !timeseries) {
             Ok(value) => prepared.push(value),
             Err(_) => {
                 can_batch = false;
@@ -2044,7 +2058,7 @@ async fn insert_command(state: &super::AppState, body: &Document) -> Result<Docu
     let mut inserted = 0i32;
     let mut errors = Vec::new();
     for (index, item) in documents.iter().enumerate() {
-        let value = match wire_insert_document(item) {
+        let value = match wire_insert_document(item, !timeseries) {
             Ok(value) => value,
             Err(error) => {
                 errors.push(write_error(index, &error));

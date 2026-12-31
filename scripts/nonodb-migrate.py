@@ -359,6 +359,38 @@ def copy_collection(
             f"collection {plan.name!r}: a sharded time-series target requires a "
             "source `metaField`; the shard key is hash(metaField)"
         )
+    if timeseries is not None and preserve_object_ids:
+        fail(
+            f"collection {plan.name!r}: time-series targets require string `_id` values; "
+            "omit --preserve-object-ids so source ObjectId `_id` values are converted to "
+            "24-hex strings"
+        )
+    rejected: list[dict[str, Any]] = []
+    for index in plan.indexes:
+        reason = sharded_index_rejection(
+            {
+                "fields": index.fields,
+                "unique": index.unique,
+            }
+        )
+        if reason is not None:
+            rejected.append({"fields": index.fields, "reason": reason})
+    # `create_collection` wraps an ordinary columnar collection in a one-shard
+    # sharded catalog, so a unique non-_id index would be rejected only after
+    # the target is created. Predict that shape before creating anything so the
+    # documented pre-copy rejection leaves no half-created target behind.
+    predicted_sharded = existing.get("sharded") is True if existing is not None else (
+        sharded is not None
+        or (timeseries is None and profile != "standard")
+    )
+    if predicted_sharded and rejected and not skip_unsupported_indexes:
+        fields = ", ".join("+".join(item["fields"]) for item in rejected)
+        fail(
+            f"collection {plan.name!r}: a sharded collection cannot enforce a "
+            f"unique index on {fields} globally; pass "
+            "--skip-unsupported-indexes to migrate the documents and record "
+            "the index as skipped"
+        )
     created = create_target(
         target_db,
         plan.name,
@@ -370,33 +402,20 @@ def copy_collection(
         ),
         columnar=columnar if (sharded is not None or timeseries is None) else None,
     )
-    # `create_collection` wraps an ordinary columnar collection in a one-shard
-    # sharded catalog, so a target is sharded even when the caller did not pass
-    # `--target-sharded`. Read the effective shape back from the daemon instead
-    # of guessing from the request: the same ObjectId-to-string conversion and
-    # unique-index rules apply to an implicit one-shard catalog.
+    # Read the effective shape back from the daemon instead of guessing from
+    # the request: the same ObjectId-to-string conversion and unique-index
+    # rules apply to an implicit one-shard catalog.
     effective_sharded = created.get("sharded") is True
     plan.sharded = effective_sharded
-
-    rejected: list[dict[str, Any]] = []
+    if effective_sharded and rejected and not skip_unsupported_indexes:
+        fields = ", ".join("+".join(item["fields"]) for item in rejected)
+        fail(
+            f"collection {plan.name!r}: a sharded collection cannot enforce a "
+            f"unique index on {fields} globally; pass "
+            "--skip-unsupported-indexes to migrate the documents and record "
+            "the index as skipped"
+        )
     if effective_sharded:
-        for index in plan.indexes:
-            reason = sharded_index_rejection(
-                {
-                    "fields": index.fields,
-                    "unique": index.unique,
-                }
-            )
-            if reason is not None:
-                rejected.append({"fields": index.fields, "reason": reason})
-        if rejected and not skip_unsupported_indexes:
-            fields = ", ".join("+".join(item["fields"]) for item in rejected)
-            fail(
-                f"collection {plan.name!r}: a sharded collection cannot enforce a "
-                f"unique index on {fields} globally; pass "
-                "--skip-unsupported-indexes to migrate the documents and record "
-                "the index as skipped"
-            )
         for item in rejected:
             plan.warnings.append(f"index {item['fields']}: skipped ({item['reason']})")
 
@@ -463,12 +482,14 @@ def copy_collection(
         for doc in cursor:
             validate_id(doc, f"collection {plan.name!r}")
             converted = extended(doc)
-            if effective_sharded and not preserve_object_ids:
+            if (effective_sharded or plan.timeseries is not None) and not preserve_object_ids:
                 # Default keeps the historical migration shape: an ObjectId
                 # `_id` becomes its canonical 24-hex string on a sharded
                 # target. Pass --preserve-object-ids to keep the Extended JSON
                 # `{"$oid": ...}` form (supported by sharded collections) and
-                # avoid rewriting reference fields.
+                # avoid rewriting reference fields. Time-series targets only
+                # accept string `_id` values, so ObjectId ids are converted
+                # there too.
                 oid = converted.get("_id")
                 if isinstance(oid, dict) and set(oid) == {"$oid"}:
                     converted["_id"] = oid["$oid"]
@@ -625,7 +646,8 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help=(
             "keep ObjectId `_id` values as Extended JSON `$oid` on sharded "
-            "targets instead of converting them to canonical 24-hex strings"
+            "targets instead of converting them to canonical 24-hex strings "
+            "(not supported for time-series targets)"
         ),
     )
     parser.add_argument(
@@ -775,6 +797,11 @@ def main(argv: list[str] | None = None) -> int:
                     fail(
                         f"collection {plan.name!r}: a sharded time-series target "
                         "requires a source `metaField`"
+                    )
+                if plan.timeseries is not None and args.preserve_object_ids:
+                    fail(
+                        f"collection {plan.name!r}: time-series targets require string `_id` "
+                        "values; omit --preserve-object-ids"
                     )
                 print(f"  dry-run: {plan.count} documents", flush=True)
             elif collection_state is not None and collection_state.get("complete"):

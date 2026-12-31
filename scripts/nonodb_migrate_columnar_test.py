@@ -44,8 +44,8 @@ class SourceCollection:
 
 
 class Source(dict):
-    def __init__(self, docs):
-        super().__init__({"docs": SourceCollection(docs)})
+    def __init__(self, docs, name="docs"):
+        super().__init__({name: SourceCollection(docs)})
 
 
 class TargetCollection:
@@ -174,6 +174,53 @@ def main() -> int:
     )
     assert preserved_target.docs[0]["_id"] == oid, preserved_target.docs
     assert preserved_target.docs[0]["ref"] == oid, preserved_target.docs
+
+    # Time-series targets only accept string `_id`: ObjectId ids are converted
+    # on a single-store time-series target too, not only on sharded targets.
+    ts_docs = [{"_id": source_oid, "ref": source_oid, "t": 1_700_000_000_000, "m": "a"}]
+    ts_target = TargetDB(sharded=False)
+    ts_plan = migrate.CollectionPlan(
+        name="events", timeseries={"timeField": "t", "metaField": "m"}
+    )
+    migrate.copy_collection(
+        Source(ts_docs, "events"),
+        ts_target,
+        ts_plan,
+        batch_size=10,
+        max_bytes=1_000_000,
+        drop=False,
+        profile="columnar",
+        columnar=None,
+        sharded=None,
+    )
+    assert ts_target.docs[0]["_id"] == "64b64c000000000000000001", ts_target.docs
+    assert ts_target.docs[0]["ref"] == oid, ts_target.docs
+
+    # Preserving ObjectId `_id` is refused for time-series before creating the
+    # target or copying any document.
+    refused_target = TargetDB(sharded=False)
+    refused_plan = migrate.CollectionPlan(
+        name="events_preserve", timeseries={"timeField": "t", "metaField": "m"}
+    )
+    try:
+        migrate.copy_collection(
+            Source(ts_docs, "events_preserve"),
+            refused_target,
+            refused_plan,
+            batch_size=10,
+            max_bytes=1_000_000,
+            drop=False,
+            profile="columnar",
+            columnar=None,
+            sharded=None,
+            preserve_object_ids=True,
+        )
+    except migrate.MigrationFailure as exc:
+        assert "time-series" in str(exc) and "preserve-object-ids" in str(exc), exc
+    else:
+        raise AssertionError("time-series preserve_object_ids was accepted")
+    assert refused_target.created == [], refused_target.created
+    assert refused_target.docs == [], refused_target.docs
 
     # Resume checkpoints record target options and refuse a mismatched run.
     sharded = {"shards": 3, "shard_key": "hash"}

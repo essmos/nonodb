@@ -4803,7 +4803,10 @@ pub fn replace_by_id(
     let db = env.create_database::<Bytes, Bytes>(wtxn, Some(&db_name(name)))?;
     let scope = cache_scope(env, name);
     let Some((locator, _)) = find_located_id(env, name, scope, &*wtxn, &db, id)? else {
-        return Err(Error::Query(format!("document `{id}` disappeared")));
+        return Err(Error::Query(format!(
+            "document `{}` disappeared",
+            crate::id::display_key(id)
+        )));
     };
     if doc_id(doc)? != id {
         return Err(Error::Query("update cannot change `_id`".into()));

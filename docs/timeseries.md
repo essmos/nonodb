@@ -126,7 +126,7 @@ Fail-closed on sharded native time-series collections:
 
 | Request | Behaviour |
 |---|---|
-| `update` / `delete` / `findAndModify` addressed by `_id` | rejected with `unsupported_operation` and reason `timeseries_id_not_routable`; a synthetic `_id` does not determine the shard. Update/delete by another filter with `multi: true` is served per shard and is **not** atomic. |
+| `update` / `delete` / `findAndModify` addressed by `_id` | rejected with `unsupported_operation` and reason `timeseries_id_not_routable`; a synthetic `_id` does not determine the shard. Update/delete by another filter is served per shard when `multi: true` is passed (per-shard, **not** atomic); `multi: true` does not make an `_id`-pinning filter routable. |
 | `$match` on `_id` in `aggregate` | no shard-routing pushdown; the pipeline scatters. |
 | `lookup`/`find_by_key` on `_id` | scatter to every shard. |
 | `set_collection_columnar` | rejected; change `timeseries` settings instead. |
@@ -178,7 +178,12 @@ Behavior:
   _id must be a string`), because `_id` lookups and locator maintenance depend
   on the string form. A supplied string `_id` is stored in its own column and
   returned as-is. Time-series collections do **not** enforce `_id` uniqueness
-  (matching MongoDB time-series semantics);
+  (matching MongoDB time-series semantics). The MongoDB wire insert command
+  follows the same rule: a document without `_id` is inserted without injecting
+  a driver-style ObjectId, while a client-supplied ObjectId `_id` returns a
+  write error;
+- an update cannot change or remove `_id` (`update cannot change `_id`), so
+  an operator that sets an ObjectId or a different string id is rejected;
 - rows are appended under a single LMDB key, so an insert is O(1) and does not
   re-encode the bucket;
 - a bucket seals (columnar encode) when it reaches `bucketMaxDocs`, when its
