@@ -439,6 +439,10 @@ fn sync_dir(path: &Path) -> Result<(), String> {
 fn is_internal_name(name: &str) -> bool {
     name == "lock.mdb"
         || name == ".node"
+        || name == ".compact.lock"
+        || name == "data.mdb.compacting"
+        || name == nonodb_core::store::COMPACT_REQUEST_FILE
+        || name.starts_with(nonodb_core::store::COMPACT_REQUEST_TMP_PREFIX)
         || name == BRANCH_MARKER
         || name.ends_with(".tmp")
         || name.contains(".tmp-")

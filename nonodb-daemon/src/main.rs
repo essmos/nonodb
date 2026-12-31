@@ -57,7 +57,6 @@ mod writer;
 use std::collections::HashMap;
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
@@ -136,15 +135,14 @@ fn request_timeout() -> Duration {
     })
 }
 
+/// Shared, runtime-independent router state.
+///
+/// It deliberately does not hold the default database runtime: the default
+/// runtime must be evictable by the online compactor just like any other
+/// database. Per-request `AppState` values are resolved from it (and carry an
+/// explicit active-request guard).
 #[derive(Clone)]
-struct AppState {
-    store: Arc<Store>,
-    write_tx: mpsc::Sender<WriteJob>,
-    cache: Arc<cache::QueryCache>,
-    auto_index: Arc<auto_index::AutoIndexer>,
-    quota: Arc<quota::Quota>,
-    analytics: Arc<analytics::AnalyticsManager>,
-    _runtime: Arc<databases::DatabaseRuntime>,
+pub(crate) struct RootState {
     databases: Arc<databases::Databases>,
     pub(crate) backups: Arc<backups::BackupManager>,
     pub(crate) imports: Arc<imports::ImportManager>,
@@ -155,17 +153,10 @@ struct AppState {
     shutdown_tx: tokio::sync::watch::Sender<bool>,
 }
 
-impl AppState {
-    async fn for_database(&self, name: &str) -> Result<Self, ApiError> {
-        let runtime = self.databases.get(name).await?;
-        Ok(Self {
-            store: runtime.store.clone(),
-            write_tx: runtime.write_tx.clone(),
-            cache: runtime.cache.clone(),
-            auto_index: runtime.auto_index.clone(),
-            quota: runtime.quota.clone(),
-            analytics: runtime.analytics.clone(),
-            _runtime: runtime,
+impl RootState {
+    fn app_for(&self, runtime: Arc<databases::DatabaseRuntime>) -> AppState {
+        AppState {
+            runtime: Some(runtime.request_guard()),
             databases: self.databases.clone(),
             backups: self.backups.clone(),
             imports: self.imports.clone(),
@@ -174,25 +165,162 @@ impl AppState {
             pairings: self.pairings.clone(),
             cursors: self.cursors.clone(),
             shutdown_tx: self.shutdown_tx.clone(),
-        })
+        }
+    }
+
+    /// Runtime-independent per-request context injected by middleware before
+    /// authentication. Handlers that need a database resolve it after
+    /// authenticating the request via `for_database`.
+    fn root_app(&self) -> AppState {
+        AppState {
+            runtime: None,
+            databases: self.databases.clone(),
+            backups: self.backups.clone(),
+            imports: self.imports.clone(),
+            auth: self.auth.clone(),
+            audit: self.audit.clone(),
+            pairings: self.pairings.clone(),
+            cursors: self.cursors.clone(),
+            shutdown_tx: self.shutdown_tx.clone(),
+        }
+    }
+
+    async fn for_database(&self, name: &str) -> Result<AppState, ApiError> {
+        let runtime = self.databases.get(name).await?;
+        Ok(self.app_for(runtime))
+    }
+}
+
+/// Per-request state: shared fields plus, once the handler has resolved and
+/// authenticated its database, one active-request guard on that runtime. Field
+/// access to `store`, `write_tx`, `cache`, `auto_index`, `quota` and
+/// `analytics` derefs to `DatabaseRuntime`.
+pub struct AppState {
+    runtime: Option<databases::RuntimeRequestGuard>,
+    databases: Arc<databases::Databases>,
+    pub(crate) backups: Arc<backups::BackupManager>,
+    pub(crate) imports: Arc<imports::ImportManager>,
+    pub(crate) auth: Option<Arc<auth::AuthState>>,
+    pub(crate) audit: Option<Arc<audit::AuditLog>>,
+    pub(crate) pairings: Arc<pairing::PairingManager>,
+    cursors: Arc<cursor::Registry>,
+    shutdown_tx: tokio::sync::watch::Sender<bool>,
+}
+
+impl Clone for AppState {
+    fn clone(&self) -> Self {
+        Self {
+            runtime: self.runtime.as_ref().map(|guard| guard.clone_guard()),
+            databases: self.databases.clone(),
+            backups: self.backups.clone(),
+            imports: self.imports.clone(),
+            auth: self.auth.clone(),
+            audit: self.audit.clone(),
+            pairings: self.pairings.clone(),
+            cursors: self.cursors.clone(),
+            shutdown_tx: self.shutdown_tx.clone(),
+        }
+    }
+}
+
+impl std::ops::Deref for AppState {
+    type Target = databases::DatabaseRuntime;
+
+    fn deref(&self) -> &Self::Target {
+        self.runtime
+            .as_ref()
+            .expect(
+                "AppState database runtime was used before authentication resolved the database",
+            )
+            .runtime()
+    }
+}
+
+impl AppState {
+    fn root(&self) -> RootState {
+        RootState {
+            databases: self.databases.clone(),
+            backups: self.backups.clone(),
+            imports: self.imports.clone(),
+            auth: self.auth.clone(),
+            audit: self.audit.clone(),
+            pairings: self.pairings.clone(),
+            cursors: self.cursors.clone(),
+            shutdown_tx: self.shutdown_tx.clone(),
+        }
+    }
+
+    async fn for_database(&self, name: &str) -> Result<Self, ApiError> {
+        self.root().for_database(name).await
     }
 }
 
 fn database_from_uri(uri: &Uri) -> String {
-    let first = uri
-        .path()
-        .trim_start_matches('/')
-        .split('/')
-        .next()
-        .unwrap_or("");
-    if first.is_empty() || first == "v1" {
-        databases::DEFAULT_DATABASE.to_string()
-    } else {
+    let mut segments = uri.path().trim_start_matches('/').split('/');
+    let first = segments.next().unwrap_or("");
+    let second = segments.next().unwrap_or("");
+    if !first.is_empty() && first != "v1" && second == "v1" {
         first.to_string()
+    } else {
+        databases::DEFAULT_DATABASE.to_string()
     }
 }
 
+/// Hidden self-exec worker mode used by the maintenance compactor.
+///
+/// Requires a non-empty directory *and* a non-empty parent token, so a stray or
+/// empty `NONODB_COMPACT_WORKER_DIR` in the daemon environment can never take
+/// over normal startup.
+fn compaction_worker_dir() -> Option<PathBuf> {
+    let dir = std::env::var_os("NONODB_COMPACT_WORKER_DIR")?;
+    if dir.is_empty() {
+        return None;
+    }
+    let token = std::env::var("NONODB_COMPACT_WORKER_TOKEN").ok()?;
+    if token.trim().is_empty() {
+        return None;
+    }
+    Some(PathBuf::from(dir))
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Hidden self-exec mode used by the maintenance compactor: isolate the
+    // LMDB compacting copy in a child process so a cgroup OOM kill takes only
+    // the worker, while the parent keeps the original data.mdb and retries
+    // according to the request marker's durable backoff.
+    if let Some(dir) = compaction_worker_dir() {
+        #[cfg(target_os = "linux")]
+        {
+            // Kill the worker if the parent daemon dies (for example OOM-killed
+            // while the worker is still copying), so a new daemon can start
+            // and recovery sees dead-process artifacts instead of a live lock.
+            unsafe {
+                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+            }
+            if let Some(expected) = std::env::var("NONODB_COMPACT_WORKER_PARENT_PID")
+                .ok()
+                .and_then(|value| value.parse::<i32>().ok())
+            {
+                if unsafe { libc::getppid() } != expected {
+                    eprintln!("nonodb-daemon compaction worker: parent process already exited");
+                    std::process::exit(1);
+                }
+            }
+        }
+        match nonodb_core::store::compact_data_dir(&dir) {
+            Ok(_) => std::process::exit(0),
+            Err(error) => {
+                eprintln!("nonodb-daemon compaction worker: {error}");
+                // Exit code 3 tells the parent this was lock contention (a
+                // live owner), not a failed compaction attempt.
+                if matches!(error, nonodb_core::Error::CompactionLockBusy { .. }) {
+                    std::process::exit(3);
+                }
+                std::process::exit(2);
+            }
+        }
+    }
+    maintenance::enable_compaction_worker();
     let result = run();
     if replicator::restart_requested() {
         tracing::warn!("restart requested; exiting with status 75");
@@ -431,6 +559,10 @@ async fn run_async() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
+    // The default runtime is owned by `Databases`; do not keep an extra Arc
+    // alive here or online compaction could never evict it.
+    drop(default);
+
     let drain_timeout = drain_timeout();
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let state_shutdown = shutdown_tx.clone();
@@ -467,14 +599,7 @@ async fn run_async() -> Result<(), Box<dyn std::error::Error>> {
     instance::start(&data, instance_socket, tcp_addr.as_deref())
         .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
 
-    let state = AppState {
-        store: default.store.clone(),
-        write_tx: default.write_tx.clone(),
-        cache: default.cache.clone(),
-        auto_index: default.auto_index.clone(),
-        quota: default.quota.clone(),
-        analytics: default.analytics.clone(),
-        _runtime: default.clone(),
+    let state = RootState {
         databases: databases.clone(),
         backups,
         imports,
@@ -676,7 +801,10 @@ async fn run_async() -> Result<(), Box<dyn std::error::Error>> {
             redirect_state,
             write_location,
         ))
-        .with_state(state.clone());
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            inject_app_state,
+        ));
 
     // Optional TCP listener (with TLS when a certificate and key are provided).
     let mut tcp_task: Option<tokio::task::JoinHandle<()>> = None;
@@ -1482,11 +1610,27 @@ async fn health() -> Json<Value> {
 
 /// Public capability contract used by clients and migration tooling.
 async fn sharded_http_guard(
-    State(_state): State<AppState>,
+    State(_state): State<RootState>,
     req: AxumRequest,
     next: Next,
 ) -> Response {
     next.run(req).await
+}
+
+/// Attaches the runtime-independent per-request `AppState`.
+///
+/// No database is resolved here: resolving a user-supplied database name before
+/// the handler authenticates the request leaks database existence (404 vs 401)
+/// and lets unauthenticated clients open or evict databases. Database handlers
+/// authenticate first and then call `AppState::for_database`, which also keeps
+/// health/metrics/admin endpoints responsive while a database is compacted.
+async fn inject_app_state(
+    State(root): State<RootState>,
+    mut request: AxumRequest,
+    next: Next,
+) -> Response {
+    request.extensions_mut().insert(root.root_app());
+    next.run(request).await
 }
 
 async fn capabilities() -> Json<Value> {
@@ -1495,7 +1639,7 @@ async fn capabilities() -> Json<Value> {
 
 /// Returns the actual listener addresses of this daemon (admin only).
 async fn server(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
 ) -> (StatusCode, Json<Value>) {
@@ -1521,24 +1665,56 @@ async fn server(
 }
 
 /// Readiness checks the writer and a real LMDB read transaction. Liveness stays
-/// cheap and public at `/healthz`; orchestrators should use `/readyz`.
-async fn ready(State(state): State<AppState>) -> (StatusCode, Json<Value>) {
+/// cheap and public at `/healthz`; orchestrators should use `/readyz`. While
+/// the default database is being compacted online the check stays ready
+/// without waiting for the copy: the live `data.mdb` remains intact and the
+/// runtime is reopened when compaction finishes.
+async fn ready(Extension(state): Extension<AppState>) -> (StatusCode, Json<Value>) {
     let role = replicator::role();
     let writable = replicator::writable();
     let lease_valid = replicator::lease_valid();
     let read_only = !writable;
     let writer_required = replicator::role_is_primary();
-    let writer_ok = !writer_required || (writable && state._runtime.writer_alive());
-    let store = state.store.clone();
-    let storage = tokio::task::spawn_blocking(move || {
-        let txn = store.read_txn().map_err(|err| err.to_string())?;
-        txn.commit().map_err(|err| err.to_string())
-    })
-    .await;
-    let (storage_ok, storage_error) = match storage {
-        Ok(Ok(())) => (true, None),
-        Ok(Err(err)) => (false, Some(err)),
-        Err(err) => (false, Some(format!("readiness task failed: {err}"))),
+    let default_name = databases::DEFAULT_DATABASE;
+    let mut compacting = state.databases.is_compacting(default_name);
+    let runtime = if compacting {
+        None
+    } else {
+        match state.databases.runtime_if_open(default_name).await {
+            Some(runtime) => Some(runtime),
+            None => match state.databases.get(default_name).await {
+                Ok(runtime) => Some(runtime),
+                Err(error) if error.code == "database_compacting" => {
+                    compacting = true;
+                    None
+                }
+                Err(_) => None,
+            },
+        }
+    };
+    let (writer_ok, storage_ok, storage_error) = if compacting {
+        (true, true, None)
+    } else if let Some(runtime) = runtime {
+        let writer_ok = !writer_required || (writable && runtime.writer_alive());
+        let store = runtime.store.clone();
+        drop(runtime);
+        let storage = tokio::task::spawn_blocking(move || {
+            let txn = store.read_txn().map_err(|err| err.to_string())?;
+            txn.commit().map_err(|err| err.to_string())
+        })
+        .await;
+        let (storage_ok, storage_error) = match storage {
+            Ok(Ok(())) => (true, None),
+            Ok(Err(err)) => (false, Some(err)),
+            Err(err) => (false, Some(format!("readiness task failed: {err}"))),
+        };
+        (writer_ok, storage_ok, storage_error)
+    } else {
+        (
+            false,
+            false,
+            Some("default database runtime is not available".to_string()),
+        )
     };
     let root = state.databases.root().to_path_buf();
     let sharded =
@@ -1566,6 +1742,7 @@ async fn ready(State(state): State<AppState>) -> (StatusCode, Json<Value>) {
         status,
         Json(json!({
             "ok": ok,
+            "compacting": compacting,
             "checks": {
                 "writer": writer_ok,
                 "writer_required": writer_required,
@@ -1622,7 +1799,7 @@ fn shard_readiness_failures(
 }
 
 async fn write_location(
-    State(state): State<AppState>,
+    State(state): State<RootState>,
     request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> Response {
@@ -1670,7 +1847,7 @@ async fn write_location(
     response
 }
 
-async fn ready_write(State(state): State<AppState>) -> axum::response::Response {
+async fn ready_write(Extension(state): Extension<AppState>) -> axum::response::Response {
     use axum::response::IntoResponse;
     let writable = replicator::writable();
     let write_url = replicator::write_url(state.databases.root()).unwrap_or(None);
@@ -1719,7 +1896,7 @@ async fn ready_write(State(state): State<AppState>) -> axum::response::Response 
 }
 
 async fn metrics_handler(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
 ) -> (StatusCode, Json<Value>) {
@@ -1773,47 +1950,56 @@ async fn metrics_handler(
     }
     let mut snapshot = metrics::snapshot();
     let mut columnar = Vec::new();
-    for name in state.store.collections().unwrap_or_default() {
-        if state
-            .store
-            .sharded_names()
-            .unwrap_or_default()
-            .contains(&name)
-        {
-            continue;
-        }
-        if let Ok(Some(stats)) = state.store.columnar_stats(&name) {
-            columnar.push(json!({
-                "collection": name,
-                "rows": stats.rows,
-                "buckets": stats.buckets,
-                "open_buckets": stats.open_buckets,
-                "sealed_buckets": stats.sealed_buckets,
-                "id_entries": stats.id_entries,
-                "deletes": stats.deletes,
-                "data_bytes": stats.data_bytes,
-                "open_bytes": stats.open_bytes,
-                "sealed_bytes": stats.sealed_bytes,
-                "id_bytes": stats.id_bytes,
-            }));
-        }
-    }
-    for name in state.store.sharded_names().unwrap_or_default() {
-        if let Ok(collection) =
-            crate::sharding::cached_sharded_read(state.store.env().path(), &name)
-        {
-            if let Ok(stats) = collection.stats() {
+    let default_store = match state
+        .databases
+        .runtime_if_open(databases::DEFAULT_DATABASE)
+        .await
+    {
+        Some(runtime) => Some(runtime.store.clone()),
+        None => state
+            .databases
+            .get(databases::DEFAULT_DATABASE)
+            .await
+            .ok()
+            .map(|runtime| runtime.store.clone()),
+    };
+    if let Some(store) = &default_store {
+        for name in store.collections().unwrap_or_default() {
+            if store.sharded_names().unwrap_or_default().contains(&name) {
+                continue;
+            }
+            if let Ok(Some(stats)) = store.columnar_stats(&name) {
                 columnar.push(json!({
                     "collection": name,
-                    "sharded": true,
-                    "shards": stats.shards,
                     "rows": stats.rows,
                     "buckets": stats.buckets,
+                    "open_buckets": stats.open_buckets,
+                    "sealed_buckets": stats.sealed_buckets,
+                    "id_entries": stats.id_entries,
+                    "deletes": stats.deletes,
                     "data_bytes": stats.data_bytes,
                     "open_bytes": stats.open_bytes,
                     "sealed_bytes": stats.sealed_bytes,
                     "id_bytes": stats.id_bytes,
                 }));
+            }
+        }
+        for name in store.sharded_names().unwrap_or_default() {
+            if let Ok(collection) = crate::sharding::cached_sharded_read(store.env().path(), &name)
+            {
+                if let Ok(stats) = collection.stats() {
+                    columnar.push(json!({
+                        "collection": name,
+                        "sharded": true,
+                        "shards": stats.shards,
+                        "rows": stats.rows,
+                        "buckets": stats.buckets,
+                        "data_bytes": stats.data_bytes,
+                        "open_bytes": stats.open_bytes,
+                        "sealed_bytes": stats.sealed_bytes,
+                        "id_bytes": stats.id_bytes,
+                    }));
+                }
             }
         }
     }
@@ -1824,7 +2010,7 @@ async fn metrics_handler(
 }
 
 async fn prometheus_handler(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
 ) -> Response {
@@ -1886,7 +2072,13 @@ async fn prometheus_handler(
     let mut shard_readiness_rows: Vec<metrics::ShardReadinessRow> = Vec::new();
     let origin = writer::replication_origin();
     for name in state.databases.names().await {
-        if let Ok(runtime) = state.databases.get(&name).await {
+        // Never wait for an in-progress compaction: skip that database in this
+        // scrape instead of blocking the whole metrics endpoint.
+        let runtime = match state.databases.runtime_if_open(&name).await {
+            Some(runtime) => Some(runtime),
+            None => state.databases.get(&name).await.ok(),
+        };
+        if let Some(runtime) = runtime {
             if let Ok(head) = runtime.store.replication_head() {
                 heads.push((name.clone(), head));
             }
@@ -2064,30 +2256,40 @@ async fn prometheus_handler(
         &applied,
         &acks,
     );
-    for name in state.store.collections().unwrap_or_default() {
-        if state
-            .store
-            .sharded_names()
-            .unwrap_or_default()
-            .contains(&name)
-        {
-            continue;
-        }
-        if let Ok(Some(stats)) = state.store.columnar_stats(&name) {
-            let fields = [
-                ("nonodb_columnar_rows", stats.rows),
-                ("nonodb_columnar_buckets", stats.buckets),
-                ("nonodb_columnar_open_buckets", stats.open_buckets),
-                ("nonodb_columnar_sealed_buckets", stats.sealed_buckets),
-                ("nonodb_columnar_id_entries", stats.id_entries),
-                ("nonodb_columnar_deletes", stats.deletes),
-                ("nonodb_columnar_data_bytes", stats.data_bytes),
-                ("nonodb_columnar_open_bytes", stats.open_bytes),
-                ("nonodb_columnar_sealed_bytes", stats.sealed_bytes),
-                ("nonodb_columnar_id_bytes", stats.id_bytes),
-            ];
-            for (metric, value) in fields {
-                body.push_str(&format!("{metric}{{collection=\"{name}\"}} {value}\n"));
+    let default_store = match state
+        .databases
+        .runtime_if_open(databases::DEFAULT_DATABASE)
+        .await
+    {
+        Some(runtime) => Some(runtime.store.clone()),
+        None => state
+            .databases
+            .get(databases::DEFAULT_DATABASE)
+            .await
+            .ok()
+            .map(|runtime| runtime.store.clone()),
+    };
+    if let Some(store) = default_store {
+        for name in store.collections().unwrap_or_default() {
+            if store.sharded_names().unwrap_or_default().contains(&name) {
+                continue;
+            }
+            if let Ok(Some(stats)) = store.columnar_stats(&name) {
+                let fields = [
+                    ("nonodb_columnar_rows", stats.rows),
+                    ("nonodb_columnar_buckets", stats.buckets),
+                    ("nonodb_columnar_open_buckets", stats.open_buckets),
+                    ("nonodb_columnar_sealed_buckets", stats.sealed_buckets),
+                    ("nonodb_columnar_id_entries", stats.id_entries),
+                    ("nonodb_columnar_deletes", stats.deletes),
+                    ("nonodb_columnar_data_bytes", stats.data_bytes),
+                    ("nonodb_columnar_open_bytes", stats.open_bytes),
+                    ("nonodb_columnar_sealed_bytes", stats.sealed_bytes),
+                    ("nonodb_columnar_id_bytes", stats.id_bytes),
+                ];
+                for (metric, value) in fields {
+                    body.push_str(&format!("{metric}{{collection=\"{name}\"}} {value}\n"));
+                }
             }
         }
     }
@@ -3437,7 +3639,7 @@ fn now_ms() -> u128 {
 /// `Accept: text/event-stream` selects SSE; otherwise the response is NDJSON.
 /// The stream stays open until the client disconnects or `timeout_ms` expires.
 async fn watch_stream(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     OriginalUri(uri): OriginalUri,
     headers: HeaderMap,
@@ -3448,7 +3650,7 @@ async fn watch_stream(
     let database = database_from_uri(&uri);
     let collections = req.collections();
     let response = watch_stream_inner(
-        State(state),
+        Extension(state),
         Extension(connection),
         OriginalUri(uri),
         headers,
@@ -3468,7 +3670,7 @@ async fn watch_stream(
 }
 
 async fn watch_stream_inner(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     OriginalUri(uri): OriginalUri,
     headers: HeaderMap,
@@ -3906,7 +4108,7 @@ async fn watch_stream_inner(
 }
 
 async fn exec(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     OriginalUri(uri): OriginalUri,
     headers: HeaderMap,
@@ -3923,7 +4125,7 @@ async fn exec(
         _ => None,
     };
     let response = exec_inner(
-        State(state),
+        Extension(state),
         Extension(connection),
         OriginalUri(uri),
         headers,
@@ -3955,7 +4157,7 @@ async fn exec(
 }
 
 async fn exec_inner(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     OriginalUri(uri): OriginalUri,
     headers: HeaderMap,
@@ -8609,6 +8811,11 @@ mod stream_error_status_tests {
         assert_eq!(status("unavailable_shard"), StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(status("shard_limit"), StatusCode::INSUFFICIENT_STORAGE);
         assert_eq!(status("catalog_busy"), StatusCode::CONFLICT);
+        assert_eq!(status("database_busy"), StatusCode::CONFLICT);
+        assert_eq!(
+            status("database_compacting"),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
         // Unknown codes stay server faults.
         assert_eq!(status("weird"), StatusCode::INTERNAL_SERVER_ERROR);
     }
@@ -8650,6 +8857,7 @@ pub(crate) fn error_status(err: &ApiError) -> StatusCode {
         "shard_limit" => StatusCode::INSUFFICIENT_STORAGE,
         "database_limit" => StatusCode::SERVICE_UNAVAILABLE,
         "database_busy" => StatusCode::CONFLICT,
+        "database_compacting" => StatusCode::SERVICE_UNAVAILABLE,
         "wal_full" | "quota_exceeded" => StatusCode::INSUFFICIENT_STORAGE,
         "storage_full" => StatusCode::INSUFFICIENT_STORAGE,
         "unsafe_durability_disabled" => StatusCode::BAD_REQUEST,

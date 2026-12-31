@@ -4,7 +4,7 @@ use std::io::Write;
 use std::path::{Path as StdPath, PathBuf};
 
 use axum::{
-    extract::{Path, State},
+    extract::Path,
     http::{HeaderMap, StatusCode},
     Extension, Json,
 };
@@ -30,7 +30,7 @@ pub struct SecretRequest {
 }
 
 pub async fn list(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
 ) -> AuthResponse {
@@ -52,7 +52,7 @@ pub async fn list(
 }
 
 pub async fn upsert(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
     Json(job): Json<BackupJob>,
@@ -93,7 +93,7 @@ pub async fn upsert(
 }
 
 pub async fn delete(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
     Path(id): Path<String>,
@@ -133,7 +133,7 @@ pub async fn delete(
 }
 
 pub async fn run(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
     Path(id): Path<String>,
@@ -234,7 +234,7 @@ fn generate_restic_password(path: PathBuf) -> Result<(), String> {
 }
 
 pub async fn keygen(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
     Json(request): Json<KeygenRequest>,
@@ -287,7 +287,7 @@ pub async fn keygen(
 }
 
 pub async fn secret(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
     Json(request): Json<SecretRequest>,

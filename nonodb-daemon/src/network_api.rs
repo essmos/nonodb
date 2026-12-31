@@ -3,7 +3,6 @@
 use std::time::Instant;
 
 use axum::{
-    extract::State,
     http::{HeaderMap, StatusCode},
     Extension, Json,
 };
@@ -48,7 +47,7 @@ fn admin(
 }
 
 pub async fn view(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
 ) -> ApiResponse {
@@ -70,7 +69,7 @@ pub async fn view(
 }
 
 pub async fn save_firewall(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
     Json(body): Json<FirewallBody>,
@@ -125,7 +124,7 @@ pub async fn save_firewall(
 }
 
 pub async fn apply_firewall(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
 ) -> ApiResponse {
@@ -183,7 +182,7 @@ pub async fn apply_firewall(
 }
 
 pub async fn disable_firewall(
-    State(state): State<AppState>,
+    Extension(state): Extension<AppState>,
     Extension(connection): Extension<auth::ConnectionAuth>,
     headers: HeaderMap,
 ) -> ApiResponse {

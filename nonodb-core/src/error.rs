@@ -228,6 +228,11 @@ pub enum Error {
         catalog_version: u64,
         catalog_epoch: u64,
     },
+
+    /// Another process or handle holds the directory compaction lock
+    /// exclusively, or a live `Store` holds it shared.
+    #[error("compaction lock busy for {path}: {reason}")]
+    CompactionLockBusy { path: String, reason: String },
 }
 
 impl Error {
@@ -274,6 +279,7 @@ impl Error {
             Self::SegmentFormat(_) => "segment_format",
             Self::GroupSidecarNotMaterialized(_) => "group_sidecar_not_materialized",
             Self::RegistryMismatch { .. } => "registry_mismatch",
+            Self::CompactionLockBusy { .. } => "compaction_lock_busy",
         }
     }
 
