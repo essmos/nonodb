@@ -91,49 +91,103 @@ asserted, about 100 MB retained heap in the child (per commit `0248a89`).
 - Release-prep docs: `CHANGELOG.md`, `.pi/rc8-release-notes.md`,
   `.pi/rc8-gates.md`.
 
-## Publish and deploy gates (PENDING — orchestrator fills after tag/push)
+## Publish and deploy gates (COMPLETED — recorded 2027-01-01 UTC)
 
-- Release workflow `v0.39.0-rc.8`: PENDING — run ID, status, 4 archives + 4
-  `.sha256` assets verified, prerelease body contains full notes from
-  `.pi/rc8-release-notes.md`.
-- Docker image `ghcr.io/essmos/nonodb:0.39.0-rc.8`: PENDING — workflow run ID,
-  status, image digest.
-- CI main after merge: PENDING — commit SHA, run ID, job statuses (Build and
-  test, MongoDB compatibility, macOS, Windows, GUI).
-- Docs CI: PENDING — run ID/status.
-- LiveAPISec main: PENDING — workflow run ID, commit, status, scan ID, tests
-  run, findings; external `LIVEAPISEC_API_KEY` was expired on rc.7, record
-  external-secret failure if still expired (see
-  the LiveAPISec.com section of `.pi/rc8-release-notes.md`).
-- Tag/push verification: PENDING — annotated tag `v0.39.0-rc.8` created with
-  `git tag -a v0.39.0-rc.8 -F .pi/rc8-release-notes.md --cleanup=verbatim`;
-  verify `git cat-file tag` body contains all sections; push `release/0.39`
-  and tag to `upstream`; merge to `upstream/main`; verify remote refs.
-- Production deploy: PENDING — pre-deploy `docker inspect nonodb` snapshot
-  (image/digest, mounts, env, ports, network, memory limits, restart policy,
-  healthcheck), new digest, post-start checks (`health=healthy`, version,
-  logs, data/sync_meta integrity, `RssAnon`/`docker stats`, no
-  `resource_exhausted`).
-- Rollback command: PENDING — previous image/tag/digest recorded before deploy
-  (expected rollback tag `ghcr.io/essmos/nonodb:0.39.0-rc.7` plus its digest
-  verified at deploy time).
-- Post-publication GitHub Release body update: PENDING — append gates/run IDs
-  while preserving full notes, commit updated `.pi/rc8-gates.md`, sync
-  `upstream/main`, clean `target/` and temporary files, verify disk.
+- Release workflow `v0.39.0-rc.8`: **PASS** — run `53190420346`
+  (`https://github.com/essmos/nonodb/actions/runs/53190420346`), created
+  19:49:12 UTC, completed 20:16:43 UTC. Jobs all success: Prepare release
+  metadata, Test on Linux, Build linux-x86_64/macos-x86_64/windows-x86_64/
+  macos-arm64, Publish GitHub release. Release `v0.39.0-rc.8` published at
+  20:16:40 UTC as prerelease with the full tag body; all 8 assets present and
+  verified (4 archives + 4 `.sha256`: linux-x86_64, macos-x86_64, macos-arm64,
+  windows-x86_64). GitHub's auto-title duplicated the `v0.39.0-rc.8` prefix;
+  title corrected post-publication to `v0.39.0-rc.8 - glibc arena trimming from
+  the memory watchdog`.
+- Docker image `ghcr.io/essmos/nonodb:0.39.0-rc.8`: **PASS** — run
+  `53190420394` (`https://github.com/essmos/nonodb/actions/runs/53190420394`),
+  completed 21:07:22 UTC; image digest
+  `sha256:3216687a2277b890c3a1bcb956746c70a2ae01278cc401ef69c1964d0774a724`
+  (labels: version `0.39.0-rc.8`, revision
+  `321fd7e202dfe49075c8f708ddeabf8841128dd2`).
+- CI main after merge: **PASS (attempt 3)** — commit
+  `dafa64c356e469cb9b6cdd684bcb46ec068bce7f`, run `53190439964`
+  (`https://github.com/essmos/nonodb/actions/runs/53190439964`). Final jobs
+  all success: Build and test, MongoDB compatibility, Check macos-15, Check
+  windows-latest, Build GUI. Attempts 1 and 2 failed only in the time-sensitive
+  Python graph suite: attempt 1 `graph_test.py` generation mismatch; attempt 2
+  `graph_jobs_test.py` job did not finish 100,000-node scan within its 20 s
+  timeout (60,416/100,000). Both are pre-existing timing flakes, not a memory-fix
+  regression: the rc.7 release binary reproduces the same 20 s timeout locally
+  on this host. Attempt 3 passed all jobs. No code change was required for rc.8.
+- Docs CI: no separate docs workflow exists in `.github/workflows` (CI, Docker,
+  LiveAPISec, PyPI, Release); docs tests run in CI's Build and test job and in
+  the rc.8 release gates above.
+- LiveAPISec main: **CONFIG PASS / EXTERNAL SCAN SKIPPED** — run
+  `53192372346` (`https://github.com/essmos/nonodb/actions/runs/53192372346`)
+  on `dafa64c356e469cb9b6cdd684bcb46ec068bce7f`. `Check LiveAPISec
+  configuration` succeeded, but `External API scan` was **skipped** because
+  `LIVEAPISEC_API_KEY` is not configured (workflow log: `LIVEAPISEC_API_KEY is
+  not configured; skipping external scan.`). No scan ID, tests, or findings
+  exist; workflow conclusion `success` is NOT a scan PASS. (rc.7 had an expired
+  key failure; on rc.8 the secret is unconfigured.) Reconfigure the external
+  key and rerun the workflow manually for a real scan.
+- Tag/push verification: **PASS** — annotated tag `v0.39.0-rc.8` object
+  `3340dcc343ede2e9c3dc38329651c266546b8603`, target commit
+  `321fd7e202dfe49075c8f708ddeabf8841128dd2`; tag created with `git tag -a
+  v0.39.0-rc.8 -F .pi/rc8-release-notes.md --cleanup=verbatim` and
+  `git cat-file tag` confirmed full body. `upstream` (essmos/nonodb) now has
+  `release/0.39` at `321fd7e`, tag `v0.39.0-rc.8` at tag object `3340dcc`, and
+  `main` at merge commit `dafa64c356e469cb9b6cdd684bcb46ec068bce7f`
+  (`Merge release/0.39 (v0.39.0-rc.8) into main`).
+- Production deploy: **PASS** — pre-deploy snapshot saved in
+  `.pi/rc8-deploy/pre-inspect.json`; previous container image
+  `ghcr.io/essmos/nonodb:0.39.0-rc.5` (image ID/digest
+  `sha256:27030742c4055c591f9fea45dbb0a58221923e8014724dc2f9e5680086f31fb1`,
+  healthy, running). `/home/docker/mt5/docker-compose.yml` line 233 updated
+  from rc.5 to rc.8 (backup `docker-compose.yml.bak-rc5-2027-01-01`), then
+  `docker compose -f /home/docker/mt5/docker-compose.yml -p mt5 up -d --no-deps
+  nonodb` recreated the container at 21:18:08 UTC.
+  Post-deploy: image `ghcr.io/essmos/nonodb:0.39.0-rc.8` digest
+  `sha256:3216687a2277b890c3a1bcb956746c70a2ae01278cc401ef69c1964d0774a724`;
+  status `running`, health `healthy` (`nonodb-cli ready` -> `ok: true`,
+  `storage: true`, `writer: true`, `lease_valid: true`, `sharded.enabled:
+  false`, `failed_shards: 0`, `missing_shards: 0`); `GET /healthz` ->
+  `{"ok":true}`; env identical to pre-deploy (6 vars including
+  `NONODB_AUTH_FILE`, `NONODB_DATA`, `NONODB_SOCK`, `NONODB_TCP`, `RUST_LOG`),
+  mount bindings identical (`/home/docker/mt5/db/nonodb-auth -> /etc/nonodb`,
+  `/home/docker/mt5/db/nonodb -> /var/lib/nonodb`, rw), port
+  `127.0.0.1:7878->7878`, network `mt5_default`, memory limits
+  `1610612736`/`3221225472`, restart `unless-stopped`, healthcheck and logging
+  config identical; version label `0.39.0-rc.8`. Logs show only pre-existing
+  volume-guard/TLS warnings (no errors, no `resource_exhausted`). Resource
+  snapshot: `docker stats` 20 MiB / 1.5 GiB, 1.02% CPU; `/proc/1/status`
+  `VmRSS: 73424 kB`, `RssAnon: 4996 kB`.
+- Rollback command: revert compose image and recreate:
+  `cp -a /home/docker/mt5/docker-compose.yml.bak-rc5-2027-01-01
+  /home/docker/mt5/docker-compose.yml && docker compose -f
+  /home/docker/mt5/docker-compose.yml -p mt5 up -d --no-deps nonodb`.
+  Target rollback image `ghcr.io/essmos/nonodb:0.39.0-rc.5` digest
+  `sha256:27030742c4055c591f9fea45dbb0a58221923e8014724dc2f9e5680086f31fb1`
+  is still present locally. Rollback drill NOT_RUN (deliberately not
+  disrupting production).
+- Post-publication GitHub Release body update: **DONE** — `.pi/rc8-gates.md`
+  and `.pi/rc8-release-notes.md` updated with run IDs, digest, LiveAPISec
+  actual status, production deploy and rollback; committed to `release/0.39`,
+  pushed to `upstream`, and synced to `upstream/main`; GitHub Release body
+  updated with `gh release edit --notes-file` preserving full notes plus the
+  post-publication section.
 
 ## NOT_RUN / DEFERRED
 
 - Cross-target builds/tests: musl, macOS x86_64/arm64, Windows x86_64 —
   NOT_RUN locally (toolchains unavailable; cfg-gated no-op code); covered by
-  CI matrix after push.
-- CI on the release-prep commit / merged main — NOT_RUN until push.
-- Release workflow and asset checksum verification — NOT_RUN until tag/push.
-- Docker image build/digest — NOT_RUN until publish.
-- Docs CI — NOT_RUN until publish.
-- LiveAPISec scan — NOT_RUN/PENDING; external secret was expired on rc.7.
-- Production container deploy and post-deploy health/RSS verification —
-  DEFERRED to orchestrator after green Release + Docker + CI.
-- Rollback drill — DEFERRED; rollback command/digest to be recorded before
-  deploy.
+  the green release/CI matrix after push.
+- LiveAPISec external scan — NOT_RUN: `LIVEAPISEC_API_KEY` is not configured;
+  config check only (no scan ID/tests/findings).
+- Rollback drill — NOT_RUN; rollback command/digest recorded above.
 - Live MongoDB/GUI/encrypted-host drills — NOT_RUN in this environment
   (carried from rc.5 known limitations).
+- Known CI timing flakes (`graph_test.py` generation check,
+  `graph_jobs_test.py` 20 s scan timeout) — observed on attempts 1/2 and
+  reproduced with rc.7 binary locally; not fixed in rc.8 (follow-up noted for
+  rc.9 or later).

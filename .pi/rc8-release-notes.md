@@ -143,8 +143,9 @@ Full details: `.pi/rc8-gates.md`.
   remaining rc.5 limitations apply (no rebalancing or cross-shard transactions,
   offline/per-collection migration, time-series string-only `_id`, live
   MongoDB/GUI/encrypted-host drills NOT_RUN in this environment).
-- LiveAPISec external scanning is pending post-publication status because the
-  external `LIVEAPISEC_API_KEY` secret was expired during rc.7 verification.
+- LiveAPISec external scanning was not performed: the workflow's configuration
+  check passed, but the external scan job was skipped because
+  `LIVEAPISEC_API_KEY` is not configured. This is not a scan PASS.
 
 ### Full changelog
 
@@ -152,18 +153,55 @@ https://github.com/essmos/nonodb/compare/v0.39.0-rc.7...v0.39.0-rc.8
 
 ### LiveAPISec.com
 
-**PENDING — post-publication workflow run and scan not available at release-prep
-time. This section is a draft placeholder and must NOT be read as a PASS.**
+**CONFIG CHECK PASSED / EXTERNAL SCAN SKIPPED — NOT A SCAN PASS.**
 
-- Workflow run: PENDING (fill actual run ID after tag/push)
-- Commit: PENDING (fill published commit SHA)
-- Status: PENDING / NOT_RUN
-- Scan ID: PENDING
-- Tests run / findings: PENDING
+- Workflow run: `53192372346`
+  (`https://github.com/essmos/nonodb/actions/runs/53192372346`), triggered by
+  the post-merge `main` run for commit
+  `dafa64c356e469cb9b6cdd684bcb46ec068bce7f`.
+- Jobs: `Check LiveAPISec configuration` — success; `External API scan` —
+  **skipped** (workflow log: `LIVEAPISEC_API_KEY is not configured; skipping
+  external scan.`).
+- Status: **NOT_RUN / SKIPPED** — external key is not configured in repository
+  secrets. Workflow conclusion `success` reflects only the configuration job.
+- Scan ID: N/A (no scan was launched)
+- Tests run / findings: none (no external scan)
 
 Context: On v0.39.0-rc.7, the configuration check passed but the external API
-scan failed with `Unauthorized: API key expired` (external secret
-`LIVEAPISEC_API_KEY`; no code change implicated). After publication, update this
-section with the actual workflow run, commit, status and scan ID. If the secret
-is still expired, record `FAILED — external secret LIVEAPISEC_API_KEY expired`
-rather than claiming PASS.
+scan failed with `Unauthorized: API key expired`. After publication of rc.8,
+`LIVEAPISEC_API_KEY` was unconfigured, so GitHub skipped the external scan
+rather than failing it. Reconfigure the secret and rerun the LiveAPISec
+workflow manually to obtain a real external scan PASS.
+
+### Post-publication verification and deployment (added after tag)
+
+This section records post-tag operations; the annotated tag body above remains
+immutable as originally created.
+
+- Release workflow `v0.39.0-rc.8`: PASS — run `53190420346`, published
+  2027-01-01 20:16:40 UTC, all 8 assets present (4 archives + 4 `.sha256`).
+  Auto-generated GitHub title was corrected to `v0.39.0-rc.8 - glibc arena
+  trimming from the memory watchdog`.
+- Docker image workflow: PASS — run `53190420394`, completed 21:07:22 UTC;
+  published image `ghcr.io/essmos/nonodb@sha256:3216687a2277b890c3a1bcb956746c70a2ae01278cc401ef69c1964d0774a724`.
+- CI on merged `main` (`dafa64c`): PASS on attempt 3 (run `53190439964`).
+  Attempts 1 and 2 failed only on pre-existing timing-sensitive Python graph
+  tests (`graph_test.py` generation mismatch; `graph_jobs_test.py` 20 s
+  timeout at 60,416/100,000 nodes). The rc.7 binary reproduces the same
+  `graph_jobs_test.py` timeout locally, so this is not a memory-fix
+  regression; attempt 3 passed all jobs. No rc.8 code change was required.
+- Production container `nonodb` deployed to `0.39.0-rc.8` at 21:18:08 UTC via
+  `/home/docker/mt5/docker-compose.yml` (`docker compose ... up -d --no-deps
+  nonodb`), preserving all mounts, env, port `127.0.0.1:7878->7878`, network
+  `mt5_default`, memory limits 1536 MiB / 3072 MiB swap, restart
+  `unless-stopped`, healthcheck and logging config. Verify: health `healthy`,
+  `nonodb-cli ready` `ok: true` (`storage`, `writer`, `lease_valid` true),
+  `/healthz` `{"ok":true}`, logs only pre-existing volume-guard/TLS warnings,
+  no errors or `resource_exhausted`; `docker stats` 20 MiB / 1.5 GiB,
+  `VmRSS 73424 kB`, `RssAnon 4996 kB`.
+- Rollback (previously recorded rc.5 image
+  `ghcr.io/essmos/nonodb@sha256:27030742c4055c591f9fea45dbb0a58221923e8014724dc2f9e5680086f31fb1`):
+  `cp -a /home/docker/mt5/docker-compose.yml.bak-rc5-2027-01-01
+  /home/docker/mt5/docker-compose.yml && docker compose -f
+  /home/docker/mt5/docker-compose.yml -p mt5 up -d --no-deps nonodb`.
+  Rollback drill was not run to avoid disrupting production.
