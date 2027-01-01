@@ -6132,6 +6132,87 @@ mod tests {
     }
 
     #[test]
+    fn sharded_columnar_get_reports_raw_stats_and_propagates_threshold() {
+        let dir = tempfile::tempdir().unwrap();
+        let sharded = ShardedCollection::create(
+            dir.path(),
+            "events",
+            nonodb_core::shard::ShardOptions {
+                shards: 2,
+                map_size: 64 * 1024 * 1024,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let payload = "x".repeat(40 * 1024);
+        sharded
+            .insert_one(json!({"_id": "big", "payload": payload}))
+            .unwrap();
+        let stats = sharded.stats().unwrap();
+        assert_eq!(stats.raw_rows, 1);
+        assert!(stats.raw_bytes > 40_000);
+        let store = Store::open(dir.path()).unwrap();
+        store.register_sharded("events", sharded.catalog()).unwrap();
+        drop(sharded);
+
+        let get = request(json!({"op": "get_collection_columnar", "coll": "events"}));
+        let out = try_execute(&store, &get, None).unwrap().unwrap();
+        assert_eq!(
+            out["columnar"]["raw_row_threshold_bytes"],
+            json!(nonodb_core::columnar::DEFAULT_RAW_ROW_THRESHOLD_BYTES)
+        );
+        assert_eq!(out["stats"]["raw_rows"], json!(1));
+        assert!(out["stats"]["raw_bytes"].as_u64().unwrap() > 40_000);
+
+        let settings = nonodb_core::columnar::Settings {
+            raw_row_threshold_bytes: 4096,
+            ..Default::default()
+        };
+        let set = request(json!({
+            "op": "set_collection_columnar",
+            "coll": "events",
+            "settings": settings
+        }));
+        let out = try_execute(&store, &set, None).unwrap().unwrap();
+        assert_eq!(out["columnar"]["raw_row_threshold_bytes"], json!(4096));
+        let collection = cached_sharded(dir.path(), "events").unwrap();
+        assert_eq!(collection.catalog().settings.raw_row_threshold_bytes, 4096);
+        for shard in collection.shard_metadata_all().unwrap() {
+            assert_eq!(
+                shard.columnar.as_ref().unwrap().raw_row_threshold_bytes,
+                4096,
+                "shard {}",
+                shard.id
+            );
+        }
+        drop(collection);
+
+        let disabled = nonodb_core::columnar::Settings {
+            raw_row_threshold_bytes: 0,
+            ..Default::default()
+        };
+        let set = request(json!({
+            "op": "set_collection_columnar",
+            "coll": "events",
+            "settings": disabled
+        }));
+        let out = try_execute(&store, &set, None).unwrap().unwrap();
+        assert_eq!(out["columnar"]["raw_row_threshold_bytes"], json!(0));
+        let collection = cached_sharded(dir.path(), "events").unwrap();
+        for shard in collection.shard_metadata_all().unwrap() {
+            assert_eq!(
+                shard.columnar.as_ref().unwrap().raw_row_threshold_bytes,
+                0,
+                "shard {}",
+                shard.id
+            );
+        }
+        drop(collection);
+        let out = try_execute(&store, &get, None).unwrap().unwrap();
+        assert_eq!(out["columnar"]["raw_row_threshold_bytes"], json!(0));
+    }
+
+    #[test]
     fn sharded_create_defaults_to_columnar_hash() {
         let options = ShardedOptions::default();
         let plan = options.validate(None, None).unwrap();

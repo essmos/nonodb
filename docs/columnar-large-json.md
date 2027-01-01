@@ -61,15 +61,21 @@ individual `insert_one` calls.
 | backup reopen + count | 19.3× | 1.10× | 0.65× | 8.50× |
 | data bytes | 0.23× | 0.98× | 1.00× | 1.00× |
 
-The adaptive raw layout is active for rows ≥32 KiB. Single large inserts write
-the already-encoded JSON directly into a raw sidecar keyed by the document hash,
-so they no longer copy the payload into an open-row header. Point reads resolve
-that sidecar through the same locator path as small documents.
+The adaptive raw layout is active for rows encoded at or above the collection's
+`raw_row_threshold_bytes` (default `32768`; `0` disables adaptive raw rows).
+Single large inserts write the already-encoded JSON directly into a raw sidecar
+keyed by the document hash, so they no longer copy the payload into an open-row
+header. Point reads resolve that sidecar through the same locator path as small
+documents.
 
 Small batches use the same direct open-document representation as single
 inserts: one ID-keyed write per row, appended to the current open bucket, with
 no separate raw bucket or per-row guard. Large batches write one raw sidecar per
-row. Sealing/compaction later converts them to compact columns.
+row while the raw layout is enabled; with `raw_row_threshold_bytes: 0` they use
+the compact bucket/segment path instead. Adaptive raw rows stay raw only while
+they meet the current threshold: compaction migrates any raw row whose encoded
+size is below the current threshold, or all raw rows when the threshold is `0`,
+into compact column buckets/segments.
 
 The fast path for already-normalized batches (<2048 documents, no TTL, history,
 indexes, search/vector/graph features) encodes borrowed documents directly and
@@ -99,9 +105,13 @@ largest sizes are tracked by their own parity tasks.
   standard because only the large raw payload is skipped or fetched directly.
 - **Backup/restore correctness is covered**; backup is a physical LMDB copy.
   Large-row backup/reopen ratios are tracked by the backup task.
-- **Full compaction with deletes preserves the adaptive layout**; the regression
-  test deletes one large row, updates another and verifies point reads after
-  `compact_columnar`.
+- **Full compaction with deletes preserves the adaptive layout only while rows
+  meet the current threshold**; the regression test deletes one large row,
+  updates another and verifies point reads after `compact_columnar`. If the
+  threshold is raised above a raw row or set to `0`, compaction migrates that
+  row into compact columns/segments, and `raw_bytes`/`raw_rows` drop to zero.
+  These stats count adaptive `KEY_RAW_DOC` sidecars only, not raw staging
+  buckets or open rows.
 
 This benchmark is deliberately adversarial, not a replacement for the
 canonical 1M/100M analytics evidence. Use standard for small/large-document

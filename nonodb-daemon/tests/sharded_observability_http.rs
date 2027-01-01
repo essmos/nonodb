@@ -504,3 +504,101 @@ fn t24_restore_one_shard_end_to_end_leaves_the_others_byte_identical() {
     assert_eq!(count.status, 200, "{}", count.text());
     assert_eq!(result(&count)["count"], json!(3));
 }
+
+#[test]
+fn columnar_raw_stats_are_exposed_in_get_columnar_database_stats_and_metrics() {
+    let data = tempfile::tempdir().unwrap();
+    let root = data.path().join("default");
+    std::fs::create_dir_all(&root).unwrap();
+    {
+        let store = Store::open(&root).unwrap();
+        let coll = store
+            .create_columnar_collection("rootcol", &nonodb_core::columnar::Settings::default())
+            .unwrap();
+        coll.insert_one(json!({"_id": "big", "payload": "x".repeat(40 * 1024)}))
+            .unwrap();
+        coll.insert_one(json!({"_id": "small", "v": 1})).unwrap();
+        store.close();
+    }
+    {
+        let sharded = ShardedCollection::create(&root, "docs", shard_options(1)).unwrap();
+        sharded
+            .insert_one(json!({"_id": "big", "payload": "y".repeat(40 * 1024)}))
+            .unwrap();
+        let catalog = sharded.catalog().clone();
+        sharded.close();
+        let store = Store::open(&root).unwrap();
+        store.register_sharded("docs", &catalog).unwrap();
+        store.close();
+    }
+    let daemon = start_daemon(data.path(), &[]);
+    let root_columnar = result(&exec(
+        &daemon.sock,
+        json!({"op": "get_collection_columnar", "coll": "rootcol"}),
+    ));
+    assert_eq!(
+        root_columnar["columnar"]["raw_row_threshold_bytes"],
+        json!(nonodb_core::columnar::DEFAULT_RAW_ROW_THRESHOLD_BYTES)
+    );
+    assert_eq!(root_columnar["stats"]["raw_rows"], json!(1));
+    let root_raw = root_columnar["stats"]["raw_bytes"].as_u64().unwrap();
+    assert!(root_raw > 40_000, "{root_columnar}");
+
+    let sharded_columnar = result(&exec(
+        &daemon.sock,
+        json!({"op": "get_collection_columnar", "coll": "docs"}),
+    ));
+    assert_eq!(
+        sharded_columnar["columnar"]["raw_row_threshold_bytes"],
+        json!(nonodb_core::columnar::DEFAULT_RAW_ROW_THRESHOLD_BYTES)
+    );
+    assert_eq!(sharded_columnar["stats"]["raw_rows"], json!(1));
+    let sharded_raw = sharded_columnar["stats"]["raw_bytes"].as_u64().unwrap();
+    assert!(sharded_raw > 40_000, "{sharded_columnar}");
+
+    let stats = result(&exec(&daemon.sock, json!({"op": "database_stats"})));
+    let collections = stats["collections"].as_array().unwrap();
+    let root_entry = collections
+        .iter()
+        .find(|entry| entry["collection"] == "rootcol")
+        .expect("rootcol entry");
+    assert_eq!(root_entry["raw_rows"], json!(1));
+    assert_eq!(root_entry["raw_bytes"], json!(root_raw));
+    let sharded_entry = collections
+        .iter()
+        .find(|entry| entry["collection"] == "docs")
+        .expect("docs entry");
+    assert_eq!(sharded_entry["raw_rows"], json!(1));
+    assert_eq!(sharded_entry["raw_bytes"], json!(sharded_raw));
+
+    let metrics = http(&daemon.sock, "GET", "/metrics", None);
+    assert_eq!(metrics.status, 200, "{}", metrics.text());
+    let payload = metrics.json();
+    let columnar = payload["columnar_collections"].as_array().unwrap();
+    let root_metrics = columnar
+        .iter()
+        .find(|entry| entry["collection"] == "rootcol")
+        .expect("rootcol metrics");
+    assert_eq!(root_metrics["raw_rows"], json!(1));
+    assert_eq!(root_metrics["raw_bytes"], json!(root_raw));
+    let sharded_metrics = columnar
+        .iter()
+        .find(|entry| entry["collection"] == "docs")
+        .expect("docs metrics");
+    assert_eq!(sharded_metrics["raw_rows"], json!(1));
+    assert_eq!(sharded_metrics["raw_bytes"], json!(sharded_raw));
+
+    let prometheus = http(&daemon.sock, "GET", "/metrics/prometheus", None);
+    assert_eq!(prometheus.status, 200, "{}", prometheus.text());
+    let text = prometheus.text();
+    assert!(
+        text.contains("nonodb_columnar_raw_rows{collection=\"rootcol\"} 1"),
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!(
+            "nonodb_columnar_raw_bytes{{collection=\"rootcol\"}} {root_raw}"
+        )),
+        "{text}"
+    );
+}

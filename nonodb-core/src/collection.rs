@@ -1020,6 +1020,8 @@ pub struct CollectionStorageStats {
     pub indexes: u64,
     pub id_bytes: u64,
     pub logical_bytes: u64,
+    pub raw_bytes: u64,
+    pub raw_rows: u64,
 }
 
 fn stat_bytes(stat: &heed::DatabaseStat) -> u64 {
@@ -1677,6 +1679,8 @@ impl<'e> Collection<'e> {
                 indexes,
                 id_bytes: 0,
                 logical_bytes: data_bytes,
+                raw_bytes: 0,
+                raw_rows: 0,
             });
         }
         if self.profile.is_columnar() {
@@ -1711,6 +1715,8 @@ impl<'e> Collection<'e> {
                 indexes,
                 id_bytes: stats.id_bytes,
                 logical_bytes: stats.data_bytes.saturating_add(stats.id_bytes),
+                raw_bytes: stats.raw_bytes,
+                raw_rows: stats.raw_rows,
             });
         }
         let data = self.db.stat(txn)?;
@@ -1739,6 +1745,8 @@ impl<'e> Collection<'e> {
             indexes,
             id_bytes: 0,
             logical_bytes: stat_bytes(&data),
+            raw_bytes: 0,
+            raw_rows: 0,
         })
     }
 
@@ -12819,6 +12827,8 @@ impl<'e> Collection<'e> {
                 indexes: 0,
                 id_bytes: 0,
                 logical_bytes: data_bytes,
+                raw_bytes: 0,
+                raw_rows: 0,
             }
         } else {
             self.storage_stats(&rtxn)?

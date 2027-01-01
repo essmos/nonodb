@@ -1927,6 +1927,7 @@ fn create_collection_payload(args: &[String]) -> Result<Value, String> {
     let mut ttl: Option<u64> = None;
     let mut bucket_max_docs: Option<usize> = None;
     let mut bucket_max_bytes: Option<usize> = None;
+    let mut raw_row_threshold_bytes: Option<usize> = None;
     let mut encryption: Option<Value> = None;
     let mut i = 1;
     while i < args.len() {
@@ -1980,6 +1981,14 @@ fn create_collection_payload(args: &[String]) -> Result<Value, String> {
                     parse_ts_flag(args, i, "--bucket-max-bytes")?
                         .parse()
                         .map_err(|e| format!("bucket-max-bytes: {e}"))?,
+                );
+                i += 2;
+            }
+            "--raw-row-threshold-bytes" | "--raw_row_threshold_bytes" => {
+                raw_row_threshold_bytes = Some(
+                    parse_ts_flag(args, i, "--raw-row-threshold-bytes")?
+                        .parse()
+                        .map_err(|e| format!("raw-row-threshold-bytes: {e}"))?,
                 );
                 i += 2;
             }
@@ -2059,6 +2068,8 @@ fn create_collection_payload(args: &[String]) -> Result<Value, String> {
                 | "--bucket_max_docs"
                 | "--bucket-max-bytes"
                 | "--bucket_max_bytes"
+                | "--raw-row-threshold-bytes"
+                | "--raw_row_threshold_bytes"
                 | "--compression"
         )
     });
@@ -2069,6 +2080,12 @@ fn create_collection_payload(args: &[String]) -> Result<Value, String> {
         }
         if let Some(bucket_max_bytes) = bucket_max_bytes {
             spec.insert("bucket_max_bytes".into(), json!(bucket_max_bytes));
+        }
+        if let Some(raw_row_threshold_bytes) = raw_row_threshold_bytes {
+            spec.insert(
+                "raw_row_threshold_bytes".into(),
+                json!(raw_row_threshold_bytes),
+            );
         }
         spec.insert("compression".into(), json!(compression));
         payload["columnar"] = Value::Object(spec);
@@ -2164,6 +2181,13 @@ fn apply_columnar_overrides(current: &Value, args: &[String]) -> Result<Value, S
                     .parse()
                     .map_err(|e| format!("bucket-max-bytes: {e}"))?;
                 settings.insert("bucket_max_bytes".into(), json!(value));
+                i += 2;
+            }
+            "--raw-row-threshold-bytes" | "--raw_row_threshold_bytes" => {
+                let value: usize = parse_ts_flag(args, i, "--raw-row-threshold-bytes")?
+                    .parse()
+                    .map_err(|e| format!("raw-row-threshold-bytes: {e}"))?;
+                settings.insert("raw_row_threshold_bytes".into(), json!(value));
                 i += 2;
             }
             "--compression" => {
@@ -4865,13 +4889,15 @@ fn inspect_sharded_collection(
     println!("data: {}", parent.display());
     println!("collections: 1");
     println!(
-        "  {name}: {} docs (sharded columnar, {} shards: {} buckets, {} data bytes, {} open, {} sealed)",
+        "  {name}: {} docs (sharded columnar, {} shards: {} buckets, {} data bytes, {} open, {} sealed, {} raw bytes, {} raw rows)",
         stats.rows,
         stats.shards,
         stats.buckets,
         stats.data_bytes,
         stats.open_bytes,
         stats.sealed_bytes,
+        stats.raw_bytes,
+        stats.raw_rows,
     );
     Ok(stats.rows)
 }
@@ -4938,13 +4964,15 @@ fn inspect_database(data: &Path, only: Option<&str>) -> Result<u64, String> {
                 .map_err(|e| e.to_string())?;
             let stats = sharded.stats().map_err(|e| e.to_string())?;
             println!(
-                "  {name}: {} docs (sharded columnar, {} shards: {} buckets, {} data bytes, {} open, {} sealed)",
+                "  {name}: {} docs (sharded columnar, {} shards: {} buckets, {} data bytes, {} open, {} sealed, {} raw bytes, {} raw rows)",
                 stats.rows,
                 stats.shards,
                 stats.buckets,
                 stats.data_bytes,
                 stats.open_bytes,
                 stats.sealed_bytes,
+                stats.raw_bytes,
+                stats.raw_rows,
             );
             total = total.saturating_add(stats.rows);
             continue;
@@ -4953,7 +4981,7 @@ fn inspect_database(data: &Path, only: Option<&str>) -> Result<u64, String> {
             let stats =
                 nonodb_core::columnar::stats(&rtxn, &env, &name).map_err(|e| e.to_string())?;
             println!(
-                "  {name}: {} docs ({profile}, {} buckets: {} open, {} sealed, {} id entries, {} deletes, {} data bytes)",
+                "  {name}: {} docs ({profile}, {} buckets: {} open, {} sealed, {} id entries, {} deletes, {} data bytes, {} raw bytes, {} raw rows)",
                 stats.rows,
                 stats.buckets,
                 stats.open_buckets,
@@ -4961,6 +4989,8 @@ fn inspect_database(data: &Path, only: Option<&str>) -> Result<u64, String> {
                 stats.id_entries,
                 stats.deletes,
                 stats.data_bytes,
+                stats.raw_bytes,
+                stats.raw_rows,
             );
             total = total.saturating_add(stats.rows);
             continue;
@@ -5647,6 +5677,8 @@ mod tests {
             "128",
             "--bucket-max-bytes",
             "262144",
+            "--raw-row-threshold-bytes",
+            "0",
             "--compression",
             "max",
             "--ttl",
@@ -5660,19 +5692,44 @@ mod tests {
         assert_eq!(payload["ttl_seconds"], json!(3600));
         assert_eq!(payload["columnar"]["bucket_max_docs"], json!(128));
         assert_eq!(payload["columnar"]["bucket_max_bytes"], json!(262144));
+        assert_eq!(payload["columnar"]["raw_row_threshold_bytes"], json!(0));
         assert_eq!(payload["columnar"]["compression"], json!("max"));
         assert!(payload.get("timeseries").is_none());
+
+        let snake = [
+            "events",
+            "--raw_row_threshold_bytes",
+            "8192",
+            "--compression",
+            "balanced",
+        ]
+        .map(str::to_string);
+        let payload = create_collection_payload(&snake).unwrap();
+        assert_eq!(payload["columnar"]["raw_row_threshold_bytes"], json!(8192));
 
         let current = json!({
             "bucket_max_docs": 512,
             "bucket_max_bytes": 524288,
+            "raw_row_threshold_bytes": 32768,
             "compression": "balanced",
         });
-        let overrides = ["--bucket-max-docs", "64", "--compression", "fast"].map(str::to_string);
+        let overrides = [
+            "--bucket-max-docs",
+            "64",
+            "--raw-row-threshold-bytes",
+            "0",
+            "--compression",
+            "fast",
+        ]
+        .map(str::to_string);
         let merged = apply_columnar_overrides(&current, &overrides).unwrap();
         assert_eq!(merged["bucket_max_docs"], json!(64));
         assert_eq!(merged["bucket_max_bytes"], json!(524288));
+        assert_eq!(merged["raw_row_threshold_bytes"], json!(0));
         assert_eq!(merged["compression"], json!("fast"));
+        let preserved =
+            apply_columnar_overrides(&current, &["--compression".into(), "max".into()]).unwrap();
+        assert_eq!(preserved["raw_row_threshold_bytes"], json!(32768));
         assert!(apply_columnar_overrides(&current, &["--bogus".to_string()]).is_err());
     }
 

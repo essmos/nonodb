@@ -152,6 +152,10 @@ pub struct CollectionSpace {
     pub logical_bytes: u64,
     pub physical_bytes: u64,
     pub total_bytes: u64,
+    /// Bytes of adaptive raw sidecars (`KEY_RAW_DOC`) for columnar collections.
+    pub raw_bytes: u64,
+    /// Number of adaptive raw sidecars (`KEY_RAW_DOC`).
+    pub raw_rows: u64,
     pub requests_last_minute: u64,
     pub avg_requests_per_second: f64,
 }
@@ -1096,6 +1100,24 @@ fn recover_interrupted_compaction_locked(data: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Compacts every root (non-sharded) columnar collection with its current
+/// settings. The caller holds the exclusive directory compaction lock, so no
+/// daemon or other writer can be active while the temporary environment is open.
+fn compact_root_columnar_collections(data: &Path) -> Result<usize> {
+    let store = Store::open_unlocked_for_offline_compaction(data)?;
+    let mut compacted = 0usize;
+    for name in store.collections()? {
+        if store.is_sharded(&name)? || store.columnar_settings(&name)?.is_none() {
+            continue;
+        }
+        let rows = store.compact_columnar(&name)?;
+        store.gc_columnar_segments(&name)?;
+        compacted = compacted.saturating_add(rows);
+    }
+    store.close();
+    Ok(compacted)
+}
+
 fn compaction_failpoint(phase: Option<&str>, name: &str) -> Result<()> {
     if phase == Some(name) {
         return Err(Error::Query(format!(
@@ -1157,6 +1179,11 @@ fn compact_data_dir_inner(data: &Path, failpoint: Option<&str>) -> Result<Compac
         std::fs::remove_file(&backup)?;
     }
     compaction_failpoint(failpoint, "before-copy")?;
+    // Offline compaction also applies the current columnar settings to root
+    // collections before the LMDB compacting copy, so raw-row migrations run
+    // through `nonodb-cli compact` and daemon startup compaction without the
+    // daemon. Sharded collections compact their own shards in the CLI path.
+    compact_root_columnar_collections(data)?;
     if failpoint == Some("mid-copy") {
         let prefix_len = std::fs::metadata(&source)?.len().min(4096) as usize;
         let mut prefix = vec![0u8; prefix_len];
@@ -1506,6 +1533,35 @@ impl ShardedRegistrySync {
 }
 
 impl Store {
+    /// Opens an existing environment for offline maintenance while the caller
+    /// holds the exclusive directory compaction lock. No shared lock is added
+    /// and no test redirect or bootstrap side effect runs.
+    fn open_unlocked_for_offline_compaction(path: &Path) -> Result<Self> {
+        let file_len = std::fs::metadata(path.join("data.mdb"))?.len() as usize;
+        let map_size = configured_map_size().max(file_len.saturating_add(PAGE_SIZE * 16));
+        let env = unsafe {
+            EnvOpenOptions::new()
+                .flags(EnvFlags::NO_META_SYNC)
+                .map_size(map_size)
+                .max_dbs(MAX_DBS)
+                .open(path)?
+        };
+        let _ = env.clear_stale_readers();
+        let (history, ttl) = Self::init_meta(&env)?;
+        Ok(Self {
+            env,
+            history,
+            ttl,
+            txn_gate: TxnGate::default(),
+            write_generation: AtomicU64::new(1),
+            schema_generation: AtomicU64::new(1),
+            storage_stats_cache: Mutex::new(None),
+            policy: SyncPolicy::PerCommit,
+            unsynced: AtomicU64::new(0),
+            _compaction_lock: None,
+        })
+    }
+
     /// Opens (or creates) the database in the `path` directory.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         Self::open_with_map_size(path, configured_map_size())
@@ -2473,7 +2529,16 @@ impl Store {
             drop(old);
             return Ok(rows);
         }
-        let rows = if crate::columnar::needs_full_compact(wtxn, &self.env, name)? {
+        // Append-only re-encoding cannot move `KEY_RAW_DOC` locators. When any
+        // raw row no longer meets the current threshold, choose full compaction
+        // so the row migrates into compact buckets/segments.
+        let raw_migration = crate::columnar::raw_docs_need_compaction(
+            &*wtxn,
+            &self.env,
+            name,
+            settings.raw_row_threshold_bytes,
+        )?;
+        let rows = if crate::columnar::needs_full_compact(wtxn, &self.env, name)? || raw_migration {
             crate::columnar::compact(wtxn, &self.env, name, &settings)?
         } else {
             crate::columnar::reencode_compact(wtxn, &self.env, name, &settings)?;
@@ -2942,6 +3007,15 @@ impl Store {
     pub fn columnar_raw_bytes(&self, name: &str) -> Result<u64> {
         let rtxn = self.read_txn()?;
         let bytes = crate::columnar::raw_doc_bytes(&rtxn, self.env(), name)?;
+        rtxn.commit()?;
+        Ok(bytes)
+    }
+
+    /// Bytes of adaptive raw rows that must migrate under `threshold`
+    /// (`0` disables raw layout, so every raw row is eligible).
+    pub fn columnar_raw_eligible_bytes(&self, name: &str, threshold: usize) -> Result<u64> {
+        let rtxn = self.read_txn()?;
+        let bytes = crate::columnar::raw_doc_eligible_bytes(&rtxn, self.env(), name, threshold)?;
         rtxn.commit()?;
         Ok(bytes)
     }
@@ -6978,6 +7052,8 @@ impl Store {
                 logical_bytes: stats.logical_bytes,
                 physical_bytes: total,
                 total_bytes: total,
+                raw_bytes: stats.raw_bytes,
+                raw_rows: stats.raw_rows,
                 requests_last_minute: 0,
                 avg_requests_per_second: 0.0,
             });
@@ -7228,6 +7304,48 @@ mod tests {
         );
         assert!(source.exists());
         assert!(!backup.exists());
+    }
+
+    #[test]
+    fn compact_data_dir_migrates_root_columnar_raw_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = crate::columnar::Settings::default();
+        {
+            let store = super::Store::open(dir.path()).unwrap();
+            let coll = store.create_columnar_collection("docs", &settings).unwrap();
+            coll.insert_one(serde_json::json!({"_id": "small", "v": 1}))
+                .unwrap();
+            coll.insert_one(serde_json::json!({
+                "_id": "big",
+                "payload": "x".repeat(40 * 1024),
+            }))
+            .unwrap();
+            let before = store.columnar_stats("docs").unwrap().unwrap();
+            assert_eq!(before.raw_rows, 1);
+            store
+                .set_columnar_settings(
+                    "docs",
+                    &crate::columnar::Settings {
+                        raw_row_threshold_bytes: 0,
+                        ..settings
+                    },
+                )
+                .unwrap();
+            store.close();
+        }
+        let report = super::compact_data_dir(dir.path()).unwrap();
+        assert!(report.after_bytes > 0);
+        let store = super::Store::open(dir.path()).unwrap();
+        let stats = store.columnar_stats("docs").unwrap().unwrap();
+        assert_eq!(stats.rows, 2);
+        assert_eq!(stats.raw_rows, 0);
+        assert_eq!(stats.raw_bytes, 0);
+        let coll = store.collection("docs").unwrap();
+        assert_eq!(
+            coll.find_by_key("big").unwrap().unwrap()["payload"],
+            serde_json::json!("x".repeat(40 * 1024))
+        );
+        store.close();
     }
 
     #[test]

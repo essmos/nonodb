@@ -3405,10 +3405,14 @@ the full standard API and groups rows into immutable buckets by `_id` hash:
   "columnar": {
     "bucket_max_docs": 512,
     "bucket_max_bytes": 524288,
+    "raw_row_threshold_bytes": 32768,
     "compression": "balanced"
   }
 }
 ```
+
+`raw_row_threshold_bytes` defaults to `32768`, accepts `0` (disable adaptive
+raw rows) through `1048576`, and is also accepted as `rawRowThresholdBytes`.
 
 The `profile` field also accepts `"columnar"` for older clients. It selects the
 same single-environment columnar default; passing it is never required.
@@ -3429,14 +3433,16 @@ operational behavior, and migration guidance.
 ```json
 {"ok": true, "result": {"coll": "events", "profile": "columnar",
  "columnar": {"bucket_max_docs": 512, "bucket_max_bytes": 524288,
+              "raw_row_threshold_bytes": 32768,
               "compression": "balanced"},
  "stats": {"buckets": 4, "sealed_buckets": 3, "open_buckets": 1,
-           "rows": 1700}}}
+           "rows": 1700, "raw_bytes": 0, "raw_rows": 0}}}
 ```
 
 ```json
 {"op": "set_collection_columnar", "coll": "events",
- "settings": {"bucket_max_docs": 1024, "compression": "max"}}
+ "settings": {"bucket_max_docs": 1024, "compression": "max",
+              "raw_row_threshold_bytes": 0}}
 ```
 
 ```json
@@ -3445,16 +3451,21 @@ operational behavior, and migration guidance.
 
 `compact_collection` is an online write operation that rewrites visible rows
 into fresh sealed buckets or compact `.seg` files, folds update overlays,
-discards tombstones, and re-encodes raw staging buckets with the adaptive
-column codecs. On a default sharded columnar collection it compacts every shard
+discards tombstones, re-encodes raw staging buckets with the adaptive column
+codecs, and migrates adaptive raw rows (`KEY_RAW_DOC`) into compact
+buckets/segments when the current `raw_row_threshold_bytes` is `0` or larger
+than the row's encoded size. `raw_bytes`/`raw_rows` in stats count adaptive
+`KEY_RAW_DOC` sidecars only, excluding raw staging buckets and open rows. On a default sharded columnar collection it compacts every shard
 and returns `{"coll": "events", "rows": N, "sharded": true,
 "catalog_version": V}`; a legacy single-environment columnar collection returns
 `{"coll": "events", "rows": N}`. It requires the collection `admin` scope and
 uses the longer index-build request timeout.
 
 The MongoDB wire `create` command accepts `columnar` with `bucketMaxDocs`,
-`bucketMaxBytes`, and `compression`; `listCollections` reports them under
-`options.columnar`. `columnar` and `timeseries` are mutually exclusive.
+`bucketMaxBytes`, `rawRowThresholdBytes`, and `compression`; `listCollections`
+reports them under `options.columnar`. `rawRowThresholdBytes` accepts `0`
+(disables adaptive raw rows) and rejects negative values or values above
+`1048576`. `columnar` and `timeseries` are mutually exclusive.
 
 ### Time-series settings
 
@@ -3566,6 +3577,7 @@ Response:
     "collection_info": [
       {"name": "users", "profile": "columnar",
        "columnar": {"bucket_max_docs": 512, "bucket_max_bytes": 524288,
+                    "raw_row_threshold_bytes": 32768,
                     "compression": "balanced"}},
       {"name": "legacy_users", "profile": "standard"},
       {"name": "events", "profile": "timeseries",
@@ -3732,6 +3744,8 @@ scopes are omitted and the totals are recalculated.
         "logical_bytes": 498000000,
         "physical_bytes": 608000000,
         "total_bytes": 608000000,
+        "raw_bytes": 0,
+        "raw_rows": 0,
         "requests_last_minute": 240,
         "avg_requests_per_second": 4.0
       }
@@ -3746,8 +3760,10 @@ estimated from shared history/TTL keys and values. `logical_bytes` is the
 encoded payload region before LMDB page allocation (for columnar, bucket
 payload plus id-map values). `physical_bytes` is the allocated
 data/index/history/TTL total and equals `total_bytes`; `id_bytes` is the subset
-of the columnar payload used by the id locator map. For standard and
-time-series profiles `id_bytes` is `0`. `requests_last_minute` is a
+of the columnar payload used by the id locator map. `raw_bytes` and `raw_rows`
+count adaptive `KEY_RAW_DOC` sidecars in columnar collections (both root and
+sharded entries); raw staging buckets and open rows are excluded. For standard
+and time-series profiles `id_bytes`, `raw_bytes`, and `raw_rows` are `0`. `requests_last_minute` is a
 rolling 60-second request count and `avg_requests_per_second` is that count
 divided by 60. `used_bytes` is the LMDB file high-water mark and can exceed the
 sum of collection totals because LMDB keeps freed pages and does not shrink the

@@ -1384,6 +1384,10 @@ pub struct ShardedStats {
     pub id_bytes: u64,
     pub open_bytes: u64,
     pub sealed_bytes: u64,
+    /// Bytes of adaptive raw sidecars (`KEY_RAW_DOC`) summed over shards.
+    pub raw_bytes: u64,
+    /// Number of adaptive raw sidecars (`KEY_RAW_DOC`) summed over shards.
+    pub raw_rows: u64,
 }
 
 /// Compaction inputs summed over a logical sharded collection's shards.
@@ -1393,9 +1397,16 @@ pub struct ShardedCompactionStats {
     pub rows: u64,
     pub data_bytes: u64,
     pub open_bytes: u64,
-    /// Portion of `open_bytes` held by adaptive large raw rows, which are not
-    /// temporary staging and must not trigger repeated compaction.
+    /// Portion of `open_bytes` held by adaptive large raw rows. Rows that
+    /// still meet the catalog threshold are pinned and must not trigger
+    /// repeated compaction.
     pub raw_bytes: u64,
+    /// Portion of `raw_bytes` that no longer meets the catalog threshold
+    /// (`raw_row_threshold_bytes == 0` or encoded size below it). Maintenance
+    /// treats these as one-shot migration staging.
+    pub raw_eligible_bytes: u64,
+    /// Number of adaptive raw sidecars summed over shards.
+    pub raw_rows: u64,
     pub sealed_bytes: u64,
     pub deletes: u64,
     pub overlays: u64,
@@ -1575,6 +1586,10 @@ pub struct ShardObservation {
     pub id_bytes: u64,
     pub open_bytes: u64,
     pub sealed_bytes: u64,
+    /// Bytes of adaptive raw sidecars (`KEY_RAW_DOC`) on this shard.
+    pub raw_bytes: u64,
+    /// Number of adaptive raw sidecars (`KEY_RAW_DOC`) on this shard.
+    pub raw_rows: u64,
     /// Live LMDB map size of this shard environment.
     pub map_size: u64,
     /// LMDB file high-water mark of this shard environment.
@@ -2763,6 +2778,8 @@ impl ShardedCollection {
             total.id_bytes = total.id_bytes.saturating_add(stats.id_bytes);
             total.open_bytes = total.open_bytes.saturating_add(stats.open_bytes);
             total.sealed_bytes = total.sealed_bytes.saturating_add(stats.sealed_bytes);
+            total.raw_bytes = total.raw_bytes.saturating_add(stats.raw_bytes);
+            total.raw_rows = total.raw_rows.saturating_add(stats.raw_rows);
         }
         Ok(total)
     }
@@ -2779,6 +2796,7 @@ impl ShardedCollection {
             return Ok(total);
         }
         let name = &self.catalog.collection;
+        let threshold = self.catalog.settings.raw_row_threshold_bytes;
         for store in &self.stores {
             let Some(stats) = store.columnar_stats(name)? else {
                 continue;
@@ -2786,10 +2804,15 @@ impl ShardedCollection {
             total.rows = total.rows.saturating_add(stats.rows);
             total.data_bytes = total.data_bytes.saturating_add(stats.data_bytes);
             total.open_bytes = total.open_bytes.saturating_add(stats.open_bytes);
-            if stats.open_bytes > 0 {
-                total.raw_bytes = total
-                    .raw_bytes
-                    .saturating_add(store.columnar_raw_bytes(name)?);
+            total.raw_bytes = total.raw_bytes.saturating_add(stats.raw_bytes);
+            total.raw_rows = total.raw_rows.saturating_add(stats.raw_rows);
+            if stats.raw_rows > 0 {
+                let eligible = if threshold == 0 {
+                    stats.raw_bytes
+                } else {
+                    store.columnar_raw_eligible_bytes(name, threshold)?
+                };
+                total.raw_eligible_bytes = total.raw_eligible_bytes.saturating_add(eligible);
             }
             total.sealed_bytes = total.sealed_bytes.saturating_add(stats.sealed_bytes);
             total.deletes = total.deletes.saturating_add(stats.deletes);
@@ -2848,6 +2871,8 @@ impl ShardedCollection {
                 "id_bytes": observation.id_bytes,
                 "open_bytes": observation.open_bytes,
                 "sealed_bytes": observation.sealed_bytes,
+                "raw_bytes": observation.raw_bytes,
+                "raw_rows": observation.raw_rows,
                 "map_size": observation.map_size,
                 "map_used_bytes": observation.map_used_bytes,
                 "map_used_ratio": observation.map_used_ratio,
@@ -2871,6 +2896,8 @@ impl ShardedCollection {
                 "id_bytes": totals.id_bytes,
                 "open_bytes": totals.open_bytes,
                 "sealed_bytes": totals.sealed_bytes,
+                "raw_bytes": totals.raw_bytes,
+                "raw_rows": totals.raw_rows,
             },
             "shard_list": shard_list,
             "index_recheck": index_recheck,
@@ -2943,6 +2970,8 @@ impl ShardedCollection {
                 id_bytes: stats.as_ref().map_or(0, |value| value.id_bytes),
                 open_bytes: stats.as_ref().map_or(0, |value| value.open_bytes),
                 sealed_bytes: stats.as_ref().map_or(0, |value| value.sealed_bytes),
+                raw_bytes: stats.as_ref().map_or(0, |value| value.raw_bytes),
+                raw_rows: stats.as_ref().map_or(0, |value| value.raw_rows),
                 map_size: store.map_size() as u64,
                 map_used_bytes: store.map_used_bytes() as u64,
                 map_used_ratio: map_used_ratio(store),

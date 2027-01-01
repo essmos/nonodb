@@ -1981,6 +1981,8 @@ async fn metrics_handler(
                     "open_bytes": stats.open_bytes,
                     "sealed_bytes": stats.sealed_bytes,
                     "id_bytes": stats.id_bytes,
+                    "raw_bytes": stats.raw_bytes,
+                    "raw_rows": stats.raw_rows,
                 }));
             }
         }
@@ -1998,6 +2000,8 @@ async fn metrics_handler(
                         "open_bytes": stats.open_bytes,
                         "sealed_bytes": stats.sealed_bytes,
                         "id_bytes": stats.id_bytes,
+                        "raw_bytes": stats.raw_bytes,
+                        "raw_rows": stats.raw_rows,
                     }));
                 }
             }
@@ -2286,6 +2290,8 @@ async fn prometheus_handler(
                     ("nonodb_columnar_open_bytes", stats.open_bytes),
                     ("nonodb_columnar_sealed_bytes", stats.sealed_bytes),
                     ("nonodb_columnar_id_bytes", stats.id_bytes),
+                    ("nonodb_columnar_raw_bytes", stats.raw_bytes),
+                    ("nonodb_columnar_raw_rows", stats.raw_rows),
                 ];
                 for (metric, value) in fields {
                     body.push_str(&format!("{metric}{{collection=\"{name}\"}} {value}\n"));
@@ -6009,6 +6015,8 @@ async fn exec_inner(
                         logical_bytes: collected.data_bytes.saturating_add(collected.id_bytes),
                         physical_bytes: physical,
                         total_bytes: physical,
+                        raw_bytes: collected.raw_bytes,
+                        raw_rows: collected.raw_rows,
                         requests_last_minute: 0,
                         avg_requests_per_second: 0.0,
                     });

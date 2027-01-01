@@ -365,3 +365,74 @@ fn projected_large_deletes_update_indexes_and_overlays() {
     store.compact_columnar("docs").unwrap();
     assert_eq!(coll.count(&json!({})).unwrap(), 0);
 }
+
+#[test]
+fn large_documents_with_raw_layout_disabled_roundtrip_and_compact() {
+    let dir = tempfile::tempdir().unwrap();
+    let backup_dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let settings = nonodb_core::columnar::Settings {
+        storage: nonodb_core::columnar::Storage::Legacy,
+        raw_row_threshold_bytes: 0,
+        ..Default::default()
+    };
+    let coll = store.create_columnar_collection("docs", &settings).unwrap();
+    let docs = vec![
+        make_doc("zero-0", 64 * 1024, 0),
+        make_doc("zero-1", 256 * 1024, 1),
+        make_doc("zero-2", 700 * 1024, 2),
+        make_doc("zero-3", 16 * 1024, 3),
+    ];
+    for doc in &docs {
+        coll.insert_one(doc.clone()).unwrap();
+    }
+    let batch_docs = vec![
+        make_doc("zero-batch-0", 300 * 1024, 4),
+        make_doc("zero-batch-1", 128 * 1024, 5),
+    ];
+    let mut wtxn = store.write_txn().unwrap();
+    coll.insert_many_txn(&mut wtxn, &batch_docs).unwrap();
+    wtxn.commit().unwrap();
+    let stats = store.columnar_stats("docs").unwrap().unwrap();
+    assert_eq!(stats.rows, 6);
+    assert_eq!(stats.raw_rows, 0);
+    assert_eq!(stats.raw_bytes, 0);
+    assert_eq!(find(&coll, json!({}), None).len(), 6);
+    assert_eq!(
+        coll.find_by_key("zero-2").unwrap().unwrap()["body"],
+        docs[2]["body"]
+    );
+    let pipeline = vec![
+        json!({"$match": {"tenant_id": "tenant-01"}}),
+        json!({"$unwind": "$events"}),
+        json!({"$group": {"_id": "$events.kind", "n": {"$sum": 1}}}),
+        json!({"$sort": {"_id": 1}}),
+    ];
+    let groups = coll.aggregate(&pipeline).unwrap();
+    assert_eq!(groups.len(), 2);
+
+    store.seal_columnar("docs").unwrap();
+    store.compact_columnar("docs").unwrap();
+    let compacted = store.columnar_stats("docs").unwrap().unwrap();
+    assert_eq!(compacted.rows, 6);
+    assert_eq!(compacted.raw_rows, 0);
+    assert_eq!(compacted.raw_bytes, 0);
+    assert_eq!(
+        coll.find_by_key("zero-batch-0").unwrap().unwrap()["body"],
+        batch_docs[0]["body"]
+    );
+    let before_backup = find(&coll, json!({}), None);
+    let backup_path = backup_dir.path().join("data.mdb");
+    store
+        .copy_to_file(&backup_path, nonodb_core::heed::CompactionOption::Enabled)
+        .unwrap();
+    drop(coll);
+    drop(store);
+    let restored = Store::open(backup_dir.path()).unwrap();
+    let coll = restored.collection("docs").unwrap();
+    assert_eq!(find(&coll, json!({}), None), before_backup);
+    assert_eq!(
+        coll.find_by_key("zero-batch-1").unwrap().unwrap()["body"],
+        batch_docs[1]["body"]
+    );
+}
