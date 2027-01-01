@@ -582,9 +582,11 @@ fn sharded_compaction_due(
 }
 
 /// Runs one compaction pass over a single eligible sharded collection, rotating
-/// the starting point so no collection is starved. Lock or shard failures are
+/// the starting point so no collection is starved. Open or shard failures are
 /// logged and skipped because the maintenance tick must not fail foreground
-/// serving.
+/// serving. Compaction/GC opens fresh shard handles, so the daemon's cached
+/// handle is invalidated after the pass to avoid serving its pre-compaction
+/// caches.
 fn maintain_sharded_columnar(
     store: &Store,
     config: &ShardedCompactionConfig,
@@ -614,12 +616,18 @@ fn maintain_sharded_columnar(
         if collection.catalog().is_native_timeseries() || collection.catalog().is_field_vault() {
             continue;
         }
-        if let Err(error) = collection.gc_segment_files_older_than(config.segment_gc_grace) {
-            tracing::debug!(
-                collection = %name,
-                error = %error,
-                "sharded columnar segment GC skipped"
-            );
+        match collection.gc_segment_files_older_than(config.segment_gc_grace) {
+            Ok(dropped) if dropped > 0 => {
+                crate::sharding::invalidate_cached(store.env().path(), name);
+            }
+            Ok(_) => {}
+            Err(error) => {
+                tracing::debug!(
+                    collection = %name,
+                    error = %error,
+                    "sharded columnar segment GC skipped"
+                );
+            }
         }
         let stats = match collection.compaction_stats() {
             Ok(stats) => stats,
@@ -636,15 +644,24 @@ fn maintain_sharded_columnar(
             continue;
         }
         *cursor = (index + 1) % names.len();
-        match collection.compact() {
+        let compacted = collection.compact();
+        // Compaction ran through this fresh handle; evict the daemon's cached
+        // handle even on a partial failure so readers reopen a fresh view.
+        crate::sharding::invalidate_cached(store.env().path(), name);
+        match compacted {
             Ok(rows) => {
-                if let Err(error) = collection.gc_segment_files_older_than(config.segment_gc_grace)
-                {
-                    tracing::warn!(
-                        collection = %name,
-                        error = %error,
-                        "sharded columnar segment GC after compact failed"
-                    );
+                match collection.gc_segment_files_older_than(config.segment_gc_grace) {
+                    Ok(dropped) if dropped > 0 => {
+                        crate::sharding::invalidate_cached(store.env().path(), name);
+                    }
+                    Ok(_) => {}
+                    Err(error) => {
+                        tracing::warn!(
+                            collection = %name,
+                            error = %error,
+                            "sharded columnar segment GC after compact failed"
+                        );
+                    }
                 }
                 tracing::info!(
                     collection = %name,
@@ -1303,6 +1320,92 @@ mod tests {
             json!(payload)
         );
         reopened.close();
+        store.close();
+    }
+
+    #[test]
+    fn sharded_maintenance_invalidates_cached_handle_after_compaction() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let docs = nonodb_core::shard::ShardedCollection::create(
+            dir.path(),
+            "events",
+            nonodb_core::shard::ShardOptions {
+                shards: 2,
+                map_size: 64 * 1024 * 1024,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        for index in 0..120 {
+            docs.insert_one(json!({"_id": format!("e-{index:04}"), "v": index}))
+                .unwrap();
+        }
+        docs.seal().unwrap();
+        docs.update(
+            &json!({"_id": "e-0001"}),
+            &json!({"$set": {"v": 999}}),
+            false,
+        )
+        .unwrap();
+        let catalog = docs.catalog().clone();
+        docs.close();
+        store.register_sharded("events", &catalog).unwrap();
+
+        // Populate the daemon's cached read handle point and find caches.
+        let cached = crate::sharding::cached_sharded(dir.path(), "events").unwrap();
+        assert_eq!(
+            cached.find_by_key("e-0001").unwrap().unwrap()["v"],
+            json!(999)
+        );
+        assert_eq!(
+            cached
+                .find(&nonodb_core::FindQuery {
+                    filter: json!({}),
+                    limit: Some(5),
+                    ..Default::default()
+                })
+                .unwrap()
+                .len(),
+            5
+        );
+        drop(cached);
+        assert!(crate::sharding::cached_handle_for_test(dir.path(), "events").is_some());
+
+        let config = ShardedCompactionConfig {
+            min_open_bytes: 1024 * 1024,
+            min_dirty_rows: 1,
+            segment_gc_grace: Duration::from_secs(3600),
+        };
+        let mut cursor = 0usize;
+        assert_eq!(
+            maintain_sharded_columnar(&store, &config, &mut cursor).unwrap(),
+            Some("events".to_string())
+        );
+        assert!(
+            crate::sharding::cached_handle_for_test(dir.path(), "events").is_none(),
+            "maintenance must evict the daemon's cached sharded handle"
+        );
+
+        let fresh = crate::sharding::cached_sharded(dir.path(), "events").unwrap();
+        assert_eq!(
+            fresh.find_by_key("e-0001").unwrap().unwrap()["v"],
+            json!(999)
+        );
+        assert_eq!(
+            fresh
+                .find(&nonodb_core::FindQuery {
+                    filter: json!({}),
+                    limit: Some(5),
+                    ..Default::default()
+                })
+                .unwrap()
+                .len(),
+            5
+        );
+        assert_eq!(fresh.count(&json!({})).unwrap(), 120);
+        drop(fresh);
+        crate::sharding::invalidate_cached(dir.path(), "events");
         store.close();
     }
 

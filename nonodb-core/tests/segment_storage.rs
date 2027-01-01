@@ -1,5 +1,6 @@
 use nonodb_core::columnar::{Settings, Storage};
-use nonodb_core::{FindQuery, Store};
+use nonodb_core::heed::types::Bytes;
+use nonodb_core::{FindQuery, Store, META_DB};
 use serde_json::json;
 
 fn ensure_sidecar(store: &Store, coll: &str, spec: &serde_json::Value) {
@@ -368,6 +369,146 @@ fn segment_flush_names_stay_unique_across_collections_and_retirement() {
     assert_eq!(other.find_by_key("other-39").unwrap().unwrap()["v"], 39);
     assert!(store.verify_columnar_segments("docs").unwrap() >= 1);
     assert!(store.verify_columnar_segments("other").unwrap() >= 1);
+}
+
+#[test]
+fn flush_segment_bumps_generation_for_a_preflush_reader_snapshot() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = std::sync::Arc::new(Store::open(dir.path()).unwrap());
+    let settings = Settings {
+        storage: Storage::Segment,
+        bucket_max_docs: 16,
+        ..Settings::default()
+    };
+    {
+        let coll = store.create_columnar_collection("docs", &settings).unwrap();
+        for index in 0..40 {
+            coll.insert_one(json!({"_id": format!("id-{index:04}"), "v": index}))
+                .unwrap();
+        }
+    }
+    let reader_store = std::sync::Arc::clone(&store);
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+    let (go_tx, go_rx) = std::sync::mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        let rtxn = reader_store.read_txn().unwrap();
+        let pre = nonodb_core::columnar::find(
+            &rtxn,
+            reader_store.env(),
+            "docs",
+            &FindQuery {
+                limit: Some(10),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(pre.len(), 10);
+        ready_tx.send(()).unwrap();
+        go_rx.recv().unwrap();
+        // Repopulate the segment-reader cache from the pre-flush snapshot
+        // after flush cleared it, emulating a concurrent reader.
+        let stale = nonodb_core::columnar::find(
+            &rtxn,
+            reader_store.env(),
+            "docs",
+            &FindQuery {
+                limit: Some(10),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(stale.len(), 10);
+        drop(rtxn);
+
+        let rtxn = reader_store.read_txn().unwrap();
+        let post = nonodb_core::columnar::find(
+            &rtxn,
+            reader_store.env(),
+            "docs",
+            &FindQuery {
+                limit: Some(10),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            post.len(),
+            10,
+            "post-flush reader missed the flushed segment buckets"
+        );
+        let doc = nonodb_core::columnar::find_by_id(&rtxn, reader_store.env(), "docs", "id-0039")
+            .unwrap()
+            .expect("shifted document missing after flush");
+        assert_eq!(doc["v"], json!(39));
+        drop(rtxn);
+    });
+    ready_rx.recv().unwrap();
+    store.seal_columnar("docs").unwrap();
+    assert!(
+        std::fs::read_dir(dir.path().join("seg"))
+            .unwrap()
+            .next()
+            .is_some(),
+        "seal did not flush a segment file"
+    );
+    go_tx.send(()).unwrap();
+    reader.join().unwrap();
+}
+
+#[test]
+fn malformed_segment_retirement_timestamp_is_conservative() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let settings = Settings {
+        storage: Storage::Segment,
+        bucket_max_docs: 16,
+        ..Settings::default()
+    };
+    let coll = store.create_columnar_collection("docs", &settings).unwrap();
+    for index in 0..40 {
+        coll.insert_one(json!({"_id": format!("id-{index}"), "v": index}))
+            .unwrap();
+    }
+    store.seal_columnar("docs").unwrap();
+    let old_files: Vec<_> = std::fs::read_dir(dir.path().join("seg"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert!(!old_files.is_empty());
+    store.compact_columnar("docs").unwrap();
+    let old = &old_files[0];
+    let relative = old
+        .strip_prefix(dir.path())
+        .unwrap()
+        .to_string_lossy()
+        .replace('\\', "/");
+    {
+        let mut wtxn = store.write_txn().unwrap();
+        let meta = store
+            .env()
+            .create_database::<Bytes, Bytes>(&mut wtxn, Some(META_DB))
+            .unwrap();
+        meta.put(
+            &mut wtxn,
+            format!("seg-retired:{relative}").as_bytes(),
+            b"bad-timestamp",
+        )
+        .unwrap();
+        wtxn.commit().unwrap();
+    }
+    let kept = store
+        .gc_columnar_segments_older_than("docs", std::time::Duration::from_secs(3600))
+        .unwrap();
+    assert_eq!(kept, 0);
+    assert!(
+        old.exists(),
+        "malformed retirement metadata made a retired file immediately eligible"
+    );
+    let removed = store
+        .gc_columnar_segments_older_than("docs", std::time::Duration::ZERO)
+        .unwrap();
+    assert!(removed > 0);
+    assert!(!old.exists());
 }
 
 #[test]

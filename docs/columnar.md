@@ -307,8 +307,8 @@ Automatic maintenance covers sharded columnar collections as well as root-store
 columnar collections. The maintenance thread checks one collection per
 `NONODB_COLUMNAR_MAINTENANCE_INTERVAL_SECS` tick (default 60) and runs at most
 one compaction per tick, skipping when the foreground writer queue is busy or
-a shard lock is unavailable. A sharded collection is eligible when staging
-bytes are at least `NONODB_COLUMNAR_SHARDED_MIN_OPEN_BYTES` (default 1048576)
+a sharded collection cannot be opened. A sharded collection is eligible when
+staging bytes are at least `NONODB_COLUMNAR_SHARDED_MIN_OPEN_BYTES` (default 1048576)
 or at least 25% of its data bytes, or when pending dirty rows (tombstones plus
 update overlays) reach `NONODB_COLUMNAR_SHARDED_MIN_DIRTY_ROWS` (default 1024)
 or 10% of visible rows. Staging bytes are `open_bytes` minus `raw_bytes`:
@@ -499,8 +499,11 @@ parallel.
   (default 3600) counted from compaction retirement, not file mtime; `seg gc`
   remains the immediate offline path. The cache scope and segment-reader cache
   key include the persisted segment-registry generation, which is bumped on
-  every registry swap so a pre-compaction reader snapshot cannot repopulate a
-  stale cache entry for the new layout.
+  every registry mutation (segment flush, compaction swap, and missing-entry
+  GC) so a pre-mutation reader snapshot cannot repopulate a stale cache entry
+  for the new layout. Point and natural-order find caches also compare the
+  persisted segment generation, so a long-lived handle opened before another
+  handle compacted clears its stale buckets before reading.
 - Index definitions and graph/search sidecars consume additional space and are
   included in `storage_stats`. Columnar stats also report `id_bytes` (locator
   map), `logical_bytes` (encoded bucket payload plus id-map values), and

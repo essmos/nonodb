@@ -1916,6 +1916,14 @@ pub(crate) fn invalidate_cached(root: &Path, coll: &str) {
     invalidate_sharded(root, coll);
 }
 
+#[cfg(test)]
+pub(crate) fn cached_handle_for_test(root: &Path, coll: &str) -> Option<Arc<ShardedCollection>> {
+    collection_cache()
+        .lock()
+        .ok()
+        .and_then(|cache| cache.get(&cache_key(root, coll)).cloned())
+}
+
 /// Evicts and closes the cached shard handle for one logical collection.
 ///
 /// Replication replaces shard files out of band. Removing only the cache entry
@@ -3541,7 +3549,11 @@ fn try_execute_inner(
             })));
         }
         let version = catalog.version;
-        let rows = collection.compact()?;
+        let compacted = collection.compact();
+        // Explicit compaction mutates per-shard segment layouts; evict the
+        // cached handle even on a partial failure so later reads start fresh.
+        invalidate_cached(store.env().path(), coll);
+        let rows = compacted?;
         return Ok(Some(json!({
             "coll": coll,
             "rows": rows,

@@ -241,6 +241,12 @@ fn segment_generation(db: &Database<Bytes, Bytes>, txn: &RoTxn<'_>) -> Result<u6
     Ok(u64::from_be_bytes(bytes))
 }
 
+fn bump_segment_generation(db: &Database<Bytes, Bytes>, wtxn: &mut RwTxn<'_>) -> Result<()> {
+    let next = segment_generation(db, &*wtxn)?.saturating_add(1);
+    db.put(&mut *wtxn, &[KEY_SEG_GEN][..], &next.to_be_bytes())?;
+    Ok(())
+}
+
 fn cache_scope_for(env: &Env, name: &str, generation: u64) -> u64 {
     // Every shard uses the same logical collection name (`docs`). The decoded
     // bucket cache must therefore include the environment identity, otherwise
@@ -386,10 +392,11 @@ impl SegmentBuckets {
         db: &Database<Bytes, Bytes>,
         txn: &RoTxn<'_>,
     ) -> Result<std::sync::Arc<Self>> {
-        // Registry changes clear this cache explicitly and bump the persisted
-        // generation. A key with the full LMDB entry count would reopen every
-        // segment after each insert/delete; the generation only changes when
-        // the registry is swapped, so stale readers cannot alias new buckets.
+        // Registry mutations clear this cache explicitly and bump the persisted
+        // generation (segment flush, compaction swap, and registry GC). A key
+        // with the full LMDB entry count would reopen every segment after each
+        // insert/delete; the generation changes only on registry mutations, so
+        // stale readers cannot alias new buckets.
         let generation = segment_generation(db, txn)?;
         let key = format!("{:p}:{}:{}:{generation}", env, env.path().display(), name);
         if let Ok(cache) = segment_reader_cache().lock() {
@@ -4109,6 +4116,7 @@ fn flush_segment_pending(
     let encoded = bincode::serialize(&record)
         .map_err(|error| Error::Query(format!("segment registry encode: {error}")))?;
     stats_put(db, &mut *wtxn, &segment_key(first), &encoded)?;
+    bump_segment_generation(db, wtxn)?;
     for (bucket, _, _) in &pending.bodies {
         stats_delete(db, &mut *wtxn, &bucket_key(*bucket))?;
     }
@@ -4757,6 +4765,7 @@ fn segment_gc_scan(
     }
     let mut other_names = Vec::new();
     let mut retired_at = HashMap::new();
+    let now_nanos = now_unix_nanos();
     if let Some(meta) = env.open_database::<Bytes, Bytes>(rtxn, Some(crate::store::META_DB))? {
         for item in meta.iter(rtxn)? {
             let (key, _) = item?;
@@ -4776,10 +4785,12 @@ fn segment_gc_scan(
             let Ok(relative) = std::str::from_utf8(relative) else {
                 continue;
             };
+            // Malformed retirement metadata must be conservative: treat the
+            // file as retired now so a grace period still protects readers.
             let at = if value.len() == 16 {
                 u128::from_be_bytes(value.try_into().expect("16 bytes"))
             } else {
-                0
+                now_nanos
             };
             retired_at.insert(relative.to_string(), at);
         }
@@ -4802,7 +4813,6 @@ fn segment_gc_scan(
     }
     let seg_dir = env.path().join("seg");
     let now = std::time::SystemTime::now();
-    let now_nanos = now_unix_nanos();
     let mut present = std::collections::HashSet::new();
     let mut unlink = Vec::new();
     let mut stale_retired = Vec::new();
@@ -4876,6 +4886,9 @@ pub fn gc_segment_orphans_older_than(
     let mut dropped = scan.missing.len();
     for key in &scan.missing {
         stats_delete(&db, &mut *wtxn, key)?;
+    }
+    if !scan.missing.is_empty() {
+        bump_segment_generation(&db, wtxn)?;
     }
     let mut retire_delete = scan.stale_retired;
     for (path, retire_key) in &scan.unlink {
@@ -5098,7 +5111,7 @@ impl PointBucketCache {
         self.missing.insert(id.to_string());
     }
 
-    /// Drops decoded buckets when the store changed.
+    /// Drops decoded buckets when the persisted segment generation changed.
     pub fn ensure_generation(&mut self, generation: u64) {
         if self.generation != generation {
             self.clear();
@@ -5216,7 +5229,9 @@ pub fn find_by_id_cached(
     let Some(db) = env.open_database::<Bytes, Bytes>(rtxn, Some(&db_name(name)))? else {
         return Ok(None);
     };
-    let scope = cache_scope(env, name, &db, rtxn)?;
+    let persisted_generation = segment_generation(&db, rtxn)?;
+    cache.ensure_generation(persisted_generation);
+    let scope = cache_scope_for(env, name, persisted_generation);
     if cache.missing.contains(id) {
         return Ok(None);
     }
@@ -11131,6 +11146,7 @@ const FIND_CACHE_BUCKETS: usize = 24;
 #[derive(Default)]
 pub struct FindBucketCache {
     generation: u64,
+    segment_generation: u64,
     buckets: Vec<(u64, Vec<Value>, bool)>,
 }
 
@@ -11339,8 +11355,10 @@ pub fn find_natural_limit_cached(
     {
         return Ok(None);
     }
-    if cache.generation != generation {
+    let persisted_generation = segment_generation(&db, rtxn)?;
+    if cache.generation != generation || cache.segment_generation != persisted_generation {
         cache.generation = generation;
+        cache.segment_generation = persisted_generation;
         cache.buckets.clear();
     }
     let mut skip = query.skip;
@@ -14226,6 +14244,61 @@ mod tests {
             .unwrap();
         assert_eq!(coll.find_by_key("doc-new").unwrap().unwrap()["v"], 3003);
         assert_eq!(coll.count(&json!({})).unwrap(), 200);
+    }
+
+    #[test]
+    fn segment_registry_mutations_bump_persisted_generation() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let settings = Settings {
+            bucket_max_docs: 16,
+            ..Default::default()
+        };
+        let coll = store.create_columnar_collection("docs", &settings).unwrap();
+        let read_gen = || {
+            let rtxn = store.read_txn().unwrap();
+            let db = store
+                .env()
+                .open_database::<Bytes, Bytes>(&rtxn, Some(&db_name("docs")))
+                .unwrap()
+                .unwrap();
+            segment_generation(&db, &rtxn).unwrap()
+        };
+        assert_eq!(read_gen(), 0);
+        for index in 0..40 {
+            coll.insert_one(json!({"_id": format!("id-{index}"), "v": index}))
+                .unwrap();
+        }
+        store.seal_columnar("docs").unwrap();
+        let after_flush = read_gen();
+        assert!(
+            after_flush > 0,
+            "flush_segment_pending must bump the persisted generation"
+        );
+        let segment_path = {
+            let rtxn = store.read_txn().unwrap();
+            let db = store
+                .env()
+                .open_database::<Bytes, Bytes>(&rtxn, Some(&db_name("docs")))
+                .unwrap()
+                .unwrap();
+            let (_, raw) = db
+                .prefix_iter(&rtxn, &[KEY_SEG][..])
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap();
+            let record: SegmentRecord = bincode::deserialize(raw).unwrap();
+            store.env().path().join(record.path)
+        };
+        std::fs::remove_file(&segment_path).unwrap();
+        let dropped = store.gc_columnar_segments("docs").unwrap();
+        assert!(dropped >= 1);
+        let after_gc = read_gen();
+        assert!(
+            after_gc > after_flush,
+            "dropping a missing registry entry must bump the persisted generation"
+        );
     }
 
     #[test]
