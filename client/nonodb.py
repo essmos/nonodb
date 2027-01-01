@@ -14,7 +14,7 @@ in the daemon. Reuse one instance per process (uvicorn worker).
 
 from __future__ import annotations
 
-__version__ = "0.39.0rc8"
+__version__ = "0.39.0rc9"
 
 import asyncio
 import json
