@@ -597,3 +597,180 @@ fn active_watch_request_defers_online_compaction_and_idle_default_compacts() {
         },
     );
 }
+
+#[test]
+fn compact_collection_http_reencodes_sharded_staging_buckets() {
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("data");
+    let database = data.join("default");
+    std::fs::create_dir_all(&database).unwrap();
+    let options = nonodb_core::shard::ShardOptions {
+        shards: 2,
+        map_size: 64 * 1024 * 1024,
+        ..Default::default()
+    };
+    let events =
+        nonodb_core::shard::ShardedCollection::create(&database, "events", options).unwrap();
+    let docs: Vec<Value> = (0..320)
+        .map(|index| json!({"_id": format!("ev-{index:04}"), "v": index}))
+        .collect();
+    events.insert_many(&docs).unwrap();
+    let before = events.stats().unwrap();
+    assert!(
+        before.open_bytes > 0,
+        "insert_many did not stage: {before:?}"
+    );
+    events.close();
+    let catalog = nonodb_core::shard::read_catalog(&database.join("events")).unwrap();
+    let store = nonodb_core::Store::open(&database).unwrap();
+    store.register_sharded("events", &catalog).unwrap();
+    store.close();
+
+    let sock = root.path().join("nonodb.sock");
+    let daemon = start_daemon(
+        &data,
+        &sock,
+        &[
+            ("NONODB_COLUMNAR_MAINTENANCE_INTERVAL_SECS", "3600"),
+            ("NONODB_MAINTENANCE_INTERVAL_MS", "60000"),
+            ("NONODB_REBUILD_SEARCH_STATS", "off"),
+            ("NONODB_STREAM_PRUNE_INTERVAL", "0"),
+        ],
+    );
+    let response = uds_request(
+        &sock,
+        "POST",
+        "/v1/exec",
+        Some(&json!({"op": "compact_collection", "coll": "events"})),
+        Duration::from_secs(60),
+    );
+    assert_eq!(
+        response.status,
+        200,
+        "compact_collection failed: {}",
+        response.text()
+    );
+    let body = response.json();
+    assert_eq!(body["ok"], json!(true), "{}", response.text());
+    assert_eq!(body["result"]["coll"], json!("events"));
+    assert_eq!(body["result"]["rows"], json!(320));
+    assert_eq!(body["result"]["sharded"], json!(true));
+    drop(daemon);
+
+    let reopened = nonodb_core::shard::ShardedCollection::open(&database, "events").unwrap();
+    let after = reopened.stats().unwrap();
+    assert_eq!(after.rows, 320);
+    assert_eq!(after.open_bytes, 0, "shards were not finalized: {after:?}");
+    assert_eq!(
+        reopened.find_by_key("ev-0123").unwrap().unwrap()["v"],
+        json!(123)
+    );
+    reopened.close();
+}
+
+#[test]
+fn compact_collection_http_requires_admin_scope() {
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("data");
+    let database = data.join("default");
+    std::fs::create_dir_all(&database).unwrap();
+    {
+        let events = nonodb_core::shard::ShardedCollection::create(
+            &database,
+            "events",
+            nonodb_core::shard::ShardOptions {
+                shards: 2,
+                map_size: 32 * 1024 * 1024,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        events.insert_one(json!({"_id": "a", "v": 1})).unwrap();
+        drop(events);
+        let catalog = nonodb_core::shard::read_catalog(&database.join("events")).unwrap();
+        let store = nonodb_core::Store::open(&database).unwrap();
+        store.register_sharded("events", &catalog).unwrap();
+        store.close();
+    }
+
+    let auth_path = root.path().join("auth.json");
+    let (writer_kid, writer_token, writer_hash) =
+        nonodb_auth::generate_token(Some("writer")).unwrap();
+    let (admin_kid, admin_token, admin_hash) = nonodb_auth::generate_token(Some("admin")).unwrap();
+    let mut auth_file = nonodb_auth::AuthFile::empty();
+    auth_file.principals.insert(
+        "writer".to_string(),
+        nonodb_auth::PrincipalDef {
+            scopes: vec!["write:events".to_string()],
+        },
+    );
+    auth_file.principals.insert(
+        "admin".to_string(),
+        nonodb_auth::PrincipalDef {
+            scopes: vec!["*:*".to_string()],
+        },
+    );
+    for (kid, principal, hash) in [
+        (writer_kid, "writer", writer_hash),
+        (admin_kid, "admin", admin_hash),
+    ] {
+        auth_file.tokens.push(nonodb_auth::TokenEntry {
+            kid,
+            sha256: hash,
+            principal: principal.to_string(),
+            disabled: false,
+        });
+    }
+    nonodb_auth::save_atomic(&auth_path, &auth_file).unwrap();
+
+    let port = free_port();
+    let addr = format!("127.0.0.1:{port}");
+    let sock = root.path().join("nonodb.sock");
+    let auth_path_str = auth_path.to_string_lossy().to_string();
+    let _daemon = start_daemon(
+        &data,
+        &sock,
+        &[
+            ("NONODB_TCP", addr.as_str()),
+            ("NONODB_AUTH_FILE", auth_path_str.as_str()),
+            ("NONODB_REBUILD_SEARCH_STATS", "off"),
+            ("NONODB_STREAM_PRUNE_INTERVAL", "0"),
+            ("NONODB_COLUMNAR_MAINTENANCE_INTERVAL_SECS", "3600"),
+            ("NONODB_MAINTENANCE_INTERVAL_MS", "60000"),
+        ],
+    );
+    wait_until(Duration::from_secs(10), "TCP listener", || {
+        TcpStream::connect(&addr).is_ok()
+    });
+
+    let compact = json!({"op": "compact_collection", "coll": "events"});
+    let denied = tcp_request(
+        &addr,
+        "POST",
+        "/default/v1/exec",
+        Some(&compact),
+        Some(&writer_token),
+    );
+    assert_eq!(
+        denied.status,
+        403,
+        "writer must not compact without admin scope: {}",
+        denied.text()
+    );
+    assert_eq!(denied.json()["error"]["code"], "forbidden");
+
+    let allowed = tcp_request(
+        &addr,
+        "POST",
+        "/default/v1/exec",
+        Some(&compact),
+        Some(&admin_token),
+    );
+    assert_eq!(
+        allowed.status,
+        200,
+        "admin compact failed: {}",
+        allowed.text()
+    );
+    assert_eq!(allowed.json()["result"]["rows"], json!(1));
+}

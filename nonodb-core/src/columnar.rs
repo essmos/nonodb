@@ -57,6 +57,8 @@ const KEY_HAS_DELETED: u8 = 0x0d;
 const KEY_ALL_GUARDS: u8 = 0x0e;
 const KEY_SEG: u8 = 0x0f;
 const KEY_BLOOM: u8 = 0x10;
+const KEY_SEG_GEN: u8 = 0x11;
+const SEG_RETIRED_PREFIX: &str = "seg-retired:";
 
 const DEFAULT_BUCKET_MAX_DOCS: usize = 512;
 const DEFAULT_BUCKET_MAX_BYTES: usize = 512 * 1024;
@@ -229,18 +231,41 @@ fn fnv1a64(bytes: &[u8]) -> u64 {
     hash
 }
 
-fn cache_scope(env: &Env, name: &str) -> u64 {
+fn segment_generation(db: &Database<Bytes, Bytes>, txn: &RoTxn<'_>) -> Result<u64> {
+    let Some(raw) = db.get(txn, &[KEY_SEG_GEN][..])? else {
+        return Ok(0);
+    };
+    let bytes: [u8; 8] = raw
+        .try_into()
+        .map_err(|_| corrupt("malformed segment generation"))?;
+    Ok(u64::from_be_bytes(bytes))
+}
+
+fn bump_segment_generation(db: &Database<Bytes, Bytes>, wtxn: &mut RwTxn<'_>) -> Result<()> {
+    let next = segment_generation(db, &*wtxn)?.saturating_add(1);
+    db.put(&mut *wtxn, &[KEY_SEG_GEN][..], &next.to_be_bytes())?;
+    Ok(())
+}
+
+fn cache_scope_for(env: &Env, name: &str, generation: u64) -> u64 {
     // Every shard uses the same logical collection name (`docs`). The decoded
     // bucket cache must therefore include the environment identity, otherwise
     // concurrent shard reads share rows by bucket number. Use the env pointer
     // plus its path (not `env_identity`, which stats data.mdb on every row
-    // lookup) so point/index reads stay on the fast path.
+    // lookup) so point/index reads stay on the fast path. The segment registry
+    // generation salts the scope so a reader holding an older LMDB snapshot can
+    // never repopulate a cache key used by the post-compaction layout.
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     (env as *const Env as usize).hash(&mut hasher);
     env.path().hash(&mut hasher);
     name.hash(&mut hasher);
+    generation.hash(&mut hasher);
     hasher.finish()
+}
+
+fn cache_scope(env: &Env, name: &str, db: &Database<Bytes, Bytes>, txn: &RoTxn<'_>) -> Result<u64> {
+    Ok(cache_scope_for(env, name, segment_generation(db, txn)?))
 }
 
 fn bucket_key(id: u64) -> Vec<u8> {
@@ -367,9 +392,13 @@ impl SegmentBuckets {
         db: &Database<Bytes, Bytes>,
         txn: &RoTxn<'_>,
     ) -> Result<std::sync::Arc<Self>> {
-        // Registry changes clear this cache explicitly. A key with the full
-        // LMDB entry count would reopen every segment after each insert/delete.
-        let key = format!("{:p}:{}:{}", env, env.path().display(), name);
+        // Registry mutations clear this cache explicitly and bump the persisted
+        // generation (segment flush, compaction swap, and registry GC). A key
+        // with the full LMDB entry count would reopen every segment after each
+        // insert/delete; the generation changes only on registry mutations, so
+        // stale readers cannot alias new buckets.
+        let generation = segment_generation(db, txn)?;
+        let key = format!("{:p}:{}:{}:{generation}", env, env.path().display(), name);
         if let Ok(cache) = segment_reader_cache().lock() {
             if let Some(cached) = cache.get(&key) {
                 return Ok(std::sync::Arc::clone(cached));
@@ -2859,7 +2888,7 @@ fn matching_located_filter(
     let Some(db) = env.open_database::<Bytes, Bytes>(rtxn, Some(&db_name(name)))? else {
         return Ok(Some(Vec::new()));
     };
-    let scope = cache_scope(env, name);
+    let scope = cache_scope(env, name, &db, rtxn)?;
     if let Some(locators) = locate_filter_sealed(rtxn, env, name, filter)? {
         use std::collections::HashMap;
         let mut grouped: HashMap<u64, Vec<(usize, Locator)>> = HashMap::new();
@@ -3285,7 +3314,6 @@ fn existing_batch_entries_txn(
 }
 
 fn existing_batch_entries(env: &Env, name: &str, ids: &[String]) -> Result<Vec<BatchIdCheck>> {
-    let cache_key = cache_scope(env, name);
     let sequential = || -> Result<Vec<BatchIdCheck>> {
         let rtxn = env.read_txn()?;
         let Some(db) = env.open_database::<Bytes, Bytes>(&rtxn, Some(&db_name(name)))? else {
@@ -3294,6 +3322,7 @@ fn existing_batch_entries(env: &Env, name: &str, ids: &[String]) -> Result<Vec<B
                 .map(|id| (fnv1a64(id.as_bytes()), Vec::new(), false))
                 .collect());
         };
+        let cache_key = cache_scope(env, name, &db, &rtxn)?;
         let all_guarded = all_guarded(&db, &rtxn)?;
         let mut out = Vec::with_capacity(ids.len());
         for id in ids {
@@ -3353,6 +3382,7 @@ fn existing_batch_entries(env: &Env, name: &str, ids: &[String]) -> Result<Vec<B
                         .map(|id| (fnv1a64(id.as_bytes()), Vec::new(), false))
                         .collect());
                 };
+                let cache_key = cache_scope(env, name, &db, &rtxn)?;
                 let all_guarded = all_guarded(&db, &rtxn)?;
                 let mut out = Vec::with_capacity(end - start);
                 for id in &ids[start..end] {
@@ -3459,7 +3489,14 @@ pub(crate) fn insert_batch_borrowed(
     let checks = if trusted_inserts() {
         trusted_batch_checks(&ids)
     } else {
-        existing_batch_entries_txn(env, name, cache_scope(env, name), &*wtxn, &db, &ids)?
+        existing_batch_entries_txn(
+            env,
+            name,
+            cache_scope(env, name, &db, &*wtxn)?,
+            &*wtxn,
+            &db,
+            &ids,
+        )?
     };
     let mut seen = std::collections::HashSet::with_capacity(ids.len());
     for (id, (_, entries, duplicate)) in ids.iter().zip(checks) {
@@ -3551,6 +3588,15 @@ pub(crate) fn insert_batch_borrowed(
     Ok(Some(ids))
 }
 
+/// Decides how a batch is staged before sealing. `NONODB_COLUMNAR_DEFER_SEAL`
+/// always forces the raw row-oriented bucket; otherwise the default is raw
+/// staging and `NONODB_COLUMNAR_COMPACT_BATCH=1` opts into the compact/sealed
+/// encoder path.
+fn batch_staging_flags(defer_seal: bool, compact_batch: bool) -> (bool, bool) {
+    let force_raw = defer_seal;
+    (force_raw, force_raw || !compact_batch)
+}
+
 pub fn insert_batch(
     wtxn: &mut RwTxn<'_>,
     env: &Env,
@@ -3585,8 +3631,7 @@ pub fn insert_batch(
         .ok()
         .as_deref()
         .is_some_and(|value| matches!(value, "1" | "true" | "yes" | "on"));
-    let force_raw = defer_seal || compact_batch;
-    let mut raw_batch = force_raw || !compact_batch;
+    let (force_raw, mut raw_batch) = batch_staging_flags(defer_seal, compact_batch);
     let mut direct_batch = false;
     let mut precomputed_encoded: Option<Vec<Vec<u8>>> = None;
     if !force_raw {
@@ -3621,7 +3666,14 @@ pub fn insert_batch(
             let checks = if trusted_inserts() {
                 trusted_batch_checks(&ids)
             } else {
-                existing_batch_entries_txn(env, name, cache_scope(env, name), &*wtxn, &db, &ids)?
+                existing_batch_entries_txn(
+                    env,
+                    name,
+                    cache_scope(env, name, &db, &*wtxn)?,
+                    &*wtxn,
+                    &db,
+                    &ids,
+                )?
             };
             let mut seen = std::collections::HashSet::with_capacity(ids.len());
             for (id, (_, _, duplicate)) in ids.iter().zip(checks) {
@@ -3991,6 +4043,16 @@ fn pending_threshold() -> (usize, u64) {
     (buckets, bytes)
 }
 
+fn segment_nonce() -> u128 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let time = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|value| value.as_nanos())
+        .unwrap_or(0);
+    let seq = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    (time << 16) | u128::from(seq & 0xffff)
+}
+
 fn flush_segment_pending(
     wtxn: &mut RwTxn<'_>,
     env: &Env,
@@ -4018,7 +4080,9 @@ fn flush_segment_pending(
     }
     let first = pending.bodies.first().expect("non-empty").0;
     let last = pending.bodies.last().expect("non-empty").0;
-    let relative = format!("seg/{first:010x}-{last:010x}.seg");
+    // Include a nonce so a later flush cannot overwrite a file that a
+    // pre-compaction reader still references after the registry moved on.
+    let relative = format!("seg/{first:010x}-{last:010x}-{:x}.seg", segment_nonce());
     let absolute = env.path().join(&relative);
     let header = SegmentHeader {
         coll_id: fnv1a64(name.as_bytes()) as u32,
@@ -4052,6 +4116,7 @@ fn flush_segment_pending(
     let encoded = bincode::serialize(&record)
         .map_err(|error| Error::Query(format!("segment registry encode: {error}")))?;
     stats_put(db, &mut *wtxn, &segment_key(first), &encoded)?;
+    bump_segment_generation(db, wtxn)?;
     for (bucket, _, _) in &pending.bodies {
         stats_delete(db, &mut *wtxn, &bucket_key(*bucket))?;
     }
@@ -4163,84 +4228,438 @@ pub fn migrate_to_segments(
     Ok(moved)
 }
 
-/// Rewrites each registered segment independently, then updates its registry
-/// entry. The old files are returned for deletion after the caller commits.
+const SEGMENT_COMPACT_BUCKETS_PER_FILE: u32 = 256;
+
+struct SegmentCompactSink<'a> {
+    env: &'a Env,
+    settings: &'a Settings,
+    coll_id: u32,
+    tmp_db: &'a Database<Bytes, Bytes>,
+    ids_db: &'a Database<Bytes, Bytes>,
+    nonce: u128,
+    writer: Option<SegmentWriter>,
+    current_relative: Option<String>,
+    writer_buckets: u32,
+    next_bucket: u64,
+    segments: Vec<SegmentRecord>,
+    open_docs: Vec<Map<String, Value>>,
+    open_ids: Vec<String>,
+    open_bytes: usize,
+    rows: usize,
+    has_raw: bool,
+}
+
+impl SegmentCompactSink<'_> {
+    fn ensure_writer(&mut self) -> Result<()> {
+        if self.writer.is_some() {
+            return Ok(());
+        }
+        let part = self.segments.len();
+        let relative = format!("seg/compact-{:x}-{part:04}.seg", self.nonce);
+        let absolute = self.env.path().join(&relative);
+        let header = SegmentHeader {
+            coll_id: self.coll_id,
+            shard_id: 0,
+            first_bucket: 0,
+            last_bucket: 0,
+            bucket_count: 0,
+            row_count: 0,
+            created_unix: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|value| value.as_secs())
+                .unwrap_or(0),
+            codec: segment_codec(self.settings.storage),
+        };
+        self.writer = Some(SegmentWriter::create(&absolute, header)?);
+        self.current_relative = Some(relative);
+        Ok(())
+    }
+
+    fn finish_writer(&mut self) -> Result<()> {
+        let Some(writer) = self.writer.take() else {
+            return Ok(());
+        };
+        let relative = self
+            .current_relative
+            .take()
+            .ok_or_else(|| corrupt("segment writer has no path"))?;
+        let info = writer.finish()?;
+        self.segments.push(SegmentRecord {
+            path: relative,
+            first_bucket: info.header.first_bucket,
+            last_bucket: info.header.last_bucket,
+            row_count: info.header.row_count,
+            bytes: info.body_bytes,
+        });
+        self.writer_buckets = 0;
+        Ok(())
+    }
+
+    fn flush_bucket(&mut self, wtxn: &mut RwTxn<'_>) -> Result<()> {
+        if self.open_docs.is_empty() {
+            return Ok(());
+        }
+        self.ensure_writer()?;
+        let bucket = self.next_bucket;
+        let payload = encode_bucket_compact(&self.open_docs, self.settings)?;
+        let rows = self.open_docs.len() as u32;
+        write_bucket_bloom(self.tmp_db, wtxn, bucket, &self.open_docs)?;
+        let (min_ts, max_ts, min_key, max_key) = segment_bucket_meta(&payload);
+        self.writer
+            .as_mut()
+            .expect("writer created above")
+            .append(bucket, rows, &payload, min_ts, max_ts, min_key, max_key)?;
+        for (row, id) in self.open_ids.iter().enumerate() {
+            let locator = (bucket, row as u32);
+            let encoded_locator = encode_raw_locator(locator);
+            stats_put(self.tmp_db, &mut *wtxn, &guard_key(id), &encoded_locator)?;
+            self.ids_db.put(
+                &mut *wtxn,
+                &compact_id_tmp_key(fnv1a64(id.as_bytes()), id),
+                &encoded_locator,
+            )?;
+        }
+        self.rows = self.rows.saturating_add(self.open_docs.len());
+        self.next_bucket = bucket.saturating_add(1);
+        self.writer_buckets = self.writer_buckets.saturating_add(1);
+        self.open_docs.clear();
+        self.open_ids.clear();
+        self.open_bytes = 0;
+        if self.writer_buckets >= SEGMENT_COMPACT_BUCKETS_PER_FILE {
+            self.finish_writer()?;
+        }
+        Ok(())
+    }
+
+    fn add(&mut self, wtxn: &mut RwTxn<'_>, doc: Map<String, Value>) -> Result<()> {
+        let id = doc_id(&doc)?;
+        let encoded = serde_json::to_vec(&doc)?;
+        if encoded.len() >= RAW_ROW_THRESHOLD {
+            self.flush_bucket(wtxn)?;
+            let raw_bucket = fnv1a64(id.as_bytes()) | RAW_BUCKET_BIT;
+            stats_put(self.tmp_db, &mut *wtxn, &raw_doc_key(raw_bucket), &encoded)?;
+            let locator = (raw_bucket, 0);
+            stats_put(
+                self.tmp_db,
+                &mut *wtxn,
+                &guard_key(&id),
+                &encode_raw_locator(locator),
+            )?;
+            self.has_raw = true;
+            self.rows = self.rows.saturating_add(1);
+            return Ok(());
+        }
+        if !self.open_docs.is_empty()
+            && (self.open_docs.len() >= self.settings.bucket_max_docs
+                || self
+                    .open_bytes
+                    .saturating_add(encoded.len())
+                    .gt(&self.settings.bucket_max_bytes))
+        {
+            self.flush_bucket(wtxn)?;
+        }
+        self.open_bytes = self.open_bytes.saturating_add(encoded.len());
+        self.open_docs.push(doc);
+        self.open_ids.push(id);
+        Ok(())
+    }
+
+    fn finish(&mut self, wtxn: &mut RwTxn<'_>) -> Result<()> {
+        self.flush_bucket(wtxn)?;
+        self.finish_writer()
+    }
+}
+
+/// Rewrites every visible row of a segment-backed columnar collection into
+/// fresh compact segment files.
+///
+/// All sources are folded in one pass: LMDB buckets and open/raw staging rows,
+/// immutable `.seg` buckets, update overlays, and tombstones. The replacement
+/// segment files are written and fsynced before the LMDB registry is swapped in
+/// a single write transaction, so a crash or rollback leaves the previous state
+/// readable and only leaves unreferenced files for `gc_segment_orphans`.
+/// The obsolete segment files are recorded as retired and returned for later
+/// GC (`gc_segment_orphans_older_than`); they are not unlinked here because a
+/// concurrent reader may still hold an older LMDB snapshot naming the old
+/// registry.
 pub fn compact_segments(
     wtxn: &mut RwTxn<'_>,
     env: &Env,
     name: &str,
     settings: &Settings,
-) -> Result<Vec<std::path::PathBuf>> {
+) -> Result<(usize, Vec<std::path::PathBuf>)> {
+    // Compaction renumbers buckets and replaces the open tail. Drop every
+    // process-local cache that could still point at pre-compaction locators
+    // before reading and again after the registry swap.
+    clear_decoded_bucket_cache();
+    clear_cached_open_tail(env, name);
     let Some(db) = env.open_database::<Bytes, Bytes>(wtxn, Some(&db_name(name)))? else {
-        return Ok(Vec::new());
+        return Ok((0, Vec::new()));
     };
-    failpoint("compact_before_clear")?;
-    let mut records = Vec::new();
+    // Any sealed bucket still buffered for this collection must join the old
+    // registry before it is read, or a later flush could resurrect stale
+    // buckets after the rewrite.
+    flush_segment_pending(wtxn, env, name, &db, settings, true)?;
+    let next_generation = segment_generation(&db, &*wtxn)?.saturating_add(1);
+
+    let mut old_paths = Vec::new();
     for item in db.prefix_iter(&*wtxn, &[KEY_SEG][..])? {
-        let (key, raw) = item?;
+        let (_, raw) = item?;
         let record: SegmentRecord = bincode::deserialize(raw)
             .map_err(|error| Error::Query(format!("segment registry: {error}")))?;
-        records.push((key.to_vec(), record));
+        old_paths.push(env.path().join(&record.path));
     }
-    let mut old_paths = Vec::new();
-    for (key, record) in records {
-        let old_path = env.path().join(&record.path);
-        let reader = SegmentReader::open(&old_path)?;
-        let nonce = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|value| value.as_nanos())
-            .unwrap_or(0);
-        let relative = format!(
-            "seg/{:010x}-{:010x}.compact-{nonce}.seg",
-            record.first_bucket, record.last_bucket
-        );
-        let new_path = env.path().join(&relative);
-        let header = SegmentHeader {
-            coll_id: reader.header().coll_id,
-            shard_id: reader.header().shard_id,
-            first_bucket: record.first_bucket,
-            last_bucket: record.last_bucket,
-            bucket_count: reader.entries().len() as u32,
-            row_count: reader.header().row_count,
-            created_unix: std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|value| value.as_secs())
-                .unwrap_or(0),
-            codec: segment_codec(settings.storage),
-        };
-        let mut writer = SegmentWriter::create(&new_path, header)?;
-        for entry in reader.entries() {
-            let body = reader
-                .read_bucket(entry.bucket_id)?
-                .ok_or_else(|| Error::Query("segment bucket disappeared during compact".into()))?;
-            let (min_ts, max_ts, min_key, max_key) = segment_bucket_meta(&body);
-            writer.append(
-                entry.bucket_id,
-                entry.rows,
-                &body,
-                min_ts,
-                max_ts,
-                min_key,
-                max_key,
-            )?;
+
+    let tmp_name = format!("{}__compact_tmp", db_name(name));
+    let ids_name = format!("{}__compact_ids", db_name(name));
+    let tmp_db = env.create_database::<Bytes, Bytes>(wtxn, Some(&tmp_name))?;
+    let ids_db = env.create_database::<Bytes, Bytes>(wtxn, Some(&ids_name))?;
+    tmp_db.clear(&mut *wtxn)?;
+    ids_db.clear(&mut *wtxn)?;
+
+    let mut overlays: HashMap<Locator, Map<String, Value>> = HashMap::new();
+    let mut deleted: HashSet<Locator> = HashSet::new();
+    for item in db.iter(&*wtxn)? {
+        let (key, value) = item?;
+        match key.first() {
+            Some(&KEY_OVERLAY) => {
+                if let Some(locator) = key_locator(key) {
+                    overlays.insert(locator, serde_json::from_slice(value)?);
+                }
+            }
+            Some(&KEY_DELETED) => {
+                if let Some(locator) = key_locator(key) {
+                    deleted.insert(locator);
+                }
+            }
+            _ => {}
         }
-        let info = writer.finish()?;
-        let next = SegmentRecord {
-            path: relative,
-            first_bucket: record.first_bucket,
-            last_bucket: record.last_bucket,
-            row_count: info.header.row_count,
-            bytes: info.body_bytes,
-        };
-        let encoded = bincode::serialize(&next)
-            .map_err(|error| Error::Query(format!("segment registry encode: {error}")))?;
-        stats_put(&db, &mut *wtxn, &key, &encoded)?;
-        old_paths.push(old_path);
     }
+
+    let mut bucket_ids = Vec::new();
+    let mut open_keys = Vec::new();
+    for item in db.iter(&*wtxn)? {
+        let (key, _) = item?;
+        match key.first() {
+            Some(&KEY_BUCKET) if key.len() == 9 => {
+                bucket_ids.push(u64::from_be_bytes(key[1..9].try_into().expect("8 bytes")));
+            }
+            Some(&KEY_OPEN_ROW) | Some(&KEY_OPEN_DOC) | Some(&KEY_RAW_DOC) => {
+                open_keys.push(key.to_vec());
+            }
+            _ => {}
+        }
+    }
+    {
+        let source = bucket_source(env, name, &db, &*wtxn)?;
+        bucket_ids.extend(source.segments.keys());
+    }
+    bucket_ids.sort_unstable();
+    bucket_ids.dedup();
+
+    let nonce = segment_nonce();
+    let mut sink = SegmentCompactSink {
+        env,
+        settings,
+        coll_id: fnv1a64(name.as_bytes()) as u32,
+        tmp_db: &tmp_db,
+        ids_db: &ids_db,
+        nonce,
+        writer: None,
+        current_relative: None,
+        writer_buckets: 0,
+        next_bucket: 1,
+        segments: Vec::new(),
+        open_docs: Vec::new(),
+        open_ids: Vec::new(),
+        open_bytes: 0,
+        rows: 0,
+        has_raw: false,
+    };
+
+    // Read small waves of source buckets while borrowing the write transaction
+    // immutably, then release the reader before mutating the temporary database.
+    for chunk in bucket_ids.chunks(16) {
+        let mut payloads = Vec::with_capacity(chunk.len());
+        {
+            let source = bucket_source(env, name, &db, &*wtxn)?;
+            for bucket in chunk {
+                if let Some(payload) = source.get_bucket(*bucket)? {
+                    payloads.push((*bucket, payload.into_owned()));
+                }
+            }
+        }
+        for (bucket, payload) in payloads {
+            let docs = decode_bucket(&payload)?;
+            for (row, doc) in docs.into_iter().enumerate() {
+                let locator = (bucket, row as u32);
+                if deleted.contains(&locator) {
+                    continue;
+                }
+                let doc = overlays.remove(&locator).unwrap_or(doc);
+                sink.add(&mut *wtxn, doc)?;
+            }
+        }
+    }
+
+    for key in open_keys {
+        let raw = {
+            let Some(value) = db.get(&*wtxn, &key)? else {
+                continue;
+            };
+            value.to_vec()
+        };
+        let (locator, doc) = match key.first() {
+            Some(&KEY_OPEN_ROW) => {
+                let Some(locator) = key_locator(&key) else {
+                    continue;
+                };
+                (locator, serde_json::from_slice::<Map<String, Value>>(&raw)?)
+            }
+            Some(&KEY_OPEN_DOC) => {
+                let (locator, encoded) = decode_open_doc(&raw)?;
+                (
+                    locator,
+                    serde_json::from_slice::<Map<String, Value>>(encoded)?,
+                )
+            }
+            Some(&KEY_RAW_DOC) => {
+                let raw_bucket = u64::from_be_bytes(
+                    key[1..9]
+                        .try_into()
+                        .map_err(|_| corrupt("malformed raw document key"))?,
+                );
+                (
+                    (raw_bucket, 0),
+                    serde_json::from_slice::<Map<String, Value>>(&raw)?,
+                )
+            }
+            _ => continue,
+        };
+        if deleted.contains(&locator) {
+            continue;
+        }
+        let doc = overlays.remove(&locator).unwrap_or(doc);
+        sink.add(&mut *wtxn, doc)?;
+    }
+
+    sink.finish(&mut *wtxn)?;
+    let bucket = sink.next_bucket;
+    let rows = sink.rows;
+    let has_raw = sink.has_raw;
+    let segments = std::mem::take(&mut sink.segments);
+    drop(sink);
+
+    stats_put(
+        &tmp_db,
+        &mut *wtxn,
+        &pointer_key(),
+        &encode_pointer(bucket, 0, 0),
+    )?;
+    for record in &segments {
+        let encoded = bincode::serialize(record)
+            .map_err(|error| Error::Query(format!("segment registry encode: {error}")))?;
+        stats_put(
+            &tmp_db,
+            &mut *wtxn,
+            &segment_key(record.first_bucket),
+            &encoded,
+        )?;
+    }
+    write_visible_stats(&tmp_db, wtxn, rows as u64)?;
+    tmp_db.put(
+        &mut *wtxn,
+        &[KEY_SEG_GEN][..],
+        &next_generation.to_be_bytes(),
+    )?;
+    if has_raw {
+        stats_put(&tmp_db, &mut *wtxn, &[KEY_HAS_RAW][..], b"")?;
+    }
+
+    // Turn the spooled `(hash, id) -> locator` entries into the normal id
+    // locator keys while keeping only one hash group in memory.
+    let mut group: Option<(u64, Vec<Locator>)> = None;
+    let mut ids_after: Option<Vec<u8>> = None;
+    loop {
+        crate::memory::check("columnar_compact")?;
+        let pairs = next_range_pairs(&ids_db, &*wtxn, ids_after.as_deref(), 8_192)?;
+        if pairs.is_empty() {
+            break;
+        }
+        ids_after = Some(pairs.last().expect("non-empty").0.clone());
+        for (key, value) in pairs {
+            if key.len() < 9 {
+                continue;
+            }
+            let hash = u64::from_be_bytes(key[1..9].try_into().expect("8 bytes"));
+            let locator = decode_raw_locator(&value)?;
+            match &mut group {
+                Some((current, locators)) if *current == hash => locators.push(locator),
+                _ => {
+                    if let Some((previous, locators)) = group.take() {
+                        stats_put(
+                            &tmp_db,
+                            &mut *wtxn,
+                            &id_key(previous),
+                            &encode_locators(&locators),
+                        )?;
+                    }
+                    group = Some((hash, vec![locator]));
+                }
+            }
+        }
+    }
+    if let Some((hash, locators)) = group {
+        stats_put(
+            &tmp_db,
+            &mut *wtxn,
+            &id_key(hash),
+            &encode_locators(&locators),
+        )?;
+    }
+    mark_all_guarded(&tmp_db, wtxn)?;
+
+    failpoint("compact_before_clear")?;
+    db.clear(&mut *wtxn)?;
     failpoint("compact_after_clear")?;
-    failpoint("compact_after_rebuild")?;
+    let mut copy_after: Option<Vec<u8>> = None;
+    loop {
+        let keys = next_range_keys(&tmp_db, &*wtxn, copy_after.as_deref(), 4_096)?;
+        if keys.is_empty() {
+            break;
+        }
+        copy_after = Some(keys.last().expect("non-empty").clone());
+        for key in keys {
+            if key == stats_key() {
+                continue;
+            }
+            let Some(value) = tmp_db.get(&*wtxn, &key)?.map(<[u8]>::to_vec) else {
+                continue;
+            };
+            stats_put(&db, &mut *wtxn, &key, &value)?;
+        }
+    }
+    if let Some(value) = tmp_db.get(&*wtxn, &stats_key())?.map(<[u8]>::to_vec) {
+        db.put(&mut *wtxn, &stats_key(), &value)?;
+    }
+    record_segment_retirements(wtxn, env, &old_paths)?;
+    tmp_db.clear(&mut *wtxn)?;
+    ids_db.clear(&mut *wtxn)?;
+    unmark_collection(deleted_collections(), env, name);
+    mark_missing_collection(no_deletions_collections(), env, name);
+    if has_raw {
+        mark_raw(env, name, &db, wtxn)?;
+    } else {
+        unmark_collection(raw_collections(), env, name);
+        unmark_collection(unraw_collections(), env, name);
+        mark_missing_collection(unraw_collections(), env, name);
+    }
+    mark_sealed(env, name);
+    clear_decoded_bucket_cache();
+    clear_cached_open_tail(env, name);
     clear_segment_reader_cache();
-    Ok(old_paths)
+    failpoint("compact_after_rebuild")?;
+    Ok((rows, old_paths))
 }
 
 pub fn verify_segments(rtxn: &RoTxn<'_>, env: &Env, name: &str) -> Result<usize> {
@@ -4258,13 +4677,84 @@ pub fn verify_segments(rtxn: &RoTxn<'_>, env: &Env, name: &str) -> Result<usize>
     Ok(verified)
 }
 
+/// Removes segment files not registered by any columnar collection in this
+/// environment. The `seg/` directory is shared by every collection, so the GC
+/// must build its live set from all names in `META_DB`, not only `name`.
 pub fn gc_segment_orphans(wtxn: &mut RwTxn<'_>, env: &Env, name: &str) -> Result<usize> {
-    let Some(db) = env.open_database::<Bytes, Bytes>(wtxn, Some(&db_name(name)))? else {
-        return Ok(0);
+    gc_segment_orphans_older_than(wtxn, env, name, std::time::Duration::ZERO)
+}
+
+/// True when [`gc_segment_orphans_older_than`] has work to do. Maintenance
+/// calls this with a read transaction so an idle collection does not open a
+/// writer transaction every tick.
+pub fn segment_gc_needed(
+    rtxn: &RoTxn<'_>,
+    env: &Env,
+    name: &str,
+    min_age: std::time::Duration,
+) -> Result<bool> {
+    let Some(db) = env.open_database::<Bytes, Bytes>(rtxn, Some(&db_name(name)))? else {
+        return Ok(false);
     };
+    let scan = segment_gc_scan(rtxn, env, name, &db, min_age)?;
+    Ok(!scan.missing.is_empty() || !scan.unlink.is_empty() || !scan.stale_retired.is_empty())
+}
+
+fn segment_retired_key(relative: &str) -> Vec<u8> {
+    let mut key = Vec::with_capacity(SEG_RETIRED_PREFIX.len() + relative.len());
+    key.extend_from_slice(SEG_RETIRED_PREFIX.as_bytes());
+    key.extend_from_slice(relative.as_bytes());
+    key
+}
+
+fn now_unix_nanos() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|value| value.as_nanos())
+        .unwrap_or(0)
+}
+
+/// Records when compaction retired each obsolete segment file. The grace
+/// period must start at retirement, not at file mtime, because a segment can
+/// be much older than the compaction that replaced it.
+fn record_segment_retirements(
+    wtxn: &mut RwTxn<'_>,
+    env: &Env,
+    paths: &[std::path::PathBuf],
+) -> Result<()> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let meta = env.create_database::<Bytes, Bytes>(&mut *wtxn, Some(crate::store::META_DB))?;
+    let now = now_unix_nanos();
+    let encoded = now.to_be_bytes();
+    for path in paths {
+        let Ok(relative) = path.strip_prefix(env.path()) else {
+            continue;
+        };
+        let relative = relative.to_string_lossy().replace('\\', "/");
+        meta.put(&mut *wtxn, &segment_retired_key(&relative), &encoded)?;
+    }
+    Ok(())
+}
+
+struct SegmentGcScan {
+    missing: Vec<Vec<u8>>,
+    /// Files eligible for unlinking, plus the retirement key to clear.
+    unlink: Vec<(std::path::PathBuf, Option<Vec<u8>>)>,
+    stale_retired: Vec<Vec<u8>>,
+}
+
+fn segment_gc_scan(
+    rtxn: &RoTxn<'_>,
+    env: &Env,
+    name: &str,
+    db: &Database<Bytes, Bytes>,
+    min_age: std::time::Duration,
+) -> Result<SegmentGcScan> {
     let mut missing = Vec::new();
     let mut registered = std::collections::HashSet::new();
-    for item in db.prefix_iter(&*wtxn, &[KEY_SEG][..])? {
+    for item in db.prefix_iter(rtxn, &[KEY_SEG][..])? {
         let (key, raw) = item?;
         let record: SegmentRecord = bincode::deserialize(raw)
             .map_err(|error| Error::Query(format!("segment registry: {error}")))?;
@@ -4273,11 +4763,59 @@ pub fn gc_segment_orphans(wtxn: &mut RwTxn<'_>, env: &Env, name: &str) -> Result
             missing.push(key.to_vec());
         }
     }
-    let mut dropped = missing.len();
-    for key in missing {
-        stats_delete(&db, &mut *wtxn, &key)?;
+    let mut other_names = Vec::new();
+    let mut retired_at = HashMap::new();
+    let now_nanos = now_unix_nanos();
+    if let Some(meta) = env.open_database::<Bytes, Bytes>(rtxn, Some(crate::store::META_DB))? {
+        for item in meta.iter(rtxn)? {
+            let (key, _) = item?;
+            if let Ok(text) = std::str::from_utf8(key) {
+                if let Some(candidate) = text.strip_prefix("collection:") {
+                    if candidate != name {
+                        other_names.push(candidate.to_string());
+                    }
+                }
+            }
+        }
+        for item in meta.prefix_iter(rtxn, SEG_RETIRED_PREFIX.as_bytes())? {
+            let (key, value) = item?;
+            let Some(relative) = key.strip_prefix(SEG_RETIRED_PREFIX.as_bytes()) else {
+                continue;
+            };
+            let Ok(relative) = std::str::from_utf8(relative) else {
+                continue;
+            };
+            // Malformed retirement metadata must be conservative: treat the
+            // file as retired now so a grace period still protects readers.
+            let at = if value.len() == 16 {
+                u128::from_be_bytes(value.try_into().expect("16 bytes"))
+            } else {
+                now_nanos
+            };
+            retired_at.insert(relative.to_string(), at);
+        }
+    }
+    other_names.sort();
+    other_names.dedup();
+    for other in &other_names {
+        if other == name {
+            continue;
+        }
+        let Some(other_db) = env.open_database::<Bytes, Bytes>(rtxn, Some(&db_name(other)))? else {
+            continue;
+        };
+        for item in other_db.prefix_iter(rtxn, &[KEY_SEG][..])? {
+            let (_, raw) = item?;
+            let record: SegmentRecord = bincode::deserialize(raw)
+                .map_err(|error| Error::Query(format!("segment registry: {error}")))?;
+            registered.insert(record.path);
+        }
     }
     let seg_dir = env.path().join("seg");
+    let now = std::time::SystemTime::now();
+    let mut present = std::collections::HashSet::new();
+    let mut unlink = Vec::new();
+    let mut stale_retired = Vec::new();
     if let Ok(entries) = std::fs::read_dir(&seg_dir) {
         for entry in entries.flatten() {
             let path = entry.path();
@@ -4288,10 +4826,93 @@ pub fn gc_segment_orphans(wtxn: &mut RwTxn<'_>, env: &Env, name: &str) -> Result
                 .strip_prefix(env.path())
                 .map(|value| value.to_string_lossy().replace('\\', "/"))
                 .unwrap_or_default();
-            if !registered.contains(&relative) {
-                let _ = std::fs::remove_file(&path);
-                dropped = dropped.saturating_add(1);
+            present.insert(relative.clone());
+            if registered.contains(&relative) {
+                if retired_at.contains_key(&relative) {
+                    stale_retired.push(segment_retired_key(&relative));
+                }
+                continue;
             }
+            let retired = retired_at.get(&relative).copied();
+            let eligible = if min_age.is_zero() {
+                true
+            } else if let Some(retired_at) = retired {
+                now_nanos.saturating_sub(retired_at) >= min_age.as_nanos()
+            } else {
+                // Unknown orphans have no retirement record; fall back to the
+                // file mtime as before.
+                std::fs::metadata(&path)
+                    .and_then(|meta| meta.modified())
+                    .ok()
+                    .and_then(|modified| now.duration_since(modified).ok())
+                    .is_some_and(|age| age >= min_age)
+            };
+            if eligible {
+                unlink.push((path, retired.map(|_| segment_retired_key(&relative))));
+            }
+        }
+    }
+    for relative in retired_at.keys() {
+        if !present.contains(relative) || registered.contains(relative) {
+            let key = segment_retired_key(relative);
+            if !stale_retired.contains(&key) {
+                stale_retired.push(key);
+            }
+        }
+    }
+    Ok(SegmentGcScan {
+        missing,
+        unlink,
+        stale_retired,
+    })
+}
+
+/// Like [`gc_segment_orphans`] but only unlinks unreferenced files whose
+/// retirement time is at least `min_age` old (unknown orphans fall back to
+/// file mtime). Compaction records the retirement timestamp in `META_DB` in
+/// the same transaction that swaps the segment registry, so online daemon
+/// maintenance protects readers holding an older LMDB snapshot even when the
+/// obsolete file itself is old.
+pub fn gc_segment_orphans_older_than(
+    wtxn: &mut RwTxn<'_>,
+    env: &Env,
+    name: &str,
+    min_age: std::time::Duration,
+) -> Result<usize> {
+    let Some(db) = env.open_database::<Bytes, Bytes>(wtxn, Some(&db_name(name)))? else {
+        return Ok(0);
+    };
+    let scan = segment_gc_scan(&*wtxn, env, name, &db, min_age)?;
+    let mut dropped = scan.missing.len();
+    for key in &scan.missing {
+        stats_delete(&db, &mut *wtxn, key)?;
+    }
+    if !scan.missing.is_empty() {
+        bump_segment_generation(&db, wtxn)?;
+    }
+    let mut retire_delete = scan.stale_retired;
+    for (path, retire_key) in &scan.unlink {
+        match std::fs::remove_file(path) {
+            Ok(()) => {
+                dropped = dropped.saturating_add(1);
+                if let Some(key) = retire_key {
+                    retire_delete.push(key.clone());
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                if let Some(key) = retire_key {
+                    retire_delete.push(key.clone());
+                }
+            }
+            Err(_) => {}
+        }
+    }
+    if !retire_delete.is_empty() {
+        let meta = env.create_database::<Bytes, Bytes>(&mut *wtxn, Some(crate::store::META_DB))?;
+        retire_delete.sort();
+        retire_delete.dedup();
+        for key in retire_delete {
+            meta.delete(&mut *wtxn, &key)?;
         }
     }
     Ok(dropped)
@@ -4490,7 +5111,7 @@ impl PointBucketCache {
         self.missing.insert(id.to_string());
     }
 
-    /// Drops decoded buckets when the store changed.
+    /// Drops decoded buckets when the persisted segment generation changed.
     pub fn ensure_generation(&mut self, generation: u64) {
         if self.generation != generation {
             self.clear();
@@ -4608,7 +5229,9 @@ pub fn find_by_id_cached(
     let Some(db) = env.open_database::<Bytes, Bytes>(rtxn, Some(&db_name(name)))? else {
         return Ok(None);
     };
-    let scope = cache_scope(env, name);
+    let persisted_generation = segment_generation(&db, rtxn)?;
+    cache.ensure_generation(persisted_generation);
+    let scope = cache_scope_for(env, name, persisted_generation);
     if cache.missing.contains(id) {
         return Ok(None);
     }
@@ -4718,7 +5341,7 @@ pub(crate) fn find_by_id_in_db_mode(
     if let Some(raw) = db.get(rtxn, &raw_doc_key(raw_bucket))? {
         return Ok(Some(serde_json::from_slice(raw)?));
     }
-    let scope = cache_scope(env, name);
+    let scope = cache_scope(env, name, db, rtxn)?;
     for locator in read_id_locators(rtxn, db, id)? {
         let Some(row) = read_doc_at(env, name, scope, rtxn, db, locator)? else {
             continue;
@@ -4751,7 +5374,7 @@ pub(crate) fn find_many_by_ids(
     let Some(db) = env.open_database::<Bytes, Bytes>(txn, Some(&db_name(name)))? else {
         return Ok(std::collections::HashMap::new());
     };
-    let scope = cache_scope(env, name);
+    let scope = cache_scope(env, name, &db, txn)?;
     let mut candidates: Vec<(String, Vec<Locator>)> = Vec::with_capacity(ids.len());
     for id in ids {
         let mut locators = Vec::new();
@@ -4801,7 +5424,7 @@ pub fn replace_by_id(
     doc: &Map<String, Value>,
 ) -> Result<()> {
     let db = env.create_database::<Bytes, Bytes>(wtxn, Some(&db_name(name)))?;
-    let scope = cache_scope(env, name);
+    let scope = cache_scope(env, name, &db, &*wtxn)?;
     let Some((locator, _)) = find_located_id(env, name, scope, &*wtxn, &db, id)? else {
         return Err(Error::Query(format!(
             "document `{}` disappeared",
@@ -10523,6 +11146,7 @@ const FIND_CACHE_BUCKETS: usize = 24;
 #[derive(Default)]
 pub struct FindBucketCache {
     generation: u64,
+    segment_generation: u64,
     buckets: Vec<(u64, Vec<Value>, bool)>,
 }
 
@@ -10731,8 +11355,10 @@ pub fn find_natural_limit_cached(
     {
         return Ok(None);
     }
-    if cache.generation != generation {
+    let persisted_generation = segment_generation(&db, rtxn)?;
+    if cache.generation != generation || cache.segment_generation != persisted_generation {
         cache.generation = generation;
+        cache.segment_generation = persisted_generation;
         cache.buckets.clear();
     }
     let mut skip = query.skip;
@@ -11031,7 +11657,7 @@ fn plan_update(
     let Some(db) = env.open_database::<Bytes, Bytes>(rtxn, Some(&db_name(name)))? else {
         return Err(corrupt("missing columnar database"));
     };
-    let scope = cache_scope(env, name);
+    let scope = cache_scope(env, name, &db, rtxn)?;
     let exact = if multi { None } else { exact_id_filter(filter) };
     let direct = match &exact {
         Some(id) => find_located_id(env, name, scope, rtxn, &db, id)?,
@@ -11287,7 +11913,7 @@ pub(crate) fn update_ids_with_changes(
     let Some(db) = env.open_database::<Bytes, Bytes>(wtxn, Some(&db_name(name)))? else {
         return Ok((0, 0, Vec::new()));
     };
-    let scope = cache_scope(env, name);
+    let scope = cache_scope(env, name, &db, &*wtxn)?;
     let mut candidates: Vec<(&String, Vec<Locator>)> = Vec::with_capacity(ids.len());
     for id in ids {
         let guard_locator = db
@@ -11370,7 +11996,7 @@ pub(crate) fn update_id_fast(
         Some(locator) => vec![locator],
         None => read_id_locators(&*wtxn, &db, id)?,
     };
-    let scope = cache_scope(env, name);
+    let scope = cache_scope(env, name, &db, &*wtxn)?;
     // Decode only the requested row instead of the whole sealed bucket.
     let owned = id.to_string();
     let candidates = [(&owned, locators.clone())];
@@ -11475,7 +12101,7 @@ pub(crate) fn delete_ids_with_docs(
         return Ok(Vec::new());
     };
     mark_has_deletions(env, name, &db, wtxn)?;
-    let scope = cache_scope(env, name);
+    let scope = cache_scope(env, name, &db, &*wtxn)?;
     let mut removed = Vec::new();
     let mut compact_buckets: std::collections::HashMap<u64, bool> =
         std::collections::HashMap::new();
@@ -11607,7 +12233,7 @@ pub(crate) fn find_located_doc(
     let Some(db) = env.open_database::<Bytes, Bytes>(rtxn, Some(&db_name(name)))? else {
         return Ok(None);
     };
-    find_located_id(env, name, cache_scope(env, name), rtxn, &db, id)
+    find_located_id(env, name, cache_scope(env, name, &db, rtxn)?, rtxn, &db, id)
 }
 
 /// Cheap existence probe for ids that have a direct guard, open-doc or raw
@@ -11811,7 +12437,7 @@ pub(crate) fn delete_id_projected(
         return Ok(None);
     };
     mark_has_deletions(env, name, &db, wtxn)?;
-    let scope = cache_scope(env, name);
+    let scope = cache_scope(env, name, &db, &*wtxn)?;
     let guard_locator = db
         .get(&*wtxn, &guard_key(id))?
         .map(decode_raw_locator)
@@ -11929,7 +12555,7 @@ pub(crate) fn delete_with_docs(
         return Ok(Vec::new());
     };
     mark_has_deletions(env, name, &db, wtxn)?;
-    let scope = cache_scope(env, name);
+    let scope = cache_scope(env, name, &db, &*wtxn)?;
     let exact = if multi { None } else { exact_id_filter(filter) };
     let direct = match &exact {
         Some(id) => find_located_id(env, name, scope, &*wtxn, &db, id)?,
@@ -12637,6 +13263,35 @@ pub(crate) fn stats_full_scan(rtxn: &RoTxn<'_>, env: &Env, name: &str) -> Result
     Ok(stats)
 }
 
+/// Number of update overlay entries still pending for a columnar collection.
+pub fn overlay_count(rtxn: &RoTxn<'_>, env: &Env, name: &str) -> Result<u64> {
+    let Some(db) = open_db(rtxn, env, name)? else {
+        return Ok(0);
+    };
+    let mut count = 0u64;
+    for item in db.prefix_iter(rtxn, &[KEY_OVERLAY][..])? {
+        let _ = item?;
+        count = count.saturating_add(1);
+    }
+    Ok(count)
+}
+
+/// Bytes occupied by large raw-row documents (`KEY_RAW_DOC`). `Stats::open_bytes`
+/// includes these rows for storage accounting, but maintenance must not treat
+/// them as temporary staging: compaction intentionally keeps them in the raw
+/// layout and rewriting them again would loop every tick.
+pub fn raw_doc_bytes(rtxn: &RoTxn<'_>, env: &Env, name: &str) -> Result<u64> {
+    let Some(db) = open_db(rtxn, env, name)? else {
+        return Ok(0);
+    };
+    let mut bytes = 0u64;
+    for item in db.prefix_iter(rtxn, &[KEY_RAW_DOC][..])? {
+        let (_, value) = item?;
+        bytes = bytes.saturating_add(value.len() as u64);
+    }
+    Ok(bytes)
+}
+
 /// Returns whether a full compaction is needed to remove tombstones or
 /// update overlays. Append-only collections can use bounded re-encoding.
 pub fn needs_full_compact(wtxn: &RwTxn<'_>, env: &Env, name: &str) -> Result<bool> {
@@ -13209,6 +13864,7 @@ mod tests {
         let store = Store::open(dir.path()).unwrap();
         let settings = Settings {
             bucket_max_docs: 2,
+            storage: Storage::Legacy,
             ..Default::default()
         };
         let coll = store.create_columnar_collection("docs", &settings).unwrap();
@@ -13428,11 +14084,224 @@ mod tests {
     }
 
     #[test]
+    fn segment_compaction_invalidates_process_caches_for_same_collection() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let settings = Settings {
+            bucket_max_docs: 32,
+            ..Default::default()
+        };
+        let coll = store.create_columnar_collection("docs", &settings).unwrap();
+        let batch: Vec<Value> = (0..200)
+            .map(|index| {
+                json!({
+                    "_id": format!("doc-{index:04}"),
+                    "g": format!("g{}", index % 3),
+                    "v": index,
+                })
+            })
+            .collect();
+        let mut wtxn = store.write_txn().unwrap();
+        coll.insert_many_txn(&mut wtxn, &batch).unwrap();
+        wtxn.commit().unwrap();
+        // Populate the open-tail cache from a read before sealing.
+        assert_eq!(coll.find_by_key("doc-0001").unwrap().unwrap()["v"], 1);
+        store.seal_columnar("docs").unwrap();
+
+        let old_gen;
+        let old_scope;
+        let old_bucket;
+        let old_payload;
+        {
+            let rtxn = store.read_txn().unwrap();
+            let db = store
+                .env()
+                .open_database::<Bytes, Bytes>(&rtxn, Some(&db_name("docs")))
+                .unwrap()
+                .unwrap();
+            old_gen = segment_generation(&db, &rtxn).unwrap();
+            old_scope = cache_scope(store.env(), "docs", &db, &rtxn).unwrap();
+            let locator =
+                decode_raw_locator(db.get(&rtxn, &guard_key("doc-0001")).unwrap().unwrap())
+                    .unwrap();
+            old_bucket = locator.0;
+            old_payload = bucket_get(store.env(), "docs", &db, &rtxn, old_bucket)
+                .unwrap()
+                .unwrap()
+                .into_owned();
+            // Indexed/batch reads populate the global decoded bucket cache. Do
+            // not assert cache presence: other tests share these process-global
+            // caches and may clear them concurrently. The generation/scope
+            // checks below prove the populated entries cannot alias this layout.
+            let ids = vec!["doc-0001".to_string(), "doc-0002".to_string()];
+            let docs = find_many_by_ids(&rtxn, store.env(), "docs", &ids).unwrap();
+            assert_eq!(docs.len(), 2);
+            let _ = (old_scope, old_bucket, old_gen);
+        }
+
+        coll.update(
+            &json!({"_id": "doc-0001"}),
+            &json!({"$set": {"v": 1001}}),
+            false,
+        )
+        .unwrap();
+        coll.delete(&json!({"_id": "doc-0002"}), false).unwrap();
+        store.compact_columnar("docs").unwrap();
+
+        // A reader that still holds the old snapshot can repopulate the
+        // old-generation decoded cache after compaction's clears. The new
+        // snapshot must never reuse that entry, even though compaction
+        // renumbered buckets and reused the same bucket id.
+        let new_scope;
+        let new_gen;
+        {
+            let rtxn = store.read_txn().unwrap();
+            let db = store
+                .env()
+                .open_database::<Bytes, Bytes>(&rtxn, Some(&db_name("docs")))
+                .unwrap()
+                .unwrap();
+            new_gen = segment_generation(&db, &rtxn).unwrap();
+            assert!(
+                new_gen > old_gen,
+                "compaction must bump registry generation"
+            );
+            new_scope = cache_scope(store.env(), "docs", &db, &rtxn).unwrap();
+            assert_ne!(new_scope, old_scope);
+            let new_locator =
+                decode_raw_locator(db.get(&rtxn, &guard_key("doc-0001")).unwrap().unwrap())
+                    .unwrap();
+            assert_eq!(
+                new_locator.0, old_bucket,
+                "test expects compaction to reuse the bucket id"
+            );
+            let stale = cached_bucket_rows(old_scope, &old_payload, old_bucket).unwrap();
+            assert!(
+                stale.iter().flatten().any(|doc| {
+                    doc.get("_id") == Some(&json!("doc-0001")) && doc.get("v") == Some(&json!(1))
+                }),
+                "old payload must contain the pre-update row"
+            );
+            assert!(
+                cached_bucket_lookup(new_scope, old_bucket).is_none(),
+                "new generation aliased the stale decoded bucket"
+            );
+            let ids = vec![
+                "doc-0001".to_string(),
+                "doc-0002".to_string(),
+                "doc-0199".to_string(),
+            ];
+            let docs = find_many_by_ids(&rtxn, store.env(), "docs", &ids).unwrap();
+            assert_eq!(docs.len(), 2);
+            assert_eq!(docs["doc-0001"]["v"], json!(1001));
+            assert!(!docs.contains_key("doc-0002"));
+            assert_eq!(docs["doc-0199"]["v"], json!(199));
+            let prefix = format!(
+                "{:p}:{}:{}:",
+                store.env(),
+                store.env().path().display(),
+                "docs"
+            );
+            assert!(
+                segment_reader_cache()
+                    .lock()
+                    .unwrap()
+                    .keys()
+                    .any(|key| key.starts_with(&prefix) && key.ends_with(&format!(":{new_gen}"))),
+                "segment reader cache key must use the new registry generation"
+            );
+        }
+
+        // Point reads and subsequent writes must use the new locators, not
+        // stale cached rows or an old open-tail pointer.
+        assert_eq!(coll.find_by_key("doc-0001").unwrap().unwrap()["v"], 1001);
+        assert!(coll.find_by_key("doc-0002").unwrap().is_none());
+        assert_eq!(coll.find_by_key("doc-0199").unwrap().unwrap()["v"], 199);
+        let updated = coll
+            .update(
+                &json!({"_id": "doc-0001"}),
+                &json!({"$set": {"v": 2002}}),
+                false,
+            )
+            .unwrap();
+        assert_eq!(updated, 1);
+        assert_eq!(coll.find_by_key("doc-0001").unwrap().unwrap()["v"], 2002);
+        coll.insert_one(json!({"_id": "doc-new", "v": 3003}))
+            .unwrap();
+        assert_eq!(coll.find_by_key("doc-new").unwrap().unwrap()["v"], 3003);
+        assert_eq!(coll.count(&json!({})).unwrap(), 200);
+    }
+
+    #[test]
+    fn segment_registry_mutations_bump_persisted_generation() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let settings = Settings {
+            bucket_max_docs: 16,
+            ..Default::default()
+        };
+        let coll = store.create_columnar_collection("docs", &settings).unwrap();
+        let read_gen = || {
+            let rtxn = store.read_txn().unwrap();
+            let db = store
+                .env()
+                .open_database::<Bytes, Bytes>(&rtxn, Some(&db_name("docs")))
+                .unwrap()
+                .unwrap();
+            segment_generation(&db, &rtxn).unwrap()
+        };
+        assert_eq!(read_gen(), 0);
+        for index in 0..40 {
+            coll.insert_one(json!({"_id": format!("id-{index}"), "v": index}))
+                .unwrap();
+        }
+        store.seal_columnar("docs").unwrap();
+        let after_flush = read_gen();
+        assert!(
+            after_flush > 0,
+            "flush_segment_pending must bump the persisted generation"
+        );
+        let segment_path = {
+            let rtxn = store.read_txn().unwrap();
+            let db = store
+                .env()
+                .open_database::<Bytes, Bytes>(&rtxn, Some(&db_name("docs")))
+                .unwrap()
+                .unwrap();
+            let (_, raw) = db
+                .prefix_iter(&rtxn, &[KEY_SEG][..])
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap();
+            let record: SegmentRecord = bincode::deserialize(raw).unwrap();
+            store.env().path().join(record.path)
+        };
+        std::fs::remove_file(&segment_path).unwrap();
+        let dropped = store.gc_columnar_segments("docs").unwrap();
+        assert!(dropped >= 1);
+        let after_gc = read_gen();
+        assert!(
+            after_gc > after_flush,
+            "dropping a missing registry entry must bump the persisted generation"
+        );
+    }
+
+    #[test]
+    fn compact_batch_env_opts_out_of_raw_staging() {
+        assert_eq!(batch_staging_flags(false, false), (false, true));
+        assert_eq!(batch_staging_flags(false, true), (false, false));
+        assert_eq!(batch_staging_flags(true, false), (true, true));
+        assert_eq!(batch_staging_flags(true, true), (true, true));
+    }
+
+    #[test]
     fn unknown_bucket_version_fails_closed() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path()).unwrap();
         let settings = Settings {
             bucket_max_docs: 1,
+            storage: Storage::Legacy,
             ..Default::default()
         };
         let coll = store.create_columnar_collection("docs", &settings).unwrap();
@@ -13482,6 +14351,7 @@ mod tests {
         let changed = Settings {
             bucket_max_docs: 3,
             bucket_max_bytes: 128 * 1024,
+            storage: Storage::Legacy,
             ..Default::default()
         };
         store.set_columnar_settings("docs", &changed).unwrap();

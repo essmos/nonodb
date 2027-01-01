@@ -512,6 +512,7 @@ impl Growth {
             | Request::DeleteSubscription { .. }
             | Request::DeleteWebhook { .. }
             | Request::RetainTimeSeries { .. }
+            | Request::CompactCollection { .. }
             | Request::DropStream { .. }
             | Request::ResetStreamGroup { .. }
             | Request::DeleteStreamGroup { .. }
@@ -598,6 +599,7 @@ impl Growth {
             | PruneSubscriptions
             | PruneHistory { .. }
             | MaintainColumnar { .. }
+            | CompactCollection { .. }
             | Expire { .. }
             | DeleteSubscription { .. }
             | DeleteWebhook { .. }

@@ -288,6 +288,7 @@ client timeout with `NONODB_TIMEOUT` or the `timeout=` argument.
 | [`set_collection_timeseries`](#time-series-settings) | Replace time-series settings |
 | [`get_collection_columnar`](#columnar-settings) | Read columnar settings and bucket statistics |
 | [`set_collection_columnar`](#columnar-settings) | Replace columnar bucket/compression settings |
+| [`compact_collection`](#columnar-settings) | Rewrite a columnar collection into compact buckets/segments |
 | [`set_collection_history`](#set_collection_history) | Set per-collection history retention (`0` disables) |
 | [`get_collection_history`](#get_collection_history) | Read per-collection history retention |
 | [`set_collection_events`](#set_collection_events) | Enable/disable automatic collection change events |
@@ -3437,6 +3438,19 @@ operational behavior, and migration guidance.
 {"op": "set_collection_columnar", "coll": "events",
  "settings": {"bucket_max_docs": 1024, "compression": "max"}}
 ```
+
+```json
+{"op": "compact_collection", "coll": "events"}
+```
+
+`compact_collection` is an online write operation that rewrites visible rows
+into fresh sealed buckets or compact `.seg` files, folds update overlays,
+discards tombstones, and re-encodes raw staging buckets with the adaptive
+column codecs. On a default sharded columnar collection it compacts every shard
+and returns `{"coll": "events", "rows": N, "sharded": true,
+"catalog_version": V}`; a legacy single-environment columnar collection returns
+`{"coll": "events", "rows": N}`. It requires the collection `admin` scope and
+uses the longer index-build request timeout.
 
 The MongoDB wire `create` command accepts `columnar` with `bucketMaxDocs`,
 `bucketMaxBytes`, and `compression`; `listCollections` reports them under

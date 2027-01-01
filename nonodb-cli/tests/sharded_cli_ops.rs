@@ -873,3 +873,146 @@ fn shard_restore_replaces_only_the_named_shard_and_verifies_it() {
         String::from_utf8_lossy(&missing.stderr)
     );
 }
+
+#[test]
+fn compact_skips_non_columnar_sharded_collections_and_continues() {
+    let root = tempfile::tempdir().unwrap();
+    let database = root.path().join("default");
+    std::fs::create_dir_all(&database).unwrap();
+    {
+        let store = Store::open(&database).unwrap();
+        let audit = store
+            .create_collection("audit", CollectionProfile::Standard)
+            .unwrap();
+        audit.insert_one(json!({"event": "mixed"})).unwrap();
+        store.close();
+    }
+    let docs = ShardedCollection::create(
+        &database,
+        "docs",
+        ShardOptions {
+            shards: 2,
+            map_size: 32 * 1024 * 1024,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    for index in 0..20 {
+        docs.insert_one(json!({"_id": format!("doc-{index:04}"), "v": index}))
+            .unwrap();
+    }
+    drop(docs);
+
+    let readings = ShardedCollection::create(
+        &database,
+        "readings",
+        ShardOptions {
+            shards: 2,
+            map_size: 32 * 1024 * 1024,
+            timeseries: Some(nonodb_core::timeseries::Settings {
+                time_field: "ts".into(),
+                meta_field: Some("device".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    readings
+        .insert_one(json!({
+            "ts": {"$date": "2026-01-01T00:00:00Z"},
+            "device": "dev-1",
+            "v": 1
+        }))
+        .unwrap();
+    drop(readings);
+
+    let policy: nonodb_core::field_vault::Policy = serde_json::from_value(json!({
+        "version": 1,
+        "tenant_field": "tenant",
+        "fields": {
+            "tenant": {"encrypted": false, "type": "string"}
+        }
+    }))
+    .unwrap();
+    let sealed = ShardedCollection::create(
+        &database,
+        "sealed",
+        ShardOptions {
+            shards: 2,
+            map_size: 32 * 1024 * 1024,
+            encryption: Some(policy),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    drop(sealed);
+
+    let output = cli(&["compact", root.path().to_str().unwrap(), "--force"]);
+    assert!(
+        output.status.success(),
+        "mixed compact failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("sharded compact:") && stdout.contains("docs"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("readings skipped (time-series collection"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("sealed skipped (field-vault collection"),
+        "{stdout}"
+    );
+    let reopened = ShardedCollection::open(&database, "docs").unwrap();
+    assert_eq!(reopened.count(&json!({})).unwrap(), 20);
+    drop(reopened);
+    let reopened_ts = ShardedCollection::open(&database, "readings").unwrap();
+    assert_eq!(reopened_ts.count(&json!({})).unwrap(), 1);
+    drop(reopened_ts);
+}
+
+#[test]
+fn seg_commands_fan_out_over_sharded_collection_shards() {
+    let root = tempfile::tempdir().unwrap();
+    let docs = database_scoped_fixture(root.path(), 60);
+    let database = root.path().join("default");
+    let verify = cli(&["seg", "verify", database.to_str().unwrap(), "docs"]);
+    assert!(
+        verify.status.success(),
+        "seg verify failed: {}",
+        String::from_utf8_lossy(&verify.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&verify.stdout).contains("across 10 shards"),
+        "{}",
+        String::from_utf8_lossy(&verify.stdout)
+    );
+    let gc = cli(&["seg", "gc", database.to_str().unwrap(), "docs"]);
+    assert!(
+        gc.status.success(),
+        "seg gc failed: {}",
+        String::from_utf8_lossy(&gc.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&gc.stdout).contains("across 10 shards"),
+        "{}",
+        String::from_utf8_lossy(&gc.stdout)
+    );
+    let compact = cli(&["seg", "compact", database.to_str().unwrap(), "docs"]);
+    assert!(
+        compact.status.success(),
+        "seg compact failed: {}",
+        String::from_utf8_lossy(&compact.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&compact.stdout).contains("across 10 shards"),
+        "{}",
+        String::from_utf8_lossy(&compact.stdout)
+    );
+    let reopened = ShardedCollection::open(&database, "docs").unwrap();
+    assert_eq!(reopened.count(&json!({})).unwrap(), docs);
+}

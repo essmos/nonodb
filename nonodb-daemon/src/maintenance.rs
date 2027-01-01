@@ -259,7 +259,33 @@ struct Config {
     ts_compact_threshold: u64,
     graph_rebuild_limit: usize,
     columnar_interval: Duration,
+    sharded_compaction: ShardedCompactionConfig,
     auto_shard: crate::sharding::AutoShardGrowConfig,
+}
+
+/// Thresholds for automatic compaction of sharded columnar collections.
+/// Defaults keep small active tails in staging but finalize a migrated
+/// collection whose rows are still mostly raw staging buckets.
+#[derive(Debug, Clone)]
+struct ShardedCompactionConfig {
+    min_open_bytes: u64,
+    min_dirty_rows: u64,
+    /// Minimum age before an unreferenced `.seg` file is unlinked online. A
+    /// reader with an older LMDB snapshot may still name the old registry.
+    segment_gc_grace: Duration,
+}
+
+impl ShardedCompactionConfig {
+    fn from_env() -> Self {
+        Self {
+            min_open_bytes: env_u64("NONODB_COLUMNAR_SHARDED_MIN_OPEN_BYTES", 1024 * 1024),
+            min_dirty_rows: env_u64("NONODB_COLUMNAR_SHARDED_MIN_DIRTY_ROWS", 1024),
+            segment_gc_grace: Duration::from_secs(env_u64(
+                "NONODB_COLUMNAR_SEGMENT_GC_GRACE_SECS",
+                3600,
+            )),
+        }
+    }
 }
 
 impl Config {
@@ -278,6 +304,7 @@ impl Config {
             columnar_interval: Duration::from_secs(
                 env_u64("NONODB_COLUMNAR_MAINTENANCE_INTERVAL_SECS", 60).max(1),
             ),
+            sharded_compaction: ShardedCompactionConfig::from_env(),
             auto_shard: crate::sharding::AutoShardGrowConfig::from_env(),
         }
     }
@@ -327,6 +354,8 @@ fn run(
     let mut ts_deletions_seen = false;
     let mut last_graph_rebuild: Option<Instant> = None;
     let mut last_columnar: Option<Instant> = None;
+    let mut sharded_compaction_cursor = 0usize;
+    let mut root_compaction_cursor = 0usize;
     let mut last_auto_shard: Option<Instant> = None;
 
     loop {
@@ -413,7 +442,13 @@ fn run(
 
         if last_columnar.is_none_or(|at| at.elapsed() >= config.columnar_interval) {
             last_columnar = Some(Instant::now());
-            if let Err(e) = maintain_columnar(&store, &write_tx) {
+            if let Err(e) = maintain_columnar(
+                &store,
+                &write_tx,
+                &config.sharded_compaction,
+                &mut sharded_compaction_cursor,
+                &mut root_compaction_cursor,
+            ) {
                 tracing::warn!(?e, "columnar maintenance failed");
             }
         }
@@ -440,23 +475,216 @@ fn run(
     }
 }
 
-/// Re-encodes sealed columnar buckets one collection per tick. The writer
-/// channel is the bounded backpressure point: while a maintenance job is in
-/// flight, the worker blocks and does not enqueue more jobs.
-fn maintain_columnar(store: &Store, write_tx: &mpsc::Sender<WriteJob>) -> Result<(), String> {
+/// Compacts at most one columnar collection per tick: first an eligible
+/// sharded collection (the default profile), otherwise one root-store columnar
+/// collection. The writer channel is the bounded backpressure point: while a
+/// maintenance job is in flight the worker blocks and does not enqueue more
+/// jobs.
+fn maintain_columnar(
+    store: &Store,
+    write_tx: &mpsc::Sender<WriteJob>,
+    config: &ShardedCompactionConfig,
+    sharded_cursor: &mut usize,
+    root_cursor: &mut usize,
+) -> Result<(), String> {
     // Leave the writer queue free for foreground requests.
     if metrics::QUEUE_LEN.load(std::sync::atomic::Ordering::Relaxed) > 32 {
         return Ok(());
     }
-    for name in store.collections().map_err(|e| e.to_string())? {
-        let Some(_settings) = store.columnar_settings(&name).map_err(|e| e.to_string())? else {
+    if maintain_sharded_columnar(store, config, sharded_cursor)?.is_some() {
+        return Ok(());
+    }
+    let names = store.collections().map_err(|e| e.to_string())?;
+    if names.is_empty() {
+        *root_cursor = 0;
+        return Ok(());
+    }
+    let start = (*root_cursor).min(names.len() - 1);
+    for offset in 0..names.len() {
+        let index = (start + offset) % names.len();
+        let name = &names[index];
+        let Some(stats) = store.columnar_stats(name).map_err(|e| e.to_string())? else {
             continue;
         };
-        submit(write_tx, WriteReq::MaintainColumnar { coll: name }, true)?;
+        if let Err(error) = store.gc_columnar_segments_older_than(name, config.segment_gc_grace) {
+            tracing::debug!(coll = %name, %error, "root columnar segment GC skipped");
+        }
+        let raw_bytes = if stats.open_bytes > 0 {
+            store.columnar_raw_bytes(name).map_err(|e| e.to_string())?
+        } else {
+            0
+        };
+        let overlays = store
+            .columnar_overlay_count(name)
+            .map_err(|e| e.to_string())?;
+        if !compaction_due(
+            stats.rows,
+            stats.data_bytes,
+            stats.open_bytes,
+            raw_bytes,
+            stats.deletes,
+            overlays,
+            config,
+        ) {
+            continue;
+        }
+        *root_cursor = (index + 1) % names.len();
+        submit(
+            write_tx,
+            WriteReq::MaintainColumnar { coll: name.clone() },
+            true,
+        )?;
         // One collection per tick keeps each maintenance transaction bounded.
-        break;
+        return Ok(());
     }
     Ok(())
+}
+
+fn compaction_due(
+    rows: u64,
+    data_bytes: u64,
+    open_bytes: u64,
+    raw_bytes: u64,
+    deletes: u64,
+    overlays: u64,
+    config: &ShardedCompactionConfig,
+) -> bool {
+    // Large adaptive raw rows are a final layout, not staging; subtract them
+    // so a collection holding one 40 KiB row is not rewritten every tick.
+    let staging_bytes = open_bytes.saturating_sub(raw_bytes);
+    let staging = staging_bytes > 0
+        && (staging_bytes >= config.min_open_bytes
+            || staging_bytes.saturating_mul(4) >= data_bytes);
+    let dirty = deletes.saturating_add(overlays);
+    let churn = dirty > 0
+        && (rows == 0 || dirty >= config.min_dirty_rows || dirty.saturating_mul(10) >= rows);
+    staging || churn
+}
+
+/// True when the collection's accumulation of staging/open bytes or dirty rows
+/// (tombstones plus update overlays) justifies a full rewrite.
+fn sharded_compaction_due(
+    stats: &nonodb_core::shard::ShardedCompactionStats,
+    config: &ShardedCompactionConfig,
+) -> bool {
+    if stats.shards == 0 {
+        return false;
+    }
+    compaction_due(
+        stats.rows,
+        stats.data_bytes,
+        stats.open_bytes,
+        stats.raw_bytes,
+        stats.deletes,
+        stats.overlays,
+        config,
+    )
+}
+
+/// Runs one compaction pass over a single eligible sharded collection, rotating
+/// the starting point so no collection is starved. Open or shard failures are
+/// logged and skipped because the maintenance tick must not fail foreground
+/// serving. Compaction/GC opens fresh shard handles, so the daemon's cached
+/// handle is invalidated after the pass to avoid serving its pre-compaction
+/// caches.
+fn maintain_sharded_columnar(
+    store: &Store,
+    config: &ShardedCompactionConfig,
+    cursor: &mut usize,
+) -> Result<Option<String>, String> {
+    let names = store.sharded_names().map_err(|e| e.to_string())?;
+    if names.is_empty() {
+        *cursor = 0;
+        return Ok(None);
+    }
+    let start = (*cursor).min(names.len() - 1);
+    for offset in 0..names.len() {
+        let index = (start + offset) % names.len();
+        let name = &names[index];
+        let collection =
+            match nonodb_core::shard::ShardedCollection::open_shared(store.env().path(), name) {
+                Ok(collection) => collection,
+                Err(error) => {
+                    tracing::debug!(
+                        coll = %name,
+                        error = %error,
+                        "columnar maintenance skipped an unavailable sharded collection"
+                    );
+                    continue;
+                }
+            };
+        if collection.catalog().is_native_timeseries() || collection.catalog().is_field_vault() {
+            continue;
+        }
+        match collection.gc_segment_files_older_than(config.segment_gc_grace) {
+            Ok(dropped) if dropped > 0 => {
+                crate::sharding::invalidate_cached(store.env().path(), name);
+            }
+            Ok(_) => {}
+            Err(error) => {
+                tracing::debug!(
+                    collection = %name,
+                    error = %error,
+                    "sharded columnar segment GC skipped"
+                );
+            }
+        }
+        let stats = match collection.compaction_stats() {
+            Ok(stats) => stats,
+            Err(error) => {
+                tracing::warn!(
+                    coll = %name,
+                    error = %error,
+                    "columnar maintenance could not read sharded collection stats"
+                );
+                continue;
+            }
+        };
+        if !sharded_compaction_due(&stats, config) {
+            continue;
+        }
+        *cursor = (index + 1) % names.len();
+        let compacted = collection.compact();
+        // Compaction ran through this fresh handle; evict the daemon's cached
+        // handle even on a partial failure so readers reopen a fresh view.
+        crate::sharding::invalidate_cached(store.env().path(), name);
+        match compacted {
+            Ok(rows) => {
+                match collection.gc_segment_files_older_than(config.segment_gc_grace) {
+                    Ok(dropped) if dropped > 0 => {
+                        crate::sharding::invalidate_cached(store.env().path(), name);
+                    }
+                    Ok(_) => {}
+                    Err(error) => {
+                        tracing::warn!(
+                            collection = %name,
+                            error = %error,
+                            "sharded columnar segment GC after compact failed"
+                        );
+                    }
+                }
+                tracing::info!(
+                    collection = %name,
+                    rows,
+                    open_bytes = stats.open_bytes,
+                    raw_bytes = stats.raw_bytes,
+                    deletes = stats.deletes,
+                    overlays = stats.overlays,
+                    "automatic sharded columnar compaction completed"
+                );
+                return Ok(Some(name.clone()));
+            }
+            Err(error) => {
+                tracing::warn!(
+                    collection = %name,
+                    error = %error,
+                    "automatic sharded columnar compaction skipped"
+                );
+                return Ok(None);
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// Runs one automatic time-series retention pass over every collection that
@@ -961,6 +1189,339 @@ mod tests {
         assert!(!should_request_compaction(1024, 0, true));
         assert!(!should_request_compaction(511, 512, true));
         assert!(should_request_compaction(512, 512, true));
+    }
+
+    #[test]
+    fn sharded_compaction_triggers_on_staging_or_dirty_rows() {
+        use nonodb_core::shard::ShardedCompactionStats;
+        let config = ShardedCompactionConfig {
+            min_open_bytes: 1024,
+            min_dirty_rows: 100,
+            segment_gc_grace: Duration::from_secs(3600),
+        };
+        let base = ShardedCompactionStats {
+            shards: 2,
+            rows: 10_000,
+            data_bytes: 1_000_000,
+            sealed_bytes: 1_000_000,
+            ..Default::default()
+        };
+        assert!(!sharded_compaction_due(&base, &config));
+        // A small active open tail on a large collection stays in staging.
+        assert!(!sharded_compaction_due(
+            &ShardedCompactionStats {
+                open_bytes: 128,
+                data_bytes: 1_000_128,
+                ..base.clone()
+            },
+            &config
+        ));
+        // Staging that dominates a freshly migrated collection triggers even
+        // when it is small.
+        assert!(sharded_compaction_due(
+            &ShardedCompactionStats {
+                rows: 20,
+                data_bytes: 256,
+                open_bytes: 256,
+                sealed_bytes: 0,
+                ..base.clone()
+            },
+            &config
+        ));
+        assert!(sharded_compaction_due(
+            &ShardedCompactionStats {
+                open_bytes: 4096,
+                data_bytes: 1_004_096,
+                ..base.clone()
+            },
+            &config
+        ));
+        assert!(sharded_compaction_due(
+            &ShardedCompactionStats {
+                deletes: 100,
+                ..base.clone()
+            },
+            &config
+        ));
+        assert!(sharded_compaction_due(
+            &ShardedCompactionStats {
+                overlays: 1000,
+                ..base.clone()
+            },
+            &config
+        ));
+        // Large adaptive raw rows contribute to open_bytes but are not staging;
+        // they must not keep the collection eligible every tick.
+        let raw = ShardedCompactionStats {
+            rows: 20,
+            data_bytes: 64 * 1024,
+            open_bytes: 64 * 1024,
+            raw_bytes: 64 * 1024,
+            ..base.clone()
+        };
+        assert!(!sharded_compaction_due(&raw, &config));
+        // All rows deleted still triggers even though rows == 0.
+        assert!(sharded_compaction_due(
+            &ShardedCompactionStats {
+                rows: 0,
+                deletes: 5,
+                ..base
+            },
+            &config
+        ));
+    }
+
+    #[test]
+    fn sharded_maintenance_ignores_large_raw_rows_for_staging() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let docs = nonodb_core::shard::ShardedCollection::create(
+            dir.path(),
+            "events",
+            nonodb_core::shard::ShardOptions {
+                shards: 2,
+                map_size: 64 * 1024 * 1024,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let payload = "x".repeat(40 * 1024);
+        docs.insert_one(json!({"_id": "large-1", "payload": payload}))
+            .unwrap();
+        let stats = docs.compaction_stats().unwrap();
+        assert!(stats.open_bytes > 0, "expected raw row bytes: {stats:?}");
+        assert!(stats.raw_bytes > 0, "raw bytes not reported: {stats:?}");
+        assert_eq!(stats.raw_bytes, stats.open_bytes);
+        let catalog = docs.catalog().clone();
+        docs.close();
+        store.register_sharded("events", &catalog).unwrap();
+        let config = ShardedCompactionConfig {
+            min_open_bytes: 1,
+            min_dirty_rows: 1,
+            segment_gc_grace: Duration::from_secs(3600),
+        };
+        let mut cursor = 0usize;
+        assert_eq!(
+            maintain_sharded_columnar(&store, &config, &mut cursor).unwrap(),
+            None
+        );
+        // A second tick must also stay idle instead of looping on the raw row.
+        assert_eq!(
+            maintain_sharded_columnar(&store, &config, &mut cursor).unwrap(),
+            None
+        );
+        let reopened =
+            nonodb_core::shard::ShardedCollection::open_shared(dir.path(), "events").unwrap();
+        let after = reopened.compaction_stats().unwrap();
+        assert_eq!(after.open_bytes, stats.open_bytes);
+        assert_eq!(after.raw_bytes, stats.raw_bytes);
+        assert_eq!(
+            reopened.find_by_key("large-1").unwrap().unwrap()["payload"],
+            json!(payload)
+        );
+        reopened.close();
+        store.close();
+    }
+
+    #[test]
+    fn sharded_maintenance_invalidates_cached_handle_after_compaction() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let docs = nonodb_core::shard::ShardedCollection::create(
+            dir.path(),
+            "events",
+            nonodb_core::shard::ShardOptions {
+                shards: 2,
+                map_size: 64 * 1024 * 1024,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        for index in 0..120 {
+            docs.insert_one(json!({"_id": format!("e-{index:04}"), "v": index}))
+                .unwrap();
+        }
+        docs.seal().unwrap();
+        docs.update(
+            &json!({"_id": "e-0001"}),
+            &json!({"$set": {"v": 999}}),
+            false,
+        )
+        .unwrap();
+        let catalog = docs.catalog().clone();
+        docs.close();
+        store.register_sharded("events", &catalog).unwrap();
+
+        // Populate the daemon's cached read handle point and find caches.
+        let cached = crate::sharding::cached_sharded(dir.path(), "events").unwrap();
+        assert_eq!(
+            cached.find_by_key("e-0001").unwrap().unwrap()["v"],
+            json!(999)
+        );
+        assert_eq!(
+            cached
+                .find(&nonodb_core::FindQuery {
+                    filter: json!({}),
+                    limit: Some(5),
+                    ..Default::default()
+                })
+                .unwrap()
+                .len(),
+            5
+        );
+        drop(cached);
+        assert!(crate::sharding::cached_handle_for_test(dir.path(), "events").is_some());
+
+        let config = ShardedCompactionConfig {
+            min_open_bytes: 1024 * 1024,
+            min_dirty_rows: 1,
+            segment_gc_grace: Duration::from_secs(3600),
+        };
+        let mut cursor = 0usize;
+        assert_eq!(
+            maintain_sharded_columnar(&store, &config, &mut cursor).unwrap(),
+            Some("events".to_string())
+        );
+        assert!(
+            crate::sharding::cached_handle_for_test(dir.path(), "events").is_none(),
+            "maintenance must evict the daemon's cached sharded handle"
+        );
+
+        let fresh = crate::sharding::cached_sharded(dir.path(), "events").unwrap();
+        assert_eq!(
+            fresh.find_by_key("e-0001").unwrap().unwrap()["v"],
+            json!(999)
+        );
+        assert_eq!(
+            fresh
+                .find(&nonodb_core::FindQuery {
+                    filter: json!({}),
+                    limit: Some(5),
+                    ..Default::default()
+                })
+                .unwrap()
+                .len(),
+            5
+        );
+        assert_eq!(fresh.count(&json!({})).unwrap(), 120);
+        drop(fresh);
+        crate::sharding::invalidate_cached(dir.path(), "events");
+        store.close();
+    }
+
+    #[test]
+    fn sharded_columnar_maintenance_compacts_staging_buckets() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let docs = nonodb_core::shard::ShardedCollection::create(
+            dir.path(),
+            "events",
+            nonodb_core::shard::ShardOptions {
+                shards: 2,
+                map_size: 64 * 1024 * 1024,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let batch: Vec<Value> = (0..240)
+            .map(|index| json!({"_id": format!("e-{index:04}"), "n": index}))
+            .collect();
+        docs.insert_many(&batch).unwrap();
+        let stats = docs.compaction_stats().unwrap();
+        assert!(stats.open_bytes > 0, "expected staged rows: {stats:?}");
+        let catalog = docs.catalog().clone();
+        docs.close();
+        store.register_sharded("events", &catalog).unwrap();
+
+        let config = ShardedCompactionConfig {
+            min_open_bytes: 1024 * 1024,
+            min_dirty_rows: 1024,
+            segment_gc_grace: Duration::from_secs(3600),
+        };
+        let mut cursor = 0usize;
+        let picked = maintain_sharded_columnar(&store, &config, &mut cursor).unwrap();
+        assert_eq!(picked.as_deref(), Some("events"));
+        // A second tick finds nothing due: compaction removed staging bytes.
+        assert_eq!(
+            maintain_sharded_columnar(&store, &config, &mut cursor).unwrap(),
+            None
+        );
+
+        let reopened =
+            nonodb_core::shard::ShardedCollection::open_shared(dir.path(), "events").unwrap();
+        let after = reopened.compaction_stats().unwrap();
+        assert_eq!(after.rows, 240);
+        assert_eq!(after.open_bytes, 0, "compaction must finalize staging");
+        assert_eq!(after.deletes, 0);
+        assert_eq!(after.overlays, 0);
+        assert_eq!(reopened.count(&json!({})).unwrap(), 240);
+        assert_eq!(
+            reopened.find_by_key("e-0123").unwrap().unwrap()["n"],
+            json!(123)
+        );
+        reopened.close();
+        store.close();
+    }
+
+    #[test]
+    fn sharded_maintenance_reclaims_obsolete_segment_files_with_zero_grace() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let docs = nonodb_core::shard::ShardedCollection::create(
+            dir.path(),
+            "events",
+            nonodb_core::shard::ShardOptions {
+                shards: 2,
+                map_size: 64 * 1024 * 1024,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        for index in 0..200 {
+            docs.insert_one(json!({"_id": format!("e-{index:04}"), "v": index}))
+                .unwrap();
+        }
+        docs.seal().unwrap();
+        docs.update(
+            &json!({"_id": "e-0001"}),
+            &json!({"$set": {"v": 999}}),
+            false,
+        )
+        .unwrap();
+        let old_files: Vec<_> = std::fs::read_dir(dir.path().join("events/shard-0000/seg"))
+            .unwrap()
+            .chain(std::fs::read_dir(dir.path().join("events/shard-0001/seg")).unwrap())
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        assert!(!old_files.is_empty(), "seal did not create segment files");
+        let catalog = docs.catalog().clone();
+        docs.close();
+        store.register_sharded("events", &catalog).unwrap();
+        let config = ShardedCompactionConfig {
+            min_open_bytes: 1024 * 1024,
+            min_dirty_rows: 1,
+            segment_gc_grace: Duration::ZERO,
+        };
+        let mut cursor = 0usize;
+        assert_eq!(
+            maintain_sharded_columnar(&store, &config, &mut cursor).unwrap(),
+            Some("events".to_string())
+        );
+        for path in &old_files {
+            assert!(
+                !path.exists(),
+                "obsolete segment file was not reclaimed: {path:?}"
+            );
+        }
+        let reopened =
+            nonodb_core::shard::ShardedCollection::open_shared(dir.path(), "events").unwrap();
+        assert_eq!(reopened.count(&json!({})).unwrap(), 200);
+        assert_eq!(
+            reopened.find_by_key("e-0001").unwrap().unwrap()["v"],
+            json!(999)
+        );
+        reopened.close();
+        store.close();
     }
 
     #[test]

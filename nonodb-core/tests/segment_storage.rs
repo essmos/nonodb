@@ -1,5 +1,6 @@
 use nonodb_core::columnar::{Settings, Storage};
-use nonodb_core::{FindQuery, Store};
+use nonodb_core::heed::types::Bytes;
+use nonodb_core::{FindQuery, Store, META_DB};
 use serde_json::json;
 
 fn ensure_sidecar(store: &Store, coll: &str, spec: &serde_json::Value) {
@@ -179,6 +180,425 @@ fn segment_compaction_rewrites_only_segment_files() {
         "old segment files remain"
     );
     assert_eq!(coll.aggregate(&pipeline).unwrap(), before);
+}
+
+#[test]
+fn segment_gc_for_one_collection_keeps_another_collections_live_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let settings = Settings {
+        storage: Storage::Segment,
+        ..Settings::default()
+    };
+    for name in ["docs", "other"] {
+        let coll = store.create_columnar_collection(name, &settings).unwrap();
+        for index in 0..80 {
+            coll.insert_one(json!({"_id": format!("{name}-{index}"), "v": index}))
+                .unwrap();
+        }
+        store.compact_columnar(name).unwrap();
+    }
+    let seg_dir = dir.path().join("seg");
+    let before: Vec<_> = std::fs::read_dir(&seg_dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert!(
+        before.len() >= 2,
+        "expected segment files for both collections: {before:?}"
+    );
+    let orphan = seg_dir.join("999999-orphan.seg");
+    std::fs::write(&orphan, b"orphan").unwrap();
+    store.gc_columnar_segments("docs").unwrap();
+    assert!(!orphan.exists(), "orphan file was not removed");
+    for path in &before {
+        assert!(
+            path.exists(),
+            "GC of docs removed another collection's file: {path:?}"
+        );
+    }
+    let other = store.collection("other").unwrap();
+    assert_eq!(other.count(&json!({})).unwrap(), 80);
+    assert_eq!(other.find_by_key("other-79").unwrap().unwrap()["v"], 79);
+    let docs = store.collection("docs").unwrap();
+    assert_eq!(docs.count(&json!({})).unwrap(), 80);
+}
+
+#[test]
+fn segment_gc_grace_keeps_recent_unreferenced_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let settings = Settings {
+        storage: Storage::Segment,
+        ..Settings::default()
+    };
+    let coll = store.create_columnar_collection("docs", &settings).unwrap();
+    coll.insert_one(json!({"_id": "a", "v": 1})).unwrap();
+    store.seal_columnar("docs").unwrap();
+    let orphan = dir.path().join("seg/recent-orphan.seg");
+    std::fs::write(&orphan, b"orphan").unwrap();
+    let kept = store
+        .gc_columnar_segments_older_than("docs", std::time::Duration::from_secs(3600))
+        .unwrap();
+    assert_eq!(kept, 0);
+    assert!(
+        orphan.exists(),
+        "recent unreferenced file was removed inside grace"
+    );
+    store
+        .gc_columnar_segments_older_than("docs", std::time::Duration::ZERO)
+        .unwrap();
+    assert!(!orphan.exists());
+}
+
+#[test]
+fn segment_compaction_retirement_grace_ignores_old_file_mtime() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let settings = Settings {
+        storage: Storage::Segment,
+        bucket_max_docs: 16,
+        ..Settings::default()
+    };
+    let coll = store.create_columnar_collection("docs", &settings).unwrap();
+    for index in 0..50 {
+        coll.insert_one(json!({"_id": format!("id-{index}"), "v": index}))
+            .unwrap();
+    }
+    store.seal_columnar("docs").unwrap();
+    let seg_dir = dir.path().join("seg");
+    let old_files: Vec<_> = std::fs::read_dir(&seg_dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert!(!old_files.is_empty());
+    let old_time = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 3600);
+    for path in &old_files {
+        let file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+        file.set_modified(old_time).unwrap();
+    }
+    store.compact_columnar("docs").unwrap();
+    assert!(
+        old_files.iter().all(|path| path.exists()),
+        "compaction must not unlink files that readers may still open"
+    );
+
+    // The grace clock starts when compaction retires the file, not at its old
+    // mtime, so a large grace period keeps every retired file.
+    let kept = store
+        .gc_columnar_segments_older_than("docs", std::time::Duration::from_secs(3600))
+        .unwrap();
+    assert_eq!(kept, 0);
+    assert!(
+        old_files.iter().all(|path| path.exists()),
+        "retired file with an old mtime was removed inside the grace period"
+    );
+
+    // Unknown orphans have no retirement record and still fall back to mtime.
+    let old_orphan = seg_dir.join("old-unknown-orphan.seg");
+    std::fs::write(&old_orphan, b"orphan").unwrap();
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&old_orphan)
+        .unwrap();
+    file.set_modified(old_time).unwrap();
+    let removed = store
+        .gc_columnar_segments_older_than("docs", std::time::Duration::from_secs(3600))
+        .unwrap();
+    assert_eq!(removed, 1, "old unknown orphan was not reclaimed");
+    assert!(!old_orphan.exists());
+    assert!(old_files.iter().all(|path| path.exists()));
+
+    // Fresh unknown orphans stay until the grace period passes as well.
+    let fresh_orphan = seg_dir.join("fresh-unknown-orphan.seg");
+    std::fs::write(&fresh_orphan, b"orphan").unwrap();
+    let removed = store
+        .gc_columnar_segments_older_than("docs", std::time::Duration::from_secs(3600))
+        .unwrap();
+    assert_eq!(removed, 0);
+    assert!(fresh_orphan.exists());
+
+    // Zero grace is the explicit immediate-reclaim path.
+    let removed = store
+        .gc_columnar_segments_older_than("docs", std::time::Duration::ZERO)
+        .unwrap();
+    assert!(removed > old_files.len());
+    assert!(old_files.iter().all(|path| !path.exists()));
+    assert!(!fresh_orphan.exists());
+    assert_eq!(coll.count(&json!({})).unwrap(), 50);
+    assert_eq!(coll.find_by_key("id-49").unwrap().unwrap()["v"], 49);
+}
+
+#[test]
+fn segment_flush_names_stay_unique_across_collections_and_retirement() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let settings = Settings {
+        storage: Storage::Segment,
+        bucket_max_docs: 16,
+        ..Settings::default()
+    };
+    for name in ["docs", "other"] {
+        let coll = store.create_columnar_collection(name, &settings).unwrap();
+        for index in 0..40 {
+            coll.insert_one(json!({"_id": format!("{name}-{index}"), "v": index}))
+                .unwrap();
+        }
+    }
+    // Seal `docs` so its files exist, then compact them and leave the retired
+    // files on disk (zero-grace GC is deliberately not called yet).
+    store.seal_columnar("docs").unwrap();
+    store.compact_columnar("docs").unwrap();
+    let retired: Vec<_> = std::fs::read_dir(dir.path().join("seg"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert!(!retired.is_empty());
+    // Sealing another collection with the same bucket range must produce new
+    // filenames instead of overwriting the retired deterministic names.
+    store.seal_columnar("other").unwrap();
+    assert!(
+        retired.iter().all(|path| path.exists()),
+        "new flush overwrote a retired segment file"
+    );
+    let docs = store.collection("docs").unwrap();
+    let other = store.collection("other").unwrap();
+    assert_eq!(docs.count(&json!({})).unwrap(), 40);
+    assert_eq!(other.count(&json!({})).unwrap(), 40);
+    assert_eq!(docs.find_by_key("docs-39").unwrap().unwrap()["v"], 39);
+    assert_eq!(other.find_by_key("other-39").unwrap().unwrap()["v"], 39);
+    assert!(store.verify_columnar_segments("docs").unwrap() >= 1);
+    assert!(store.verify_columnar_segments("other").unwrap() >= 1);
+}
+
+#[test]
+fn flush_segment_bumps_generation_for_a_preflush_reader_snapshot() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = std::sync::Arc::new(Store::open(dir.path()).unwrap());
+    let settings = Settings {
+        storage: Storage::Segment,
+        bucket_max_docs: 16,
+        ..Settings::default()
+    };
+    {
+        let coll = store.create_columnar_collection("docs", &settings).unwrap();
+        for index in 0..40 {
+            coll.insert_one(json!({"_id": format!("id-{index:04}"), "v": index}))
+                .unwrap();
+        }
+    }
+    let reader_store = std::sync::Arc::clone(&store);
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+    let (go_tx, go_rx) = std::sync::mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        let rtxn = reader_store.read_txn().unwrap();
+        let pre = nonodb_core::columnar::find(
+            &rtxn,
+            reader_store.env(),
+            "docs",
+            &FindQuery {
+                limit: Some(10),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(pre.len(), 10);
+        ready_tx.send(()).unwrap();
+        go_rx.recv().unwrap();
+        // Repopulate the segment-reader cache from the pre-flush snapshot
+        // after flush cleared it, emulating a concurrent reader.
+        let stale = nonodb_core::columnar::find(
+            &rtxn,
+            reader_store.env(),
+            "docs",
+            &FindQuery {
+                limit: Some(10),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(stale.len(), 10);
+        drop(rtxn);
+
+        let rtxn = reader_store.read_txn().unwrap();
+        let post = nonodb_core::columnar::find(
+            &rtxn,
+            reader_store.env(),
+            "docs",
+            &FindQuery {
+                limit: Some(10),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            post.len(),
+            10,
+            "post-flush reader missed the flushed segment buckets"
+        );
+        let doc = nonodb_core::columnar::find_by_id(&rtxn, reader_store.env(), "docs", "id-0039")
+            .unwrap()
+            .expect("shifted document missing after flush");
+        assert_eq!(doc["v"], json!(39));
+        drop(rtxn);
+    });
+    ready_rx.recv().unwrap();
+    store.seal_columnar("docs").unwrap();
+    assert!(
+        std::fs::read_dir(dir.path().join("seg"))
+            .unwrap()
+            .next()
+            .is_some(),
+        "seal did not flush a segment file"
+    );
+    go_tx.send(()).unwrap();
+    reader.join().unwrap();
+}
+
+#[test]
+fn malformed_segment_retirement_timestamp_is_conservative() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let settings = Settings {
+        storage: Storage::Segment,
+        bucket_max_docs: 16,
+        ..Settings::default()
+    };
+    let coll = store.create_columnar_collection("docs", &settings).unwrap();
+    for index in 0..40 {
+        coll.insert_one(json!({"_id": format!("id-{index}"), "v": index}))
+            .unwrap();
+    }
+    store.seal_columnar("docs").unwrap();
+    let old_files: Vec<_> = std::fs::read_dir(dir.path().join("seg"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert!(!old_files.is_empty());
+    store.compact_columnar("docs").unwrap();
+    let old = &old_files[0];
+    let relative = old
+        .strip_prefix(dir.path())
+        .unwrap()
+        .to_string_lossy()
+        .replace('\\', "/");
+    {
+        let mut wtxn = store.write_txn().unwrap();
+        let meta = store
+            .env()
+            .create_database::<Bytes, Bytes>(&mut wtxn, Some(META_DB))
+            .unwrap();
+        meta.put(
+            &mut wtxn,
+            format!("seg-retired:{relative}").as_bytes(),
+            b"bad-timestamp",
+        )
+        .unwrap();
+        wtxn.commit().unwrap();
+    }
+    let kept = store
+        .gc_columnar_segments_older_than("docs", std::time::Duration::from_secs(3600))
+        .unwrap();
+    assert_eq!(kept, 0);
+    assert!(
+        old.exists(),
+        "malformed retirement metadata made a retired file immediately eligible"
+    );
+    let removed = store
+        .gc_columnar_segments_older_than("docs", std::time::Duration::ZERO)
+        .unwrap();
+    assert!(removed > 0);
+    assert!(!old.exists());
+}
+
+#[test]
+fn idle_segment_gc_does_not_open_a_writer_transaction() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let settings = Settings {
+        storage: Storage::Segment,
+        ..Settings::default()
+    };
+    let coll = store.create_columnar_collection("docs", &settings).unwrap();
+    coll.insert_one(json!({"_id": "a", "v": 1})).unwrap();
+    store.seal_columnar("docs").unwrap();
+    let generation = store.catalog_generation();
+    assert_eq!(
+        store
+            .gc_columnar_segments_older_than("docs", std::time::Duration::from_secs(3600))
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        store.catalog_generation(),
+        generation,
+        "idle GC must not open a writer transaction"
+    );
+    let fresh = dir.path().join("seg/fresh-orphan.seg");
+    std::fs::write(&fresh, b"orphan").unwrap();
+    assert_eq!(
+        store
+            .gc_columnar_segments_older_than("docs", std::time::Duration::from_secs(3600))
+            .unwrap(),
+        0
+    );
+    assert_eq!(store.catalog_generation(), generation);
+    assert_eq!(store.gc_columnar_segments("docs").unwrap(), 1);
+    assert!(!fresh.exists());
+    assert!(store.catalog_generation() > generation);
+}
+
+#[test]
+fn segment_compaction_preserves_indexes_history_and_large_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let settings = Settings {
+        storage: Storage::Segment,
+        ..Settings::default()
+    };
+    store.create_columnar_collection("docs", &settings).unwrap();
+    store.set_collection_history("docs", 10).unwrap();
+    let coll = store.collection("docs").unwrap();
+    coll.create_index("g", false).unwrap();
+    for index in 0..120 {
+        coll.insert_one(json!({
+            "_id": format!("id-{index:04}"),
+            "g": if index % 3 == 0 { "g0" } else if index % 3 == 1 { "g1" } else { "g2" },
+            "v": index,
+        }))
+        .unwrap();
+    }
+    let large = "x".repeat(40 * 1024);
+    coll.insert_one(json!({"_id": "large", "g": "g9", "payload": large}))
+        .unwrap();
+    store.seal_columnar("docs").unwrap();
+    coll.update(
+        &json!({"_id": "id-0001"}),
+        &json!({"$set": {"g": "g9"}}),
+        false,
+    )
+    .unwrap();
+    coll.delete(&json!({"_id": "id-0002"}), false).unwrap();
+    store.compact_columnar("docs").unwrap();
+    store.gc_columnar_segments("docs").unwrap();
+
+    assert_eq!(coll.count(&json!({})).unwrap(), 120);
+    assert_eq!(
+        coll.find_by_key("large").unwrap().unwrap()["payload"],
+        json!(large)
+    );
+    assert!(coll.find_by_key("id-0002").unwrap().is_none());
+    assert_eq!(coll.find_by_key("id-0001").unwrap().unwrap()["g"], "g9");
+    assert_eq!(
+        coll.find(&FindQuery {
+            filter: json!({"g": "g1"}),
+            ..Default::default()
+        })
+        .unwrap()
+        .len(),
+        39
+    );
+    assert_eq!(coll.history("id-0001", None, false).unwrap().len(), 2);
 }
 
 #[test]

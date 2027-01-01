@@ -4292,7 +4292,25 @@ async fn exec_inner(
         );
         return respond(Err(err));
     }
-    match sharding::try_execute_guarded(&state.store, &req, Some(state.quota.as_ref()), None) {
+    let sharded_result = if matches!(&req, Request::CompactCollection { .. }) {
+        // Compaction is a maintenance-sized request: keep the async runtime
+        // free and give it the long index-build budget instead of the default
+        // request timeout.
+        let store = state.store.clone();
+        let sharded_req = req.clone();
+        let quota = state.quota.clone();
+        let joined = tokio::task::spawn_blocking(move || {
+            sharding::try_execute_guarded(&store, &sharded_req, Some(quota.as_ref()), None)
+        });
+        match tokio::time::timeout(index_build_timeout(), joined).await {
+            Ok(Ok(result)) => result,
+            Ok(Err(join)) => Err(ApiError::internal(format!("join error: {join}"))),
+            Err(_) => Err(ApiError::timeout()),
+        }
+    } else {
+        sharding::try_execute_guarded(&state.store, &req, Some(state.quota.as_ref()), None)
+    };
+    match sharded_result {
         Ok(Some(value)) => {
             // A successful sharded request returns here, before the single-store
             // cache lookup. Apply the same post-execution contract as the
@@ -6489,6 +6507,7 @@ async fn exec_inner(
                 Request::SetCollectionColumnar { coll, settings } => {
                     WriteReq::SetCollectionColumnar { coll, settings }
                 }
+                Request::CompactCollection { coll } => WriteReq::CompactCollection { coll },
                 Request::DropCollection { coll } => WriteReq::DropCollection { coll },
                 Request::SetCollectionTimeSeries { coll, settings } => {
                     WriteReq::SetCollectionTimeSeries { coll, settings }

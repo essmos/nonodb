@@ -2430,27 +2430,55 @@ impl Store {
     /// Rewrites a columnar collection into fresh sealed buckets.
     pub fn compact_columnar(&self, name: &str) -> Result<usize> {
         let mut wtxn = self.write_txn()?;
-        let collection = self.collection_in(&mut wtxn, name)?;
-        let Some(settings) = collection.columnar_settings_in(&wtxn)? else {
+        let rows = self.compact_columnar_in(&mut wtxn, name)?;
+        wtxn.commit()?;
+        Ok(rows)
+    }
+
+    /// Compaction inside a caller-provided write transaction. The daemon
+    /// writer uses this so an online `compact_collection` is serialized with
+    /// other root-store writes instead of opening a second writer.
+    pub fn compact_columnar_in(&self, wtxn: &mut RwTxn<'_>, name: &str) -> Result<usize> {
+        let Some(profile) = self.collection_profile_in_rw(wtxn, name)? else {
+            return Err(Error::Query(format!("collection `{name}` does not exist")));
+        };
+        match profile {
+            crate::vault::CollectionProfile::Columnar => {}
+            crate::vault::CollectionProfile::Vault => {
+                return Err(crate::vault::unsupported("compact_collection"));
+            }
+            crate::vault::CollectionProfile::TimeSeries => {
+                return Err(Error::unsupported(
+                    "compact_collection",
+                    "timeseries",
+                    "timeseries_compaction_unsupported",
+                ));
+            }
+            crate::vault::CollectionProfile::Standard => {
+                return Err(Error::Query(format!(
+                    "collection `{name}` is not a columnar collection"
+                )));
+            }
+        }
+        let collection = self.collection_in(wtxn, name)?;
+        let Some(settings) = collection.columnar_settings_in(wtxn)? else {
             return Ok(0);
         };
         if settings.storage.is_segment() {
-            let old = crate::columnar::compact_segments(&mut wtxn, &self.env, name, &settings)?;
-            let rows = crate::columnar::refresh_stats(&mut wtxn, &self.env, name)? as usize;
-            wtxn.commit()?;
+            let (rows, old) = crate::columnar::compact_segments(wtxn, &self.env, name, &settings)?;
             // Old files stay until `gc_columnar_segments`; unlinking them here
             // could strand a concurrent reader whose LMDB read snapshot still
-            // names the old registry entry.
+            // names the old registry entry. Their retirement time is recorded
+            // in the same transaction as the registry swap.
             drop(old);
             return Ok(rows);
         }
-        let rows = if crate::columnar::needs_full_compact(&wtxn, &self.env, name)? {
-            crate::columnar::compact(&mut wtxn, &self.env, name, &settings)?
+        let rows = if crate::columnar::needs_full_compact(wtxn, &self.env, name)? {
+            crate::columnar::compact(wtxn, &self.env, name, &settings)?
         } else {
-            crate::columnar::reencode_compact(&mut wtxn, &self.env, name, &settings)?;
-            crate::columnar::refresh_stats(&mut wtxn, &self.env, name)? as usize
+            crate::columnar::reencode_compact(wtxn, &self.env, name, &settings)?;
+            crate::columnar::refresh_stats(wtxn, &self.env, name)? as usize
         };
-        wtxn.commit()?;
         Ok(rows)
     }
 
@@ -2489,11 +2517,32 @@ impl Store {
         crate::columnar::verify_segments(&rtxn, &self.env, name)
     }
 
-    /// Drops registry entries whose segment file is missing. Returns the number
-    /// of dropped entries; data is not silently reconstructed.
+    /// Drops registry entries whose segment file is missing and unlinks
+    /// unreferenced `.seg` files. Returns the number of dropped entries/files;
+    /// data is not silently reconstructed.
     pub fn gc_columnar_segments(&self, name: &str) -> Result<usize> {
+        self.gc_columnar_segments_older_than(name, std::time::Duration::ZERO)
+    }
+
+    /// Like [`Store::gc_columnar_segments`] but only unlinks unreferenced files
+    /// whose retirement time is at least `min_age` old, so online maintenance
+    /// does not break a reader that still holds an older LMDB snapshot.
+    /// A read-only scan first avoids opening a writer transaction when there
+    /// is nothing to reclaim.
+    pub fn gc_columnar_segments_older_than(
+        &self,
+        name: &str,
+        min_age: std::time::Duration,
+    ) -> Result<usize> {
+        {
+            let rtxn = self.read_txn()?;
+            if !crate::columnar::segment_gc_needed(&rtxn, &self.env, name, min_age)? {
+                return Ok(0);
+            }
+        }
         let mut wtxn = self.write_txn()?;
-        let dropped = crate::columnar::gc_segment_orphans(&mut wtxn, &self.env, name)?;
+        let dropped =
+            crate::columnar::gc_segment_orphans_older_than(&mut wtxn, &self.env, name, min_age)?;
         wtxn.commit()?;
         Ok(dropped)
     }
@@ -2879,6 +2928,22 @@ impl Store {
         };
         rtxn.commit()?;
         Ok(out)
+    }
+
+    /// Number of update overlay rows waiting to be folded by compaction.
+    pub fn columnar_overlay_count(&self, name: &str) -> Result<u64> {
+        let rtxn = self.read_txn()?;
+        let count = crate::columnar::overlay_count(&rtxn, self.env(), name)?;
+        rtxn.commit()?;
+        Ok(count)
+    }
+
+    /// Bytes of large raw-row documents kept in the adaptive raw layout.
+    pub fn columnar_raw_bytes(&self, name: &str) -> Result<u64> {
+        let rtxn = self.read_txn()?;
+        let bytes = crate::columnar::raw_doc_bytes(&rtxn, self.env(), name)?;
+        rtxn.commit()?;
+        Ok(bytes)
     }
 
     /// Replaces the bucket settings of a time-series collection.

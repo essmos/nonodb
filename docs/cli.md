@@ -336,7 +336,8 @@ row count is the logical total and not the empty database environment. `nonodb-c
 also works on a stopped database that contains columnar collections.
 
 `set-collection-columnar` merges only the flags you pass. The new limits apply
-to new writes; sealed buckets are re-encoded by compaction.
+to new writes; sealed buckets are re-encoded by compaction (`compact_collection`
+online, `nonodb-cli compact` offline, or automatic maintenance).
 
 ## get-collection-timeseries / set-collection-timeseries
 
@@ -730,24 +731,40 @@ nonodb-cli verify-backup ./backup
 
 ## compact
 
-The daemon compacts time-series databases online once they are idle; `compact`
-is the offline/manual path. LMDB never shrinks `data.mdb`; TTL expiry, time-series retention, bitmap-deleted
-deletes, and dropped collections only free pages for reuse. Compact a stopped
-database in place:
+The daemon compacts time-series databases online once they are idle and
+automatically finalizes sharded columnar collections through its maintenance
+worker; `compact` is the offline/manual path. `compact_collection` over
+`/v1/exec` is the online collection-level operation. LMDB never shrinks
+`data.mdb`; TTL expiry, time-series retention, bitmap-deleted deletes, and
+dropped collections only free pages for reuse. Compact a stopped database in
+place:
 
 ```bash
 nonodb-cli compact /var/lib/nonodb/default
+nonodb-cli compact /var/lib/nonodb --db analytics
+nonodb-cli compact /var/lib/nonodb
 ```
 
-The command opens the database read-only, copies it through LMDB's compacting
-copy, fsyncs the result, and swaps it in. `data.mdb.before-compact` keeps the
-previous file until the swap succeeds. Stop the daemon first — the command
-refuses to run against a live environment. `nonodb-cli backup` produces a
-compacted copy without replacing the source, which is safer on a primary.
+The command opens each selected database read-only, copies it through LMDB's
+compacting copy, fsyncs the result, and swaps it in. `data.mdb.before-compact`
+keeps the previous file until the swap succeeds. Stop the daemon first — the
+command refuses to run against a live environment. `nonodb-cli backup`
+produces a compacted copy without replacing the source, which is safer on a
+primary.
+
+Without `--db`, a data root compacts **every** database directory it contains
+(plus any top-level sharded collection directories), so a multi-database
+instance is not silently reduced to `default`. Pass `--db <name>` to compact
+only that database under the root. A failure on one database is reported as a
+non-zero exit after the remaining entries are attempted.
 
 A database directory that owns sharded collections compacts the environment and
-then every `shard-NNNN` of each collection. You can also pass one sharded
-collection directory directly:
+then every `shard-NNNN` of each logical collection (including re-encoding raw
+staging buckets, folding overlays, removing tombstones in fresh `.seg` files,
+and reclaiming obsolete files immediately). Native time-series and field-vault
+sharded collections are skipped with an explicit message while the remaining
+targets continue; `compact` does not fail a mixed database because of them. You
+can also pass one sharded columnar collection directory directly:
 
 ```bash
 nonodb-cli compact /var/lib/nonodb/default
@@ -758,6 +775,14 @@ Compaction is per shard and idempotent. A missing, failed or extra shard is
 refused with a typed `missing_shard`/`failed_shard`/`extra_shard` error naming
 the collection; the catalog version and document count are checked after the
 pass and a mismatch is an error rather than a silent half-compaction.
+`--force` is accepted for compatibility; compaction is idempotent. Offline
+`compact` reclaims obsolete segment files after compacting each shard. Online
+compaction leaves them for daemon maintenance, which reclaims unreferenced
+files after `NONODB_COLUMNAR_SEGMENT_GC_GRACE_SECS` measured from the
+compaction's retirement timestamp (stored in LMDB), not the file mtime;
+unknown orphans fall back to mtime. `nonodb-cli seg gc` on a database directory
+plus logical collection name also fans out over sharded shards for an immediate
+stopped-daemon cleanup.
 
 ## export
 
