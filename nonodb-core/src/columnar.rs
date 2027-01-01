@@ -14991,6 +14991,69 @@ mod tests {
     }
 
     #[test]
+    fn read_only_store_keeps_ns2_stats_cache_untouched() {
+        let dir = tempfile::tempdir().unwrap();
+        let (cached, old) = {
+            let store = Store::open(dir.path()).unwrap();
+            let settings = Settings {
+                storage: Storage::Legacy,
+                raw_row_threshold_bytes: 1024,
+                bucket_max_docs: 4,
+                ..Default::default()
+            };
+            let coll = store.create_columnar_collection("docs", &settings).unwrap();
+            coll.insert_one(json!({"_id": "small", "n": 1})).unwrap();
+            coll.insert_one(json!({"_id": "raw", "payload": "r".repeat(2048)}))
+                .unwrap();
+            let cached = store.columnar_stats("docs").unwrap().unwrap();
+            let mut wtxn = store.write_txn().unwrap();
+            let db = store
+                .env()
+                .open_database::<Bytes, Bytes>(&wtxn, Some(&db_name("docs")))
+                .unwrap()
+                .unwrap();
+            let mut old = Vec::new();
+            old.extend_from_slice(&cached.rows.to_be_bytes());
+            old.extend_from_slice(b"NS2\0");
+            old.extend_from_slice(b"old-cache");
+            db.put(&mut wtxn, &stats_key(), &old).unwrap();
+            wtxn.commit().unwrap();
+            drop(coll);
+            store.close();
+            (cached, old)
+        };
+
+        let store = Store::open_read_only(dir.path()).unwrap();
+        let coll = store.collection("docs").unwrap();
+        let first = coll.columnar_stats().unwrap().unwrap();
+        let second = coll.columnar_stats().unwrap().unwrap();
+        let store_first = store.columnar_stats("docs").unwrap().unwrap();
+        let store_second = store.columnar_stats("docs").unwrap().unwrap();
+        for stats in [&first, &second, &store_first, &store_second] {
+            assert_eq!(stats.rows, cached.rows);
+            assert_eq!(stats.raw_rows, cached.raw_rows);
+            assert_eq!(stats.raw_bytes, cached.raw_bytes);
+        }
+        assert_eq!(first, second);
+        assert_eq!(store_first, store_second);
+        drop(coll);
+        let persisted = {
+            let rtxn = store.read_txn().unwrap();
+            let db = store
+                .env()
+                .open_database::<Bytes, Bytes>(&rtxn, Some(&db_name("docs")))
+                .unwrap()
+                .unwrap();
+            let raw = db.get(&rtxn, &stats_key()).unwrap().unwrap().to_vec();
+            rtxn.commit().unwrap();
+            raw
+        };
+        assert_eq!(persisted, old, "read-only stats must not rewrite NS2 cache");
+        assert_eq!(&persisted[8..12], b"NS2\0");
+        store.close();
+    }
+
+    #[test]
     fn legacy_compaction_escalates_for_raw_docs_without_dirty_rows() {
         // Only KEY_RAW_DOC sidecars, no tombstones or overlays: lowering the
         // threshold to 0 and raising it above a raw row must still select full

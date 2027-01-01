@@ -70,12 +70,15 @@ documents.
 
 Small batches use the same direct open-document representation as single
 inserts: one ID-keyed write per row, appended to the current open bucket, with
-no separate raw bucket or per-row guard. Large batches write one raw sidecar per
-row while the raw layout is enabled; with `raw_row_threshold_bytes: 0` they use
-the compact bucket/segment path instead. Adaptive raw rows stay raw only while
-they meet the current threshold: compaction migrates any raw row whose encoded
-size is below the current threshold, or all raw rows when the threshold is `0`,
-into compact column buckets/segments.
+no separate raw bucket or per-row guard. Large batches default to a single raw
+staging `KEY_BUCKET` while the raw layout is enabled, and sealing/compaction
+re-encodes that bucket; only single inserts write per-row `KEY_RAW_DOC` sidecars
+directly. With `raw_row_threshold_bytes: 0`, adaptive raw layout is disabled for
+both single inserts and batches, so large rows follow the compact column
+bucket/segment path instead. Adaptive raw rows and raw staging buckets stay raw
+only while their rows meet the current threshold: compaction migrates any raw
+row whose encoded size is below the current threshold, or all raw rows when the
+threshold is `0`, into compact column buckets/segments.
 
 The fast path for already-normalized batches (<2048 documents, no TTL, history,
 indexes, search/vector/graph features) encodes borrowed documents directly and
