@@ -122,15 +122,9 @@ asserted, about 100 MB retained heap in the child (per commit `0248a89`).
 - Docs CI: no separate docs workflow exists in `.github/workflows` (CI, Docker,
   LiveAPISec, PyPI, Release); docs tests run in CI's Build and test job and in
   the rc.8 release gates above.
-- LiveAPISec main: **CONFIG PASS / EXTERNAL SCAN SKIPPED** — run
-  `53192372346` (`https://github.com/essmos/nonodb/actions/runs/53192372346`)
-  on `dafa64c356e469cb9b6cdd684bcb46ec068bce7f`. `Check LiveAPISec
-  configuration` succeeded, but `External API scan` was **skipped** because
-  `LIVEAPISEC_API_KEY` is not configured (workflow log: `LIVEAPISEC_API_KEY is
-  not configured; skipping external scan.`). No scan ID, tests, or findings
-  exist; workflow conclusion `success` is NOT a scan PASS. (rc.7 had an expired
-  key failure; on rc.8 the secret is unconfigured.) Reconfigure the external
-  key and rerun the workflow manually for a real scan.
+- LiveAPISec external scan — FAILED: latest run `53199240225` failed with
+  `Unauthorized: API key expired` (external `LIVEAPISEC_API_KEY`); earlier runs
+  skipped while unconfigured. No scan ID/tests/findings.
 - Tag/push verification: **PASS** — annotated tag `v0.39.0-rc.8` object
   `3340dcc343ede2e9c3dc38329651c266546b8603`, target commit
   `321fd7e202dfe49075c8f708ddeabf8841128dd2`; tag created with `git tag -a
@@ -182,8 +176,9 @@ asserted, about 100 MB retained heap in the child (per commit `0248a89`).
 - Cross-target builds/tests: musl, macOS x86_64/arm64, Windows x86_64 —
   NOT_RUN locally (toolchains unavailable; cfg-gated no-op code); covered by
   the green release/CI matrix after push.
-- LiveAPISec external scan — NOT_RUN: `LIVEAPISEC_API_KEY` is not configured;
-  config check only (no scan ID/tests/findings).
+- LiveAPISec external scan — FAILED: `LIVEAPISEC_API_KEY` is configured but
+  expired (`Unauthorized: API key expired`, run `53199240225`); no scan
+  ID/tests/findings.
 - Rollback drill — NOT_RUN; rollback command/digest recorded above.
 - Live MongoDB/GUI/encrypted-host drills — NOT_RUN in this environment
   (carried from rc.5 known limitations).

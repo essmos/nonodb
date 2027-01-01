@@ -143,9 +143,10 @@ Full details: `.pi/rc8-gates.md`.
   remaining rc.5 limitations apply (no rebalancing or cross-shard transactions,
   offline/per-collection migration, time-series string-only `_id`, live
   MongoDB/GUI/encrypted-host drills NOT_RUN in this environment).
-- LiveAPISec external scanning was not performed: the workflow's configuration
-  check passed, but the external scan job was skipped because
-  `LIVEAPISEC_API_KEY` is not configured. This is not a scan PASS.
+- LiveAPISec external scanning failed because the external
+  `LIVEAPISEC_API_KEY` expired: the configuration check passed, but the
+  external API scan returned `Unauthorized: API key expired`. This is not a
+  scan PASS.
 
 ### Full changelog
 
@@ -153,25 +154,26 @@ https://github.com/essmos/nonodb/compare/v0.39.0-rc.7...v0.39.0-rc.8
 
 ### LiveAPISec.com
 
-**CONFIG CHECK PASSED / EXTERNAL SCAN SKIPPED — NOT A SCAN PASS.**
+**FAILED — EXTERNAL SCAN: API KEY EXPIRED (NOT A SCAN PASS).**
 
-- Workflow run: `53192372346`
-  (`https://github.com/essmos/nonodb/actions/runs/53192372346`), triggered by
+- Latest workflow run: `53199240225`
+  (`https://github.com/essmos/nonodb/actions/runs/53199240225`), triggered by
   the post-merge `main` run for commit
   `dafa64c356e469cb9b6cdd684bcb46ec068bce7f`.
 - Jobs: `Check LiveAPISec configuration` — success; `External API scan` —
-  **skipped** (workflow log: `LIVEAPISEC_API_KEY is not configured; skipping
-  external scan.`).
-- Status: **NOT_RUN / SKIPPED** — external key is not configured in repository
-  secrets. Workflow conclusion `success` reflects only the configuration job.
-- Scan ID: N/A (no scan was launched)
-- Tests run / findings: none (no external scan)
+  **failure**: `Unauthorized: API key expired` (external secret
+  `LIVEAPISEC_API_KEY`; 72 endpoints found, 1,007 Rust files scanned).
+- Status: **FAILED — external secret expired** (workflow conclusion
+  `failure`).
+- Scan ID: N/A (scan failed during authenticated push/setup)
+- Tests run / findings: none (request rejected with HTTP authorization error)
 
-Context: On v0.39.0-rc.7, the configuration check passed but the external API
-scan failed with `Unauthorized: API key expired`. After publication of rc.8,
-`LIVEAPISEC_API_KEY` was unconfigured, so GitHub skipped the external scan
-rather than failing it. Reconfigure the secret and rerun the LiveAPISec
-workflow manually to obtain a real external scan PASS.
+Context: Two earlier runs (`53192372346`, `53195200070`) skipped the external
+scan while `LIVEAPISEC_API_KEY` was unconfigured; the latest run
+`53199240225` had the secret present but expired, reproducing the same
+`Unauthorized: API key expired` external-secret failure as on v0.39.0-rc.7.
+No code change is implicated. Renew `LIVEAPISEC_API_KEY` and rerun the workflow
+manually to obtain a real external scan PASS.
 
 ### Post-publication verification and deployment (added after tag)
 
