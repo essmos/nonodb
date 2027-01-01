@@ -882,6 +882,11 @@ pub enum Request {
         coll: String,
         settings: nonodb_core::columnar::Settings,
     },
+    /// Rewrites a columnar collection into fresh compact buckets, applying
+    /// update overlays and removing tombstones.
+    CompactCollection {
+        coll: String,
+    },
     /// Replaces the time-series settings of a collection.
     #[serde(alias = "set_collection_timeseries")]
     SetCollectionTimeSeries {
@@ -1146,6 +1151,9 @@ pub enum WriteReq {
     SetCollectionColumnar {
         coll: String,
         settings: nonodb_core::columnar::Settings,
+    },
+    CompactCollection {
+        coll: String,
     },
     DropCollection {
         coll: String,
@@ -1525,6 +1533,7 @@ impl Request {
             Self::GetCollectionTimeSeries { .. } => "get_collection_timeseries",
             Self::GetCollectionColumnar { .. } => "get_collection_columnar",
             Self::SetCollectionColumnar { .. } => "set_collection_columnar",
+            Self::CompactCollection { .. } => "compact_collection",
             Self::SetCollectionTimeSeries { .. } => "set_collection_timeseries",
             Self::SetCollectionTtl { .. } => "set_collection_ttl",
             Self::SetCollectionTtlAfter { .. } => "set_collection_ttl_after",
@@ -1719,6 +1728,7 @@ impl Request {
             | Self::SetCollectionTimeSeries { coll, .. }
             | Self::GetCollectionColumnar { coll }
             | Self::SetCollectionColumnar { coll, .. }
+            | Self::CompactCollection { coll }
             | Self::SetCollectionTtl { coll, .. }
             | Self::SetCollectionTtlAfter { coll, .. }
             | Self::RetainTimeSeries { coll, .. }
@@ -1840,7 +1850,8 @@ impl WriteReq {
             | Self::Reindex { .. }
             | Self::ReindexGraph { .. }
             | Self::StartGraphRebuild { .. }
-            | Self::GraphRebuildStep { .. } => true,
+            | Self::GraphRebuildStep { .. }
+            | Self::CompactCollection { .. } => true,
             Self::Batch { ops } => ops.iter().any(Self::is_index_build),
             _ => false,
         }
@@ -2121,6 +2132,19 @@ mod tests {
         }))
         .unwrap();
         assert!(matches!(canonical, Request::SetCollectionTimeSeries { .. }));
+    }
+
+    #[test]
+    fn compact_collection_deserializes_as_a_write_for_its_collection() {
+        let req: Request = serde_json::from_value(serde_json::json!({
+            "op": "compact_collection",
+            "coll": "events"
+        }))
+        .unwrap();
+        assert!(matches!(&req, Request::CompactCollection { coll } if coll == "events"));
+        assert_eq!(req.op_name(), "compact_collection");
+        assert!(!req.is_read_only());
+        assert_eq!(req.collections(), vec!["events".to_string()]);
     }
 
     #[test]

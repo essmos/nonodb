@@ -384,6 +384,7 @@ pub const SHARDED_SUPPORTED_OPS: &[(&str, &str)] = &[
     ("get_collection_events", "events"),
     ("get_collection_columnar", "catalog"),
     ("set_collection_columnar", "catalog"),
+    ("compact_collection", "maintenance"),
     ("get_collection_timeseries", "catalog"),
     ("set_collection_timeseries", "catalog"),
     // Secondary and search indexes.
@@ -528,6 +529,7 @@ pub fn sharded_capabilities() -> Value {
         "ttl": op_supported("set_collection_ttl") && op_supported("backfill_collection_ttl"),
         "per_document_ttl": op_supported("set_collection_ttl_after"),
         "collection_settings": op_supported("set_collection_columnar"),
+        "compaction": op_supported("compact_collection"),
         // Automatic index tracking/creation/eviction uses the logical sharded
         // collection (total count + per-shard index intersection) and the
         // fan-out `create_index`/`drop_index` path, so it is wired here.
@@ -1914,6 +1916,14 @@ pub(crate) fn invalidate_cached(root: &Path, coll: &str) {
     invalidate_sharded(root, coll);
 }
 
+#[cfg(test)]
+pub(crate) fn cached_handle_for_test(root: &Path, coll: &str) -> Option<Arc<ShardedCollection>> {
+    collection_cache()
+        .lock()
+        .ok()
+        .and_then(|cache| cache.get(&cache_key(root, coll)).cloned())
+}
+
 /// Evicts and closes the cached shard handle for one logical collection.
 ///
 /// Replication replaces shard files out of band. Removing only the cache entry
@@ -2264,7 +2274,7 @@ pub fn ensure_implicit_sharded(store: &Store, req: &Request) -> Result<(), ApiEr
     let creates_documents = match req {
         Request::Insert { .. } | Request::InsertMany { .. } => true,
         Request::Update { upsert, .. } | Request::FindAndModify { upsert, .. } => *upsert,
-        Request::Delete { .. } => false,
+        Request::Delete { .. } | Request::CompactCollection { .. } => false,
         _ => true,
     };
     if !creates_documents {
@@ -3508,6 +3518,48 @@ fn try_execute_inner(
             }))
         })?;
         return Ok(Some(value));
+    }
+    if let Request::CompactCollection { .. } = req {
+        let collection = cached_sharded(store.env().path(), coll)?;
+        let catalog = collection.catalog();
+        if catalog.is_field_vault() {
+            return Err(ApiError::new(
+                "unsupported_encrypted_operation",
+                "sharded vault: `compact_collection` is not supported for a vault collection"
+                    .to_string(),
+            )
+            .with_details(json!({
+                "operation": "compact_collection",
+                "profile": "vault",
+                "sharded": true,
+                "catalog_version": catalog.version,
+            })));
+        }
+        if catalog.is_native_timeseries() {
+            return Err(ApiError::new(
+                "unsupported_operation",
+                "sharded native time-series: `compact_collection` is not supported; use `retain_timeseries` or time-series settings instead".to_string(),
+            )
+            .with_details(json!({
+                "operation": "compact_collection",
+                "profile": "timeseries",
+                "sharded": true,
+                "reason": "timeseries_compaction_unsupported",
+                "catalog_version": catalog.version,
+            })));
+        }
+        let version = catalog.version;
+        let compacted = collection.compact();
+        // Explicit compaction mutates per-shard segment layouts; evict the
+        // cached handle even on a partial failure so later reads start fresh.
+        invalidate_cached(store.env().path(), coll);
+        let rows = compacted?;
+        return Ok(Some(json!({
+            "coll": coll,
+            "rows": rows,
+            "sharded": true,
+            "catalog_version": version,
+        })));
     }
     if let Request::SetCollectionTimeSeries { settings, .. } = req {
         let value = mutate_sharded(store, coll, |collection| {
@@ -5805,6 +5857,85 @@ mod tests {
     }
 
     #[test]
+    fn sharded_compact_collection_reencodes_staging_and_preserves_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let plan = ValidatedShardedCreate {
+            shards: 2,
+            shard_key: ShardKey::Hash,
+            map_size: 64 * 1024 * 1024,
+            profile: CollectionProfile::Columnar,
+            timeseries: None,
+            encryption: None,
+        };
+        create_sharded(&store, "events", &plan, Default::default()).unwrap();
+        let docs: Vec<Value> = (0..320)
+            .map(|index| json!({"_id": format!("ev-{index:04}"), "v": index}))
+            .collect();
+        let insert: Request = serde_json::from_value(json!({
+            "op": "insert_many",
+            "coll": "events",
+            "docs": docs,
+        }))
+        .unwrap();
+        try_execute(&store, &insert, None).unwrap().unwrap();
+        let before = cached_sharded_read(store.env().path(), "events")
+            .unwrap()
+            .stats()
+            .unwrap();
+        assert!(before.open_bytes > 0, "batch should be staged: {before:?}");
+
+        let compact: Request = serde_json::from_value(json!({
+            "op": "compact_collection", "coll": "events"
+        }))
+        .unwrap();
+        let out = try_execute(&store, &compact, None).unwrap().unwrap();
+        assert_eq!(out["coll"], json!("events"));
+        assert_eq!(out["sharded"], json!(true));
+        assert_eq!(out["rows"], json!(320));
+
+        let collection = cached_sharded_read(store.env().path(), "events").unwrap();
+        let after = collection.stats().unwrap();
+        assert_eq!(after.rows, 320);
+        assert_eq!(after.open_bytes, 0, "staging buckets were not finalized");
+        assert_eq!(collection.count(&json!({})).unwrap(), 320);
+        assert_eq!(
+            collection.find_by_key("ev-0123").unwrap().unwrap()["v"],
+            json!(123)
+        );
+    }
+
+    #[test]
+    fn sharded_compact_collection_rejects_native_timeseries_with_typed_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let plan = ValidatedShardedCreate {
+            shards: 2,
+            shard_key: ShardKey::Hash,
+            map_size: 64 * 1024 * 1024,
+            profile: CollectionProfile::TimeSeries,
+            timeseries: Some(nonodb_core::timeseries::Settings {
+                time_field: "ts".into(),
+                meta_field: Some("device".into()),
+                ..Default::default()
+            }),
+            encryption: None,
+        };
+        create_sharded(&store, "readings", &plan, Default::default()).unwrap();
+        let compact: Request = serde_json::from_value(json!({
+            "op": "compact_collection", "coll": "readings"
+        }))
+        .unwrap();
+        let error = try_execute(&store, &compact, None).unwrap_err();
+        assert_eq!(error.code, "unsupported_operation");
+        assert!(error.message.contains("time-series"), "{}", error.message);
+        assert_eq!(
+            error.details.as_ref().and_then(|d| d.get("reason")),
+            Some(&json!("timeseries_compaction_unsupported"))
+        );
+    }
+
+    #[test]
     fn sharded_capabilities_match_the_guard_and_the_coverage_oracle() {
         // 1. `/v1/capabilities` must never report support for an operation the
         //    preflight refuses, and never hide one it serves.
@@ -5991,6 +6122,7 @@ mod tests {
             "retain_timeseries",
             "get_collection_columnar",
             "set_collection_columnar",
+            "compact_collection",
             "get_collection_timeseries",
             "set_collection_timeseries",
             "get_collection_metrics",
@@ -7494,6 +7626,23 @@ mod sharded_vault_tests {
 
     fn request(value: Value) -> Request {
         serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn compact_collection_on_sharded_vault_is_typed_unsupported() {
+        let (_dir, store) = setup();
+        let acme = auth("acme:v1", 5);
+        let err = try_execute_guarded(
+            &store,
+            &request(json!({"op":"compact_collection","coll":"users"})),
+            None,
+            Some(&acme),
+        )
+        .unwrap_err();
+        assert_eq!(err.code, "unsupported_encrypted_operation");
+        let details = err.details.as_ref().expect("typed details");
+        assert_eq!(details.get("operation"), Some(&json!("compact_collection")));
+        assert_eq!(details.get("profile"), Some(&json!("vault")));
     }
 
     #[test]

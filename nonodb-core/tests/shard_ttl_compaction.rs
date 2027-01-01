@@ -9,7 +9,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use nonodb_core::columnar::Settings as ColumnarSettings;
 use nonodb_core::shard::{ShardOptions, ShardedCollection};
-use nonodb_core::{Error, IndexSpec};
+use nonodb_core::{Error, FindQuery, IndexSpec};
 use serde_json::json;
 
 static ENV_LOCK: Mutex<()> = Mutex::new(());
@@ -230,6 +230,87 @@ fn seal_and_compact_round_trip_preserves_indexes_sidecars_and_catalog() {
     }
     drop(reopened);
     assert_sidecars(root.path(), 2);
+}
+
+#[test]
+fn compaction_through_a_second_handle_invalidates_first_handle_read_caches() {
+    let _lock = env_lock();
+    let root = tempfile::tempdir().unwrap();
+    let docs = ShardedCollection::create(root.path(), "docs", options(2)).unwrap();
+    let ids0 = ids_for_shard(&docs, 0, 12);
+    let ids1 = ids_for_shard(&docs, 1, 12);
+    for (index, id) in ids0.iter().enumerate() {
+        docs.insert_one(json!({"_id": id, "v": index})).unwrap();
+    }
+    for (index, id) in ids1.iter().enumerate() {
+        docs.insert_one(json!({"_id": id, "v": index})).unwrap();
+    }
+    docs.seal().unwrap();
+    docs.close();
+
+    let first = ShardedCollection::open_shared(root.path(), "docs").unwrap();
+    let second = ShardedCollection::open_shared(root.path(), "docs").unwrap();
+
+    // Populate the first handle's point and natural-limit caches before any
+    // mutation through the second handle.
+    for id in &ids0 {
+        let doc = first
+            .find_by_key(id)
+            .unwrap()
+            .expect("inserted row missing");
+        assert_eq!(doc["_id"], json!(id));
+    }
+    let before = first
+        .find(&FindQuery {
+            filter: json!({}),
+            limit: Some(5),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(before.len(), 5);
+
+    // Delete the leading rows through the second handle and compact: buckets
+    // are renumbered, so the first handle's old cached bucket ids alias new
+    // rows unless the persisted segment generation invalidates its caches.
+    for id in &ids0[..4] {
+        assert_eq!(second.delete(&json!({"_id": id}), false).unwrap(), 1);
+    }
+    second.compact().unwrap();
+
+    for (index, id) in ids0.iter().enumerate() {
+        let doc = first.find_by_key(id).unwrap();
+        if index < 4 {
+            assert!(doc.is_none(), "deleted row {id} is still visible");
+            continue;
+        }
+        let doc = doc.unwrap_or_else(|| panic!("row {id} disappeared after compaction"));
+        assert_eq!(doc["_id"], json!(id), "stale cached row for {id}");
+        assert_eq!(doc["v"], json!(index), "stale cached value for {id}");
+    }
+    let after = first
+        .find(&FindQuery {
+            filter: json!({}),
+            limit: Some(10),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(after.len(), 10);
+    for doc in &after {
+        let id = doc["_id"].as_str().unwrap();
+        assert!(
+            !ids0[..4].iter().any(|deleted| deleted == id),
+            "find served deleted row {id} from a stale cache"
+        );
+    }
+    let shifted = first
+        .find(&FindQuery {
+            filter: json!({"_id": ids0[10]}),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(shifted.len(), 1);
+    assert_eq!(shifted[0]["_id"], json!(ids0[10]));
+    assert_eq!(shifted[0]["v"], json!(10));
 }
 
 #[test]
