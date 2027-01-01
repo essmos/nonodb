@@ -2,6 +2,98 @@
 
 Full release notes: https://github.com/essmos/nonodb/releases
 
+## v0.39.0-rc.8 - 2027-01-01
+
+Fixes the 0.39 memory-retention incident: concurrent time-series/read bursts
+left freed glibc per-thread arena pages in anonymous RSS after requests
+completed, so RSS ratcheted toward the hard memory guard and returned HTTP 422
+`resource_exhausted`. The memory watchdog now returns freed arena pages to the
+OS with `malloc_trim(0)`. Defaults preserve existing memory budgets and
+allocator settings. This release also contains all v0.39.0-rc.7 changes,
+which include v0.39.0-rc.6 (issue #56 columnar compaction) and earlier v0.39
+prerelease changes.
+
+### Fixes
+
+- **Watchdog calls glibc `malloc_trim(0)`.** On Linux/glibc
+  (`cfg(all(target_os = "linux", target_env = "gnu"))`) the memory watchdog
+  trims freed glibc arena pages when anonymous RSS is at or above the soft
+  limit or at least 32 MiB above the startup baseline. The interval is
+  `NONODB_MEMORY_TRIM_MS` (default `1000` ms; `0` disables; valid values are
+  clamped to 100 ms-60 s). The trim runs only on the watchdog thread, holds no
+  database/cache locks, is a no-op on other platforms, and is followed by an
+  immediate RSS re-sample so guard checks see the returned pages.
+- **Trim scheduling and no-progress backoff.** The initial RSS baseline is
+  taken synchronously during `memory::global()` before the watchdog or runtime
+  threads start. Successful trims and all attempts are counted separately;
+  repeated trims that release less than 1 MiB back off exponentially up to
+  60 s, and two consecutive no-progress trims re-baseline the excess-RSS trigger
+  to the stabilized heap so a steady live heap is not walked every interval.
+- **Disabled-budget semantics.** `NONODB_MEMORY_DISABLE=1` disables only budget
+  and pressure checks; the watchdog still samples RSS and trims when
+  `NONODB_MEMORY_TRIM_MS > 0`. Disable trimming explicitly with
+  `NONODB_MEMORY_TRIM_MS=0`.
+- **Memory observability.** `GET /metrics` `memory` JSON now reports
+  `trim_count` (successful trims), `trim_attempts` (all attempts, including
+  no-ops) and `trim_interval_ms`.
+- **Optional allocator tuning.** Startup `mallopt` knobs
+  `NONODB_MEMORY_ARENA_MAX` and `NONODB_MEMORY_MMAP_THRESHOLD` are available
+  but unset by default; the latter accepts byte suffixes and is clamped to
+  64 KiB-32 MiB (16 MiB on 32-bit). Low arena caps are not the default because
+  they increased allocator lock contention. The daemon applies tuning before
+  threads start and warns if requested tuning fails or is unsupported.
+- **Documentation and tests.** `.env.example`, `docs/operations.md` and
+  `docs/monitoring.md` document trimming, backoff, disabled-budget behavior and
+  optional tuning. Unit tests cover config parsing, triggers, cadence,
+  re-sampling, disabled-budget trimming, zero-interval no-trim and no-op
+  backoff/re-baseline; an integration test spawns a real child process that
+  configures the allocator and proves `malloc_trim(0)` returns freshly freed
+  arena heap (over 32 MiB; about 100 MB of retained heap in the child). A
+  32-way concurrent `find` benchmark on the Linux/glibc test host reduced peak
+  RSS to about 409-443 MB and end RSS to about 262-275 MB
+  (`trim_count=11`, `trim_attempts=11`), versus baseline peak about 661 MB and
+  end about 651-680 MB with 4 `resource_exhausted` responses.
+
+### Validation
+
+- `cargo fmt --all -- --check` — PASS.
+- `cargo clippy --locked --all-targets --all-features -- -D warnings` — PASS.
+- `cargo test --locked --all-targets --all-features` — PASS: 165 suites,
+  1372 passed, 0 failed, 0 ignored.
+- `python3 -m compileall -q client scripts` — PASS.
+- `python3 scripts/security_check.py` — PASS: 23 passed, 4 known hardening
+  warnings, 0 failed.
+- `python3 scripts/find_memory_test.py` — PASS.
+- `cargo metadata --locked --no-deps` — PASS.
+- Cross-target checks (musl, macOS, Windows) were NOT_RUN locally because those
+  toolchains are unavailable; trim/`mallopt` code is cfg-gated to Linux/glibc
+  and no-ops elsewhere.
+
+### Known limitations
+
+- The watchdog trim is Linux/glibc only; on non-glibc targets it is a no-op
+  and allocator arena retention is unchanged.
+- `malloc_trim(0)` returns freed heap pages; it does not shrink LMDB
+  `data.mdb` files. Reclaiming LMDB file space still requires the documented
+  offline `nonodb-cli compact` with the daemon stopped.
+- Trimming is triggered only when anonymous RSS reaches the soft limit or
+  32 MiB above the startup baseline and is rate-limited/backed off; it is not
+  a general-purpose memory cap or allocator replacement.
+- The rc.7 known limitations are unchanged: online segment GC waits
+  `NONODB_COLUMNAR_SEGMENT_GC_GRACE_SECS` (default 3600) and cannot detect a
+  reader holding an LMDB snapshot longer than that grace; automatic sharded
+  columnar compaction runs synchronously on that database's maintenance thread
+  and holds the shard write transaction; native time-series and field-vault
+  collections are not compacted by `compact_collection`; and the other rc.5
+  limitations remain (no rebalancing or cross-shard transactions,
+  offline/per-collection migration, time-series string-only `_id`, and live
+  MongoDB/GUI/encrypted-host drills NOT_RUN in this environment).
+- LiveAPISec external scanning depends on the external `LIVEAPISEC_API_KEY`
+  secret, which was expired during rc.7 verification; see the release notes
+  for the post-publication scan status.
+
+**Full changelog:** https://github.com/essmos/nonodb/compare/v0.39.0-rc.7...v0.39.0-rc.8
+
 ## v0.39.0-rc.7 - 2027-01-01
 
 CI-clean re-release of v0.39.0-rc.6. Same product changes as v0.39.0-rc.6
