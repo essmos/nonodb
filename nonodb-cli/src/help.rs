@@ -373,10 +373,10 @@ const COMMANDS: &[Command] = &[
     Command {
         name: "compact",
         aliases: &[],
-        usage: "compact",
-        summary: "Compact the selected LMDB environment offline.",
-        options: "  --db <name>",
-        example: "nonodb-cli compact",
+        usage: "compact <data-dir> [--db <name>] [--force]",
+        summary: "Compact a stopped database, or every database under a data root, offline.",
+        options: "  --db <name>  compact only this database under <data-dir>\n  --force      accepted for compatibility; compaction is idempotent",
+        example: "nonodb-cli compact /var/lib/nonodb",
     },
 ];
 

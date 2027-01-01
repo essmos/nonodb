@@ -3551,6 +3551,15 @@ pub(crate) fn insert_batch_borrowed(
     Ok(Some(ids))
 }
 
+/// Decides how a batch is staged before sealing. `NONODB_COLUMNAR_DEFER_SEAL`
+/// always forces the raw row-oriented bucket; otherwise the default is raw
+/// staging and `NONODB_COLUMNAR_COMPACT_BATCH=1` opts into the compact/sealed
+/// encoder path.
+fn batch_staging_flags(defer_seal: bool, compact_batch: bool) -> (bool, bool) {
+    let force_raw = defer_seal;
+    (force_raw, force_raw || !compact_batch)
+}
+
 pub fn insert_batch(
     wtxn: &mut RwTxn<'_>,
     env: &Env,
@@ -3585,8 +3594,7 @@ pub fn insert_batch(
         .ok()
         .as_deref()
         .is_some_and(|value| matches!(value, "1" | "true" | "yes" | "on"));
-    let force_raw = defer_seal || compact_batch;
-    let mut raw_batch = force_raw || !compact_batch;
+    let (force_raw, mut raw_batch) = batch_staging_flags(defer_seal, compact_batch);
     let mut direct_batch = false;
     let mut precomputed_encoded: Option<Vec<Vec<u8>>> = None;
     if !force_raw {
@@ -4163,8 +4171,158 @@ pub fn migrate_to_segments(
     Ok(moved)
 }
 
-/// Rewrites each registered segment independently, then updates its registry
-/// entry. The old files are returned for deletion after the caller commits.
+const SEGMENT_COMPACT_BUCKETS_PER_FILE: u32 = 256;
+
+struct SegmentCompactSink<'a> {
+    env: &'a Env,
+    settings: &'a Settings,
+    coll_id: u32,
+    tmp_db: &'a Database<Bytes, Bytes>,
+    ids_db: &'a Database<Bytes, Bytes>,
+    nonce: u128,
+    writer: Option<SegmentWriter>,
+    current_relative: Option<String>,
+    writer_buckets: u32,
+    next_bucket: u64,
+    segments: Vec<SegmentRecord>,
+    open_docs: Vec<Map<String, Value>>,
+    open_ids: Vec<String>,
+    open_bytes: usize,
+    rows: usize,
+    has_raw: bool,
+}
+
+impl SegmentCompactSink<'_> {
+    fn ensure_writer(&mut self) -> Result<()> {
+        if self.writer.is_some() {
+            return Ok(());
+        }
+        let part = self.segments.len();
+        let relative = format!("seg/compact-{:x}-{part:04}.seg", self.nonce);
+        let absolute = self.env.path().join(&relative);
+        let header = SegmentHeader {
+            coll_id: self.coll_id,
+            shard_id: 0,
+            first_bucket: 0,
+            last_bucket: 0,
+            bucket_count: 0,
+            row_count: 0,
+            created_unix: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|value| value.as_secs())
+                .unwrap_or(0),
+            codec: segment_codec(self.settings.storage),
+        };
+        self.writer = Some(SegmentWriter::create(&absolute, header)?);
+        self.current_relative = Some(relative);
+        Ok(())
+    }
+
+    fn finish_writer(&mut self) -> Result<()> {
+        let Some(writer) = self.writer.take() else {
+            return Ok(());
+        };
+        let relative = self
+            .current_relative
+            .take()
+            .ok_or_else(|| corrupt("segment writer has no path"))?;
+        let info = writer.finish()?;
+        self.segments.push(SegmentRecord {
+            path: relative,
+            first_bucket: info.header.first_bucket,
+            last_bucket: info.header.last_bucket,
+            row_count: info.header.row_count,
+            bytes: info.body_bytes,
+        });
+        self.writer_buckets = 0;
+        Ok(())
+    }
+
+    fn flush_bucket(&mut self, wtxn: &mut RwTxn<'_>) -> Result<()> {
+        if self.open_docs.is_empty() {
+            return Ok(());
+        }
+        self.ensure_writer()?;
+        let bucket = self.next_bucket;
+        let payload = encode_bucket_compact(&self.open_docs, self.settings)?;
+        let rows = self.open_docs.len() as u32;
+        write_bucket_bloom(self.tmp_db, wtxn, bucket, &self.open_docs)?;
+        let (min_ts, max_ts, min_key, max_key) = segment_bucket_meta(&payload);
+        self.writer
+            .as_mut()
+            .expect("writer created above")
+            .append(bucket, rows, &payload, min_ts, max_ts, min_key, max_key)?;
+        for (row, id) in self.open_ids.iter().enumerate() {
+            let locator = (bucket, row as u32);
+            let encoded_locator = encode_raw_locator(locator);
+            stats_put(self.tmp_db, &mut *wtxn, &guard_key(id), &encoded_locator)?;
+            self.ids_db.put(
+                &mut *wtxn,
+                &compact_id_tmp_key(fnv1a64(id.as_bytes()), id),
+                &encoded_locator,
+            )?;
+        }
+        self.rows = self.rows.saturating_add(self.open_docs.len());
+        self.next_bucket = bucket.saturating_add(1);
+        self.writer_buckets = self.writer_buckets.saturating_add(1);
+        self.open_docs.clear();
+        self.open_ids.clear();
+        self.open_bytes = 0;
+        if self.writer_buckets >= SEGMENT_COMPACT_BUCKETS_PER_FILE {
+            self.finish_writer()?;
+        }
+        Ok(())
+    }
+
+    fn add(&mut self, wtxn: &mut RwTxn<'_>, doc: Map<String, Value>) -> Result<()> {
+        let id = doc_id(&doc)?;
+        let encoded = serde_json::to_vec(&doc)?;
+        if encoded.len() >= RAW_ROW_THRESHOLD {
+            self.flush_bucket(wtxn)?;
+            let raw_bucket = fnv1a64(id.as_bytes()) | RAW_BUCKET_BIT;
+            stats_put(self.tmp_db, &mut *wtxn, &raw_doc_key(raw_bucket), &encoded)?;
+            let locator = (raw_bucket, 0);
+            stats_put(
+                self.tmp_db,
+                &mut *wtxn,
+                &guard_key(&id),
+                &encode_raw_locator(locator),
+            )?;
+            self.has_raw = true;
+            self.rows = self.rows.saturating_add(1);
+            return Ok(());
+        }
+        if !self.open_docs.is_empty()
+            && (self.open_docs.len() >= self.settings.bucket_max_docs
+                || self
+                    .open_bytes
+                    .saturating_add(encoded.len())
+                    .gt(&self.settings.bucket_max_bytes))
+        {
+            self.flush_bucket(wtxn)?;
+        }
+        self.open_bytes = self.open_bytes.saturating_add(encoded.len());
+        self.open_docs.push(doc);
+        self.open_ids.push(id);
+        Ok(())
+    }
+
+    fn finish(&mut self, wtxn: &mut RwTxn<'_>) -> Result<()> {
+        self.flush_bucket(wtxn)?;
+        self.finish_writer()
+    }
+}
+
+/// Rewrites every visible row of a segment-backed columnar collection into
+/// fresh compact segment files.
+///
+/// All sources are folded in one pass: LMDB buckets and open/raw staging rows,
+/// immutable `.seg` buckets, update overlays, and tombstones. The replacement
+/// segment files are written and fsynced before the LMDB registry is swapped in
+/// a single write transaction, so a crash or rollback leaves the previous state
+/// readable and only leaves unreferenced files for `gc_segment_orphans`.
+/// The obsolete segment files are returned for deletion after the caller
+/// commits.
 pub fn compact_segments(
     wtxn: &mut RwTxn<'_>,
     env: &Env,
@@ -4174,72 +4332,263 @@ pub fn compact_segments(
     let Some(db) = env.open_database::<Bytes, Bytes>(wtxn, Some(&db_name(name)))? else {
         return Ok(Vec::new());
     };
-    failpoint("compact_before_clear")?;
-    let mut records = Vec::new();
+    // Any sealed bucket still buffered for this collection must join the old
+    // registry before it is read, or a later flush could resurrect stale
+    // buckets after the rewrite.
+    flush_segment_pending(wtxn, env, name, &db, settings, true)?;
+
+    let mut old_paths = Vec::new();
     for item in db.prefix_iter(&*wtxn, &[KEY_SEG][..])? {
-        let (key, raw) = item?;
+        let (_, raw) = item?;
         let record: SegmentRecord = bincode::deserialize(raw)
             .map_err(|error| Error::Query(format!("segment registry: {error}")))?;
-        records.push((key.to_vec(), record));
+        old_paths.push(env.path().join(&record.path));
     }
-    let mut old_paths = Vec::new();
-    for (key, record) in records {
-        let old_path = env.path().join(&record.path);
-        let reader = SegmentReader::open(&old_path)?;
-        let nonce = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|value| value.as_nanos())
-            .unwrap_or(0);
-        let relative = format!(
-            "seg/{:010x}-{:010x}.compact-{nonce}.seg",
-            record.first_bucket, record.last_bucket
-        );
-        let new_path = env.path().join(&relative);
-        let header = SegmentHeader {
-            coll_id: reader.header().coll_id,
-            shard_id: reader.header().shard_id,
-            first_bucket: record.first_bucket,
-            last_bucket: record.last_bucket,
-            bucket_count: reader.entries().len() as u32,
-            row_count: reader.header().row_count,
-            created_unix: std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|value| value.as_secs())
-                .unwrap_or(0),
-            codec: segment_codec(settings.storage),
-        };
-        let mut writer = SegmentWriter::create(&new_path, header)?;
-        for entry in reader.entries() {
-            let body = reader
-                .read_bucket(entry.bucket_id)?
-                .ok_or_else(|| Error::Query("segment bucket disappeared during compact".into()))?;
-            let (min_ts, max_ts, min_key, max_key) = segment_bucket_meta(&body);
-            writer.append(
-                entry.bucket_id,
-                entry.rows,
-                &body,
-                min_ts,
-                max_ts,
-                min_key,
-                max_key,
-            )?;
+
+    let tmp_name = format!("{}__compact_tmp", db_name(name));
+    let ids_name = format!("{}__compact_ids", db_name(name));
+    let tmp_db = env.create_database::<Bytes, Bytes>(wtxn, Some(&tmp_name))?;
+    let ids_db = env.create_database::<Bytes, Bytes>(wtxn, Some(&ids_name))?;
+    tmp_db.clear(&mut *wtxn)?;
+    ids_db.clear(&mut *wtxn)?;
+
+    let mut overlays: HashMap<Locator, Map<String, Value>> = HashMap::new();
+    let mut deleted: HashSet<Locator> = HashSet::new();
+    for item in db.iter(&*wtxn)? {
+        let (key, value) = item?;
+        match key.first() {
+            Some(&KEY_OVERLAY) => {
+                if let Some(locator) = key_locator(key) {
+                    overlays.insert(locator, serde_json::from_slice(value)?);
+                }
+            }
+            Some(&KEY_DELETED) => {
+                if let Some(locator) = key_locator(key) {
+                    deleted.insert(locator);
+                }
+            }
+            _ => {}
         }
-        let info = writer.finish()?;
-        let next = SegmentRecord {
-            path: relative,
-            first_bucket: record.first_bucket,
-            last_bucket: record.last_bucket,
-            row_count: info.header.row_count,
-            bytes: info.body_bytes,
-        };
-        let encoded = bincode::serialize(&next)
-            .map_err(|error| Error::Query(format!("segment registry encode: {error}")))?;
-        stats_put(&db, &mut *wtxn, &key, &encoded)?;
-        old_paths.push(old_path);
     }
+
+    let mut bucket_ids = Vec::new();
+    let mut open_keys = Vec::new();
+    for item in db.iter(&*wtxn)? {
+        let (key, _) = item?;
+        match key.first() {
+            Some(&KEY_BUCKET) if key.len() == 9 => {
+                bucket_ids.push(u64::from_be_bytes(key[1..9].try_into().expect("8 bytes")));
+            }
+            Some(&KEY_OPEN_ROW) | Some(&KEY_OPEN_DOC) | Some(&KEY_RAW_DOC) => {
+                open_keys.push(key.to_vec());
+            }
+            _ => {}
+        }
+    }
+    {
+        let source = bucket_source(env, name, &db, &*wtxn)?;
+        bucket_ids.extend(source.segments.keys());
+    }
+    bucket_ids.sort_unstable();
+    bucket_ids.dedup();
+
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|value| value.as_nanos())
+        .unwrap_or(0);
+    let mut sink = SegmentCompactSink {
+        env,
+        settings,
+        coll_id: fnv1a64(name.as_bytes()) as u32,
+        tmp_db: &tmp_db,
+        ids_db: &ids_db,
+        nonce,
+        writer: None,
+        current_relative: None,
+        writer_buckets: 0,
+        next_bucket: 1,
+        segments: Vec::new(),
+        open_docs: Vec::new(),
+        open_ids: Vec::new(),
+        open_bytes: 0,
+        rows: 0,
+        has_raw: false,
+    };
+
+    // Read small waves of source buckets while borrowing the write transaction
+    // immutably, then release the reader before mutating the temporary database.
+    for chunk in bucket_ids.chunks(16) {
+        let mut payloads = Vec::with_capacity(chunk.len());
+        {
+            let source = bucket_source(env, name, &db, &*wtxn)?;
+            for bucket in chunk {
+                if let Some(payload) = source.get_bucket(*bucket)? {
+                    payloads.push((*bucket, payload.into_owned()));
+                }
+            }
+        }
+        for (bucket, payload) in payloads {
+            let docs = decode_bucket(&payload)?;
+            for (row, doc) in docs.into_iter().enumerate() {
+                let locator = (bucket, row as u32);
+                if deleted.contains(&locator) {
+                    continue;
+                }
+                let doc = overlays.remove(&locator).unwrap_or(doc);
+                sink.add(&mut *wtxn, doc)?;
+            }
+        }
+    }
+
+    for key in open_keys {
+        let raw = {
+            let Some(value) = db.get(&*wtxn, &key)? else {
+                continue;
+            };
+            value.to_vec()
+        };
+        let (locator, doc) = match key.first() {
+            Some(&KEY_OPEN_ROW) => {
+                let Some(locator) = key_locator(&key) else {
+                    continue;
+                };
+                (locator, serde_json::from_slice::<Map<String, Value>>(&raw)?)
+            }
+            Some(&KEY_OPEN_DOC) => {
+                let (locator, encoded) = decode_open_doc(&raw)?;
+                (
+                    locator,
+                    serde_json::from_slice::<Map<String, Value>>(encoded)?,
+                )
+            }
+            Some(&KEY_RAW_DOC) => {
+                let raw_bucket = u64::from_be_bytes(
+                    key[1..9]
+                        .try_into()
+                        .map_err(|_| corrupt("malformed raw document key"))?,
+                );
+                (
+                    (raw_bucket, 0),
+                    serde_json::from_slice::<Map<String, Value>>(&raw)?,
+                )
+            }
+            _ => continue,
+        };
+        if deleted.contains(&locator) {
+            continue;
+        }
+        let doc = overlays.remove(&locator).unwrap_or(doc);
+        sink.add(&mut *wtxn, doc)?;
+    }
+
+    sink.finish(&mut *wtxn)?;
+    let bucket = sink.next_bucket;
+    let rows = sink.rows;
+    let has_raw = sink.has_raw;
+    let segments = std::mem::take(&mut sink.segments);
+    drop(sink);
+
+    stats_put(
+        &tmp_db,
+        &mut *wtxn,
+        &pointer_key(),
+        &encode_pointer(bucket, 0, 0),
+    )?;
+    for record in &segments {
+        let encoded = bincode::serialize(record)
+            .map_err(|error| Error::Query(format!("segment registry encode: {error}")))?;
+        stats_put(
+            &tmp_db,
+            &mut *wtxn,
+            &segment_key(record.first_bucket),
+            &encoded,
+        )?;
+    }
+    write_visible_stats(&tmp_db, wtxn, rows as u64)?;
+    if has_raw {
+        stats_put(&tmp_db, &mut *wtxn, &[KEY_HAS_RAW][..], b"")?;
+    }
+
+    // Turn the spooled `(hash, id) -> locator` entries into the normal id
+    // locator keys while keeping only one hash group in memory.
+    let mut group: Option<(u64, Vec<Locator>)> = None;
+    let mut ids_after: Option<Vec<u8>> = None;
+    loop {
+        crate::memory::check("columnar_compact")?;
+        let pairs = next_range_pairs(&ids_db, &*wtxn, ids_after.as_deref(), 8_192)?;
+        if pairs.is_empty() {
+            break;
+        }
+        ids_after = Some(pairs.last().expect("non-empty").0.clone());
+        for (key, value) in pairs {
+            if key.len() < 9 {
+                continue;
+            }
+            let hash = u64::from_be_bytes(key[1..9].try_into().expect("8 bytes"));
+            let locator = decode_raw_locator(&value)?;
+            match &mut group {
+                Some((current, locators)) if *current == hash => locators.push(locator),
+                _ => {
+                    if let Some((previous, locators)) = group.take() {
+                        stats_put(
+                            &tmp_db,
+                            &mut *wtxn,
+                            &id_key(previous),
+                            &encode_locators(&locators),
+                        )?;
+                    }
+                    group = Some((hash, vec![locator]));
+                }
+            }
+        }
+    }
+    if let Some((hash, locators)) = group {
+        stats_put(
+            &tmp_db,
+            &mut *wtxn,
+            &id_key(hash),
+            &encode_locators(&locators),
+        )?;
+    }
+    mark_all_guarded(&tmp_db, wtxn)?;
+
+    failpoint("compact_before_clear")?;
+    db.clear(&mut *wtxn)?;
     failpoint("compact_after_clear")?;
-    failpoint("compact_after_rebuild")?;
+    let mut copy_after: Option<Vec<u8>> = None;
+    loop {
+        let keys = next_range_keys(&tmp_db, &*wtxn, copy_after.as_deref(), 4_096)?;
+        if keys.is_empty() {
+            break;
+        }
+        copy_after = Some(keys.last().expect("non-empty").clone());
+        for key in keys {
+            if key == stats_key() {
+                continue;
+            }
+            let Some(value) = tmp_db.get(&*wtxn, &key)?.map(<[u8]>::to_vec) else {
+                continue;
+            };
+            stats_put(&db, &mut *wtxn, &key, &value)?;
+        }
+    }
+    if let Some(value) = tmp_db.get(&*wtxn, &stats_key())?.map(<[u8]>::to_vec) {
+        db.put(&mut *wtxn, &stats_key(), &value)?;
+    }
+    tmp_db.clear(&mut *wtxn)?;
+    ids_db.clear(&mut *wtxn)?;
+    unmark_collection(deleted_collections(), env, name);
+    mark_missing_collection(no_deletions_collections(), env, name);
+    if has_raw {
+        mark_raw(env, name, &db, wtxn)?;
+    } else {
+        unmark_collection(raw_collections(), env, name);
+        unmark_collection(unraw_collections(), env, name);
+        mark_missing_collection(unraw_collections(), env, name);
+    }
+    mark_sealed(env, name);
     clear_segment_reader_cache();
+    failpoint("compact_after_rebuild")?;
     Ok(old_paths)
 }
 
@@ -12637,6 +12986,19 @@ pub(crate) fn stats_full_scan(rtxn: &RoTxn<'_>, env: &Env, name: &str) -> Result
     Ok(stats)
 }
 
+/// Number of update overlay entries still pending for a columnar collection.
+pub fn overlay_count(rtxn: &RoTxn<'_>, env: &Env, name: &str) -> Result<u64> {
+    let Some(db) = open_db(rtxn, env, name)? else {
+        return Ok(0);
+    };
+    let mut count = 0u64;
+    for item in db.prefix_iter(rtxn, &[KEY_OVERLAY][..])? {
+        let _ = item?;
+        count = count.saturating_add(1);
+    }
+    Ok(count)
+}
+
 /// Returns whether a full compaction is needed to remove tombstones or
 /// update overlays. Append-only collections can use bounded re-encoding.
 pub fn needs_full_compact(wtxn: &RwTxn<'_>, env: &Env, name: &str) -> Result<bool> {
@@ -13209,6 +13571,7 @@ mod tests {
         let store = Store::open(dir.path()).unwrap();
         let settings = Settings {
             bucket_max_docs: 2,
+            storage: Storage::Legacy,
             ..Default::default()
         };
         let coll = store.create_columnar_collection("docs", &settings).unwrap();
@@ -13428,11 +13791,20 @@ mod tests {
     }
 
     #[test]
+    fn compact_batch_env_opts_out_of_raw_staging() {
+        assert_eq!(batch_staging_flags(false, false), (false, true));
+        assert_eq!(batch_staging_flags(false, true), (false, false));
+        assert_eq!(batch_staging_flags(true, false), (true, true));
+        assert_eq!(batch_staging_flags(true, true), (true, true));
+    }
+
+    #[test]
     fn unknown_bucket_version_fails_closed() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path()).unwrap();
         let settings = Settings {
             bucket_max_docs: 1,
+            storage: Storage::Legacy,
             ..Default::default()
         };
         let coll = store.create_columnar_collection("docs", &settings).unwrap();
@@ -13482,6 +13854,7 @@ mod tests {
         let changed = Settings {
             bucket_max_docs: 3,
             bucket_max_bytes: 128 * 1024,
+            storage: Storage::Legacy,
             ..Default::default()
         };
         store.set_columnar_settings("docs", &changed).unwrap();

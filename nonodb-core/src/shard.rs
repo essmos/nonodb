@@ -1386,6 +1386,18 @@ pub struct ShardedStats {
     pub sealed_bytes: u64,
 }
 
+/// Compaction inputs summed over a logical sharded collection's shards.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct ShardedCompactionStats {
+    pub shards: usize,
+    pub rows: u64,
+    pub data_bytes: u64,
+    pub open_bytes: u64,
+    pub sealed_bytes: u64,
+    pub deletes: u64,
+    pub overlays: u64,
+}
+
 /// Storage accounting for one logical sharded collection, summed over every
 /// open shard environment. This is what a per-database quota has to add to the
 /// single-environment numbers: a logical collection has no `data.mdb` of its
@@ -2748,6 +2760,34 @@ impl ShardedCollection {
             total.id_bytes = total.id_bytes.saturating_add(stats.id_bytes);
             total.open_bytes = total.open_bytes.saturating_add(stats.open_bytes);
             total.sealed_bytes = total.sealed_bytes.saturating_add(stats.sealed_bytes);
+        }
+        Ok(total)
+    }
+
+    /// Sums the compaction inputs of every shard. Native time-series and
+    /// field-vault catalogs are not compacted by columnar maintenance, so they
+    /// report zero totals.
+    pub fn compaction_stats(&self) -> Result<ShardedCompactionStats> {
+        let mut total = ShardedCompactionStats {
+            shards: self.stores.len(),
+            ..Default::default()
+        };
+        if self.catalog.is_native_timeseries() || self.catalog.is_field_vault() {
+            return Ok(total);
+        }
+        let name = &self.catalog.collection;
+        for store in &self.stores {
+            let Some(stats) = store.columnar_stats(name)? else {
+                continue;
+            };
+            total.rows = total.rows.saturating_add(stats.rows);
+            total.data_bytes = total.data_bytes.saturating_add(stats.data_bytes);
+            total.open_bytes = total.open_bytes.saturating_add(stats.open_bytes);
+            total.sealed_bytes = total.sealed_bytes.saturating_add(stats.sealed_bytes);
+            total.deletes = total.deletes.saturating_add(stats.deletes);
+            total.overlays = total
+                .overlays
+                .saturating_add(store.columnar_overlay_count(name)?);
         }
         Ok(total)
     }

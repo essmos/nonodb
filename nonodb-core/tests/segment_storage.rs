@@ -182,6 +182,59 @@ fn segment_compaction_rewrites_only_segment_files() {
 }
 
 #[test]
+fn segment_compaction_preserves_indexes_history_and_large_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let settings = Settings {
+        storage: Storage::Segment,
+        ..Settings::default()
+    };
+    store.create_columnar_collection("docs", &settings).unwrap();
+    store.set_collection_history("docs", 10).unwrap();
+    let coll = store.collection("docs").unwrap();
+    coll.create_index("g", false).unwrap();
+    for index in 0..120 {
+        coll.insert_one(json!({
+            "_id": format!("id-{index:04}"),
+            "g": if index % 3 == 0 { "g0" } else if index % 3 == 1 { "g1" } else { "g2" },
+            "v": index,
+        }))
+        .unwrap();
+    }
+    let large = "x".repeat(40 * 1024);
+    coll.insert_one(json!({"_id": "large", "g": "g9", "payload": large}))
+        .unwrap();
+    store.seal_columnar("docs").unwrap();
+    coll.update(
+        &json!({"_id": "id-0001"}),
+        &json!({"$set": {"g": "g9"}}),
+        false,
+    )
+    .unwrap();
+    coll.delete(&json!({"_id": "id-0002"}), false).unwrap();
+    store.compact_columnar("docs").unwrap();
+    store.gc_columnar_segments("docs").unwrap();
+
+    assert_eq!(coll.count(&json!({})).unwrap(), 120);
+    assert_eq!(
+        coll.find_by_key("large").unwrap().unwrap()["payload"],
+        json!(large)
+    );
+    assert!(coll.find_by_key("id-0002").unwrap().is_none());
+    assert_eq!(coll.find_by_key("id-0001").unwrap().unwrap()["g"], "g9");
+    assert_eq!(
+        coll.find(&FindQuery {
+            filter: json!({"g": "g1"}),
+            ..Default::default()
+        })
+        .unwrap()
+        .len(),
+        39
+    );
+    assert_eq!(coll.history("id-0001", None, false).unwrap().len(), 2);
+}
+
+#[test]
 fn group_sidecar_is_built_in_background_and_reused() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path()).unwrap();

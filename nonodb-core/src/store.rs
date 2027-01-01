@@ -2430,27 +2430,42 @@ impl Store {
     /// Rewrites a columnar collection into fresh sealed buckets.
     pub fn compact_columnar(&self, name: &str) -> Result<usize> {
         let mut wtxn = self.write_txn()?;
-        let collection = self.collection_in(&mut wtxn, name)?;
-        let Some(settings) = collection.columnar_settings_in(&wtxn)? else {
+        let rows = self.compact_columnar_in(&mut wtxn, name)?;
+        wtxn.commit()?;
+        Ok(rows)
+    }
+
+    /// Compaction inside a caller-provided write transaction. The daemon
+    /// writer uses this so an online `compact_collection` is serialized with
+    /// other root-store writes instead of opening a second writer.
+    pub fn compact_columnar_in(&self, wtxn: &mut RwTxn<'_>, name: &str) -> Result<usize> {
+        let Some(profile) = self.collection_profile_in_rw(wtxn, name)? else {
+            return Err(Error::Query(format!("collection `{name}` does not exist")));
+        };
+        if !profile.is_columnar() {
+            return Err(Error::Query(format!(
+                "collection `{name}` is not a columnar collection"
+            )));
+        }
+        let collection = self.collection_in(wtxn, name)?;
+        let Some(settings) = collection.columnar_settings_in(wtxn)? else {
             return Ok(0);
         };
         if settings.storage.is_segment() {
-            let old = crate::columnar::compact_segments(&mut wtxn, &self.env, name, &settings)?;
-            let rows = crate::columnar::refresh_stats(&mut wtxn, &self.env, name)? as usize;
-            wtxn.commit()?;
+            let old = crate::columnar::compact_segments(wtxn, &self.env, name, &settings)?;
+            let rows = crate::columnar::refresh_stats(wtxn, &self.env, name)? as usize;
             // Old files stay until `gc_columnar_segments`; unlinking them here
             // could strand a concurrent reader whose LMDB read snapshot still
             // names the old registry entry.
             drop(old);
             return Ok(rows);
         }
-        let rows = if crate::columnar::needs_full_compact(&wtxn, &self.env, name)? {
-            crate::columnar::compact(&mut wtxn, &self.env, name, &settings)?
+        let rows = if crate::columnar::needs_full_compact(wtxn, &self.env, name)? {
+            crate::columnar::compact(wtxn, &self.env, name, &settings)?
         } else {
-            crate::columnar::reencode_compact(&mut wtxn, &self.env, name, &settings)?;
-            crate::columnar::refresh_stats(&mut wtxn, &self.env, name)? as usize
+            crate::columnar::reencode_compact(wtxn, &self.env, name, &settings)?;
+            crate::columnar::refresh_stats(wtxn, &self.env, name)? as usize
         };
-        wtxn.commit()?;
         Ok(rows)
     }
 
@@ -2879,6 +2894,14 @@ impl Store {
         };
         rtxn.commit()?;
         Ok(out)
+    }
+
+    /// Number of update overlay rows waiting to be folded by compaction.
+    pub fn columnar_overlay_count(&self, name: &str) -> Result<u64> {
+        let rtxn = self.read_txn()?;
+        let count = crate::columnar::overlay_count(&rtxn, self.env(), name)?;
+        rtxn.commit()?;
+        Ok(count)
     }
 
     /// Replaces the bucket settings of a time-series collection.

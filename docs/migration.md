@@ -79,6 +79,14 @@ in `--json` under `verification`): counts, checksum, history ids, index counts
 and TTL settings. `--dry-run` only reports the resolved source/target and the
 document count, and writes nothing.
 
+The copied target is created with the default segment storage and batch
+inserts can leave raw staging buckets. The daemon's automatic columnar
+maintenance finalizes it on a later tick when the collection is opened by the
+daemon; to finalize immediately after cutover, run the online
+`compact_collection` operation. Offline `nonodb-cli compact <data-dir> --db
+<name>` also compacts the target collection's shards while the daemon is
+stopped.
+
 Failure handling and rollback: a failed migration removes the target catalog
 registration and its shard directory before exiting, so no partial columnar
 copy is left behind. The standard source is never modified. Rollback is simply
@@ -146,6 +154,18 @@ What the helper does:
   compares a `sha256-sum-v1` content checksum for every collection;
 - writes a JSON report with counts, checksums, translated indexes, TTL values,
   warnings, and the redacted source URI.
+
+Bulk `insert_many` batches may land in row-oriented staging buckets for insert
+throughput. The daemon's columnar maintenance worker automatically compacts
+sharded target collections when staging or dirty-row thresholds are reached
+(see [Columnar collections](columnar.md#backup-compaction-and-replication)),
+normally on its next 60-second tick after the migration finishes. To finalize
+immediately, run `{"op":"compact_collection","coll":"<name>"}` through
+`nonodb-cli exec` (or the HTTP API) while the daemon is running, or stop the
+daemon and run `nonodb-cli compact <data-dir> --db <database>`. Importer
+processes that prefer compact-on-seal batches can set
+`NONODB_COLUMNAR_COMPACT_BATCH=1`; do not compare storage footprints before
+compaction has finalized the collection.
 
 Useful options:
 

@@ -780,7 +780,7 @@ fn run() -> Result<(), String> {
         "compact" => {
             let data = PathBuf::from(
                 args.get(1)
-                    .ok_or("usage: nonodb-cli compact <data-dir> [--force]")?,
+                    .ok_or("usage: nonodb-cli compact <data-dir> [--db <name>] [--force]")?,
             );
             compact_target(&data, args.iter().any(|arg| arg == "--force"))?;
         }
@@ -3243,6 +3243,20 @@ fn compact(data: &Path, _force: bool) -> Result<(), String> {
 /// single sharded collection directory. Each shard is compacted through its own
 /// writer, so a collection with N shards performs N independent compactions.
 fn compact_target(data: &Path, force: bool) -> Result<(), String> {
+    compact_target_with(
+        data,
+        force,
+        explicit_db_filter().as_deref(),
+        &selected_database(),
+    )
+}
+
+fn compact_target_with(
+    data: &Path,
+    force: bool,
+    explicit_db: Option<&str>,
+    selected: &str,
+) -> Result<(), String> {
     if data.join("catalog.json").is_file() && !data.join("data.mdb").is_file() {
         let name = data
             .file_name()
@@ -3257,12 +3271,69 @@ fn compact_target(data: &Path, force: bool) -> Result<(), String> {
             data.display()
         ));
     }
-    let source = database_dir(data)?;
-    compact(&source, force)?;
-    for name in sharded_collection_dirs(&source)? {
-        compact_sharded_collection(&source, &name)?;
+    if data.join("data.mdb").is_file() {
+        return compact_database_and_shards(data, force);
+    }
+    if let Some(db) = explicit_db {
+        let source = compact_database_dir(data, db, true)?;
+        return compact_database_and_shards(&source, force);
+    }
+    // A data root can hold several named databases and top-level sharded
+    // collections. Without an explicit `--db`, compact every one instead of
+    // silently resolving only `default`.
+    let mut targets = Vec::new();
+    for child in direct_directories(data)? {
+        if child.join("data.mdb").is_file() || child.join("catalog.json").is_file() {
+            targets.push(child);
+        }
+    }
+    if targets.is_empty() {
+        let source = compact_database_dir(data, selected, false)?;
+        return compact_database_and_shards(&source, force);
+    }
+    let mut failures = Vec::new();
+    for target in targets {
+        if let Err(error) = compact_target_with(&target, force, None, selected) {
+            failures.push(format!("{}: {error}", target.display()));
+        }
+    }
+    if !failures.is_empty() {
+        return Err(format!(
+            "compaction failed for {} target(s): {}",
+            failures.len(),
+            failures.join("; ")
+        ));
     }
     Ok(())
+}
+
+fn compact_database_and_shards(source: &Path, force: bool) -> Result<(), String> {
+    compact(source, force)?;
+    for name in sharded_collection_dirs(source)? {
+        compact_sharded_collection(source, &name)?;
+    }
+    Ok(())
+}
+
+/// Resolves one database directory for compaction. An explicit `--db` must
+/// exist; without one, `default` remains the fallback for a single-database
+/// root.
+fn compact_database_dir(data: &Path, selected: &str, strict: bool) -> Result<PathBuf, String> {
+    let chosen = data.join(selected);
+    if chosen.join("data.mdb").is_file() {
+        return Ok(chosen);
+    }
+    if !strict {
+        let default = data.join("default");
+        if default.join("data.mdb").is_file() {
+            return Ok(default);
+        }
+    }
+    Err(format!(
+        "missing data.mdb for database `{selected}` in {} (also looked for {}/<database>/data.mdb; use --db or pass the database directory)",
+        data.display(),
+        data.display()
+    ))
 }
 
 /// Names of collections directly below a database directory that have a
@@ -5593,6 +5664,62 @@ mod tests {
         assert!(select_snapshot(&root, "app1", 999).is_err());
         assert!(select_snapshot(&root, "app1", now + 60_000).is_err());
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn compact_multi_database_root_compacts_every_database_and_honors_explicit_db() {
+        let root = tempfile::tempdir().unwrap();
+        for db in ["default", "analytics"] {
+            let path = root.path().join(db);
+            std::fs::create_dir_all(&path).unwrap();
+            let store = nonodb_core::Store::open(&path).unwrap();
+            let collection = store
+                .create_collection("docs", nonodb_core::vault::CollectionProfile::Standard)
+                .unwrap();
+            collection.insert_one(json!({"_id": db, "v": 1})).unwrap();
+            store.close();
+        }
+        let default_marker = root
+            .path()
+            .join("default")
+            .join(nonodb_core::store::COMPACT_REQUEST_FILE);
+        let analytics_marker = root
+            .path()
+            .join("analytics")
+            .join(nonodb_core::store::COMPACT_REQUEST_FILE);
+        std::fs::write(&default_marker, b"{}").unwrap();
+        std::fs::write(&analytics_marker, b"{}").unwrap();
+
+        // Explicit --db compacts only that database and leaves the other
+        // database's request marker pending.
+        compact_target_with(root.path(), true, Some("analytics"), "default").unwrap();
+        assert!(
+            !analytics_marker.exists(),
+            "selected database was not compacted"
+        );
+        assert!(
+            default_marker.exists(),
+            "explicit --db must not compact another database"
+        );
+
+        // A root without --db walks every database directory.
+        compact_target_with(root.path(), true, None, "default").unwrap();
+        assert!(!default_marker.exists(), "default database was skipped");
+        let store = nonodb_core::Store::open(root.path().join("default")).unwrap();
+        assert_eq!(
+            store.collection("docs").unwrap().count(&json!({})).unwrap(),
+            1
+        );
+        store.close();
+        let store = nonodb_core::Store::open(root.path().join("analytics")).unwrap();
+        assert_eq!(
+            store.collection("docs").unwrap().count(&json!({})).unwrap(),
+            1
+        );
+        store.close();
+
+        // A missing explicit database is an error, not a silent default compaction.
+        assert!(compact_target_with(root.path(), true, Some("missing"), "default").is_err());
     }
 
     #[test]

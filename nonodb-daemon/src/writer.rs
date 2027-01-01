@@ -1925,6 +1925,10 @@ fn execute(
                 nonodb_core::columnar::reencode_compact(wtxn, store.env(), coll, &settings)?;
             Ok(json!({ "buckets": buckets }))
         }
+        WriteReq::CompactCollection { coll } => {
+            let rows = store.compact_columnar_in(wtxn, coll)?;
+            Ok(json!({ "coll": coll, "rows": rows }))
+        }
         WriteReq::Insert { coll, doc, vault } => {
             let c = write_collection(store, wtxn, coll, vault.as_ref())?;
             let config = event_config(store, wtxn, coll)?;
@@ -2671,6 +2675,80 @@ mod tests {
             hint: None,
         })
         .unwrap()
+    }
+
+    #[test]
+    fn compact_collection_rewrites_raw_batches_and_applies_overlays() {
+        let (_dir, store) = setup();
+        execute_commit(
+            &store,
+            &WriteReq::CreateCollection {
+                coll: "events".into(),
+                profile: CollectionProfile::Columnar,
+                encryption: None,
+                ttl_seconds: None,
+                ttl_purge_history: None,
+                timeseries: None,
+                columnar: Some(nonodb_core::columnar::Settings::default()),
+            },
+        )
+        .unwrap();
+        let docs: Vec<Value> = (0..300)
+            .map(|index| json!({"_id": format!("e{index:04}"), "v": index}))
+            .collect();
+        execute_commit(
+            &store,
+            &WriteReq::InsertMany {
+                coll: "events".into(),
+                docs,
+                ignore_duplicates: false,
+                vault: None,
+            },
+        )
+        .unwrap();
+        let before = store.columnar_stats("events").unwrap().unwrap();
+        assert!(before.open_bytes > 0, "batch should start in raw staging");
+        execute_commit(
+            &store,
+            &WriteReq::Update {
+                coll: "events".into(),
+                filter: json!({"_id": "e0001"}),
+                update: json!({"$set": {"v": 999}}),
+                multi: false,
+                upsert: false,
+                array_filters: Vec::new(),
+                default_id: None,
+                vault: None,
+            },
+        )
+        .unwrap();
+        execute_commit(
+            &store,
+            &WriteReq::Delete {
+                coll: "events".into(),
+                filter: json!({"_id": "e0002"}),
+                multi: false,
+                vault: None,
+            },
+        )
+        .unwrap();
+        let out = execute_commit(
+            &store,
+            &WriteReq::CompactCollection {
+                coll: "events".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(out["coll"], json!("events"));
+        assert_eq!(out["rows"], json!(299));
+        let after = store.columnar_stats("events").unwrap().unwrap();
+        assert_eq!(after.rows, 299);
+        assert_eq!(after.open_bytes, 0);
+        assert_eq!(after.deletes, 0);
+        let coll = store.collection("events").unwrap();
+        assert_eq!(coll.find_by_key("e0001").unwrap().unwrap()["v"], 999);
+        assert!(coll.find_by_key("e0002").unwrap().is_none());
+        assert_eq!(coll.find_by_key("e0299").unwrap().unwrap()["v"], 299);
     }
 
     #[test]
