@@ -285,10 +285,12 @@ writes on the affected shard and runs with the daemon's longer index-build
 timeout. A sharded collection with a missing or failed shard returns the typed
 shard error, including `partial_commit` when some shards already finished
 (compaction is idempotent and leaves the catalog version unchanged). Obsolete
-`.seg` files are left for GC so an older snapshot can still read them; daemon
-maintenance reclaims unreferenced files after
-`NONODB_COLUMNAR_SEGMENT_GC_GRACE_SECS` (default 3600), and offline
-`nonodb-cli compact` reclaims them immediately.
+`.seg` files are left for GC so an older snapshot can still read them. The
+grace clock starts when compaction retires the file (the retirement timestamp
+is stored in LMDB in the same transaction as the registry swap), not at the
+file's mtime; unknown orphans still fall back to mtime. Daemon maintenance
+reclaims retired files after `NONODB_COLUMNAR_SEGMENT_GC_GRACE_SECS` (default
+3600), and offline `nonodb-cli compact` reclaims them immediately.
 
 The insert path can write a batch as one raw staging bucket so append
 throughput stays close to `standard`; `compact_collection`, automatic
@@ -494,7 +496,11 @@ parallel.
   `NONODB_COLUMNAR_SHARDED_MIN_OPEN_BYTES` (default 1048576) and
   `NONODB_COLUMNAR_SHARDED_MIN_DIRTY_ROWS` (default 1024). Obsolete `.seg`
   files are reclaimed online after `NONODB_COLUMNAR_SEGMENT_GC_GRACE_SECS`
-  (default 3600); `seg gc` remains the immediate offline path.
+  (default 3600) counted from compaction retirement, not file mtime; `seg gc`
+  remains the immediate offline path. The cache scope and segment-reader cache
+  key include the persisted segment-registry generation, which is bumped on
+  every registry swap so a pre-compaction reader snapshot cannot repopulate a
+  stale cache entry for the new layout.
 - Index definitions and graph/search sidecars consume additional space and are
   included in `storage_stats`. Columnar stats also report `id_bytes` (locator
   map), `logical_bytes` (encoded bucket payload plus id-map values), and

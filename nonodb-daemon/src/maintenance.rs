@@ -509,7 +509,11 @@ fn maintain_columnar(
         if let Err(error) = store.gc_columnar_segments_older_than(name, config.segment_gc_grace) {
             tracing::debug!(coll = %name, %error, "root columnar segment GC skipped");
         }
-        let raw_bytes = store.columnar_raw_bytes(name).map_err(|e| e.to_string())?;
+        let raw_bytes = if stats.open_bytes > 0 {
+            store.columnar_raw_bytes(name).map_err(|e| e.to_string())?
+        } else {
+            0
+        };
         let overlays = store
             .columnar_overlay_count(name)
             .map_err(|e| e.to_string())?;

@@ -251,6 +251,163 @@ fn segment_gc_grace_keeps_recent_unreferenced_files() {
 }
 
 #[test]
+fn segment_compaction_retirement_grace_ignores_old_file_mtime() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let settings = Settings {
+        storage: Storage::Segment,
+        bucket_max_docs: 16,
+        ..Settings::default()
+    };
+    let coll = store.create_columnar_collection("docs", &settings).unwrap();
+    for index in 0..50 {
+        coll.insert_one(json!({"_id": format!("id-{index}"), "v": index}))
+            .unwrap();
+    }
+    store.seal_columnar("docs").unwrap();
+    let seg_dir = dir.path().join("seg");
+    let old_files: Vec<_> = std::fs::read_dir(&seg_dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert!(!old_files.is_empty());
+    let old_time = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 3600);
+    for path in &old_files {
+        let file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+        file.set_modified(old_time).unwrap();
+    }
+    store.compact_columnar("docs").unwrap();
+    assert!(
+        old_files.iter().all(|path| path.exists()),
+        "compaction must not unlink files that readers may still open"
+    );
+
+    // The grace clock starts when compaction retires the file, not at its old
+    // mtime, so a large grace period keeps every retired file.
+    let kept = store
+        .gc_columnar_segments_older_than("docs", std::time::Duration::from_secs(3600))
+        .unwrap();
+    assert_eq!(kept, 0);
+    assert!(
+        old_files.iter().all(|path| path.exists()),
+        "retired file with an old mtime was removed inside the grace period"
+    );
+
+    // Unknown orphans have no retirement record and still fall back to mtime.
+    let old_orphan = seg_dir.join("old-unknown-orphan.seg");
+    std::fs::write(&old_orphan, b"orphan").unwrap();
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&old_orphan)
+        .unwrap();
+    file.set_modified(old_time).unwrap();
+    let removed = store
+        .gc_columnar_segments_older_than("docs", std::time::Duration::from_secs(3600))
+        .unwrap();
+    assert_eq!(removed, 1, "old unknown orphan was not reclaimed");
+    assert!(!old_orphan.exists());
+    assert!(old_files.iter().all(|path| path.exists()));
+
+    // Fresh unknown orphans stay until the grace period passes as well.
+    let fresh_orphan = seg_dir.join("fresh-unknown-orphan.seg");
+    std::fs::write(&fresh_orphan, b"orphan").unwrap();
+    let removed = store
+        .gc_columnar_segments_older_than("docs", std::time::Duration::from_secs(3600))
+        .unwrap();
+    assert_eq!(removed, 0);
+    assert!(fresh_orphan.exists());
+
+    // Zero grace is the explicit immediate-reclaim path.
+    let removed = store
+        .gc_columnar_segments_older_than("docs", std::time::Duration::ZERO)
+        .unwrap();
+    assert!(removed > old_files.len());
+    assert!(old_files.iter().all(|path| !path.exists()));
+    assert!(!fresh_orphan.exists());
+    assert_eq!(coll.count(&json!({})).unwrap(), 50);
+    assert_eq!(coll.find_by_key("id-49").unwrap().unwrap()["v"], 49);
+}
+
+#[test]
+fn segment_flush_names_stay_unique_across_collections_and_retirement() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let settings = Settings {
+        storage: Storage::Segment,
+        bucket_max_docs: 16,
+        ..Settings::default()
+    };
+    for name in ["docs", "other"] {
+        let coll = store.create_columnar_collection(name, &settings).unwrap();
+        for index in 0..40 {
+            coll.insert_one(json!({"_id": format!("{name}-{index}"), "v": index}))
+                .unwrap();
+        }
+    }
+    // Seal `docs` so its files exist, then compact them and leave the retired
+    // files on disk (zero-grace GC is deliberately not called yet).
+    store.seal_columnar("docs").unwrap();
+    store.compact_columnar("docs").unwrap();
+    let retired: Vec<_> = std::fs::read_dir(dir.path().join("seg"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert!(!retired.is_empty());
+    // Sealing another collection with the same bucket range must produce new
+    // filenames instead of overwriting the retired deterministic names.
+    store.seal_columnar("other").unwrap();
+    assert!(
+        retired.iter().all(|path| path.exists()),
+        "new flush overwrote a retired segment file"
+    );
+    let docs = store.collection("docs").unwrap();
+    let other = store.collection("other").unwrap();
+    assert_eq!(docs.count(&json!({})).unwrap(), 40);
+    assert_eq!(other.count(&json!({})).unwrap(), 40);
+    assert_eq!(docs.find_by_key("docs-39").unwrap().unwrap()["v"], 39);
+    assert_eq!(other.find_by_key("other-39").unwrap().unwrap()["v"], 39);
+    assert!(store.verify_columnar_segments("docs").unwrap() >= 1);
+    assert!(store.verify_columnar_segments("other").unwrap() >= 1);
+}
+
+#[test]
+fn idle_segment_gc_does_not_open_a_writer_transaction() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let settings = Settings {
+        storage: Storage::Segment,
+        ..Settings::default()
+    };
+    let coll = store.create_columnar_collection("docs", &settings).unwrap();
+    coll.insert_one(json!({"_id": "a", "v": 1})).unwrap();
+    store.seal_columnar("docs").unwrap();
+    let generation = store.catalog_generation();
+    assert_eq!(
+        store
+            .gc_columnar_segments_older_than("docs", std::time::Duration::from_secs(3600))
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        store.catalog_generation(),
+        generation,
+        "idle GC must not open a writer transaction"
+    );
+    let fresh = dir.path().join("seg/fresh-orphan.seg");
+    std::fs::write(&fresh, b"orphan").unwrap();
+    assert_eq!(
+        store
+            .gc_columnar_segments_older_than("docs", std::time::Duration::from_secs(3600))
+            .unwrap(),
+        0
+    );
+    assert_eq!(store.catalog_generation(), generation);
+    assert_eq!(store.gc_columnar_segments("docs").unwrap(), 1);
+    assert!(!fresh.exists());
+    assert!(store.catalog_generation() > generation);
+}
+
+#[test]
 fn segment_compaction_preserves_indexes_history_and_large_rows() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path()).unwrap();

@@ -778,9 +778,11 @@ pass and a mismatch is an error rather than a silent half-compaction.
 `--force` is accepted for compatibility; compaction is idempotent. Offline
 `compact` reclaims obsolete segment files after compacting each shard. Online
 compaction leaves them for daemon maintenance, which reclaims unreferenced
-files after `NONODB_COLUMNAR_SEGMENT_GC_GRACE_SECS`; `nonodb-cli seg gc` on a
-database directory plus logical collection name also fans out over sharded
-shards for an immediate stopped-daemon cleanup.
+files after `NONODB_COLUMNAR_SEGMENT_GC_GRACE_SECS` measured from the
+compaction's retirement timestamp (stored in LMDB), not the file mtime;
+unknown orphans fall back to mtime. `nonodb-cli seg gc` on a database directory
+plus logical collection name also fans out over sharded shards for an immediate
+stopped-daemon cleanup.
 
 ## export
 

@@ -57,6 +57,8 @@ const KEY_HAS_DELETED: u8 = 0x0d;
 const KEY_ALL_GUARDS: u8 = 0x0e;
 const KEY_SEG: u8 = 0x0f;
 const KEY_BLOOM: u8 = 0x10;
+const KEY_SEG_GEN: u8 = 0x11;
+const SEG_RETIRED_PREFIX: &str = "seg-retired:";
 
 const DEFAULT_BUCKET_MAX_DOCS: usize = 512;
 const DEFAULT_BUCKET_MAX_BYTES: usize = 512 * 1024;
@@ -229,18 +231,35 @@ fn fnv1a64(bytes: &[u8]) -> u64 {
     hash
 }
 
-fn cache_scope(env: &Env, name: &str) -> u64 {
+fn segment_generation(db: &Database<Bytes, Bytes>, txn: &RoTxn<'_>) -> Result<u64> {
+    let Some(raw) = db.get(txn, &[KEY_SEG_GEN][..])? else {
+        return Ok(0);
+    };
+    let bytes: [u8; 8] = raw
+        .try_into()
+        .map_err(|_| corrupt("malformed segment generation"))?;
+    Ok(u64::from_be_bytes(bytes))
+}
+
+fn cache_scope_for(env: &Env, name: &str, generation: u64) -> u64 {
     // Every shard uses the same logical collection name (`docs`). The decoded
     // bucket cache must therefore include the environment identity, otherwise
     // concurrent shard reads share rows by bucket number. Use the env pointer
     // plus its path (not `env_identity`, which stats data.mdb on every row
-    // lookup) so point/index reads stay on the fast path.
+    // lookup) so point/index reads stay on the fast path. The segment registry
+    // generation salts the scope so a reader holding an older LMDB snapshot can
+    // never repopulate a cache key used by the post-compaction layout.
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     (env as *const Env as usize).hash(&mut hasher);
     env.path().hash(&mut hasher);
     name.hash(&mut hasher);
+    generation.hash(&mut hasher);
     hasher.finish()
+}
+
+fn cache_scope(env: &Env, name: &str, db: &Database<Bytes, Bytes>, txn: &RoTxn<'_>) -> Result<u64> {
+    Ok(cache_scope_for(env, name, segment_generation(db, txn)?))
 }
 
 fn bucket_key(id: u64) -> Vec<u8> {
@@ -367,9 +386,12 @@ impl SegmentBuckets {
         db: &Database<Bytes, Bytes>,
         txn: &RoTxn<'_>,
     ) -> Result<std::sync::Arc<Self>> {
-        // Registry changes clear this cache explicitly. A key with the full
-        // LMDB entry count would reopen every segment after each insert/delete.
-        let key = format!("{:p}:{}:{}", env, env.path().display(), name);
+        // Registry changes clear this cache explicitly and bump the persisted
+        // generation. A key with the full LMDB entry count would reopen every
+        // segment after each insert/delete; the generation only changes when
+        // the registry is swapped, so stale readers cannot alias new buckets.
+        let generation = segment_generation(db, txn)?;
+        let key = format!("{:p}:{}:{}:{generation}", env, env.path().display(), name);
         if let Ok(cache) = segment_reader_cache().lock() {
             if let Some(cached) = cache.get(&key) {
                 return Ok(std::sync::Arc::clone(cached));
@@ -2859,7 +2881,7 @@ fn matching_located_filter(
     let Some(db) = env.open_database::<Bytes, Bytes>(rtxn, Some(&db_name(name)))? else {
         return Ok(Some(Vec::new()));
     };
-    let scope = cache_scope(env, name);
+    let scope = cache_scope(env, name, &db, rtxn)?;
     if let Some(locators) = locate_filter_sealed(rtxn, env, name, filter)? {
         use std::collections::HashMap;
         let mut grouped: HashMap<u64, Vec<(usize, Locator)>> = HashMap::new();
@@ -3285,7 +3307,6 @@ fn existing_batch_entries_txn(
 }
 
 fn existing_batch_entries(env: &Env, name: &str, ids: &[String]) -> Result<Vec<BatchIdCheck>> {
-    let cache_key = cache_scope(env, name);
     let sequential = || -> Result<Vec<BatchIdCheck>> {
         let rtxn = env.read_txn()?;
         let Some(db) = env.open_database::<Bytes, Bytes>(&rtxn, Some(&db_name(name)))? else {
@@ -3294,6 +3315,7 @@ fn existing_batch_entries(env: &Env, name: &str, ids: &[String]) -> Result<Vec<B
                 .map(|id| (fnv1a64(id.as_bytes()), Vec::new(), false))
                 .collect());
         };
+        let cache_key = cache_scope(env, name, &db, &rtxn)?;
         let all_guarded = all_guarded(&db, &rtxn)?;
         let mut out = Vec::with_capacity(ids.len());
         for id in ids {
@@ -3353,6 +3375,7 @@ fn existing_batch_entries(env: &Env, name: &str, ids: &[String]) -> Result<Vec<B
                         .map(|id| (fnv1a64(id.as_bytes()), Vec::new(), false))
                         .collect());
                 };
+                let cache_key = cache_scope(env, name, &db, &rtxn)?;
                 let all_guarded = all_guarded(&db, &rtxn)?;
                 let mut out = Vec::with_capacity(end - start);
                 for id in &ids[start..end] {
@@ -3459,7 +3482,14 @@ pub(crate) fn insert_batch_borrowed(
     let checks = if trusted_inserts() {
         trusted_batch_checks(&ids)
     } else {
-        existing_batch_entries_txn(env, name, cache_scope(env, name), &*wtxn, &db, &ids)?
+        existing_batch_entries_txn(
+            env,
+            name,
+            cache_scope(env, name, &db, &*wtxn)?,
+            &*wtxn,
+            &db,
+            &ids,
+        )?
     };
     let mut seen = std::collections::HashSet::with_capacity(ids.len());
     for (id, (_, entries, duplicate)) in ids.iter().zip(checks) {
@@ -3629,7 +3659,14 @@ pub fn insert_batch(
             let checks = if trusted_inserts() {
                 trusted_batch_checks(&ids)
             } else {
-                existing_batch_entries_txn(env, name, cache_scope(env, name), &*wtxn, &db, &ids)?
+                existing_batch_entries_txn(
+                    env,
+                    name,
+                    cache_scope(env, name, &db, &*wtxn)?,
+                    &*wtxn,
+                    &db,
+                    &ids,
+                )?
             };
             let mut seen = std::collections::HashSet::with_capacity(ids.len());
             for (id, (_, _, duplicate)) in ids.iter().zip(checks) {
@@ -3999,6 +4036,16 @@ fn pending_threshold() -> (usize, u64) {
     (buckets, bytes)
 }
 
+fn segment_nonce() -> u128 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let time = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|value| value.as_nanos())
+        .unwrap_or(0);
+    let seq = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    (time << 16) | u128::from(seq & 0xffff)
+}
+
 fn flush_segment_pending(
     wtxn: &mut RwTxn<'_>,
     env: &Env,
@@ -4026,7 +4073,9 @@ fn flush_segment_pending(
     }
     let first = pending.bodies.first().expect("non-empty").0;
     let last = pending.bodies.last().expect("non-empty").0;
-    let relative = format!("seg/{first:010x}-{last:010x}.seg");
+    // Include a nonce so a later flush cannot overwrite a file that a
+    // pre-compaction reader still references after the registry moved on.
+    let relative = format!("seg/{first:010x}-{last:010x}-{:x}.seg", segment_nonce());
     let absolute = env.path().join(&relative);
     let header = SegmentHeader {
         coll_id: fnv1a64(name.as_bytes()) as u32,
@@ -4321,27 +4370,29 @@ impl SegmentCompactSink<'_> {
 /// segment files are written and fsynced before the LMDB registry is swapped in
 /// a single write transaction, so a crash or rollback leaves the previous state
 /// readable and only leaves unreferenced files for `gc_segment_orphans`.
-/// The obsolete segment files are returned for later GC (`gc_segment_orphans`);
-/// they are not unlinked here because a concurrent reader may still hold an
-/// older LMDB snapshot naming the old registry.
+/// The obsolete segment files are recorded as retired and returned for later
+/// GC (`gc_segment_orphans_older_than`); they are not unlinked here because a
+/// concurrent reader may still hold an older LMDB snapshot naming the old
+/// registry.
 pub fn compact_segments(
     wtxn: &mut RwTxn<'_>,
     env: &Env,
     name: &str,
     settings: &Settings,
-) -> Result<Vec<std::path::PathBuf>> {
+) -> Result<(usize, Vec<std::path::PathBuf>)> {
     // Compaction renumbers buckets and replaces the open tail. Drop every
     // process-local cache that could still point at pre-compaction locators
     // before reading and again after the registry swap.
     clear_decoded_bucket_cache();
     clear_cached_open_tail(env, name);
     let Some(db) = env.open_database::<Bytes, Bytes>(wtxn, Some(&db_name(name)))? else {
-        return Ok(Vec::new());
+        return Ok((0, Vec::new()));
     };
     // Any sealed bucket still buffered for this collection must join the old
     // registry before it is read, or a later flush could resurrect stale
     // buckets after the rewrite.
     flush_segment_pending(wtxn, env, name, &db, settings, true)?;
+    let next_generation = segment_generation(&db, &*wtxn)?.saturating_add(1);
 
     let mut old_paths = Vec::new();
     for item in db.prefix_iter(&*wtxn, &[KEY_SEG][..])? {
@@ -4398,10 +4449,7 @@ pub fn compact_segments(
     bucket_ids.sort_unstable();
     bucket_ids.dedup();
 
-    let nonce = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|value| value.as_nanos())
-        .unwrap_or(0);
+    let nonce = segment_nonce();
     let mut sink = SegmentCompactSink {
         env,
         settings,
@@ -4511,6 +4559,11 @@ pub fn compact_segments(
         )?;
     }
     write_visible_stats(&tmp_db, wtxn, rows as u64)?;
+    tmp_db.put(
+        &mut *wtxn,
+        &[KEY_SEG_GEN][..],
+        &next_generation.to_be_bytes(),
+    )?;
     if has_raw {
         stats_put(&tmp_db, &mut *wtxn, &[KEY_HAS_RAW][..], b"")?;
     }
@@ -4581,6 +4634,7 @@ pub fn compact_segments(
     if let Some(value) = tmp_db.get(&*wtxn, &stats_key())?.map(<[u8]>::to_vec) {
         db.put(&mut *wtxn, &stats_key(), &value)?;
     }
+    record_segment_retirements(wtxn, env, &old_paths)?;
     tmp_db.clear(&mut *wtxn)?;
     ids_db.clear(&mut *wtxn)?;
     unmark_collection(deleted_collections(), env, name);
@@ -4597,7 +4651,7 @@ pub fn compact_segments(
     clear_cached_open_tail(env, name);
     clear_segment_reader_cache();
     failpoint("compact_after_rebuild")?;
-    Ok(old_paths)
+    Ok((rows, old_paths))
 }
 
 pub fn verify_segments(rtxn: &RoTxn<'_>, env: &Env, name: &str) -> Result<usize> {
@@ -4622,22 +4676,77 @@ pub fn gc_segment_orphans(wtxn: &mut RwTxn<'_>, env: &Env, name: &str) -> Result
     gc_segment_orphans_older_than(wtxn, env, name, std::time::Duration::ZERO)
 }
 
-/// Like [`gc_segment_orphans`] but only unlinks unreferenced files whose mtime
-/// is at least `min_age` old. Online daemon maintenance uses a grace period so
-/// a reader holding an older LMDB snapshot can still open files named by the
-/// pre-compaction registry.
-pub fn gc_segment_orphans_older_than(
-    wtxn: &mut RwTxn<'_>,
+/// True when [`gc_segment_orphans_older_than`] has work to do. Maintenance
+/// calls this with a read transaction so an idle collection does not open a
+/// writer transaction every tick.
+pub fn segment_gc_needed(
+    rtxn: &RoTxn<'_>,
     env: &Env,
     name: &str,
     min_age: std::time::Duration,
-) -> Result<usize> {
-    let Some(db) = env.open_database::<Bytes, Bytes>(wtxn, Some(&db_name(name)))? else {
-        return Ok(0);
+) -> Result<bool> {
+    let Some(db) = env.open_database::<Bytes, Bytes>(rtxn, Some(&db_name(name)))? else {
+        return Ok(false);
     };
+    let scan = segment_gc_scan(rtxn, env, name, &db, min_age)?;
+    Ok(!scan.missing.is_empty() || !scan.unlink.is_empty() || !scan.stale_retired.is_empty())
+}
+
+fn segment_retired_key(relative: &str) -> Vec<u8> {
+    let mut key = Vec::with_capacity(SEG_RETIRED_PREFIX.len() + relative.len());
+    key.extend_from_slice(SEG_RETIRED_PREFIX.as_bytes());
+    key.extend_from_slice(relative.as_bytes());
+    key
+}
+
+fn now_unix_nanos() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|value| value.as_nanos())
+        .unwrap_or(0)
+}
+
+/// Records when compaction retired each obsolete segment file. The grace
+/// period must start at retirement, not at file mtime, because a segment can
+/// be much older than the compaction that replaced it.
+fn record_segment_retirements(
+    wtxn: &mut RwTxn<'_>,
+    env: &Env,
+    paths: &[std::path::PathBuf],
+) -> Result<()> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let meta = env.create_database::<Bytes, Bytes>(&mut *wtxn, Some(crate::store::META_DB))?;
+    let now = now_unix_nanos();
+    let encoded = now.to_be_bytes();
+    for path in paths {
+        let Ok(relative) = path.strip_prefix(env.path()) else {
+            continue;
+        };
+        let relative = relative.to_string_lossy().replace('\\', "/");
+        meta.put(&mut *wtxn, &segment_retired_key(&relative), &encoded)?;
+    }
+    Ok(())
+}
+
+struct SegmentGcScan {
+    missing: Vec<Vec<u8>>,
+    /// Files eligible for unlinking, plus the retirement key to clear.
+    unlink: Vec<(std::path::PathBuf, Option<Vec<u8>>)>,
+    stale_retired: Vec<Vec<u8>>,
+}
+
+fn segment_gc_scan(
+    rtxn: &RoTxn<'_>,
+    env: &Env,
+    name: &str,
+    db: &Database<Bytes, Bytes>,
+    min_age: std::time::Duration,
+) -> Result<SegmentGcScan> {
     let mut missing = Vec::new();
     let mut registered = std::collections::HashSet::new();
-    for item in db.prefix_iter(&*wtxn, &[KEY_SEG][..])? {
+    for item in db.prefix_iter(rtxn, &[KEY_SEG][..])? {
         let (key, raw) = item?;
         let record: SegmentRecord = bincode::deserialize(raw)
             .map_err(|error| Error::Query(format!("segment registry: {error}")))?;
@@ -4646,11 +4755,10 @@ pub fn gc_segment_orphans_older_than(
             missing.push(key.to_vec());
         }
     }
-    // Include every other collection's registry in the same environment. A
-    // collection dropped from META_DB can no longer own a live registry.
     let mut other_names = Vec::new();
-    if let Some(meta) = env.open_database::<Bytes, Bytes>(&*wtxn, Some(crate::store::META_DB))? {
-        for item in meta.iter(&*wtxn)? {
+    let mut retired_at = HashMap::new();
+    if let Some(meta) = env.open_database::<Bytes, Bytes>(rtxn, Some(crate::store::META_DB))? {
+        for item in meta.iter(rtxn)? {
             let (key, _) = item?;
             if let Ok(text) = std::str::from_utf8(key) {
                 if let Some(candidate) = text.strip_prefix("collection:") {
@@ -4660,27 +4768,44 @@ pub fn gc_segment_orphans_older_than(
                 }
             }
         }
+        for item in meta.prefix_iter(rtxn, SEG_RETIRED_PREFIX.as_bytes())? {
+            let (key, value) = item?;
+            let Some(relative) = key.strip_prefix(SEG_RETIRED_PREFIX.as_bytes()) else {
+                continue;
+            };
+            let Ok(relative) = std::str::from_utf8(relative) else {
+                continue;
+            };
+            let at = if value.len() == 16 {
+                u128::from_be_bytes(value.try_into().expect("16 bytes"))
+            } else {
+                0
+            };
+            retired_at.insert(relative.to_string(), at);
+        }
     }
     other_names.sort();
     other_names.dedup();
-    for other in other_names {
-        let Some(other_db) = env.open_database::<Bytes, Bytes>(&*wtxn, Some(&db_name(&other)))?
-        else {
+    for other in &other_names {
+        if other == name {
+            continue;
+        }
+        let Some(other_db) = env.open_database::<Bytes, Bytes>(rtxn, Some(&db_name(other)))? else {
             continue;
         };
-        for item in other_db.prefix_iter(&*wtxn, &[KEY_SEG][..])? {
+        for item in other_db.prefix_iter(rtxn, &[KEY_SEG][..])? {
             let (_, raw) = item?;
             let record: SegmentRecord = bincode::deserialize(raw)
                 .map_err(|error| Error::Query(format!("segment registry: {error}")))?;
             registered.insert(record.path);
         }
     }
-    let mut dropped = missing.len();
-    for key in missing {
-        stats_delete(&db, &mut *wtxn, &key)?;
-    }
     let seg_dir = env.path().join("seg");
     let now = std::time::SystemTime::now();
+    let now_nanos = now_unix_nanos();
+    let mut present = std::collections::HashSet::new();
+    let mut unlink = Vec::new();
+    let mut stale_retired = Vec::new();
     if let Ok(entries) = std::fs::read_dir(&seg_dir) {
         for entry in entries.flatten() {
             let path = entry.path();
@@ -4691,21 +4816,90 @@ pub fn gc_segment_orphans_older_than(
                 .strip_prefix(env.path())
                 .map(|value| value.to_string_lossy().replace('\\', "/"))
                 .unwrap_or_default();
+            present.insert(relative.clone());
             if registered.contains(&relative) {
+                if retired_at.contains_key(&relative) {
+                    stale_retired.push(segment_retired_key(&relative));
+                }
                 continue;
             }
-            if !min_age.is_zero() {
-                let old_enough = std::fs::metadata(&path)
+            let retired = retired_at.get(&relative).copied();
+            let eligible = if min_age.is_zero() {
+                true
+            } else if let Some(retired_at) = retired {
+                now_nanos.saturating_sub(retired_at) >= min_age.as_nanos()
+            } else {
+                // Unknown orphans have no retirement record; fall back to the
+                // file mtime as before.
+                std::fs::metadata(&path)
                     .and_then(|meta| meta.modified())
                     .ok()
                     .and_then(|modified| now.duration_since(modified).ok())
-                    .is_some_and(|age| age >= min_age);
-                if !old_enough {
-                    continue;
+                    .is_some_and(|age| age >= min_age)
+            };
+            if eligible {
+                unlink.push((path, retired.map(|_| segment_retired_key(&relative))));
+            }
+        }
+    }
+    for relative in retired_at.keys() {
+        if !present.contains(relative) || registered.contains(relative) {
+            let key = segment_retired_key(relative);
+            if !stale_retired.contains(&key) {
+                stale_retired.push(key);
+            }
+        }
+    }
+    Ok(SegmentGcScan {
+        missing,
+        unlink,
+        stale_retired,
+    })
+}
+
+/// Like [`gc_segment_orphans`] but only unlinks unreferenced files whose
+/// retirement time is at least `min_age` old (unknown orphans fall back to
+/// file mtime). Compaction records the retirement timestamp in `META_DB` in
+/// the same transaction that swaps the segment registry, so online daemon
+/// maintenance protects readers holding an older LMDB snapshot even when the
+/// obsolete file itself is old.
+pub fn gc_segment_orphans_older_than(
+    wtxn: &mut RwTxn<'_>,
+    env: &Env,
+    name: &str,
+    min_age: std::time::Duration,
+) -> Result<usize> {
+    let Some(db) = env.open_database::<Bytes, Bytes>(wtxn, Some(&db_name(name)))? else {
+        return Ok(0);
+    };
+    let scan = segment_gc_scan(&*wtxn, env, name, &db, min_age)?;
+    let mut dropped = scan.missing.len();
+    for key in &scan.missing {
+        stats_delete(&db, &mut *wtxn, key)?;
+    }
+    let mut retire_delete = scan.stale_retired;
+    for (path, retire_key) in &scan.unlink {
+        match std::fs::remove_file(path) {
+            Ok(()) => {
+                dropped = dropped.saturating_add(1);
+                if let Some(key) = retire_key {
+                    retire_delete.push(key.clone());
                 }
             }
-            let _ = std::fs::remove_file(&path);
-            dropped = dropped.saturating_add(1);
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                if let Some(key) = retire_key {
+                    retire_delete.push(key.clone());
+                }
+            }
+            Err(_) => {}
+        }
+    }
+    if !retire_delete.is_empty() {
+        let meta = env.create_database::<Bytes, Bytes>(&mut *wtxn, Some(crate::store::META_DB))?;
+        retire_delete.sort();
+        retire_delete.dedup();
+        for key in retire_delete {
+            meta.delete(&mut *wtxn, &key)?;
         }
     }
     Ok(dropped)
@@ -5022,7 +5216,7 @@ pub fn find_by_id_cached(
     let Some(db) = env.open_database::<Bytes, Bytes>(rtxn, Some(&db_name(name)))? else {
         return Ok(None);
     };
-    let scope = cache_scope(env, name);
+    let scope = cache_scope(env, name, &db, rtxn)?;
     if cache.missing.contains(id) {
         return Ok(None);
     }
@@ -5132,7 +5326,7 @@ pub(crate) fn find_by_id_in_db_mode(
     if let Some(raw) = db.get(rtxn, &raw_doc_key(raw_bucket))? {
         return Ok(Some(serde_json::from_slice(raw)?));
     }
-    let scope = cache_scope(env, name);
+    let scope = cache_scope(env, name, db, rtxn)?;
     for locator in read_id_locators(rtxn, db, id)? {
         let Some(row) = read_doc_at(env, name, scope, rtxn, db, locator)? else {
             continue;
@@ -5165,7 +5359,7 @@ pub(crate) fn find_many_by_ids(
     let Some(db) = env.open_database::<Bytes, Bytes>(txn, Some(&db_name(name)))? else {
         return Ok(std::collections::HashMap::new());
     };
-    let scope = cache_scope(env, name);
+    let scope = cache_scope(env, name, &db, txn)?;
     let mut candidates: Vec<(String, Vec<Locator>)> = Vec::with_capacity(ids.len());
     for id in ids {
         let mut locators = Vec::new();
@@ -5215,7 +5409,7 @@ pub fn replace_by_id(
     doc: &Map<String, Value>,
 ) -> Result<()> {
     let db = env.create_database::<Bytes, Bytes>(wtxn, Some(&db_name(name)))?;
-    let scope = cache_scope(env, name);
+    let scope = cache_scope(env, name, &db, &*wtxn)?;
     let Some((locator, _)) = find_located_id(env, name, scope, &*wtxn, &db, id)? else {
         return Err(Error::Query(format!(
             "document `{}` disappeared",
@@ -11445,7 +11639,7 @@ fn plan_update(
     let Some(db) = env.open_database::<Bytes, Bytes>(rtxn, Some(&db_name(name)))? else {
         return Err(corrupt("missing columnar database"));
     };
-    let scope = cache_scope(env, name);
+    let scope = cache_scope(env, name, &db, rtxn)?;
     let exact = if multi { None } else { exact_id_filter(filter) };
     let direct = match &exact {
         Some(id) => find_located_id(env, name, scope, rtxn, &db, id)?,
@@ -11701,7 +11895,7 @@ pub(crate) fn update_ids_with_changes(
     let Some(db) = env.open_database::<Bytes, Bytes>(wtxn, Some(&db_name(name)))? else {
         return Ok((0, 0, Vec::new()));
     };
-    let scope = cache_scope(env, name);
+    let scope = cache_scope(env, name, &db, &*wtxn)?;
     let mut candidates: Vec<(&String, Vec<Locator>)> = Vec::with_capacity(ids.len());
     for id in ids {
         let guard_locator = db
@@ -11784,7 +11978,7 @@ pub(crate) fn update_id_fast(
         Some(locator) => vec![locator],
         None => read_id_locators(&*wtxn, &db, id)?,
     };
-    let scope = cache_scope(env, name);
+    let scope = cache_scope(env, name, &db, &*wtxn)?;
     // Decode only the requested row instead of the whole sealed bucket.
     let owned = id.to_string();
     let candidates = [(&owned, locators.clone())];
@@ -11889,7 +12083,7 @@ pub(crate) fn delete_ids_with_docs(
         return Ok(Vec::new());
     };
     mark_has_deletions(env, name, &db, wtxn)?;
-    let scope = cache_scope(env, name);
+    let scope = cache_scope(env, name, &db, &*wtxn)?;
     let mut removed = Vec::new();
     let mut compact_buckets: std::collections::HashMap<u64, bool> =
         std::collections::HashMap::new();
@@ -12021,7 +12215,7 @@ pub(crate) fn find_located_doc(
     let Some(db) = env.open_database::<Bytes, Bytes>(rtxn, Some(&db_name(name)))? else {
         return Ok(None);
     };
-    find_located_id(env, name, cache_scope(env, name), rtxn, &db, id)
+    find_located_id(env, name, cache_scope(env, name, &db, rtxn)?, rtxn, &db, id)
 }
 
 /// Cheap existence probe for ids that have a direct guard, open-doc or raw
@@ -12225,7 +12419,7 @@ pub(crate) fn delete_id_projected(
         return Ok(None);
     };
     mark_has_deletions(env, name, &db, wtxn)?;
-    let scope = cache_scope(env, name);
+    let scope = cache_scope(env, name, &db, &*wtxn)?;
     let guard_locator = db
         .get(&*wtxn, &guard_key(id))?
         .map(decode_raw_locator)
@@ -12343,7 +12537,7 @@ pub(crate) fn delete_with_docs(
         return Ok(Vec::new());
     };
     mark_has_deletions(env, name, &db, wtxn)?;
-    let scope = cache_scope(env, name);
+    let scope = cache_scope(env, name, &db, &*wtxn)?;
     let exact = if multi { None } else { exact_id_filter(filter) };
     let direct = match &exact {
         Some(id) => find_located_id(env, name, scope, &*wtxn, &db, id)?,
@@ -13892,11 +14086,55 @@ mod tests {
         let mut wtxn = store.write_txn().unwrap();
         coll.insert_many_txn(&mut wtxn, &batch).unwrap();
         wtxn.commit().unwrap();
-        // Populate the decoded bucket cache and open-tail cache from a read
-        // before compaction renumbers buckets.
+        // Populate the open-tail cache from a read before sealing.
         assert_eq!(coll.find_by_key("doc-0001").unwrap().unwrap()["v"], 1);
         store.seal_columnar("docs").unwrap();
-        assert_eq!(coll.find_by_key("doc-0002").unwrap().unwrap()["v"], 2);
+
+        let old_gen;
+        let old_scope;
+        let old_bucket;
+        let old_payload;
+        {
+            let rtxn = store.read_txn().unwrap();
+            let db = store
+                .env()
+                .open_database::<Bytes, Bytes>(&rtxn, Some(&db_name("docs")))
+                .unwrap()
+                .unwrap();
+            old_gen = segment_generation(&db, &rtxn).unwrap();
+            old_scope = cache_scope(store.env(), "docs", &db, &rtxn).unwrap();
+            let locator =
+                decode_raw_locator(db.get(&rtxn, &guard_key("doc-0001")).unwrap().unwrap())
+                    .unwrap();
+            old_bucket = locator.0;
+            old_payload = bucket_get(store.env(), "docs", &db, &rtxn, old_bucket)
+                .unwrap()
+                .unwrap()
+                .into_owned();
+            // Indexed/batch reads populate the global decoded bucket cache.
+            let ids = vec!["doc-0001".to_string(), "doc-0002".to_string()];
+            let docs = find_many_by_ids(&rtxn, store.env(), "docs", &ids).unwrap();
+            assert_eq!(docs.len(), 2);
+            assert!(
+                cached_bucket_lookup(old_scope, old_bucket).is_some(),
+                "find_many_by_ids did not populate the decoded bucket cache"
+            );
+            let prefix = format!(
+                "{:p}:{}:{}:",
+                store.env(),
+                store.env().path().display(),
+                "docs"
+            );
+            assert!(
+                segment_reader_cache()
+                    .lock()
+                    .unwrap()
+                    .keys()
+                    .any(|key| key.starts_with(&prefix) && key.ends_with(&format!(":{old_gen}"))),
+                "segment reader cache key must include the registry generation"
+            );
+        }
+
         coll.update(
             &json!({"_id": "doc-0001"}),
             &json!({"$set": {"v": 1001}}),
@@ -13905,8 +14143,73 @@ mod tests {
         .unwrap();
         coll.delete(&json!({"_id": "doc-0002"}), false).unwrap();
         store.compact_columnar("docs").unwrap();
-        // Reads after compaction must use the new locators, not stale cached
-        // rows or an old open-tail pointer.
+
+        // A reader that still holds the old snapshot can repopulate the
+        // old-generation decoded cache after compaction's clears. The new
+        // snapshot must never reuse that entry, even though compaction
+        // renumbered buckets and reused the same bucket id.
+        let new_scope;
+        let new_gen;
+        {
+            let rtxn = store.read_txn().unwrap();
+            let db = store
+                .env()
+                .open_database::<Bytes, Bytes>(&rtxn, Some(&db_name("docs")))
+                .unwrap()
+                .unwrap();
+            new_gen = segment_generation(&db, &rtxn).unwrap();
+            assert!(
+                new_gen > old_gen,
+                "compaction must bump registry generation"
+            );
+            new_scope = cache_scope(store.env(), "docs", &db, &rtxn).unwrap();
+            assert_ne!(new_scope, old_scope);
+            let new_locator =
+                decode_raw_locator(db.get(&rtxn, &guard_key("doc-0001")).unwrap().unwrap())
+                    .unwrap();
+            assert_eq!(
+                new_locator.0, old_bucket,
+                "test expects compaction to reuse the bucket id"
+            );
+            let stale = cached_bucket_rows(old_scope, &old_payload, old_bucket).unwrap();
+            assert!(
+                stale.iter().flatten().any(|doc| {
+                    doc.get("_id") == Some(&json!("doc-0001")) && doc.get("v") == Some(&json!(1))
+                }),
+                "old payload must contain the pre-update row"
+            );
+            assert!(
+                cached_bucket_lookup(new_scope, old_bucket).is_none(),
+                "new generation aliased the stale decoded bucket"
+            );
+            let ids = vec![
+                "doc-0001".to_string(),
+                "doc-0002".to_string(),
+                "doc-0199".to_string(),
+            ];
+            let docs = find_many_by_ids(&rtxn, store.env(), "docs", &ids).unwrap();
+            assert_eq!(docs.len(), 2);
+            assert_eq!(docs["doc-0001"]["v"], json!(1001));
+            assert!(!docs.contains_key("doc-0002"));
+            assert_eq!(docs["doc-0199"]["v"], json!(199));
+            let prefix = format!(
+                "{:p}:{}:{}:",
+                store.env(),
+                store.env().path().display(),
+                "docs"
+            );
+            assert!(
+                segment_reader_cache()
+                    .lock()
+                    .unwrap()
+                    .keys()
+                    .any(|key| key.starts_with(&prefix) && key.ends_with(&format!(":{new_gen}"))),
+                "segment reader cache key must use the new registry generation"
+            );
+        }
+
+        // Point reads and subsequent writes must use the new locators, not
+        // stale cached rows or an old open-tail pointer.
         assert_eq!(coll.find_by_key("doc-0001").unwrap().unwrap()["v"], 1001);
         assert!(coll.find_by_key("doc-0002").unwrap().is_none());
         assert_eq!(coll.find_by_key("doc-0199").unwrap().unwrap()["v"], 199);

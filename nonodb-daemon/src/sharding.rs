@@ -7617,6 +7617,23 @@ mod sharded_vault_tests {
     }
 
     #[test]
+    fn compact_collection_on_sharded_vault_is_typed_unsupported() {
+        let (_dir, store) = setup();
+        let acme = auth("acme:v1", 5);
+        let err = try_execute_guarded(
+            &store,
+            &request(json!({"op":"compact_collection","coll":"users"})),
+            None,
+            Some(&acme),
+        )
+        .unwrap_err();
+        assert_eq!(err.code, "unsupported_encrypted_operation");
+        let details = err.details.as_ref().expect("typed details");
+        assert_eq!(details.get("operation"), Some(&json!("compact_collection")));
+        assert_eq!(details.get("profile"), Some(&json!("vault")));
+    }
+
+    #[test]
     fn http_dispatch_create_write_read_rotate_delete() {
         let (_dir, store) = setup();
         let acme = auth("acme:v1", 5);

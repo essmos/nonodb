@@ -2786,9 +2786,11 @@ impl ShardedCollection {
             total.rows = total.rows.saturating_add(stats.rows);
             total.data_bytes = total.data_bytes.saturating_add(stats.data_bytes);
             total.open_bytes = total.open_bytes.saturating_add(stats.open_bytes);
-            total.raw_bytes = total
-                .raw_bytes
-                .saturating_add(store.columnar_raw_bytes(name)?);
+            if stats.open_bytes > 0 {
+                total.raw_bytes = total
+                    .raw_bytes
+                    .saturating_add(store.columnar_raw_bytes(name)?);
+            }
             total.sealed_bytes = total.sealed_bytes.saturating_add(stats.sealed_bytes);
             total.deletes = total.deletes.saturating_add(stats.deletes);
             total.overlays = total

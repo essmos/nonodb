@@ -2674,6 +2674,67 @@ mod tests {
     }
 
     #[test]
+    fn compact_collection_rejects_root_timeseries_and_vault_with_typed_errors() {
+        let (_dir, store) = setup();
+        execute_commit(
+            &store,
+            &WriteReq::CreateCollection {
+                coll: "metrics".into(),
+                profile: CollectionProfile::TimeSeries,
+                encryption: None,
+                ttl_seconds: None,
+                ttl_purge_history: None,
+                timeseries: Some(nonodb_core::timeseries::Settings {
+                    time_field: "ts".into(),
+                    meta_field: Some("device".into()),
+                    ..Default::default()
+                }),
+                columnar: None,
+            },
+        )
+        .unwrap();
+        let err = execute_commit(
+            &store,
+            &WriteReq::CompactCollection {
+                coll: "metrics".into(),
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err.code, "unsupported_operation");
+        assert_eq!(
+            err.details.as_ref().and_then(|d| d.get("reason")),
+            Some(&json!("timeseries_compaction_unsupported"))
+        );
+
+        let policy: nonodb_core::field_vault::Policy = serde_json::from_value(json!({
+            "tenant_field": "tenant_id",
+            "fields": {"tenant_id": {"encrypted": false, "type": "string", "index": true}}
+        }))
+        .unwrap();
+        execute_commit(
+            &store,
+            &WriteReq::CreateCollection {
+                coll: "secrets".into(),
+                profile: CollectionProfile::Vault,
+                encryption: Some(policy),
+                ttl_seconds: None,
+                ttl_purge_history: None,
+                timeseries: None,
+                columnar: None,
+            },
+        )
+        .unwrap();
+        let err = execute_commit(
+            &store,
+            &WriteReq::CompactCollection {
+                coll: "secrets".into(),
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err.code, "unsupported_encrypted_operation");
+    }
+
+    #[test]
     fn compact_collection_rewrites_raw_batches_and_applies_overlays() {
         let (_dir, store) = setup();
         execute_commit(

@@ -2442,21 +2442,34 @@ impl Store {
         let Some(profile) = self.collection_profile_in_rw(wtxn, name)? else {
             return Err(Error::Query(format!("collection `{name}` does not exist")));
         };
-        if !profile.is_columnar() {
-            return Err(Error::Query(format!(
-                "collection `{name}` is not a columnar collection"
-            )));
+        match profile {
+            crate::vault::CollectionProfile::Columnar => {}
+            crate::vault::CollectionProfile::Vault => {
+                return Err(crate::vault::unsupported("compact_collection"));
+            }
+            crate::vault::CollectionProfile::TimeSeries => {
+                return Err(Error::unsupported(
+                    "compact_collection",
+                    "timeseries",
+                    "timeseries_compaction_unsupported",
+                ));
+            }
+            crate::vault::CollectionProfile::Standard => {
+                return Err(Error::Query(format!(
+                    "collection `{name}` is not a columnar collection"
+                )));
+            }
         }
         let collection = self.collection_in(wtxn, name)?;
         let Some(settings) = collection.columnar_settings_in(wtxn)? else {
             return Ok(0);
         };
         if settings.storage.is_segment() {
-            let old = crate::columnar::compact_segments(wtxn, &self.env, name, &settings)?;
-            let rows = crate::columnar::refresh_stats(wtxn, &self.env, name)? as usize;
+            let (rows, old) = crate::columnar::compact_segments(wtxn, &self.env, name, &settings)?;
             // Old files stay until `gc_columnar_segments`; unlinking them here
             // could strand a concurrent reader whose LMDB read snapshot still
-            // names the old registry entry.
+            // names the old registry entry. Their retirement time is recorded
+            // in the same transaction as the registry swap.
             drop(old);
             return Ok(rows);
         }
@@ -2512,13 +2525,21 @@ impl Store {
     }
 
     /// Like [`Store::gc_columnar_segments`] but only unlinks unreferenced files
-    /// at least `min_age` old, so online maintenance does not break a reader
-    /// that still holds an older LMDB snapshot.
+    /// whose retirement time is at least `min_age` old, so online maintenance
+    /// does not break a reader that still holds an older LMDB snapshot.
+    /// A read-only scan first avoids opening a writer transaction when there
+    /// is nothing to reclaim.
     pub fn gc_columnar_segments_older_than(
         &self,
         name: &str,
         min_age: std::time::Duration,
     ) -> Result<usize> {
+        {
+            let rtxn = self.read_txn()?;
+            if !crate::columnar::segment_gc_needed(&rtxn, &self.env, name, min_age)? {
+                return Ok(0);
+            }
+        }
         let mut wtxn = self.write_txn()?;
         let dropped =
             crate::columnar::gc_segment_orphans_older_than(&mut wtxn, &self.env, name, min_age)?;
