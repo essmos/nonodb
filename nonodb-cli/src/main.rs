@@ -3515,6 +3515,13 @@ fn direct_directories(root: &Path) -> Result<Vec<PathBuf>, String> {
     };
     for entry in entries {
         let entry = entry.map_err(|e| e.to_string())?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        // Skip hidden daemon state such as `.node` (its own LMDB environment
+        // is not a database directory).
+        if name.starts_with('.') {
+            continue;
+        }
         if entry.file_type().is_ok_and(|ty| ty.is_dir()) {
             out.push(entry.path());
         }
@@ -5747,6 +5754,13 @@ mod tests {
             .join(nonodb_core::store::COMPACT_REQUEST_FILE);
         std::fs::write(&default_marker, b"{}").unwrap();
         std::fs::write(&analytics_marker, b"{}").unwrap();
+        // Daemon node-state LMDB lives under `.node`; it is not a database.
+        let node_dir = root.path().join(".node");
+        std::fs::create_dir_all(&node_dir).unwrap();
+        {
+            let store = nonodb_core::Store::open(&node_dir).unwrap();
+            store.close();
+        }
 
         // Explicit --db compacts only that database and leaves the other
         // database's request marker pending.

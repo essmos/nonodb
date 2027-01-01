@@ -2,6 +2,23 @@
 
 Full release notes: https://github.com/essmos/nonodb/releases
 
+## v0.39.0-rc.7 - 2027-01-01
+
+CI-clean re-release of v0.39.0-rc.6. Same product changes as v0.39.0-rc.6
+(issue #56 columnar compaction fixes), plus a fix for the failure in CI on
+`main` after the rc.6 merge (workflow run `53156650603`).
+
+### Fixes
+
+- **`nonodb-cli compact` skips hidden daemon state directories.** The new
+  multi-database root walk treated `<NONODB_DATA>/.node` (the daemon's node-state
+  LMDB environment) as a database and failed with
+  `invalid query: missing or invalid schema_version`. Hidden directories whose
+  name starts with `.` are now excluded from the multi-database walk in both
+  `compact` and restore repair, while explicit database/collection arguments
+  continue to work. Added a unit test with a `.node` LMDB directory present in
+  the data root.
+
 ## v0.39.0-rc.6 - 2027-01-01
 
 Fixes GitHub issue #56 (columnar compaction was manual-only and the documented
