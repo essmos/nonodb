@@ -6,6 +6,12 @@
 //! build a result (`find`, `find_many`, aggregation scans, sharded reads). The
 //! watchdog samples anonymous RSS (the heap/stack portion that causes an OOM
 //! kill in a container) and exposes a pressure level for long-running loops.
+//!
+//! The watchdog also trims freed glibc heap pages back to the OS. glibc keeps
+//! freed chunks in per-thread arenas and retains large transient allocations
+//! (for example a read burst on one of the tokio blocking threads) long after
+//! the request completes. `malloc_trim(0)` returns that free heap while the
+//! process keeps its normal arena defaults and concurrency.
 
 use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use std::sync::{Once, OnceLock};
@@ -36,6 +42,163 @@ const CHECK_SAMPLE_INTERVAL_MS: u64 = 10;
 /// `check_estimate`; smaller incremental estimates reuse the last sample.
 const CHECK_ESTIMATE_FRESH_BYTES: u64 = 4 * 1024 * 1024;
 
+/// Default minimum interval between `malloc_trim(0)` calls from the watchdog.
+/// The watchdog ticks every `watchdog_ms` (250 ms by default); trimming is
+/// rate-limited separately so a sustained read burst cannot spend its time in
+/// the allocator.
+const DEFAULT_TRIM_INTERVAL_MS: u64 = 1_000;
+const MIN_TRIM_INTERVAL_MS: u64 = 100;
+const MAX_TRIM_INTERVAL_MS: u64 = 60_000;
+/// Upper bound for the exponential backoff applied after a trim attempt that
+/// returned no pages or did not measurably reduce RSS.
+const MAX_TRIM_BACKOFF_MS: u64 = 60_000;
+
+/// A trim must release at least this much RSS to count as progress. Smaller
+/// drops (or a `malloc_trim` that returns false) trigger backoff and, after
+/// repeated no-ops, re-baseline the excess-RSS trigger instead of walking the
+/// arenas every interval forever.
+const TRIM_MIN_PROGRESS_BYTES: u64 = 1024 * 1024;
+
+/// Trim once anonymous RSS is this far above the first sampled baseline, even
+/// while pressure is still below the soft limit. A completed read burst leaves
+/// freed arena pages in RSS; trimming them keeps the next burst from ratcheting
+/// into the hard budget.
+const TRIM_EXCESS_BYTES: u64 = 32 * 1024 * 1024;
+
+/// Bounds for `NONODB_MEMORY_MMAP_THRESHOLD`. Tiny thresholds route almost
+/// every allocation through mmap and stall concurrent scans; very large values
+/// disable the mmap path that would otherwise return large buffers promptly.
+/// glibc's dynamic threshold maximum is 16 MiB on 32-bit and 32 MiB on 64-bit.
+const MIN_MMAP_THRESHOLD_BYTES: u64 = 64 * 1024;
+const MAX_MMAP_THRESHOLD_BYTES_64: u64 = 32 * 1024 * 1024;
+const MAX_MMAP_THRESHOLD_BYTES_32: u64 = 16 * 1024 * 1024;
+
+const fn max_mmap_threshold_bytes() -> u64 {
+    if usize::BITS >= 64 {
+        MAX_MMAP_THRESHOLD_BYTES_64
+    } else {
+        MAX_MMAP_THRESHOLD_BYTES_32
+    }
+}
+
+/// Optional glibc allocator tuning applied at daemon startup.
+///
+/// Defaults are intentionally unset: capping glibc arenas (`M_ARENA_MAX`)
+/// reduced RSS in a 32-way concurrent `find` burst but caused allocator lock
+/// contention and request timeouts at low caps. The watchdog trim path is the
+/// safe default; these knobs remain available for hosts with different
+/// allocation patterns. Both are no-ops outside glibc/Linux.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct AllocatorConfig {
+    /// `mallopt(M_ARENA_MAX, value)` when set.
+    pub arena_max: Option<i32>,
+    /// `mallopt(M_MMAP_THRESHOLD, value)` when set, clamped to 64 KiB..=32 MiB
+    /// (16 MiB on 32-bit platforms).
+    pub mmap_threshold_bytes: Option<usize>,
+}
+
+impl AllocatorConfig {
+    pub fn from_env() -> Self {
+        Self::parse(
+            std::env::var("NONODB_MEMORY_ARENA_MAX").ok().as_deref(),
+            std::env::var("NONODB_MEMORY_MMAP_THRESHOLD")
+                .ok()
+                .as_deref(),
+        )
+    }
+
+    pub fn parse(arena_max: Option<&str>, mmap_threshold: Option<&str>) -> Self {
+        let arena_max = arena_max
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .and_then(|value| value.parse::<i32>().ok())
+            .filter(|value| *value > 0);
+        let mmap_threshold_bytes = mmap_threshold
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .and_then(parse_bytes)
+            .filter(|value| *value > 0)
+            .map(|value| {
+                value.clamp(MIN_MMAP_THRESHOLD_BYTES, max_mmap_threshold_bytes()) as usize
+            });
+        Self {
+            arena_max,
+            mmap_threshold_bytes,
+        }
+    }
+
+    /// Whether any allocator option was requested through the environment.
+    pub fn requested(&self) -> bool {
+        self.arena_max.is_some() || self.mmap_threshold_bytes.is_some()
+    }
+}
+
+/// Result of applying optional startup allocator tuning.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AllocatorSetup {
+    pub config: AllocatorConfig,
+    /// True only on glibc/Linux, where `mallopt`/`malloc_trim` exist.
+    pub supported: bool,
+    /// True when every requested `mallopt` call succeeded (or nothing was
+    /// requested). Requested options on a non-glibc platform report `false`.
+    pub applied: bool,
+}
+
+/// Applies optional allocator tuning. No-op outside glibc/Linux.
+pub fn configure_allocator() -> AllocatorSetup {
+    let config = AllocatorConfig::from_env();
+    let supported = trim_supported();
+    let applied = apply_allocator_config(&config);
+    AllocatorSetup {
+        config,
+        supported,
+        applied,
+    }
+}
+
+fn apply_allocator_config(config: &AllocatorConfig) -> bool {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        let mut applied = true;
+        if let Some(arena_max) = config.arena_max {
+            // SAFETY: mallopt is glibc's thread-safe allocator tunable entry
+            // point; M_ARENA_MAX with a positive value has no preconditions.
+            if unsafe { libc::mallopt(libc::M_ARENA_MAX, arena_max) } == 0 {
+                applied = false;
+            }
+        }
+        if let Some(threshold) = config.mmap_threshold_bytes {
+            let value = i32::try_from(threshold).unwrap_or(i32::MAX);
+            // SAFETY: mallopt is thread-safe; the value was clamped above to a
+            // valid positive byte threshold for the glibc build.
+            if unsafe { libc::mallopt(libc::M_MMAP_THRESHOLD, value) } == 0 {
+                applied = false;
+            }
+        }
+        applied
+    }
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+    {
+        !config.requested()
+    }
+}
+
+/// Returns freed allocator pages to the OS. On glibc this is `malloc_trim(0)`;
+/// it holds no application locks and returns `true` when pages were released.
+/// It is a no-op returning `false` on other platforms.
+pub fn trim_allocator() -> bool {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        // SAFETY: malloc_trim(0) is thread-safe and has no preconditions; the
+        // caller invokes it without holding application locks.
+        unsafe { libc::malloc_trim(0) != 0 }
+    }
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+    {
+        false
+    }
+}
+
 /// Configuration for the process-wide memory budget.
 #[derive(Debug, Clone)]
 pub struct MemoryConfig {
@@ -44,6 +207,8 @@ pub struct MemoryConfig {
     pub soft_ratio: f64,
     pub hard_ratio: f64,
     pub watchdog_ms: u64,
+    /// Minimum interval between watchdog `malloc_trim(0)` calls; `0` disables.
+    pub trim_interval_ms: u64,
     pub disabled: bool,
 }
 
@@ -63,11 +228,14 @@ impl MemoryConfig {
             .ok()
             .and_then(|value| value.parse::<u64>().ok())
             .unwrap_or(250);
+        let trim_interval_ms =
+            parse_trim_interval_ms(std::env::var("NONODB_MEMORY_TRIM_MS").ok().as_deref());
         Self {
             limit_bytes,
             soft_ratio: soft_ratio.clamp(0.1, 0.99),
             hard_ratio: hard_ratio.clamp(soft_ratio + 0.01, 0.999),
             watchdog_ms: watchdog_ms.clamp(50, 10_000),
+            trim_interval_ms,
             disabled,
         }
     }
@@ -78,6 +246,17 @@ impl MemoryConfig {
 
     pub fn soft_limit(&self) -> u64 {
         ((self.limit_bytes as f64) * self.soft_ratio) as u64
+    }
+}
+
+fn parse_trim_interval_ms(raw: Option<&str>) -> u64 {
+    match raw.map(str::trim) {
+        None | Some("") => DEFAULT_TRIM_INTERVAL_MS,
+        Some("0") => 0,
+        Some(value) => value
+            .parse::<u64>()
+            .map(|ms| ms.clamp(MIN_TRIM_INTERVAL_MS, MAX_TRIM_INTERVAL_MS))
+            .unwrap_or(DEFAULT_TRIM_INTERVAL_MS),
     }
 }
 
@@ -107,6 +286,18 @@ pub struct MemoryBudget {
     /// RSS of the last sample, so a burst of small checks does not re-read
     /// `/proc/self/status` each time.
     last_used: AtomicU64,
+    /// First sampled anonymous RSS; the idle trim trigger compares to this and
+    /// repeated no-progress trims move it forward to the stabilized level.
+    baseline_used: AtomicU64,
+    /// Nanoseconds since `started` of the last watchdog trim attempt, or 0.
+    last_trim_ns: AtomicU64,
+    /// Successful `malloc_trim(0)` calls (observability, never a decision).
+    trims: AtomicU64,
+    /// All watchdog `malloc_trim(0)` attempts, including no-ops.
+    trim_attempts: AtomicU64,
+    /// Consecutive trim attempts that did not release measurable RSS; drives
+    /// exponential backoff and re-baselining.
+    trim_no_progress: AtomicU64,
     started: std::time::Instant,
 }
 
@@ -119,6 +310,11 @@ impl MemoryBudget {
             last_check_ns: AtomicU64::new(0),
             samples: AtomicU64::new(0),
             last_used: AtomicU64::new(0),
+            baseline_used: AtomicU64::new(0),
+            last_trim_ns: AtomicU64::new(0),
+            trims: AtomicU64::new(0),
+            trim_attempts: AtomicU64::new(0),
+            trim_no_progress: AtomicU64::new(0),
             started: std::time::Instant::now(),
         }
     }
@@ -127,6 +323,29 @@ impl MemoryBudget {
     /// that a hot loop is not re-reading `/proc` on every call.
     pub fn sample_count(&self) -> u64 {
         self.samples.load(Ordering::Relaxed)
+    }
+
+    /// Number of watchdog `malloc_trim(0)` calls that released pages.
+    pub fn trim_count(&self) -> u64 {
+        self.trims.load(Ordering::Relaxed)
+    }
+
+    /// Number of watchdog `malloc_trim(0)` attempts, including no-ops.
+    pub fn trim_attempt_count(&self) -> u64 {
+        self.trim_attempts.load(Ordering::Relaxed)
+    }
+
+    /// Takes the initial baseline synchronously, before the watchdog starts or
+    /// a request path can populate RSS. Called once from [`global`] so the
+    /// excess-trigger reference cannot race the first workload.
+    fn init_baseline(&self) {
+        let used = self.used_bytes();
+        let _ = self.baseline_used.compare_exchange(
+            0,
+            used.max(1),
+            Ordering::AcqRel,
+            Ordering::Relaxed,
+        );
     }
 
     /// Interval between samples taken by `check`.
@@ -233,35 +452,150 @@ impl MemoryBudget {
         }
     }
 
-    fn sample(&self) {
-        if self.config.disabled {
-            return;
-        }
+    fn record_sample(&self, used: u64) {
         self.samples.fetch_add(1, Ordering::Relaxed);
-        let used = self.used_bytes();
         self.last_used.store(used, Ordering::Relaxed);
-        let level = if used >= self.config.hard_limit() {
+        let _ = self.baseline_used.compare_exchange(
+            0,
+            used.max(1),
+            Ordering::AcqRel,
+            Ordering::Relaxed,
+        );
+        // With the budget disabled, trimming still samples RSS, but pressure
+        // stays normal because guard/pressure checks are disabled.
+        let level = if self.config.disabled {
+            0
+        } else {
+            self.pressure_level(used)
+        };
+        self.pressure.store(level, Ordering::Relaxed);
+    }
+
+    fn sample(&self) {
+        self.record_sample(self.used_bytes());
+    }
+
+    fn pressure_level(&self, used: u64) -> u8 {
+        if used >= self.config.hard_limit() {
             2
         } else if used >= self.config.soft_limit() {
             1
         } else {
             0
-        };
-        self.pressure.store(level, Ordering::Relaxed);
+        }
+    }
+
+    /// Whether `used` should trigger a bounded `malloc_trim(0)` pass.
+    fn trim_needed(&self, used: u64) -> bool {
+        if self.config.trim_interval_ms == 0 {
+            return false;
+        }
+        if used >= self.config.soft_limit() {
+            return true;
+        }
+        let baseline = self.baseline_used.load(Ordering::Relaxed);
+        baseline > 0 && used.saturating_sub(baseline) >= TRIM_EXCESS_BYTES
+    }
+
+    /// One watchdog iteration: sample RSS, and if sufficient freed heap has
+    /// accumulated, trim it back to the OS with bounded frequency. Only the
+    /// watchdog thread calls this; request paths never block on a trim pass.
+    fn watchdog_tick(&self) {
+        self.watchdog_tick_inner(
+            self.started.elapsed().as_nanos().min(u64::MAX as u128) as u64,
+            || self.used_bytes(),
+            trim_allocator,
+            trim_supported(),
+        );
+    }
+
+    /// Testable watchdog driver: `sample` returns the current RSS and `trim`
+    /// performs the allocator trim. `trim_available` is false outside
+    /// glibc/Linux, where trimming is a no-op.
+    fn watchdog_tick_inner<S, T>(
+        &self,
+        now_ns: u64,
+        mut sample: S,
+        mut trim: T,
+        trim_available: bool,
+    ) where
+        S: FnMut() -> u64,
+        T: FnMut() -> bool,
+    {
+        let used = sample();
+        self.record_sample(used);
+        if self.config.trim_interval_ms == 0 || !trim_available {
+            return;
+        }
+        if !self.trim_needed(used) {
+            // Back to normal; a later burst starts from the base interval.
+            self.trim_no_progress.store(0, Ordering::Relaxed);
+            return;
+        }
+        let no_progress = self.trim_no_progress.load(Ordering::Relaxed);
+        let backoff_shift = no_progress.min(6);
+        let interval_ms = self
+            .config
+            .trim_interval_ms
+            .saturating_mul(1u64 << backoff_shift)
+            .min(MAX_TRIM_BACKOFF_MS);
+        let interval_ns = interval_ms.saturating_mul(1_000_000);
+        let last = self.last_trim_ns.load(Ordering::Acquire);
+        if last != 0 && now_ns.saturating_sub(last) < interval_ns {
+            return;
+        }
+        if self
+            .last_trim_ns
+            .compare_exchange(last, now_ns.max(1), Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return;
+        }
+        self.trim_attempts.fetch_add(1, Ordering::Relaxed);
+        let released = trim();
+        if released {
+            self.trims.fetch_add(1, Ordering::Relaxed);
+        }
+        // Re-sample after the attempt so guard checks and metrics observe
+        // returned pages immediately, even when the trim was a no-op.
+        let after = sample();
+        self.record_sample(after);
+        let freed = used.saturating_sub(after);
+        if released && freed >= TRIM_MIN_PROGRESS_BYTES {
+            self.trim_no_progress.store(0, Ordering::Relaxed);
+        } else {
+            let streak = self.trim_no_progress.fetch_add(1, Ordering::Relaxed) + 1;
+            if streak >= 2 {
+                // RSS is genuinely steady at this level (or trimming cannot
+                // release it); move the excess reference so the idle trigger
+                // does not walk all arenas every interval forever.
+                self.baseline_used.store(after.max(1), Ordering::Relaxed);
+            }
+        }
     }
 
     fn start_watchdog(budget: &'static Self) {
-        if budget.config.disabled || budget.config.watchdog_ms == 0 {
+        if !watchdog_enabled(&budget.config) {
             return;
         }
         let interval = Duration::from_millis(budget.config.watchdog_ms);
         let _ = thread::Builder::new()
             .name("nonodb-memory-watchdog".into())
             .spawn(move || loop {
-                budget.sample();
+                budget.watchdog_tick();
                 thread::sleep(interval);
             });
     }
+}
+
+fn watchdog_enabled(config: &MemoryConfig) -> bool {
+    if config.watchdog_ms == 0 {
+        return false;
+    }
+    // `NONODB_MEMORY_DISABLE` disables budget pressure checks, not allocator
+    // trimming: when trimming is configured and supported the watchdog still
+    // runs so freed arena pages are returned to the OS.
+    !config.disabled || (config.trim_interval_ms > 0 && trim_supported())
 }
 
 static GLOBAL: OnceLock<MemoryBudget> = OnceLock::new();
@@ -269,7 +603,13 @@ static WATCHDOG: Once = Once::new();
 
 /// Returns the process-wide budget, initializing it and its watchdog once.
 pub fn global() -> &'static MemoryBudget {
-    let budget = GLOBAL.get_or_init(|| MemoryBudget::new(MemoryConfig::from_env()));
+    let budget = GLOBAL.get_or_init(|| {
+        let budget = MemoryBudget::new(MemoryConfig::from_env());
+        // Take the baseline synchronously before the watchdog thread starts or
+        // any request can allocate, so the excess trigger has a stable anchor.
+        budget.init_baseline();
+        budget
+    });
     WATCHDOG.call_once(|| MemoryBudget::start_watchdog(budget));
     budget
 }
@@ -280,6 +620,10 @@ pub fn check(operation: &str) -> Result<()> {
 
 pub fn check_estimate(operation: &str, additional: u64) -> Result<()> {
     global().check_estimate(operation, additional)
+}
+
+const fn trim_supported() -> bool {
+    cfg!(all(target_os = "linux", target_env = "gnu"))
 }
 
 fn current_anonymous_rss_bytes() -> u64 {
@@ -397,6 +741,19 @@ fn env_truthy(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::{Cell, RefCell};
+    use std::collections::VecDeque;
+
+    fn budget(limit_bytes: u64, trim_interval_ms: u64, disabled: bool) -> MemoryBudget {
+        MemoryBudget::new(MemoryConfig {
+            limit_bytes,
+            soft_ratio: 0.75,
+            hard_ratio: 0.90,
+            watchdog_ms: 250,
+            trim_interval_ms,
+            disabled,
+        })
+    }
 
     #[test]
     fn parses_byte_suffixes() {
@@ -414,6 +771,7 @@ mod tests {
             soft_ratio: 0.7,
             hard_ratio: 0.9,
             watchdog_ms: 0,
+            trim_interval_ms: 0,
             disabled: false,
         })));
         let error = match budget.reserve("sharded_find", 1024) {
@@ -437,6 +795,7 @@ mod tests {
             soft_ratio: 0.75,
             hard_ratio: 0.90,
             watchdog_ms: 250,
+            trim_interval_ms: 0,
             disabled: false,
         })));
         assert_eq!(budget.sample_count(), 0);
@@ -462,6 +821,7 @@ mod tests {
             soft_ratio: 0.7,
             hard_ratio: 0.9,
             watchdog_ms: 250,
+            trim_interval_ms: 0,
             disabled: false,
         })));
         // Every call after the first one is answered from the cached pressure.
@@ -480,6 +840,7 @@ mod tests {
             soft_ratio: 0.75,
             hard_ratio: 0.90,
             watchdog_ms: 250,
+            trim_interval_ms: 0,
             disabled: false,
         })));
         budget.check_estimate("small", 4096).unwrap();
@@ -513,6 +874,7 @@ mod tests {
             soft_ratio: DEFAULT_SOFT_RATIO,
             hard_ratio: DEFAULT_HARD_RATIO,
             watchdog_ms: 250,
+            trim_interval_ms: 0,
             disabled: false,
         };
         assert!(config.hard_limit() >= 3 * 1024 * 1024 * 1024);
@@ -525,9 +887,260 @@ mod tests {
             soft_ratio: 0.7,
             hard_ratio: 0.9,
             watchdog_ms: 250,
+            trim_interval_ms: 0,
             disabled: false,
         };
         assert_eq!(config.soft_limit(), 700);
         assert_eq!(config.hard_limit(), 900);
+    }
+
+    #[test]
+    fn allocator_config_parses_optional_overrides() {
+        assert_eq!(
+            AllocatorConfig::parse(None, None),
+            AllocatorConfig::default()
+        );
+        assert_eq!(
+            AllocatorConfig::parse(Some("0"), Some("0")),
+            AllocatorConfig::default()
+        );
+        let config = AllocatorConfig::parse(Some(" 32 "), Some("1M"));
+        assert_eq!(config.arena_max, Some(32));
+        assert_eq!(config.mmap_threshold_bytes, Some(1024 * 1024));
+        let clamped = AllocatorConfig::parse(Some("-2"), Some("1K"));
+        assert_eq!(clamped.arena_max, None);
+        assert_eq!(
+            clamped.mmap_threshold_bytes,
+            Some(MIN_MMAP_THRESHOLD_BYTES as usize)
+        );
+        assert_eq!(
+            AllocatorConfig::parse(None, Some("1G")).mmap_threshold_bytes,
+            Some(max_mmap_threshold_bytes() as usize)
+        );
+        assert_eq!(
+            AllocatorConfig::parse(Some("bad"), Some("bogus")),
+            AllocatorConfig::default()
+        );
+        assert!(!AllocatorConfig::default().requested());
+        assert!(config.requested());
+    }
+
+    #[test]
+    fn trim_interval_defaults_clamps_and_disables() {
+        assert_eq!(parse_trim_interval_ms(None), DEFAULT_TRIM_INTERVAL_MS);
+        assert_eq!(parse_trim_interval_ms(Some("")), DEFAULT_TRIM_INTERVAL_MS);
+        assert_eq!(parse_trim_interval_ms(Some("0")), 0);
+        assert_eq!(parse_trim_interval_ms(Some("10")), MIN_TRIM_INTERVAL_MS);
+        assert_eq!(parse_trim_interval_ms(Some("999999")), MAX_TRIM_INTERVAL_MS);
+        assert_eq!(
+            parse_trim_interval_ms(Some("bad")),
+            DEFAULT_TRIM_INTERVAL_MS
+        );
+    }
+
+    #[test]
+    fn trim_needed_uses_soft_pressure_or_excess_over_baseline() {
+        // Keep the soft limit well above the 32 MiB excess band so the
+        // boundary below exercises the baseline trigger alone.
+        let limit = 1024 * 1024 * 1024;
+        let budget = budget(limit, DEFAULT_TRIM_INTERVAL_MS, false);
+        budget.baseline_used.store(1024, Ordering::Relaxed);
+        assert!(!budget.trim_needed(2048));
+        assert!(!budget.trim_needed(1024 + TRIM_EXCESS_BYTES - 1));
+        // Excess trigger works regardless of platform; only the actual
+        // allocator call is glibc-specific.
+        assert!(budget.trim_needed(1024 + TRIM_EXCESS_BYTES));
+        assert!(budget.trim_needed(budget.config.soft_limit()));
+        let trim_disabled = self::budget(limit, 0, false);
+        trim_disabled.baseline_used.store(1024, Ordering::Relaxed);
+        assert!(!trim_disabled.trim_needed(limit));
+        // A disabled budget still allows the excess trigger so trimming can
+        // run when NONODB_MEMORY_DISABLE=1.
+        let budget_disabled = self::budget(limit, DEFAULT_TRIM_INTERVAL_MS, true);
+        budget_disabled.baseline_used.store(1024, Ordering::Relaxed);
+        assert!(budget_disabled.trim_needed(1024 + TRIM_EXCESS_BYTES));
+    }
+
+    #[test]
+    fn init_baseline_is_synchronous_and_nonzero() {
+        let budget = budget(10 * 1024 * 1024, DEFAULT_TRIM_INTERVAL_MS, false);
+        assert_eq!(budget.baseline_used.load(Ordering::Relaxed), 0);
+        budget.init_baseline();
+        assert!(budget.baseline_used.load(Ordering::Relaxed) > 0);
+        // A second sample cannot move the established baseline.
+        let established = budget.baseline_used.load(Ordering::Relaxed);
+        budget.record_sample(established + 64 * 1024 * 1024);
+        assert_eq!(budget.baseline_used.load(Ordering::Relaxed), established);
+    }
+
+    #[test]
+    fn watchdog_tick_cadence_throttles_and_resamples() {
+        const MB: u64 = 1024 * 1024;
+        let budget = budget(1024 * MB, 1000, false);
+        budget.baseline_used.store(100 * MB, Ordering::Relaxed);
+        // tick 1: before/after trim; tick 2: throttled; tick 3: before/after.
+        let samples = RefCell::new(VecDeque::from([
+            200 * MB,
+            20 * MB,
+            200 * MB,
+            200 * MB,
+            20 * MB,
+        ]));
+        let sample_calls = Cell::new(0);
+        let trim_calls = Cell::new(0);
+        let mut sample = || {
+            sample_calls.set(sample_calls.get() + 1);
+            samples.borrow_mut().pop_front().unwrap_or(0)
+        };
+        let mut trim = || {
+            trim_calls.set(trim_calls.get() + 1);
+            true
+        };
+
+        budget.watchdog_tick_inner(1_000_000_000, &mut sample, &mut trim, true);
+        assert_eq!(sample_calls.get(), 2, "trim must re-sample after release");
+        assert_eq!(trim_calls.get(), 1);
+        assert_eq!(budget.trim_attempt_count(), 1);
+        assert_eq!(budget.trim_count(), 1);
+        assert_eq!(budget.sampled_used_bytes(), 20 * MB);
+        assert_eq!(budget.pressure(), 0);
+
+        // 500 ms later the trigger is still true, but the 1000 ms cadence
+        // throttles another trim attempt and does not re-sample.
+        budget.watchdog_tick_inner(1_500_000_000, &mut sample, &mut trim, true);
+        assert_eq!(sample_calls.get(), 3);
+        assert_eq!(trim_calls.get(), 1);
+        assert_eq!(budget.trim_attempt_count(), 1);
+
+        budget.watchdog_tick_inner(2_000_000_001, &mut sample, &mut trim, true);
+        assert_eq!(sample_calls.get(), 5);
+        assert_eq!(trim_calls.get(), 2);
+        assert_eq!(budget.trim_attempt_count(), 2);
+        assert_eq!(budget.trim_count(), 2);
+        assert_eq!(budget.sampled_used_bytes(), 20 * MB);
+    }
+
+    #[test]
+    fn watchdog_tick_backs_off_and_rebaselines_after_noop_trims() {
+        const MB: u64 = 1024 * 1024;
+        let budget = budget(10 * 1024 * MB, 1000, false);
+        budget.baseline_used.store(100 * MB, Ordering::Relaxed);
+        // Re-behave: tick1 before/after (noop), tick2 throttled, tick3
+        // before/after (noop -> re-baseline), tick4 normal, tick5 new burst
+        // after re-baseline that succeeds.
+        let samples = RefCell::new(VecDeque::from([
+            200 * MB,
+            200 * MB,
+            200 * MB,
+            200 * MB,
+            200 * MB,
+            200 * MB,
+            250 * MB,
+            10 * MB,
+        ]));
+        let trim_results = RefCell::new(VecDeque::from([false, false, true]));
+        let sample_calls = Cell::new(0);
+        let trim_calls = Cell::new(0);
+        let mut sample = || {
+            sample_calls.set(sample_calls.get() + 1);
+            samples.borrow_mut().pop_front().unwrap_or(0)
+        };
+        let mut trim = || {
+            trim_calls.set(trim_calls.get() + 1);
+            trim_results.borrow_mut().pop_front().unwrap_or(false)
+        };
+
+        budget.watchdog_tick_inner(1_000_000_000, &mut sample, &mut trim, true);
+        assert_eq!(budget.trim_attempt_count(), 1);
+        assert_eq!(budget.trim_count(), 0);
+        assert_eq!(budget.trim_no_progress.load(Ordering::Relaxed), 1);
+        assert_eq!(budget.baseline_used.load(Ordering::Relaxed), 100 * MB);
+        assert_eq!(sample_calls.get(), 2);
+
+        // Backoff is 2x after one no-progress trim: 1 s later is throttled.
+        budget.watchdog_tick_inner(2_000_000_000, &mut sample, &mut trim, true);
+        assert_eq!(budget.trim_attempt_count(), 1);
+        assert_eq!(trim_calls.get(), 1);
+
+        // At 3 s (2 s after last attempt) a second no-op is attempted and
+        // re-baselines to the stabilized 200 MiB.
+        budget.watchdog_tick_inner(3_000_000_000, &mut sample, &mut trim, true);
+        assert_eq!(budget.trim_attempt_count(), 2);
+        assert_eq!(budget.trim_no_progress.load(Ordering::Relaxed), 2);
+        assert_eq!(budget.baseline_used.load(Ordering::Relaxed), 200 * MB);
+
+        // Next tick at the re-baselined level is not eligible and resets the
+        // no-progress streak for a future burst.
+        budget.watchdog_tick_inner(4_000_000_000, &mut sample, &mut trim, true);
+        assert_eq!(budget.trim_attempt_count(), 2);
+        assert_eq!(budget.trim_no_progress.load(Ordering::Relaxed), 0);
+
+        // A fresh 50 MiB burst above the new baseline triggers promptly and
+        // resets progress state on a successful trim.
+        budget.watchdog_tick_inner(5_000_000_000, &mut sample, &mut trim, true);
+        assert_eq!(budget.trim_attempt_count(), 3);
+        assert_eq!(budget.trim_count(), 1);
+        assert_eq!(budget.trim_no_progress.load(Ordering::Relaxed), 0);
+        assert_eq!(budget.sampled_used_bytes(), 10 * MB);
+    }
+
+    #[test]
+    fn watchdog_tick_still_trims_when_budget_is_disabled() {
+        const MB: u64 = 1024 * 1024;
+        let budget = budget(100 * MB, 1000, true);
+        budget.baseline_used.store(10 * MB, Ordering::Relaxed);
+        let samples = RefCell::new(VecDeque::from([200 * MB, 10 * MB]));
+        let sample_calls = Cell::new(0);
+        let trim_calls = Cell::new(0);
+        let mut sample = || {
+            sample_calls.set(sample_calls.get() + 1);
+            samples.borrow_mut().pop_front().unwrap_or(0)
+        };
+        let mut trim = || {
+            trim_calls.set(trim_calls.get() + 1);
+            true
+        };
+        budget.watchdog_tick_inner(1_000_000_000, &mut sample, &mut trim, true);
+        assert_eq!(sample_calls.get(), 2);
+        assert_eq!(trim_calls.get(), 1);
+        assert_eq!(budget.trim_attempt_count(), 1);
+        assert_eq!(budget.trim_count(), 1);
+        // Budget pressure stays normal while disabled, even for the 200 MiB
+        // first sample above the tiny hard limit.
+        assert_eq!(budget.pressure(), 0);
+        assert_eq!(budget.sampled_used_bytes(), 10 * MB);
+        assert!(budget.check("disabled-check").is_ok());
+        assert_eq!(
+            watchdog_enabled(&budget.config),
+            trim_supported(),
+            "trim-only watchdog runs only where malloc_trim exists"
+        );
+        let no_trim = self::budget(100 * MB, 0, true);
+        assert!(!watchdog_enabled(&no_trim.config));
+    }
+
+    #[test]
+    fn watchdog_tick_zero_trim_interval_samples_without_trimming() {
+        const MB: u64 = 1024 * 1024;
+        let budget = budget(100 * MB, 0, false);
+        budget.baseline_used.store(10 * MB, Ordering::Relaxed);
+        let sample_calls = Cell::new(0);
+        let trim_calls = Cell::new(0);
+        let mut sample = || {
+            sample_calls.set(sample_calls.get() + 1);
+            200 * MB
+        };
+        let mut trim = || {
+            trim_calls.set(trim_calls.get() + 1);
+            true
+        };
+        budget.watchdog_tick_inner(1_000_000_000, &mut sample, &mut trim, true);
+        assert_eq!(sample_calls.get(), 1);
+        assert_eq!(trim_calls.get(), 0);
+        assert_eq!(budget.trim_attempt_count(), 0);
+        assert_eq!(budget.trim_count(), 0);
+        assert_eq!(budget.pressure(), 2);
+        // The normal budget watchdog still runs with trimming disabled.
+        assert!(watchdog_enabled(&budget.config));
     }
 }
