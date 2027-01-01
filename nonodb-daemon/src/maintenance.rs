@@ -509,8 +509,21 @@ fn maintain_columnar(
         if let Err(error) = store.gc_columnar_segments_older_than(name, config.segment_gc_grace) {
             tracing::debug!(coll = %name, %error, "root columnar segment GC skipped");
         }
-        let raw_bytes = if stats.open_bytes > 0 {
-            store.columnar_raw_bytes(name).map_err(|e| e.to_string())?
+        let threshold = store
+            .columnar_settings(name)
+            .map_err(|e| e.to_string())?
+            .map_or(
+                nonodb_core::columnar::DEFAULT_RAW_ROW_THRESHOLD_BYTES,
+                |settings| settings.raw_row_threshold_bytes,
+            );
+        let raw_eligible_bytes = if stats.raw_rows > 0 {
+            if threshold == 0 {
+                stats.raw_bytes
+            } else {
+                store
+                    .columnar_raw_eligible_bytes(name, threshold)
+                    .map_err(|e| e.to_string())?
+            }
         } else {
             0
         };
@@ -518,12 +531,15 @@ fn maintain_columnar(
             .columnar_overlay_count(name)
             .map_err(|e| e.to_string())?;
         if !compaction_due(
-            stats.rows,
-            stats.data_bytes,
-            stats.open_bytes,
-            raw_bytes,
-            stats.deletes,
-            overlays,
+            &ColumnarCompactionUsage {
+                rows: stats.rows,
+                data_bytes: stats.data_bytes,
+                open_bytes: stats.open_bytes,
+                raw_bytes: stats.raw_bytes,
+                raw_eligible_bytes,
+                deletes: stats.deletes,
+                overlays,
+            },
             config,
         ) {
             continue;
@@ -540,25 +556,34 @@ fn maintain_columnar(
     Ok(())
 }
 
-fn compaction_due(
+struct ColumnarCompactionUsage {
     rows: u64,
     data_bytes: u64,
     open_bytes: u64,
     raw_bytes: u64,
+    raw_eligible_bytes: u64,
     deletes: u64,
     overlays: u64,
-    config: &ShardedCompactionConfig,
-) -> bool {
-    // Large adaptive raw rows are a final layout, not staging; subtract them
-    // so a collection holding one 40 KiB row is not rewritten every tick.
-    let staging_bytes = open_bytes.saturating_sub(raw_bytes);
+}
+
+fn compaction_due(usage: &ColumnarCompactionUsage, config: &ShardedCompactionConfig) -> bool {
+    // Adaptive raw rows that still meet the current threshold are a final
+    // layout, not staging; subtract only pinned raw bytes so a collection
+    // holding a default 40 KiB raw row is not rewritten every tick. Raw rows
+    // below the current threshold (or all raw rows when the threshold is 0)
+    // are one-shot migration staging and must trigger compaction once.
+    let pinned_raw_bytes = usage.raw_bytes.saturating_sub(usage.raw_eligible_bytes);
+    let staging_bytes = usage.open_bytes.saturating_sub(pinned_raw_bytes);
     let staging = staging_bytes > 0
         && (staging_bytes >= config.min_open_bytes
-            || staging_bytes.saturating_mul(4) >= data_bytes);
-    let dirty = deletes.saturating_add(overlays);
+            || staging_bytes.saturating_mul(4) >= usage.data_bytes);
+    let raw_migration = usage.raw_eligible_bytes > 0;
+    let dirty = usage.deletes.saturating_add(usage.overlays);
     let churn = dirty > 0
-        && (rows == 0 || dirty >= config.min_dirty_rows || dirty.saturating_mul(10) >= rows);
-    staging || churn
+        && (usage.rows == 0
+            || dirty >= config.min_dirty_rows
+            || dirty.saturating_mul(10) >= usage.rows);
+    raw_migration || staging || churn
 }
 
 /// True when the collection's accumulation of staging/open bytes or dirty rows
@@ -571,12 +596,15 @@ fn sharded_compaction_due(
         return false;
     }
     compaction_due(
-        stats.rows,
-        stats.data_bytes,
-        stats.open_bytes,
-        stats.raw_bytes,
-        stats.deletes,
-        stats.overlays,
+        &ColumnarCompactionUsage {
+            rows: stats.rows,
+            data_bytes: stats.data_bytes,
+            open_bytes: stats.open_bytes,
+            raw_bytes: stats.raw_bytes,
+            raw_eligible_bytes: stats.raw_eligible_bytes,
+            deletes: stats.deletes,
+            overlays: stats.overlays,
+        },
         config,
     )
 }
@@ -668,6 +696,8 @@ fn maintain_sharded_columnar(
                     rows,
                     open_bytes = stats.open_bytes,
                     raw_bytes = stats.raw_bytes,
+                    raw_eligible_bytes = stats.raw_eligible_bytes,
+                    raw_rows = stats.raw_rows,
                     deletes = stats.deletes,
                     overlays = stats.overlays,
                     "automatic sharded columnar compaction completed"
@@ -1257,9 +1287,37 @@ mod tests {
             data_bytes: 64 * 1024,
             open_bytes: 64 * 1024,
             raw_bytes: 64 * 1024,
+            raw_rows: 2,
+            raw_eligible_bytes: 0,
             ..base.clone()
         };
         assert!(!sharded_compaction_due(&raw, &config));
+        // Raw rows below the current threshold (or all raw rows when the
+        // threshold is 0) are one-shot migration staging.
+        assert!(sharded_compaction_due(
+            &ShardedCompactionStats {
+                raw_eligible_bytes: 64 * 1024,
+                ..raw.clone()
+            },
+            &config
+        ));
+        let pinned_raw_usage = ColumnarCompactionUsage {
+            rows: 20,
+            data_bytes: 64 * 1024,
+            open_bytes: 64 * 1024,
+            raw_bytes: 64 * 1024,
+            raw_eligible_bytes: 0,
+            deletes: 0,
+            overlays: 0,
+        };
+        assert!(!compaction_due(&pinned_raw_usage, &config));
+        assert!(compaction_due(
+            &ColumnarCompactionUsage {
+                raw_eligible_bytes: 64 * 1024,
+                ..pinned_raw_usage
+            },
+            &config
+        ));
         // All rows deleted still triggers even though rows == 0.
         assert!(sharded_compaction_due(
             &ShardedCompactionStats {
@@ -1291,6 +1349,8 @@ mod tests {
         let stats = docs.compaction_stats().unwrap();
         assert!(stats.open_bytes > 0, "expected raw row bytes: {stats:?}");
         assert!(stats.raw_bytes > 0, "raw bytes not reported: {stats:?}");
+        assert_eq!(stats.raw_rows, 1);
+        assert_eq!(stats.raw_eligible_bytes, 0);
         assert_eq!(stats.raw_bytes, stats.open_bytes);
         let catalog = docs.catalog().clone();
         docs.close();
@@ -1315,11 +1375,230 @@ mod tests {
         let after = reopened.compaction_stats().unwrap();
         assert_eq!(after.open_bytes, stats.open_bytes);
         assert_eq!(after.raw_bytes, stats.raw_bytes);
+        assert_eq!(after.raw_eligible_bytes, 0);
         assert_eq!(
             reopened.find_by_key("large-1").unwrap().unwrap()["payload"],
             json!(payload)
         );
         reopened.close();
+        store.close();
+    }
+
+    #[test]
+    fn sharded_maintenance_migrates_raw_rows_after_threshold_lowered() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let mut docs = nonodb_core::shard::ShardedCollection::create(
+            dir.path(),
+            "events",
+            nonodb_core::shard::ShardOptions {
+                shards: 2,
+                map_size: 64 * 1024 * 1024,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let payload = "x".repeat(40 * 1024);
+        docs.insert_one(json!({"_id": "large-1", "payload": payload}))
+            .unwrap();
+        let before = docs.compaction_stats().unwrap();
+        assert_eq!(before.raw_rows, 1);
+        assert!(before.raw_bytes > 40_000);
+        assert_eq!(before.raw_eligible_bytes, 0);
+        let settings = nonodb_core::columnar::Settings {
+            raw_row_threshold_bytes: 0,
+            ..docs.catalog().settings.clone()
+        };
+        docs.set_columnar_settings(&settings).unwrap();
+        assert_eq!(
+            docs.compaction_stats().unwrap().raw_eligible_bytes,
+            before.raw_bytes
+        );
+        let catalog = docs.catalog().clone();
+        docs.close();
+        store.register_sharded("events", &catalog).unwrap();
+
+        let config = ShardedCompactionConfig {
+            min_open_bytes: 1,
+            min_dirty_rows: 1,
+            segment_gc_grace: Duration::from_secs(3600),
+        };
+        let mut cursor = 0usize;
+        assert_eq!(
+            maintain_sharded_columnar(&store, &config, &mut cursor).unwrap(),
+            Some("events".to_string())
+        );
+        // Compaction migrated the raw rows; the next tick must not loop.
+        assert_eq!(
+            maintain_sharded_columnar(&store, &config, &mut cursor).unwrap(),
+            None
+        );
+        let reopened =
+            nonodb_core::shard::ShardedCollection::open_shared(dir.path(), "events").unwrap();
+        let after = reopened.compaction_stats().unwrap();
+        assert_eq!(after.raw_bytes, 0);
+        assert_eq!(after.raw_rows, 0);
+        assert_eq!(after.raw_eligible_bytes, 0);
+        let stats = reopened.stats().unwrap();
+        assert_eq!(stats.rows, 1);
+        assert_eq!(stats.raw_bytes, 0);
+        assert_eq!(stats.raw_rows, 0);
+        assert_eq!(reopened.count(&json!({})).unwrap(), 1);
+        assert_eq!(
+            reopened.find_by_key("large-1").unwrap().unwrap()["payload"],
+            json!(payload)
+        );
+        reopened.close();
+        store.close();
+    }
+
+    #[test]
+    fn root_maintenance_migrates_raw_rows_after_threshold_lowered() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let coll = store
+            .create_columnar_collection("events", &nonodb_core::columnar::Settings::default())
+            .unwrap();
+        let payload = "x".repeat(40 * 1024);
+        coll.insert_one(json!({"_id": "large-1", "payload": payload}))
+            .unwrap();
+        drop(coll);
+        let before = store.columnar_stats("events").unwrap().unwrap();
+        assert_eq!(before.raw_rows, 1);
+        assert!(before.raw_bytes > 40_000);
+        assert_eq!(
+            store
+                .columnar_raw_eligible_bytes(
+                    "events",
+                    nonodb_core::columnar::DEFAULT_RAW_ROW_THRESHOLD_BYTES
+                )
+                .unwrap(),
+            0
+        );
+        let config = ShardedCompactionConfig {
+            min_open_bytes: 1,
+            min_dirty_rows: 1,
+            segment_gc_grace: Duration::from_secs(3600),
+        };
+        let mut sharded_cursor = 0usize;
+        let mut root_cursor = 0usize;
+        let (tx, rx) = mpsc::channel::<WriteJob>();
+        let jobs = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let jobs_thread = std::sync::Arc::clone(&jobs);
+        let responder = std::thread::spawn(move || {
+            while let Ok(job) = rx.recv() {
+                assert!(
+                    matches!(job.req, WriteReq::MaintainColumnar { .. }),
+                    "unexpected maintenance job"
+                );
+                jobs_thread.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let _ = job.resp.send(Ok(json!({})));
+            }
+        });
+        // A default 40 KiB raw row is pinned layout, not staging.
+        maintain_columnar(&store, &tx, &config, &mut sharded_cursor, &mut root_cursor).unwrap();
+        assert_eq!(jobs.load(std::sync::atomic::Ordering::SeqCst), 0);
+        let mut settings = store.columnar_settings("events").unwrap().unwrap();
+        settings.raw_row_threshold_bytes = 0;
+        store.set_columnar_settings("events", &settings).unwrap();
+        assert_eq!(
+            store.columnar_raw_eligible_bytes("events", 0).unwrap(),
+            before.raw_bytes
+        );
+        maintain_columnar(&store, &tx, &config, &mut sharded_cursor, &mut root_cursor).unwrap();
+        assert_eq!(jobs.load(std::sync::atomic::Ordering::SeqCst), 1);
+        store.compact_columnar("events").unwrap();
+        let after = store.columnar_stats("events").unwrap().unwrap();
+        assert_eq!(after.rows, 1);
+        assert_eq!(after.raw_bytes, 0);
+        assert_eq!(after.raw_rows, 0);
+        maintain_columnar(&store, &tx, &config, &mut sharded_cursor, &mut root_cursor).unwrap();
+        drop(tx);
+        responder.join().unwrap();
+        assert_eq!(jobs.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let coll = store.collection("events").unwrap();
+        assert_eq!(
+            coll.find_by_key("large-1").unwrap().unwrap()["payload"],
+            json!(payload)
+        );
+        store.close();
+    }
+
+    #[test]
+    fn root_maintenance_settles_mixed_raw_staging_after_compaction() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let coll = store
+            .create_columnar_collection("events", &nonodb_core::columnar::Settings::default())
+            .unwrap();
+        let payload = "x".repeat(40 * 1024);
+        let batch = vec![
+            json!({"_id": "small", "n": 1}),
+            json!({"_id": "large", "payload": payload}),
+        ];
+        let mut wtxn = store.write_txn().unwrap();
+        coll.insert_many_txn(&mut wtxn, &batch).unwrap();
+        wtxn.commit().unwrap();
+        drop(coll);
+        let before = store.columnar_stats("events").unwrap().unwrap();
+        assert_eq!(before.raw_rows, 0);
+        assert_eq!(before.raw_bytes, 0);
+        assert!(before.open_bytes > 40_000, "{before:?}");
+
+        let config = ShardedCompactionConfig {
+            min_open_bytes: 1,
+            min_dirty_rows: 1,
+            segment_gc_grace: Duration::from_secs(3600),
+        };
+        let mut sharded_cursor = 0usize;
+        let mut root_cursor = 0usize;
+        let (tx, rx) = mpsc::channel::<WriteJob>();
+        let jobs = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let jobs_thread = std::sync::Arc::clone(&jobs);
+        let store_ref = &store;
+        std::thread::scope(|scope| {
+            let responder = scope.spawn(move || {
+                while let Ok(job) = rx.recv() {
+                    assert!(
+                        matches!(job.req, WriteReq::MaintainColumnar { .. }),
+                        "unexpected maintenance job"
+                    );
+                    jobs_thread.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    let result = crate::writer::execute_atomic_on_store_with_replication(
+                        store_ref, &job.req, None, 0,
+                    );
+                    let _ = job.resp.send(result);
+                }
+            });
+            maintain_columnar(&store, &tx, &config, &mut sharded_cursor, &mut root_cursor).unwrap();
+            assert_eq!(jobs.load(std::sync::atomic::Ordering::SeqCst), 1);
+            // The second tick must be idle: the staged bucket and its large row
+            // are now a compact bucket plus a pinned KEY_RAW_DOC sidecar.
+            maintain_columnar(&store, &tx, &config, &mut sharded_cursor, &mut root_cursor).unwrap();
+            assert_eq!(jobs.load(std::sync::atomic::Ordering::SeqCst), 1);
+            drop(tx);
+            responder.join().unwrap();
+        });
+        let after = store.columnar_stats("events").unwrap().unwrap();
+        assert_eq!(after.rows, 2);
+        assert_eq!(after.raw_rows, 1);
+        assert!(after.raw_bytes > 40_000, "{after:?}");
+        assert_eq!(after.open_bytes, after.raw_bytes);
+        assert_eq!(
+            store
+                .columnar_raw_eligible_bytes(
+                    "events",
+                    nonodb_core::columnar::DEFAULT_RAW_ROW_THRESHOLD_BYTES
+                )
+                .unwrap(),
+            0
+        );
+        let coll = store.collection("events").unwrap();
+        assert_eq!(coll.find_by_key("small").unwrap().unwrap()["n"], 1);
+        assert_eq!(
+            coll.find_by_key("large").unwrap().unwrap()["payload"],
+            json!(payload)
+        );
         store.close();
     }
 

@@ -497,3 +497,32 @@ fn segment_store_backup_copies_segment_sidecars_and_reopens() {
     assert_eq!(r.count(&json!({})).unwrap(), 40);
     assert_eq!(r.find_by_key("d39").unwrap().unwrap()["v"], 39);
 }
+
+#[test]
+fn columnar_database_stats_report_raw_sidecars() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let c = columnar(&store, "docs");
+    c.insert_one(json!({"_id": "small", "v": 1})).unwrap();
+    c.insert_one(json!({"_id": "big", "payload": "x".repeat(40 * 1024)}))
+        .unwrap();
+    let rtxn = store.read_txn().unwrap();
+    let collected = c.storage_stats(&rtxn).unwrap();
+    assert_eq!(collected.records, 2);
+    assert_eq!(collected.raw_rows, 1);
+    assert!(collected.raw_bytes > 40_000);
+    let raw = nonodb_core::columnar::stats(&rtxn, store.env(), "docs").unwrap();
+    assert_eq!(raw.raw_rows, 1);
+    assert_eq!(raw.raw_bytes, collected.raw_bytes);
+    rtxn.commit().unwrap();
+
+    let db = store.storage_stats().unwrap();
+    let collection = db
+        .collections
+        .iter()
+        .find(|item| item.collection == "docs")
+        .unwrap();
+    assert_eq!(collection.records, 2);
+    assert_eq!(collection.raw_rows, 1);
+    assert_eq!(collection.raw_bytes, collected.raw_bytes);
+}

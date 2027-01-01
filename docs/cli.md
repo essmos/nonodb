@@ -217,7 +217,8 @@ Create a collection through the running daemon:
 ```bash
 nonodb-cli create-collection orders --ttl 86400
 nonodb-cli create-collection events \
-  --bucket-max-docs 512 --bucket-max-bytes 524288 --compression balanced
+  --bucket-max-docs 512 --bucket-max-bytes 524288 \
+  --raw-row-threshold-bytes 32768 --compression balanced
 nonodb-cli create-collection readings --profile timeseries \
   --time-field ts --meta-field device --granularity seconds \
   --compression balanced --expire-after 86400
@@ -253,8 +254,10 @@ inspect its policy through the API-backed commands.
 A time-series profile requires `--time-field`; `--meta-field`, `--granularity`
 (`seconds`/`minutes`/`hours`), `--compression` (`fast`/`balanced`/`max`), and
 `--expire-after` are optional. For the columnar default, `--bucket-max-docs`,
-`--bucket-max-bytes`, and `--compression` tune buckets without selecting a
-storage type.
+`--bucket-max-bytes`, `--raw-row-threshold-bytes`, and `--compression` tune
+buckets without selecting a storage type. `--raw-row-threshold-bytes` defaults
+to `32768`; `0` disables the adaptive raw layout and compaction migrates
+existing raw rows into compact buckets/segments.
 
 `--profile standard` is retired: new collections are columnar. The flag is
 still accepted so old scripts keep working — the CLI prints a note and sends no
@@ -327,17 +330,26 @@ Read and update columnar settings over the daemon socket:
 nonodb-cli get-collection-columnar events
 nonodb-cli set-collection-columnar events --compression max
 nonodb-cli set-collection-columnar events --bucket-max-docs 1024
+nonodb-cli set-collection-columnar events --raw-row-threshold-bytes 0
 ```
 
-`nonodb-cli inspect <data-dir> <collection>` reports the columnar profile, row
-count, bucket counts, id-map entries, and bucket bytes. For a sharded collection
+`--raw-row-threshold-bytes` (also `--raw_row_threshold_bytes`) accepts `0`
+through `1048576`; `0` disables adaptive raw rows. `nonodb-cli inspect
+<data-dir> <collection>` reports the columnar profile, row count, bucket
+counts, id-map entries, bucket bytes, and adaptive raw bytes/rows (`KEY_RAW_DOC`
+sidecars only, not raw staging buckets or open rows). For a sharded collection
 it opens `catalog.json` read-only and prints the sum across every shard, so the
 row count is the logical total and not the empty database environment. `nonodb-cli compact`
 also works on a stopped database that contains columnar collections.
 
 `set-collection-columnar` merges only the flags you pass. The new limits apply
 to new writes; sealed buckets are re-encoded by compaction (`compact_collection`
-online, `nonodb-cli compact` offline, or automatic maintenance).
+online, `nonodb-cli compact` offline, or automatic maintenance). Lowering or
+disabling `raw_row_threshold_bytes` makes existing raw rows migration staging,
+so the next maintenance compaction migrates them into compact
+buckets/segments. Offline `nonodb-cli compact` also compacts root columnar
+collections with their current settings before the LMDB copy, in addition to
+sharded collections.
 
 ## get-collection-timeseries / set-collection-timeseries
 

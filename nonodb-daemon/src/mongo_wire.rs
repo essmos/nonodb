@@ -3283,6 +3283,8 @@ fn parse_columnar_spec(
                 | "bucket_max_docs"
                 | "bucketMaxBytes"
                 | "bucket_max_bytes"
+                | "rawRowThresholdBytes"
+                | "raw_row_threshold_bytes"
                 | "compression"
         ) {
             return Err(bad_value(format!(
@@ -3313,6 +3315,21 @@ fn parse_columnar_spec(
             .ok_or_else(|| bad_value("columnar.bucketMaxBytes must be a positive integer"))?
             as usize;
     }
+    if let Some(raw) = doc
+        .get("rawRowThresholdBytes")
+        .or_else(|| doc.get("raw_row_threshold_bytes"))
+    {
+        let max = nonodb_core::MAX_DOCUMENT_BYTES as i64;
+        settings.raw_row_threshold_bytes = raw
+            .as_i64()
+            .or_else(|| raw.as_i32().map(i64::from))
+            .filter(|value| (0..=max).contains(value))
+            .ok_or_else(|| {
+                bad_value(format!(
+                    "columnar.rawRowThresholdBytes must be an integer between 0 and {max}"
+                ))
+            })? as usize;
+    }
     if let Some(raw) = doc.get("compression") {
         let raw = raw
             .as_str()
@@ -3320,6 +3337,7 @@ fn parse_columnar_spec(
         settings = serde_json::from_value(serde_json::json!({
             "bucket_max_docs": settings.bucket_max_docs,
             "bucket_max_bytes": settings.bucket_max_bytes,
+            "raw_row_threshold_bytes": settings.raw_row_threshold_bytes,
             "compression": raw,
         }))
         .map_err(|_| bad_value(format!("unknown columnar compression `{raw}`")))?;
@@ -3332,6 +3350,7 @@ fn columnar_options_doc(settings: &nonodb_core::columnar::Settings) -> Document 
     bson::doc! {
         "bucketMaxDocs": settings.bucket_max_docs as i64,
         "bucketMaxBytes": settings.bucket_max_bytes as i64,
+        "rawRowThresholdBytes": settings.raw_row_threshold_bytes as i64,
         "compression": settings.compression.as_str(),
     }
 }
@@ -6228,9 +6247,48 @@ mod tests {
         let settings = parse_columnar_spec(&body).unwrap().unwrap();
         assert_eq!(settings.bucket_max_docs, 128);
         assert_eq!(settings.bucket_max_bytes, 262_144);
+        assert_eq!(
+            settings.raw_row_threshold_bytes,
+            nonodb_core::columnar::DEFAULT_RAW_ROW_THRESHOLD_BYTES
+        );
         let rendered = columnar_options_doc(&settings);
         assert_eq!(rendered.get_i64("bucketMaxDocs").unwrap(), 128);
+        assert_eq!(
+            rendered.get_i64("rawRowThresholdBytes").unwrap(),
+            nonodb_core::columnar::DEFAULT_RAW_ROW_THRESHOLD_BYTES as i64
+        );
         assert_eq!(rendered.get_str("compression").unwrap(), "max");
+
+        let zero = bson::doc! {
+            "create": "events",
+            "columnar": bson::doc! { "rawRowThresholdBytes": 0i64, "compression": "fast" },
+        };
+        let settings = parse_columnar_spec(&zero).unwrap().unwrap();
+        assert_eq!(settings.raw_row_threshold_bytes, 0);
+        assert_eq!(settings.compression.as_str(), "fast");
+        let rendered = columnar_options_doc(&settings);
+        assert_eq!(rendered.get_i64("rawRowThresholdBytes").unwrap(), 0);
+        let snake = bson::doc! {
+            "create": "events",
+            "columnar": bson::doc! { "raw_row_threshold_bytes": 8192i64 },
+        };
+        assert_eq!(
+            parse_columnar_spec(&snake)
+                .unwrap()
+                .unwrap()
+                .raw_row_threshold_bytes,
+            8_192
+        );
+        let negative = bson::doc! {
+            "create": "events",
+            "columnar": bson::doc! { "rawRowThresholdBytes": -1i64 },
+        };
+        assert!(parse_columnar_spec(&negative).is_err());
+        let too_large = bson::doc! {
+            "create": "events",
+            "columnar": bson::doc! { "rawRowThresholdBytes": (nonodb_core::MAX_DOCUMENT_BYTES as i64) + 1 },
+        };
+        assert!(parse_columnar_spec(&too_large).is_err());
         assert!(parse_columnar_spec(&bson::doc! {"create": "plain"})
             .unwrap()
             .is_none());

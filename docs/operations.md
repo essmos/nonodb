@@ -1083,6 +1083,36 @@ For deployments that control the host filesystem, ZFS or Btrfs compression can
 reduce physical disk usage transparently. See
 [Volume compression](volume-compression.md).
 
+#### Columnar raw-row migration
+
+Setting a columnar collection's `raw_row_threshold_bytes` to `0` makes existing
+adaptive raw rows migration staging; run compaction to rewrite them into
+compact column buckets/segments. **Stop the daemon and use offline compaction
+for production migrations**: take a backup, then run
+
+```bash
+nonodb-cli compact /var/lib/nonodb --db myapp --force
+```
+
+Online `compact_collection` writes through LMDB COW, so `data.mdb` may
+temporarily grow, and its memory use depends on collection size and the
+configured memory guard. The earlier 25,940-document `openailogs` measurement
+peaked at ~1.175 GiB `RssAnon` against a ~1.232 GB guard on a pre-rc.8 build
+without the allocator-trim watchdog. With the rc.8 memory fix and this branch,
+the same migration measured peak `RssAnon` ~181.6 MiB (185,912 kB; 301 samples
+at 100 ms), wall ~30.14 s, and no `resource_exhausted`. Larger collections or
+tighter container memory limits can still exceed the guard; if online
+compaction is unavoidable, monitor `RssAnon` and keep container/memory-guard
+headroom. Offline compaction requires the daemon stopped, shrinks `data.mdb`,
+reclaims retired segment files immediately, and does no serving work.
+
+After restarting, verify the migration:
+
+- `get_collection_columnar` shows `raw_bytes` and `raw_rows` of `0`;
+- `nonodb-cli seg verify <data-dir> <collection>` passes;
+- document counts, aggregate checksums, and per-ID contents match the
+  pre-migration baseline.
+
 #### Time-series compaction memory
 
 Automatic time-series compaction writes a compacted copy next to the live file

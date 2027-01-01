@@ -824,3 +824,94 @@ fn group_sidecars_are_collection_scoped_in_one_store() {
         .count();
     assert_eq!(sidecars, 2, "each collection needs its own sidecar file");
 }
+
+#[test]
+fn segment_compaction_migrates_raw_rows_after_threshold_change() {
+    for threshold in [0usize, 64 * 1024] {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let settings = Settings {
+            storage: Storage::Segment,
+            bucket_max_docs: 8,
+            ..Settings::default()
+        };
+        let coll = store.create_columnar_collection("docs", &settings).unwrap();
+        for index in 0..12 {
+            coll.insert_one(json!({"_id": format!("small-{index}"), "g": index % 3, "v": index}))
+                .unwrap();
+        }
+        let big = "x".repeat(40 * 1024);
+        coll.insert_one(json!({"_id": "big-a", "g": 9, "payload": big}))
+            .unwrap();
+        coll.insert_one(json!({"_id": "big-b", "g": 9, "payload": big}))
+            .unwrap();
+        let before = store.columnar_stats("docs").unwrap().unwrap();
+        assert_eq!(before.raw_rows, 2, "threshold {threshold}: {before:?}");
+        assert!(before.raw_bytes > 2 * 40_000, "threshold {threshold}");
+        assert_eq!(
+            coll.update(&json!({"_id": "big-a"}), &json!({"$set": {"v": 42}}), false,)
+                .unwrap(),
+            1
+        );
+        assert_eq!(coll.delete(&json!({"_id": "small-0"}), false).unwrap(), 1);
+        drop(coll);
+
+        store
+            .set_columnar_settings(
+                "docs",
+                &Settings {
+                    raw_row_threshold_bytes: threshold,
+                    ..settings.clone()
+                },
+            )
+            .unwrap();
+        store.compact_columnar("docs").unwrap();
+        store.gc_columnar_segments("docs").unwrap();
+        let stats = store.columnar_stats("docs").unwrap().unwrap();
+        assert_eq!(stats.rows, 13, "threshold {threshold}: {stats:?}");
+        assert_eq!(stats.raw_rows, 0, "threshold {threshold}: {stats:?}");
+        assert_eq!(stats.raw_bytes, 0, "threshold {threshold}: {stats:?}");
+        let verified = store.verify_columnar_segments("docs").unwrap();
+        assert!(verified > 0, "threshold {threshold}: expected segments");
+        let seg_files = std::fs::read_dir(dir.path().join("seg")).unwrap().count();
+        assert!(seg_files > 0, "threshold {threshold}: no segment files");
+
+        let coll = store.collection("docs").unwrap();
+        assert_eq!(coll.count(&json!({})).unwrap(), 13);
+        assert_eq!(coll.find_by_key("big-a").unwrap().unwrap()["v"], 42);
+        assert_eq!(
+            coll.find_by_key("big-b").unwrap().unwrap()["payload"],
+            json!(big)
+        );
+        assert!(coll.find_by_key("small-0").unwrap().is_none());
+        assert_eq!(
+            coll.find(&FindQuery {
+                filter: json!({"g": 9}),
+                ..Default::default()
+            })
+            .unwrap()
+            .len(),
+            2
+        );
+        let spec = json!({"_id": "$g", "n": {"$sum": 1}});
+        ensure_sidecar(&store, "docs", &spec);
+        assert_eq!(
+            coll.aggregate(&[json!({"$group": spec}), json!({"$sort": {"_id": 1}})])
+                .unwrap()
+                .len(),
+            4
+        );
+        drop(coll);
+        drop(store);
+        let reopened = Store::open(dir.path()).unwrap();
+        let coll = reopened.collection("docs").unwrap();
+        assert_eq!(coll.count(&json!({})).unwrap(), 13);
+        assert_eq!(
+            coll.find_by_key("big-b").unwrap().unwrap()["payload"],
+            json!(big)
+        );
+        let after = reopened.columnar_stats("docs").unwrap().unwrap();
+        assert_eq!(after.raw_rows, 0);
+        assert_eq!(after.raw_bytes, 0);
+    }
+}

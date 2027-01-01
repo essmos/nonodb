@@ -92,6 +92,7 @@ measurement, not a latency claim; use the profile matrix above and
   "columnar": {
     "bucket_max_docs": 512,
     "bucket_max_bytes": 524288,
+    "raw_row_threshold_bytes": 32768,
     "compression": "balanced"
   },
   "ttl_seconds": 86400
@@ -99,18 +100,24 @@ measurement, not a latency claim; use the profile matrix above and
 ```
 
 No `profile` is needed. All `columnar` settings are optional; the defaults are
-512 rows per bucket, 512 KiB per bucket, and `balanced` compression. Add
-`"profile": "columnar"` only if a client or script already sends it.
+512 rows per bucket, 512 KiB per bucket, 32 KiB adaptive raw threshold, and
+`balanced` compression. Add `"profile": "columnar"` only if a client or script
+already sends it.
 
 | Setting | Meaning |
 |---|---|
 | `bucket_max_docs` | Row limit before the open bucket is sealed. |
 | `bucket_max_bytes` | Byte soft limit for the open bucket. |
+| `raw_row_threshold_bytes` | Encoded size at or above which a row uses the adaptive raw layout (`KEY_RAW_DOC`). Default `32768`; range `0..=1048576`; `0` disables the raw layout so new writes always use compact columns. |
 | `compression` | `fast`, `balanced`, or `max` column codecs. |
 | `storage` | `segment` (default, zstd blocks), `segment-lz4`, `segment-raw`, or `legacy` for bucket payloads in LMDB. |
 
 Settings can be changed on a live collection. New writes use the new limits;
 existing sealed buckets remain readable and are re-encoded by compaction.
+Adaptive raw rows stay raw only while they meet the current
+`raw_row_threshold_bytes`. When the threshold is `0` or larger than a raw row's
+encoded size, compaction migrates that row into compact column
+buckets/segments.
 
 ```json
 {"op": "get_collection_columnar", "coll": "events"}
@@ -125,13 +132,16 @@ existing sealed buckets remain readable and are re-encoded by compaction.
     "columnar": {
       "bucket_max_docs": 512,
       "bucket_max_bytes": 524288,
+      "raw_row_threshold_bytes": 32768,
       "compression": "balanced"
     },
     "stats": {
       "buckets": 4,
       "sealed_buckets": 3,
       "open_buckets": 1,
-      "rows": 1700
+      "rows": 1700,
+      "raw_bytes": 0,
+      "raw_rows": 0
     }
   }
 }
@@ -141,7 +151,8 @@ existing sealed buckets remain readable and are re-encoded by compaction.
 {
   "op": "set_collection_columnar",
   "coll": "events",
-  "settings": {"bucket_max_docs": 1024, "compression": "max"}
+  "settings": {"bucket_max_docs": 1024, "compression": "max",
+               "raw_row_threshold_bytes": 0}
 }
 ```
 
@@ -292,6 +303,43 @@ file's mtime; unknown orphans still fall back to mtime. Daemon maintenance
 reclaims retired files after `NONODB_COLUMNAR_SEGMENT_GC_GRACE_SECS` (default
 3600), and offline `nonodb-cli compact` reclaims them immediately.
 
+### Migrating existing raw rows to compact columns
+
+Lowering `raw_row_threshold_bytes` does not rewrite existing data by itself: it
+only makes new writes use the new limit, and existing raw rows become migration
+staging. To migrate an existing collection to compact columns, take a backup,
+then set the threshold to `0` and compact:
+
+```json
+{
+  "op": "set_collection_columnar",
+  "coll": "events",
+  "settings": {"raw_row_threshold_bytes": 0}
+}
+```
+
+**Production recommendation: stop the daemon and use offline compaction**
+(`nonodb-cli compact <data-dir> --db <database> --force`) rather than online
+`compact_collection`. Offline compaction requires the daemon stopped, shrinks
+`data.mdb` through LMDB's compacting copy, reclaims retired segment files
+immediately, and performs no serving work. Online compaction writes through
+LMDB COW, so `data.mdb` can temporarily grow, and its memory use depends on
+collection size and the configured memory guard. The earlier 25,940-document
+`openailogs` measurement peaked at ~1.175 GiB `RssAnon` against a ~1.232 GB
+guard on a pre-rc.8 build without the allocator-trim watchdog. With the rc.8
+memory fix and this branch, the same migration measured peak `RssAnon`
+~181.6 MiB (185,912 kB; 301 samples at 100 ms), wall ~30.14 s, and no
+`resource_exhausted`. Larger collections or tighter container limits can still
+exceed the guard; if online compaction is unavoidable, monitor `RssAnon` and
+keep container/memory-guard headroom.
+
+After migration, verify before returning the collection to service:
+
+- `get_collection_columnar` reports `raw_bytes` and `raw_rows` of `0`;
+- `nonodb-cli seg verify <data-dir> <collection>` passes;
+- restarted daemon counts, aggregate checksums, and per-ID document contents
+  match the pre-migration values.
+
 The insert path can write a batch as one raw staging bucket so append
 throughput stays close to `standard`; `compact_collection`, automatic
 maintenance, and `nonodb-cli compact` re-encode those buckets with the adaptive
@@ -311,10 +359,13 @@ a sharded collection cannot be opened. A sharded collection is eligible when
 staging bytes are at least `NONODB_COLUMNAR_SHARDED_MIN_OPEN_BYTES` (default 1048576)
 or at least 25% of its data bytes, or when pending dirty rows (tombstones plus
 update overlays) reach `NONODB_COLUMNAR_SHARDED_MIN_DIRTY_ROWS` (default 1024)
-or 10% of visible rows. Staging bytes are `open_bytes` minus `raw_bytes`:
-adaptive raw rows (encoded at ≥32 KiB) stay in the raw layout by design and do
-not keep a collection eligible every tick. Root-store columnar collections use
-the same eligibility thresholds and cursor rotation. This finalizes migrated
+or 10% of visible rows. Pinned adaptive raw bytes are those at or above the collection's current
+`raw_row_threshold_bytes` (default `32768`): they stay in the raw layout by
+design and do not keep a collection eligible every tick. Raw rows below the
+current threshold, or every raw row when the threshold is `0`, are migration
+staging and trigger one-shot compaction into compact buckets/segments; after
+compaction no eligible raw bytes remain, so maintenance does not loop. Root-store
+columnar collections use the same eligibility thresholds and cursor rotation. This finalizes migrated
 collections without recompacting a large collection after every single small
 update.
 
@@ -333,22 +384,33 @@ db.createCollection("events", {
   columnar: {
     bucketMaxDocs: 512,
     bucketMaxBytes: 524288,
+    rawRowThresholdBytes: 32768,
     compression: "balanced"
   }
 })
 ```
 
 `listCollections` returns the settings under `options.columnar` with
-`bucketMaxDocs`, `bucketMaxBytes`, and `compression`. The HTTP/socket
+`bucketMaxDocs`, `bucketMaxBytes`, `rawRowThresholdBytes`, and `compression`.
+`rawRowThresholdBytes` accepts `0` (disable adaptive raw rows) and rejects
+negative values or values above `1048576`. The HTTP/socket
 `list_collections` response keeps the `collections` name list and adds
 `collection_info` entries with `profile` and `columnar` settings. The GUI
 collection settings panel reads this data together with
 `get_collection_columnar` and shows live row/bucket/id-map/bucket-byte stats.
 The JSON `/metrics` snapshot adds `columnar_collections` entries with rows,
-open/sealed buckets, id-map entries, tombstone deletes, and open/sealed/id-map
-bytes; Prometheus exposes the same values as `nonodb_columnar_*` gauges.
-`nonodb-cli inspect` reports the columnar profile and bucket statistics for an
-offline database.
+open/sealed buckets, id-map entries, tombstone deletes, open/sealed/id-map
+bytes, and adaptive raw bytes/rows; Prometheus exposes the same values as
+`nonodb_columnar_*` gauges. `nonodb-cli inspect` reports the columnar profile,
+bucket statistics, and adaptive raw bytes/rows for an offline database.
+
+`raw_bytes` and `raw_rows` in `get_collection_columnar`/`stats` count adaptive
+`KEY_RAW_DOC` sidecars only. Raw staging buckets (`KEY_BUCKET` with a raw write
+header) and open rows are not included. Stats caches from older releases (`NS2`)
+are rebuilt from a keyspace scan; a writable store persists an upgraded `NS3`
+cache once after releasing its read transaction, so later reads use the cache.
+Read-only inspection leaves the database untouched and rebuilds from the scan on
+each call.
 
 ## Clients, CLI, and GUI
 
@@ -483,9 +545,12 @@ parallel.
   adds shards automatically. A plain single-environment columnar collection is
   no longer the default and migration never creates one.
 - No per-bucket manual rewrite; use collection compaction.
-- The hard bucket limit is 4 MiB encoded. Rows encoded at ≥32 KiB use an
-  adaptive raw layout: they remain fast for insert/point read and keep storage
-  close to standard, while smaller rows continue to use column blocks.
+- The hard bucket limit is 4 MiB encoded. Rows encoded at or above
+  `raw_row_threshold_bytes` (default 32768, configurable per collection; `0`
+  disables) use an adaptive raw layout: they remain fast for insert/point read
+  and keep storage close to standard, while smaller rows continue to use column
+  blocks. Compaction migrates raw rows that no longer meet the current
+  threshold.
 - The daemon maintenance worker compacts at most one columnar collection per
   tick (`NONODB_COLUMNAR_MAINTENANCE_INTERVAL_SECS`, default 60). Sharded
   collections are checked and compacted in the maintenance thread when the

@@ -2,6 +2,101 @@
 
 Full release notes: https://github.com/essmos/nonodb/releases
 
+## v0.39.0-rc.9 - 2027-01-01
+
+Makes the columnar adaptive raw-row threshold configurable per collection and
+adds migration and visibility for large raw-row collections. Default behavior
+is unchanged (`raw_row_threshold_bytes` defaults to `32768`); setting it to `0`
+disables the adaptive raw layout so compaction migrates existing raw rows into
+compact column buckets/segments. This release also inherits all v0.39.0-rc.8
+changes, including the glibc `malloc_trim(0)` memory watchdog fix.
+
+### Changes and fixes
+
+- **Configurable `raw_row_threshold_bytes`.** Per-collection columnar setting
+  (default `32768`, range `0..=1048576`; `0` disables adaptive raw rows) with
+  HTTP/socket, MongoDB wire, and CLI (`--raw-row-threshold-bytes`, alias
+  `--raw_row_threshold_bytes`) support. On the wire, `rawRowThresholdBytes`
+  (camelCase) is accepted, with `raw_row_threshold_bytes` also accepted as the
+  snake_case alias; `listCollections` reports `rawRowThresholdBytes`.
+- **Raw-row migration.** Existing adaptive `KEY_RAW_DOC` sidecars and legacy
+  mixed raw staging `KEY_BUCKET` buckets migrate to compact columns/segments
+  through `compact_collection`, offline `nonodb-cli compact` (root and sharded
+  collections), and automatic maintenance. Lowering the threshold or setting it
+  to `0` makes existing raw rows migration staging; mixed raw staging buckets
+  containing threshold-large rows are rewritten in one full compaction pass so
+  large rows move to `KEY_RAW_DOC` and the staging bucket is eliminated without
+  repeated maintenance loops.
+- **Raw-row visibility.** `raw_bytes` and `raw_rows` are exposed in
+  `get_collection_columnar` stats, database collection stats, sharded
+  observability, JSON `/metrics` `columnar_collections`, Prometheus
+  `nonodb_columnar_raw_bytes`/`nonodb_columnar_raw_rows`, and
+  `nonodb-cli inspect`. They count adaptive `KEY_RAW_DOC` sidecars only, not raw
+  staging buckets or open rows.
+- **NS2 to NS3 stats cache upgrade.** Older `NS2` columnar stats caches are
+  rebuilt from a keyspace scan; a writable store persists the upgraded `NS3`
+  cache once after releasing its read transaction, while read-only inspection
+  leaves the database untouched and rebuilds from the scan on each call.
+- **Inherited rc.8 memory fix.** The memory watchdog's Linux/glibc
+  `malloc_trim(0)` arena trimming, backoff scheduling, optional allocator knobs,
+  and memory metrics from v0.39.0-rc.8 are included. This keeps peak anonymous
+  RSS low during large raw-row migrations (measured peak `RssAnon` ~181.6 MiB
+  on the 25,940-document `openailogs` proof, down from ~1.175 GiB on pre-rc.8).
+- **Docs, tests, and review fixes.** `docs/columnar.md`,
+  `docs/columnar-large-json.md`, `docs/operations.md`, `docs/api.md`, and
+  `docs/cli.md` document the setting, batching/single-insert raw behavior,
+  migration/offline runbook, stats, and cache semantics. Tests cover threshold
+  defaults/aliases/validation, single/batch/legacy mixed/sharded/offline
+  migration, threshold raise and zero, maintenance no-loop, NS2 writable and
+  read-only cache behavior, API/CLI/Mongo settings, and stats/metrics. Review
+  round fixes addressed legacy mixed raw staging, NS2 cache upgrade, read-only
+  fallback, and docs alignment.
+
+### Upgrade notes
+
+- No default behavior, storage, wire, or API break. Existing collections keep
+  the adaptive raw layout with threshold `32768`. `raw_bytes`/`raw_rows` and the
+  NS3 stats cache add fields/files only. Upgrading an existing `NS2` stats cache
+  recalculates reported `id_bytes`/`logical_bytes` to current stats semantics
+  (on the proof, `pipelineruns` `id_bytes` 24,210,552 -> 31,968,666,
+  `logical_bytes` 54,939,396 -> 62,588,493; records 432,009 unchanged), so
+  stats values may change on first writable read.
+- Lowering `raw_row_threshold_bytes` or setting it to `0` does not rewrite data
+  by itself; run `compact_collection` or offline `nonodb-cli compact` once.
+  For production migrations, stopping the daemon and using offline compact is
+  recommended (it shrinks `data.mdb` and reclaims retired segments); online
+  compaction uses LMDB COW and can temporarily grow `data.mdb` and depends on
+  memory headroom.
+- Client package versions are `0.39.0rc9` (Python) and `0.39.0-rc.9` (npm) to
+  match the daemon release.
+
+### Validation
+
+- `cargo fmt --all -- --check` — PASS.
+- `cargo clippy --locked --all-targets --all-features -- -D warnings` — PASS.
+- `cargo test --locked --all-targets --all-features` — PASS: 165 suites,
+  1391 passed, 0 failed, 0 ignored.
+- `python3 -m compileall -q client scripts` — PASS.
+- `python3 scripts/security_check.py` — PASS: 23 passed, 4 known hardening
+  warnings, 0 failed.
+- `cargo test -p nonodb-cli --bin nonodb-cli --locked "docs::tests::"` — PASS:
+  3 passed, 0 failed, 0 ignored.
+- `cargo metadata --locked --no-deps` — PASS; `git diff --check` — PASS;
+  version grep — PASS (no stale `0.39.0-rc.8`/`0.39.0rc8` outside historical
+  `.pi/rc8-*` and `CHANGELOG.md` history).
+- Hard proof (`.pi/adinteligence-proof-rc9-final.md`, included; binary built
+  from `494538e`, code-identical to rc.9 except docs/version metadata):
+  `openailogs` 25,940 docs/raw 853,461,369 B -> 0; online compact 30.143 s,
+  peak `RssAnon` 185,912 kB (~181.6 MiB), no `resource_exhausted`; online
+  `data.mdb` 1,266,683,904 -> 1,327,345,664 B, offline -> 414,449,664 B;
+  `seg/` 50,111,163 -> 276,756,166 B; combined 1,316,795,067 -> 691,205,830 B
+  (~47.5% saved); aggregate SHA-256 identical, per-ID missing/extra/changed
+  0/0/0; `pipelineruns` 432,009 unchanged; `seg verify` 1,948 buckets.
+- Cross-target builds (musl, macOS, Windows) are NOT_RUN locally; covered by
+  the release/CI matrix after tag push. Full gates: `.pi/rc9-gates.md`.
+
+**Full changelog:** https://github.com/essmos/nonodb/compare/v0.39.0-rc.8...v0.39.0-rc.9
+
 ## v0.39.0-rc.8 - 2027-01-01
 
 Fixes the 0.39 memory-retention incident: concurrent time-series/read bursts

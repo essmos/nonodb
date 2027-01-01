@@ -2809,6 +2809,64 @@ mod tests {
     }
 
     #[test]
+    fn compact_collection_migrates_raw_rows_after_threshold_zero() {
+        let (_dir, store) = setup();
+        execute_commit(
+            &store,
+            &WriteReq::CreateCollection {
+                coll: "events".into(),
+                profile: CollectionProfile::Columnar,
+                encryption: None,
+                ttl_seconds: None,
+                ttl_purge_history: None,
+                timeseries: None,
+                columnar: Some(nonodb_core::columnar::Settings::default()),
+            },
+        )
+        .unwrap();
+        let payload = "x".repeat(40 * 1024);
+        execute_commit(
+            &store,
+            &WriteReq::Insert {
+                coll: "events".into(),
+                doc: json!({"_id": "big", "payload": payload}),
+                vault: None,
+            },
+        )
+        .unwrap();
+        let before = store.columnar_stats("events").unwrap().unwrap();
+        assert_eq!(before.raw_rows, 1);
+        assert!(before.raw_bytes > 40_000);
+        execute_commit(
+            &store,
+            &WriteReq::SetCollectionColumnar {
+                coll: "events".into(),
+                settings: nonodb_core::columnar::Settings {
+                    raw_row_threshold_bytes: 0,
+                    ..nonodb_core::columnar::Settings::default()
+                },
+            },
+        )
+        .unwrap();
+        execute_commit(
+            &store,
+            &WriteReq::CompactCollection {
+                coll: "events".into(),
+            },
+        )
+        .unwrap();
+        let after = store.columnar_stats("events").unwrap().unwrap();
+        assert_eq!(after.rows, 1);
+        assert_eq!(after.raw_rows, 0);
+        assert_eq!(after.raw_bytes, 0);
+        let coll = store.collection("events").unwrap();
+        assert_eq!(
+            coll.find_by_key("big").unwrap().unwrap()["payload"],
+            json!(payload)
+        );
+    }
+
+    #[test]
     fn columnar_changes_feed_events_and_do_not_evaluate_subscriptions() {
         use nonodb_core::subscriptions::Subscription;
 
@@ -3246,6 +3304,7 @@ mod tests {
                 settings: nonodb_core::columnar::Settings {
                     bucket_max_docs: 64,
                     bucket_max_bytes: 256 * 1024,
+                    raw_row_threshold_bytes: 2048,
                     ..nonodb_core::columnar::Settings::default()
                 },
             },
@@ -3254,13 +3313,21 @@ mod tests {
         .unwrap();
         wtxn.commit().unwrap();
         assert_eq!(out["columnar"]["bucket_max_docs"], json!(64));
-        assert!(replication.ops.iter().any(|op| matches!(
-            op,
-            nonodb_core::replication::ReplicationOp::ColumnarSettings { .. }
-        )));
+        assert_eq!(out["columnar"]["raw_row_threshold_bytes"], json!(2048));
+        let replicated = replication.ops.iter().find_map(|op| match op {
+            nonodb_core::replication::ReplicationOp::ColumnarSettings { settings, .. } => {
+                Some(settings)
+            }
+            _ => None,
+        });
+        assert_eq!(
+            replicated.map(|settings| settings.raw_row_threshold_bytes),
+            Some(2048)
+        );
         let stored = store.columnar_settings("events").unwrap().unwrap();
         assert_eq!(stored.bucket_max_docs, 64);
         assert_eq!(stored.bucket_max_bytes, 256 * 1024);
+        assert_eq!(stored.raw_row_threshold_bytes, 2048);
 
         execute_commit(
             &store,
@@ -3294,6 +3361,58 @@ mod tests {
         )
         .unwrap_err();
         assert!(error.message.contains("bucket"));
+        drop(wtxn);
+
+        // Zero disables the adaptive raw layout and is valid.
+        let mut wtxn = store.write_txn().unwrap();
+        let mut replication = ReplicationContext {
+            origin: None,
+            changes: Vec::new(),
+            ops: Vec::new(),
+        };
+        execute(
+            &store,
+            &mut wtxn,
+            &WriteReq::SetCollectionColumnar {
+                coll: "events".into(),
+                settings: nonodb_core::columnar::Settings {
+                    raw_row_threshold_bytes: 0,
+                    ..nonodb_core::columnar::Settings::default()
+                },
+            },
+            &mut replication,
+        )
+        .unwrap();
+        wtxn.commit().unwrap();
+        assert_eq!(
+            store
+                .columnar_settings("events")
+                .unwrap()
+                .unwrap()
+                .raw_row_threshold_bytes,
+            0
+        );
+
+        let mut wtxn = store.write_txn().unwrap();
+        let mut replication = ReplicationContext {
+            origin: None,
+            changes: Vec::new(),
+            ops: Vec::new(),
+        };
+        let error = execute(
+            &store,
+            &mut wtxn,
+            &WriteReq::SetCollectionColumnar {
+                coll: "events".into(),
+                settings: nonodb_core::columnar::Settings {
+                    raw_row_threshold_bytes: nonodb_core::MAX_DOCUMENT_BYTES + 1,
+                    ..nonodb_core::columnar::Settings::default()
+                },
+            },
+            &mut replication,
+        )
+        .unwrap_err();
+        assert!(error.message.contains("rawRowThresholdBytes"));
         drop(wtxn);
 
         execute_commit(
