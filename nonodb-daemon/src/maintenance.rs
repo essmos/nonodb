@@ -1525,6 +1525,84 @@ mod tests {
     }
 
     #[test]
+    fn root_maintenance_settles_mixed_raw_staging_after_compaction() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let coll = store
+            .create_columnar_collection("events", &nonodb_core::columnar::Settings::default())
+            .unwrap();
+        let payload = "x".repeat(40 * 1024);
+        let batch = vec![
+            json!({"_id": "small", "n": 1}),
+            json!({"_id": "large", "payload": payload}),
+        ];
+        let mut wtxn = store.write_txn().unwrap();
+        coll.insert_many_txn(&mut wtxn, &batch).unwrap();
+        wtxn.commit().unwrap();
+        drop(coll);
+        let before = store.columnar_stats("events").unwrap().unwrap();
+        assert_eq!(before.raw_rows, 0);
+        assert_eq!(before.raw_bytes, 0);
+        assert!(before.open_bytes > 40_000, "{before:?}");
+
+        let config = ShardedCompactionConfig {
+            min_open_bytes: 1,
+            min_dirty_rows: 1,
+            segment_gc_grace: Duration::from_secs(3600),
+        };
+        let mut sharded_cursor = 0usize;
+        let mut root_cursor = 0usize;
+        let (tx, rx) = mpsc::channel::<WriteJob>();
+        let jobs = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let jobs_thread = std::sync::Arc::clone(&jobs);
+        let store_ref = &store;
+        std::thread::scope(|scope| {
+            let responder = scope.spawn(move || {
+                while let Ok(job) = rx.recv() {
+                    assert!(
+                        matches!(job.req, WriteReq::MaintainColumnar { .. }),
+                        "unexpected maintenance job"
+                    );
+                    jobs_thread.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    let result = crate::writer::execute_atomic_on_store_with_replication(
+                        store_ref, &job.req, None, 0,
+                    );
+                    let _ = job.resp.send(result);
+                }
+            });
+            maintain_columnar(&store, &tx, &config, &mut sharded_cursor, &mut root_cursor).unwrap();
+            assert_eq!(jobs.load(std::sync::atomic::Ordering::SeqCst), 1);
+            // The second tick must be idle: the staged bucket and its large row
+            // are now a compact bucket plus a pinned KEY_RAW_DOC sidecar.
+            maintain_columnar(&store, &tx, &config, &mut sharded_cursor, &mut root_cursor).unwrap();
+            assert_eq!(jobs.load(std::sync::atomic::Ordering::SeqCst), 1);
+            drop(tx);
+            responder.join().unwrap();
+        });
+        let after = store.columnar_stats("events").unwrap().unwrap();
+        assert_eq!(after.rows, 2);
+        assert_eq!(after.raw_rows, 1);
+        assert!(after.raw_bytes > 40_000, "{after:?}");
+        assert_eq!(after.open_bytes, after.raw_bytes);
+        assert_eq!(
+            store
+                .columnar_raw_eligible_bytes(
+                    "events",
+                    nonodb_core::columnar::DEFAULT_RAW_ROW_THRESHOLD_BYTES
+                )
+                .unwrap(),
+            0
+        );
+        let coll = store.collection("events").unwrap();
+        assert_eq!(coll.find_by_key("small").unwrap().unwrap()["n"], 1);
+        assert_eq!(
+            coll.find_by_key("large").unwrap().unwrap()["payload"],
+            json!(payload)
+        );
+        store.close();
+    }
+
+    #[test]
     fn sharded_maintenance_invalidates_cached_handle_after_compaction() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path()).unwrap();

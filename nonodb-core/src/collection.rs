@@ -999,7 +999,7 @@ pub struct Collection<'e> {
     columnar_point_cache: std::sync::Mutex<crate::columnar::PointBucketCache>,
     columnar_point_generation: std::sync::atomic::AtomicU64,
     columnar_find_cache: std::sync::Mutex<crate::columnar::FindBucketCache>,
-    columnar_stats_cache: std::sync::Mutex<Option<(u64, crate::columnar::Stats)>>,
+    columnar_stats_cache: std::sync::Mutex<Option<(u64, crate::columnar::Stats, bool)>>,
     columnar_settings_cache: std::sync::Mutex<Option<crate::columnar::Settings>>,
     columnar_search_cache: std::sync::Mutex<Option<ColumnarSearchFeatures>>,
     columnar_sidecar_cache: std::sync::Mutex<Option<(u64, bool)>>,
@@ -1508,33 +1508,51 @@ impl<'e> Collection<'e> {
         Ok(())
     }
 
-    fn columnar_stats_cached(&self, txn: &RoTxn<'_>) -> Result<crate::columnar::Stats> {
+    fn columnar_stats_cached_state(
+        &self,
+        txn: &RoTxn<'_>,
+    ) -> Result<(crate::columnar::Stats, bool)> {
         let generation = self
             .store
             .map(|store| store.write_generation())
             .unwrap_or(0);
         if let Ok(cache) = self.columnar_stats_cache.lock() {
-            if let Some((cached_generation, stats)) = cache.as_ref() {
+            if let Some((cached_generation, stats, stale)) = cache.as_ref() {
                 if *cached_generation == generation {
-                    return Ok(stats.clone());
+                    return Ok((stats.clone(), *stale));
                 }
             }
         }
-        let stats = crate::columnar::stats(txn, self.env, &self.name)?;
+        let (stats, stale) = crate::columnar::stats_with_cache_state(txn, self.env, &self.name)?;
         if let Ok(mut cache) = self.columnar_stats_cache.lock() {
-            *cache = Some((generation, stats.clone()));
+            *cache = Some((generation, stats.clone(), stale));
         }
-        Ok(stats)
+        Ok((stats, stale))
+    }
+
+    fn columnar_stats_cached(&self, txn: &RoTxn<'_>) -> Result<crate::columnar::Stats> {
+        Ok(self.columnar_stats_cached_state(txn)?.0)
     }
 
     /// Compression and size statistics for a columnar collection.
+    ///
+    /// Writable stores persist a rebuilt legacy/missing stats cache once after
+    /// the read transaction ends; read-only handles only scan.
     pub fn columnar_stats(&self) -> Result<Option<crate::columnar::Stats>> {
         if !self.profile.is_columnar() {
             return Ok(None);
         }
-        let rtxn = self.read_txn()?;
-        let stats = self.columnar_stats_cached(&rtxn)?;
-        rtxn.commit()?;
+        let (stats, stale) = {
+            let rtxn = self.read_txn()?;
+            let out = self.columnar_stats_cached_state(&rtxn)?;
+            rtxn.commit()?;
+            out
+        };
+        if stale {
+            if let Some(store) = self.store {
+                let _ = store.upgrade_columnar_stats_cache(&self.name);
+            }
+        }
         Ok(Some(stats))
     }
 

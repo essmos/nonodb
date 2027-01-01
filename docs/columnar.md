@@ -369,7 +369,10 @@ bucket statistics, and adaptive raw bytes/rows for an offline database.
 
 `raw_bytes` and `raw_rows` in `get_collection_columnar`/`stats` count adaptive
 `KEY_RAW_DOC` sidecars only. Raw staging buckets (`KEY_BUCKET` with a raw write
-header) and open rows are not included.
+header) and open rows are not included. Stats caches from older releases (`NS2`)
+are rebuilt by scanning once; a writable store persists an upgraded `NS3` cache
+after releasing its read transaction, while read-only inspection leaves the
+database untouched and keeps using the scan result.
 
 ## Clients, CLI, and GUI
 

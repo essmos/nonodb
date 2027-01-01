@@ -13197,13 +13197,46 @@ pub fn count(rtxn: &RoTxn<'_>, env: &Env, name: &str, filter: &Value) -> Result<
 /// 5.6 GB id index. The id byte count on that legacy path is an estimate; the
 /// next write upgrades the shard to exact counters.
 pub fn stats(rtxn: &RoTxn<'_>, env: &Env, name: &str) -> Result<Stats> {
+    Ok(stats_with_cache_state(rtxn, env, name)?.0)
+}
+
+/// Reads stats and reports whether the persisted cache was missing or stale
+/// (for example an old `NS2` cache). Callers with a writable store can use the
+/// flag to persist an upgraded `NS3` cache once after releasing their read
+/// transaction; read-only callers keep the scan fallback.
+pub(crate) fn stats_with_cache_state(
+    rtxn: &RoTxn<'_>,
+    env: &Env,
+    name: &str,
+) -> Result<(Stats, bool)> {
     let Some(db) = env.open_database::<Bytes, Bytes>(rtxn, Some(&db_name(name)))? else {
-        return Ok(Stats::default());
+        return Ok((Stats::default(), false));
     };
     if let Some(stats) = read_stats_cache(&db, rtxn)? {
-        return Ok(stats);
+        return Ok((stats, false));
     }
-    legacy_stats_fast(&db, rtxn)
+    if db.stat(rtxn)?.entries == 0 {
+        return Ok((Stats::default(), false));
+    }
+    Ok((legacy_stats_fast(&db, rtxn)?, true))
+}
+
+/// Persists a fresh `NS3` stats cache from the legacy key scan. Must be called
+/// inside a write transaction; callers should re-check the cache there so a
+/// concurrent write is never overwritten with an older snapshot.
+pub(crate) fn upgrade_stats_cache(wtxn: &mut RwTxn<'_>, env: &Env, name: &str) -> Result<bool> {
+    let Some(db) = env.open_database::<Bytes, Bytes>(wtxn, Some(&db_name(name)))? else {
+        return Ok(false);
+    };
+    if read_stats_cache(&db, &*wtxn)?.is_some() {
+        return Ok(false);
+    }
+    if db.stat(&*wtxn)?.entries == 0 {
+        return Ok(false);
+    }
+    let stats = legacy_stats_fast(&db, &*wtxn)?;
+    write_stats_cache(&db, wtxn, &stats)?;
+    Ok(true)
 }
 
 /// Test helper: delete every id-index key without updating KEY_STATS.
@@ -13372,6 +13405,29 @@ pub fn raw_docs_need_compaction(
     for item in db.prefix_iter(rtxn, &[KEY_RAW_DOC][..])? {
         let (_, value) = item?;
         if raw_row_eligible(value.len(), threshold) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// True when a raw `KEY_BUCKET` staging bucket contains a row large enough
+/// that append-only re-encoding would skip the whole bucket, leaving the
+/// staging bucket in place for maintenance to rediscover every tick. Full
+/// compaction is required to split those rows back into adaptive raw sidecars
+/// and compact column buckets.
+pub fn raw_staging_buckets_need_compaction(
+    rtxn: &RoTxn<'_>,
+    env: &Env,
+    name: &str,
+    threshold: usize,
+) -> Result<bool> {
+    let Some(db) = open_db(rtxn, env, name)? else {
+        return Ok(false);
+    };
+    for item in db.prefix_iter(rtxn, &[KEY_BUCKET][..])? {
+        let (_, value) = item?;
+        if raw_bucket_has_large_row(value, threshold)? {
             return Ok(true);
         }
     }
@@ -14649,6 +14705,23 @@ mod tests {
         count
     }
 
+    fn raw_staging_bucket_count(store: &Store, name: &str) -> usize {
+        let rtxn = store.read_txn().unwrap();
+        let db = store
+            .env()
+            .open_database::<Bytes, Bytes>(&rtxn, Some(&db_name(name)))
+            .unwrap()
+            .unwrap();
+        let count = db
+            .prefix_iter(&rtxn, &[KEY_BUCKET][..])
+            .unwrap()
+            .filter_map(|item| item.ok())
+            .filter(|(_, value)| value.starts_with(WRITE_MAGIC))
+            .count();
+        rtxn.commit().unwrap();
+        count
+    }
+
     #[test]
     fn settings_raw_row_threshold_defaults_aliases_and_validation() {
         let settings: Settings = serde_json::from_value(json!({
@@ -14802,11 +14875,34 @@ mod tests {
         db.put(&mut wtxn, &stats_key(), &old).unwrap();
         wtxn.commit().unwrap();
         STATS_LEGACY_ENTRIES.store(0, std::sync::atomic::Ordering::Relaxed);
-        let rebuilt = stats(&store.read_txn().unwrap(), store.env(), "docs").unwrap();
+        let rebuilt = store.columnar_stats("docs").unwrap().unwrap();
         assert_eq!(rebuilt.rows, cached.rows);
         assert_eq!(rebuilt.raw_rows, cached.raw_rows);
         assert_eq!(rebuilt.raw_bytes, cached.raw_bytes);
         assert!(STATS_LEGACY_ENTRIES.load(std::sync::atomic::Ordering::Relaxed) > 0);
+        // The writable read path persists the upgraded NS3 cache once.
+        let persisted = {
+            let rtxn = store.read_txn().unwrap();
+            let db = store
+                .env()
+                .open_database::<Bytes, Bytes>(&rtxn, Some(&db_name("docs")))
+                .unwrap()
+                .unwrap();
+            let raw = db.get(&rtxn, &stats_key()).unwrap().unwrap().to_vec();
+            rtxn.commit().unwrap();
+            raw
+        };
+        assert_eq!(&persisted[8..12], b"NS3\0");
+        STATS_LEGACY_ENTRIES.store(0, std::sync::atomic::Ordering::Relaxed);
+        let cached_read = store.columnar_stats("docs").unwrap().unwrap();
+        assert_eq!(cached_read.rows, cached.rows);
+        assert_eq!(cached_read.raw_rows, cached.raw_rows);
+        assert_eq!(cached_read.raw_bytes, cached.raw_bytes);
+        assert_eq!(
+            STATS_LEGACY_ENTRIES.load(std::sync::atomic::Ordering::Relaxed),
+            0,
+            "subsequent stats reads must use the upgraded NS3 cache"
+        );
     }
 
     #[test]
@@ -14892,6 +14988,263 @@ mod tests {
             assert_eq!(stats.raw_rows, 0);
             assert_eq!(stats.raw_bytes, 0);
         }
+    }
+
+    #[test]
+    fn legacy_compaction_escalates_for_raw_docs_without_dirty_rows() {
+        // Only KEY_RAW_DOC sidecars, no tombstones or overlays: lowering the
+        // threshold to 0 and raising it above a raw row must still select full
+        // compaction through `raw_docs_need_compaction`.
+        for threshold in [0usize, 64 * 1024] {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Store::open(dir.path()).unwrap();
+            let settings = Settings {
+                storage: Storage::Legacy,
+                ..Default::default()
+            };
+            let coll = store.create_columnar_collection("docs", &settings).unwrap();
+            let payload = "r".repeat(40 * 1024);
+            coll.insert_one(json!({"_id": "raw-1", "payload": payload}))
+                .unwrap();
+            coll.insert_one(json!({"_id": "raw-2", "payload": payload}))
+                .unwrap();
+            let before = store.columnar_stats("docs").unwrap().unwrap();
+            assert_eq!(before.rows, 2);
+            assert_eq!(before.deletes, 0);
+            assert_eq!(before.raw_rows, 2);
+            assert!(before.raw_bytes > 2 * 40_000);
+            assert_eq!(store.columnar_overlay_count("docs").unwrap(), 0);
+            assert!(!raw_docs_need_compaction(
+                &store.read_txn().unwrap(),
+                store.env(),
+                "docs",
+                DEFAULT_RAW_ROW_THRESHOLD_BYTES,
+            )
+            .unwrap());
+            store
+                .set_columnar_settings(
+                    "docs",
+                    &Settings {
+                        raw_row_threshold_bytes: threshold,
+                        ..settings.clone()
+                    },
+                )
+                .unwrap();
+            assert!(raw_docs_need_compaction(
+                &store.read_txn().unwrap(),
+                store.env(),
+                "docs",
+                threshold,
+            )
+            .unwrap());
+            store.compact_columnar("docs").unwrap();
+            let after = store.columnar_stats("docs").unwrap().unwrap();
+            assert_eq!(after.rows, 2, "threshold {threshold}");
+            assert_eq!(after.raw_rows, 0, "threshold {threshold}: {after:?}");
+            assert_eq!(after.raw_bytes, 0, "threshold {threshold}: {after:?}");
+            assert_eq!(raw_doc_key_count(&store, "docs"), 0);
+            let coll = store.collection("docs").unwrap();
+            assert_eq!(
+                coll.find_by_key("raw-1").unwrap().unwrap()["payload"],
+                json!(payload)
+            );
+            assert_eq!(
+                coll.find_by_key("raw-2").unwrap().unwrap()["payload"],
+                json!(payload)
+            );
+        }
+
+        // Mixed pinned/eligible: raising the threshold to 64 KiB migrates the
+        // 40 KiB row into a compact bucket while the 80 KiB row stays a pinned
+        // KEY_RAW_DOC sidecar and must not re-trigger compaction.
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let settings = Settings {
+            storage: Storage::Legacy,
+            ..Default::default()
+        };
+        let coll = store.create_columnar_collection("docs", &settings).unwrap();
+        let eligible_payload = "e".repeat(40 * 1024);
+        let pinned_payload = "p".repeat(80 * 1024);
+        coll.insert_one(json!({"_id": "eligible", "payload": eligible_payload}))
+            .unwrap();
+        coll.insert_one(json!({"_id": "pinned", "payload": pinned_payload}))
+            .unwrap();
+        let threshold = 64 * 1024;
+        store
+            .set_columnar_settings(
+                "docs",
+                &Settings {
+                    raw_row_threshold_bytes: threshold,
+                    ..settings
+                },
+            )
+            .unwrap();
+        assert!(raw_docs_need_compaction(
+            &store.read_txn().unwrap(),
+            store.env(),
+            "docs",
+            threshold,
+        )
+        .unwrap());
+        store.compact_columnar("docs").unwrap();
+        let after = store.columnar_stats("docs").unwrap().unwrap();
+        assert_eq!(after.rows, 2);
+        assert_eq!(after.raw_rows, 1, "{after:?}");
+        assert!(after.raw_bytes > 80_000, "{after:?}");
+        assert_eq!(after.open_bytes, after.raw_bytes);
+        assert_eq!(raw_doc_key_count(&store, "docs"), 1);
+        assert_eq!(
+            store
+                .columnar_raw_eligible_bytes("docs", threshold)
+                .unwrap(),
+            0
+        );
+        assert!(!raw_docs_need_compaction(
+            &store.read_txn().unwrap(),
+            store.env(),
+            "docs",
+            threshold,
+        )
+        .unwrap());
+        assert!(!raw_staging_buckets_need_compaction(
+            &store.read_txn().unwrap(),
+            store.env(),
+            "docs",
+            threshold,
+        )
+        .unwrap());
+        let coll = store.collection("docs").unwrap();
+        assert_eq!(
+            coll.find_by_key("eligible").unwrap().unwrap()["payload"],
+            json!(eligible_payload)
+        );
+        assert_eq!(
+            coll.find_by_key("pinned").unwrap().unwrap()["payload"],
+            json!(pinned_payload)
+        );
+        assert_eq!(coll.count(&json!({})).unwrap(), 2);
+    }
+
+    #[test]
+    fn legacy_compaction_rewrites_mixed_raw_staging_bucket_and_settles() {
+        // A mixed batch produces a raw KEY_BUCKET staging bucket containing a
+        // large row. At the default threshold reencode_compact would skip it
+        // forever; compaction must choose full compact and move the large row
+        // to a KEY_RAW_DOC sidecar.
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let settings = Settings {
+            storage: Storage::Legacy,
+            ..Default::default()
+        };
+        let coll = store.create_columnar_collection("docs", &settings).unwrap();
+        let payload = "x".repeat(40 * 1024);
+        let batch = vec![
+            json!({"_id": "small", "n": 1}),
+            json!({"_id": "large", "payload": payload}),
+        ];
+        let mut wtxn = store.write_txn().unwrap();
+        coll.insert_many_txn(&mut wtxn, &batch).unwrap();
+        wtxn.commit().unwrap();
+        let before = store.columnar_stats("docs").unwrap().unwrap();
+        assert_eq!(before.rows, 2);
+        assert_eq!(before.raw_rows, 0);
+        assert_eq!(before.raw_bytes, 0);
+        assert!(before.open_bytes > 40_000, "{before:?}");
+        assert_eq!(raw_staging_bucket_count(&store, "docs"), 1);
+        drop(coll);
+        assert!(raw_staging_buckets_need_compaction(
+            &store.read_txn().unwrap(),
+            store.env(),
+            "docs",
+            DEFAULT_RAW_ROW_THRESHOLD_BYTES,
+        )
+        .unwrap());
+
+        store.compact_columnar("docs").unwrap();
+        let after = store.columnar_stats("docs").unwrap().unwrap();
+        assert_eq!(after.rows, 2);
+        assert_eq!(raw_staging_bucket_count(&store, "docs"), 0);
+        assert_eq!(after.raw_rows, 1);
+        assert!(after.raw_bytes > 40_000, "{after:?}");
+        assert_eq!(raw_doc_key_count(&store, "docs"), 1);
+        assert_eq!(after.open_bytes, after.raw_bytes);
+        assert_eq!(
+            store
+                .columnar_raw_eligible_bytes("docs", DEFAULT_RAW_ROW_THRESHOLD_BYTES)
+                .unwrap(),
+            0
+        );
+        assert!(!raw_docs_need_compaction(
+            &store.read_txn().unwrap(),
+            store.env(),
+            "docs",
+            DEFAULT_RAW_ROW_THRESHOLD_BYTES,
+        )
+        .unwrap());
+        let coll = store.collection("docs").unwrap();
+        assert_eq!(coll.find_by_key("small").unwrap().unwrap()["n"], 1);
+        assert_eq!(
+            coll.find_by_key("large").unwrap().unwrap()["payload"],
+            json!(payload)
+        );
+        assert_eq!(coll.count(&json!({})).unwrap(), 2);
+    }
+
+    #[test]
+    fn legacy_compaction_rewrites_forced_raw_staging_bucket_at_threshold_zero() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let settings = Settings {
+            storage: Storage::Legacy,
+            raw_row_threshold_bytes: 0,
+            bucket_max_docs: 4,
+            ..Default::default()
+        };
+        store.create_columnar_collection("docs", &settings).unwrap();
+        let encoded = serde_json::to_vec(&json!({
+            "_id": "staged-big",
+            "payload": "z".repeat(40 * 1024),
+        }))
+        .unwrap();
+        let payload = encode_bucket_raw_parts(&[encoded]);
+        let mut wtxn = store.write_txn().unwrap();
+        let db = store
+            .env()
+            .open_database::<Bytes, Bytes>(&wtxn, Some(&db_name("docs")))
+            .unwrap()
+            .unwrap();
+        stats_put(&db, &mut wtxn, &bucket_key(1), &payload).unwrap();
+        stats_put(
+            &db,
+            &mut wtxn,
+            &guard_key("staged-big"),
+            &encode_raw_locator((1, 0)),
+        )
+        .unwrap();
+        stats_put(&db, &mut wtxn, &pointer_key(), &encode_pointer(2, 0, 0)).unwrap();
+        wtxn.commit().unwrap();
+        let before = store.columnar_stats("docs").unwrap().unwrap();
+        assert_eq!(before.rows, 1);
+        assert_eq!(raw_staging_bucket_count(&store, "docs"), 1);
+        assert!(before.open_bytes > 40_000);
+
+        // Threshold 0 disables raw layout; compaction re-encodes the forced
+        // raw staging bucket into compact columns in one pass.
+        store.compact_columnar("docs").unwrap();
+        let after = store.columnar_stats("docs").unwrap().unwrap();
+        assert_eq!(after.rows, 1);
+        assert_eq!(after.raw_rows, 0);
+        assert_eq!(after.raw_bytes, 0);
+        assert_eq!(after.open_bytes, 0);
+        assert_eq!(raw_staging_bucket_count(&store, "docs"), 0);
+        let coll = store.collection("docs").unwrap();
+        assert_eq!(
+            coll.find_by_key("staged-big").unwrap().unwrap()["payload"],
+            json!("z".repeat(40 * 1024))
+        );
+        assert_eq!(coll.count(&json!({})).unwrap(), 1);
     }
 
     #[test]

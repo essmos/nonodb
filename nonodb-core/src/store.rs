@@ -1405,6 +1405,8 @@ pub struct Store {
     /// would skip its `force_sync` and keep `relaxed` commits in the page cache
     /// indefinitely.
     unsynced: AtomicU64,
+    /// Read-only handles never attempt opportunistic cache writes.
+    read_only: bool,
     /// Shared compaction lock held while this environment is open. Declared
     /// last so it is released only after the LMDB environment is dropped.
     _compaction_lock: Option<SharedStoreLock>,
@@ -1558,6 +1560,7 @@ impl Store {
             storage_stats_cache: Mutex::new(None),
             policy: SyncPolicy::PerCommit,
             unsynced: AtomicU64::new(0),
+            read_only: false,
             _compaction_lock: None,
         })
     }
@@ -1641,6 +1644,7 @@ impl Store {
             storage_stats_cache: Mutex::new(None),
             policy,
             unsynced: AtomicU64::new(0),
+            read_only: false,
             _compaction_lock: Some(compaction_lock),
         };
         sharded_test_bootstrap(path)?;
@@ -1693,6 +1697,7 @@ impl Store {
             storage_stats_cache: Mutex::new(None),
             policy: SyncPolicy::PerCommit,
             unsynced: AtomicU64::new(0),
+            read_only: true,
             _compaction_lock: None,
         })
     }
@@ -1732,6 +1737,7 @@ impl Store {
             storage_stats_cache: Mutex::new(None),
             policy: SyncPolicy::PerCommit,
             unsynced: AtomicU64::new(0),
+            read_only: true,
             _compaction_lock: compaction_lock,
         })
     }
@@ -2531,8 +2537,16 @@ impl Store {
         }
         // Append-only re-encoding cannot move `KEY_RAW_DOC` locators. When any
         // raw row no longer meets the current threshold, choose full compaction
-        // so the row migrates into compact buckets/segments.
+        // so the row migrates into compact buckets/segments. A raw `KEY_BUCKET`
+        // staging bucket containing a threshold-large row would otherwise be
+        // skipped by `reencode_compact` forever while maintenance keeps seeing
+        // its open bytes, so route that case to full compaction as well.
         let raw_migration = crate::columnar::raw_docs_need_compaction(
+            &*wtxn,
+            &self.env,
+            name,
+            settings.raw_row_threshold_bytes,
+        )? || crate::columnar::raw_staging_buckets_need_compaction(
             &*wtxn,
             &self.env,
             name,
@@ -2983,16 +2997,42 @@ impl Store {
     }
 
     /// Storage statistics for a columnar collection.
+    ///
+    /// Writable stores opportunistically persist an upgraded `NS3` stats cache
+    /// when a legacy/missing cache was rebuilt by scanning; the write happens
+    /// only after the read transaction is released and is skipped for
+    /// read-only handles. Read-only callers keep the scan fallback.
     pub fn columnar_stats(&self, name: &str) -> Result<Option<crate::columnar::Stats>> {
-        let rtxn = self.read_txn()?;
-        let out = match self.collection_at(&rtxn, name)? {
-            Some(collection) if collection.profile().is_columnar() => {
-                Some(crate::columnar::stats(&rtxn, self.env(), name)?)
+        let (out, stale) = {
+            let rtxn = self.read_txn()?;
+            let out = match self.collection_at(&rtxn, name)? {
+                Some(collection) if collection.profile().is_columnar() => {
+                    let (stats, stale) =
+                        crate::columnar::stats_with_cache_state(&rtxn, self.env(), name)?;
+                    Some((stats, stale))
+                }
+                _ => None,
+            };
+            rtxn.commit()?;
+            match out {
+                Some((stats, stale)) => (Some(stats), stale),
+                None => (None, false),
             }
-            _ => None,
         };
-        rtxn.commit()?;
+        if stale {
+            let _ = self.upgrade_columnar_stats_cache(name);
+        }
         Ok(out)
+    }
+
+    pub(crate) fn upgrade_columnar_stats_cache(&self, name: &str) -> Result<()> {
+        if self.read_only {
+            return Ok(());
+        }
+        let mut wtxn = self.write_txn()?;
+        crate::columnar::upgrade_stats_cache(&mut wtxn, self.env(), name)?;
+        wtxn.commit()?;
+        Ok(())
     }
 
     /// Number of update overlay rows waiting to be folded by compaction.
