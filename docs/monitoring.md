@@ -456,9 +456,14 @@ server:
 | `nonodb_memory_limit_bytes` | Configured budget (`NONODB_MEMORY_LIMIT_*`) |
 
 The same values appear under `memory` in `GET /metrics` and under `guards` in a
-sharded collection's metrics. A `resource_exhausted` response is still reported
-through `nonodb_errors_total`; inspect `nonodb_memory_pressure` to distinguish
-budget pressure from a document-size or quota rejection.
+sharded collection's metrics; the `memory` JSON block also reports `trim_count`
+and `trim_interval_ms` for the glibc `malloc_trim(0)` watchdog (see
+[operations](operations.md#configuration)). A `resource_exhausted`
+response is still reported through `nonodb_errors_total`; inspect
+`nonodb_memory_pressure` to distinguish budget pressure from a document-size or
+quota rejection. After a large read burst, `nonodb_memory_used_bytes` should
+fall back toward the pre-burst level within `NONODB_MEMORY_TRIM_MS` instead of
+staying elevated from retained glibc arena pages.
 
 ## Interval syncing
 

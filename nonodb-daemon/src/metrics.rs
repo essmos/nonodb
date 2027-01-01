@@ -772,6 +772,8 @@ pub fn snapshot() -> Value {
         "limit_bytes": memory.config.limit_bytes,
         "soft_limit_bytes": memory.config.soft_limit(),
         "hard_limit_bytes": memory.config.hard_limit(),
+        "trim_count": memory.trim_count(),
+        "trim_interval_ms": memory.config.trim_interval_ms,
     });
     json!({
         "requests_total": REQUESTS.load(Relaxed),

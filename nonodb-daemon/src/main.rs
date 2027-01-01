@@ -340,6 +340,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     profile::apply().map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
+    // Apply optional allocator tuning before any runtime/worker threads exist,
+    // and start the memory watchdog at startup so retained glibc arena pages
+    // are trimmed back to the OS after read bursts even before /metrics is hit.
+    let allocator = nonodb_core::memory::configure_allocator();
+    let _ = nonodb_core::memory::global();
 
     // Explicit runtime: limit the blocking thread pool (lower peak VSZ),
     // because LMDB operations run through `spawn_blocking`.
@@ -352,11 +357,18 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .max_blocking_threads(blocking_threads)
         .enable_all()
         .build()?;
-    rt.block_on(run_async())
+    rt.block_on(run_async(allocator))
 }
 
-async fn run_async() -> Result<(), Box<dyn std::error::Error>> {
+async fn run_async(
+    allocator: nonodb_core::memory::AllocatorConfig,
+) -> Result<(), Box<dyn std::error::Error>> {
     init_tracing();
+    tracing::debug!(
+        arena_max = ?allocator.arena_max,
+        mmap_threshold_bytes = ?allocator.mmap_threshold_bytes,
+        "process allocator configured"
+    );
     if let Ok(profile) = std::env::var("NONODB_PROFILE") {
         if !profile.is_empty() {
             tracing::info!(profile, "deployment profile active");
