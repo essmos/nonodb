@@ -1094,14 +1094,17 @@ for production migrations**: take a backup, then run
 nonodb-cli compact /var/lib/nonodb --db myapp --force
 ```
 
-Online `compact_collection` of a large raw-row collection can peak near the
-hard memory guard and return `resource_exhausted`: a 25,940-document collection
-peaked at ~1.175 GiB `RssAnon` against a ~1.232 GB guard. On larger collections
-or in tighter container memory limits, the request can fail under the guard.
-Online compaction writes through LMDB COW, so `data.mdb` may temporarily grow.
-Offline compaction requires the daemon stopped, shrinks `data.mdb`, and reclaims
-retired segment files immediately. If online compaction is unavoidable,
-temporarily raise container/memory-guard headroom and monitor `RssAnon`.
+Online `compact_collection` writes through LMDB COW, so `data.mdb` may
+temporarily grow, and its memory use depends on collection size and the
+configured memory guard. The earlier 25,940-document `openailogs` measurement
+peaked at ~1.175 GiB `RssAnon` against a ~1.232 GB guard on a pre-rc.8 build
+without the allocator-trim watchdog. With the rc.8 memory fix and this branch,
+the same migration measured peak `RssAnon` ~181.6 MiB (185,912 kB; 301 samples
+at 100 ms), wall ~30.14 s, and no `resource_exhausted`. Larger collections or
+tighter container memory limits can still exceed the guard; if online
+compaction is unavoidable, monitor `RssAnon` and keep container/memory-guard
+headroom. Offline compaction requires the daemon stopped, shrinks `data.mdb`,
+reclaims retired segment files immediately, and does no serving work.
 
 After restarting, verify the migration:
 
