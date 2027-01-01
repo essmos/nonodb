@@ -15,9 +15,10 @@ changes, including the glibc `malloc_trim(0)` memory watchdog fix.
 
 - **Configurable `raw_row_threshold_bytes`.** Per-collection columnar setting
   (default `32768`, range `0..=1048576`; `0` disables adaptive raw rows) with
-  HTTP/socket, MongoDB wire (`rawRowThresholdBytes`), and CLI
-  (`--raw-row-threshold-bytes`, alias `--raw_row_threshold_bytes`) support.
-  `rawRowThresholdBytes` is also accepted as the snake_case alias on the wire.
+  HTTP/socket, MongoDB wire, and CLI (`--raw-row-threshold-bytes`, alias
+  `--raw_row_threshold_bytes`) support. On the wire, `rawRowThresholdBytes`
+  (camelCase) is accepted, with `raw_row_threshold_bytes` also accepted as the
+  snake_case alias; `listCollections` reports `rawRowThresholdBytes`.
 - **Raw-row migration.** Existing adaptive `KEY_RAW_DOC` sidecars and legacy
   mixed raw staging `KEY_BUCKET` buckets migrate to compact columns/segments
   through `compact_collection`, offline `nonodb-cli compact` (root and sharded
@@ -55,7 +56,11 @@ changes, including the glibc `malloc_trim(0)` memory watchdog fix.
 
 - No default behavior, storage, wire, or API break. Existing collections keep
   the adaptive raw layout with threshold `32768`. `raw_bytes`/`raw_rows` and the
-  NS3 stats cache add fields/files only.
+  NS3 stats cache add fields/files only. Upgrading an existing `NS2` stats cache
+  recalculates reported `id_bytes`/`logical_bytes` to current stats semantics
+  (on the proof, `pipelineruns` `id_bytes` 24,210,552 -> 31,968,666,
+  `logical_bytes` 54,939,396 -> 62,588,493; records 432,009 unchanged), so
+  stats values may change on first writable read.
 - Lowering `raw_row_threshold_bytes` or setting it to `0` does not rewrite data
   by itself; run `compact_collection` or offline `nonodb-cli compact` once.
   For production migrations, stopping the daemon and using offline compact is

@@ -17,8 +17,9 @@ memory watchdog fix, and all earlier v0.39 prerelease changes.
   disables adaptive raw rows and values above `1048576` or negative values are
   rejected. Accepted in HTTP/socket APIs and `create_collection`/
   `get_collection_columnar`/`set_collection_columnar`, MongoDB wire
-  `create`/`listCollections` (`rawRowThresholdBytes`, with snake_case alias
-  accepted), and CLI (`--raw-row-threshold-bytes`, alias
+  `create`/`listCollections` (`rawRowThresholdBytes` accepted on the wire,
+  with `raw_row_threshold_bytes` also accepted as the snake_case alias), and
+  CLI (`--raw-row-threshold-bytes`, alias
   `--raw_row_threshold_bytes`) for both create and set.
 - **Insert and batch behavior.** With the raw layout enabled, single large
   inserts write the already-encoded JSON into a per-row `KEY_RAW_DOC` sidecar,
@@ -99,11 +100,13 @@ memory watchdog fix, and all earlier v0.39 prerelease changes.
   compaction migrates sidecars and are `0` for non-columnar profiles. They are
   added to existing JSON responses and `database_stats` collection entries;
   clients must tolerate new additive fields.
-- Old `NS2` stats cache behavior: a writable store automatically upgrades and
-  persists `NS3` once; a read-only store keeps the old cache untouched and
-  scans on each stats call (slower until opened writable). `pipelineruns`
-  `id_bytes`/`logical_bytes` changed after the writable cache upgrade in the
-  proof while records stayed at 432,009.
+- Old `NS2` stats cache behavior: upgrading an existing `NS2` cache
+  recalculates reported `id_bytes`/`logical_bytes` to current stats semantics,
+  so stats values may change on the first writable read (proof `pipelineruns`:
+  `id_bytes` 24,210,552 -> 31,968,666, `logical_bytes` 54,939,396 ->
+  62,588,493, records 432,009 unchanged). A writable store automatically
+  upgrades and persists `NS3` once; a read-only store keeps the old cache
+  untouched and scans on each stats call (slower until opened writable).
 - Client package versions are bumped to match: Python `0.39.0rc9`
   (`client/pyproject.toml`, `client/nonodb.py`) and npm `0.39.0-rc.9`
   (`client/node/package.json`). No client source or wire protocol changed;
