@@ -1083,6 +1083,33 @@ For deployments that control the host filesystem, ZFS or Btrfs compression can
 reduce physical disk usage transparently. See
 [Volume compression](volume-compression.md).
 
+#### Columnar raw-row migration
+
+Setting a columnar collection's `raw_row_threshold_bytes` to `0` makes existing
+adaptive raw rows migration staging; run compaction to rewrite them into
+compact column buckets/segments. **Stop the daemon and use offline compaction
+for production migrations**: take a backup, then run
+
+```bash
+nonodb-cli compact /var/lib/nonodb --db myapp --force
+```
+
+Online `compact_collection` of a large raw-row collection can peak near the
+hard memory guard and return `resource_exhausted`: a 25,940-document collection
+peaked at ~1.175 GiB `RssAnon` against a ~1.232 GB guard. On larger collections
+or in tighter container memory limits, the request can fail under the guard.
+Online compaction writes through LMDB COW, so `data.mdb` may temporarily grow.
+Offline compaction requires the daemon stopped, shrinks `data.mdb`, and reclaims
+retired segment files immediately. If online compaction is unavoidable,
+temporarily raise container/memory-guard headroom and monitor `RssAnon`.
+
+After restarting, verify the migration:
+
+- `get_collection_columnar` shows `raw_bytes` and `raw_rows` of `0`;
+- `nonodb-cli seg verify <data-dir> <collection>` passes;
+- document counts, aggregate checksums, and per-ID contents match the
+  pre-migration baseline.
+
 #### Time-series compaction memory
 
 Automatic time-series compaction writes a compacted copy next to the live file

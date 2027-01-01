@@ -303,6 +303,40 @@ file's mtime; unknown orphans still fall back to mtime. Daemon maintenance
 reclaims retired files after `NONODB_COLUMNAR_SEGMENT_GC_GRACE_SECS` (default
 3600), and offline `nonodb-cli compact` reclaims them immediately.
 
+### Migrating existing raw rows to compact columns
+
+Lowering `raw_row_threshold_bytes` does not rewrite existing data by itself: it
+only makes new writes use the new limit, and existing raw rows become migration
+staging. To migrate an existing collection to compact columns, take a backup,
+then set the threshold to `0` and compact:
+
+```json
+{
+  "op": "set_collection_columnar",
+  "coll": "events",
+  "settings": {"raw_row_threshold_bytes": 0}
+}
+```
+
+**Production recommendation: stop the daemon and use offline compaction**
+(`nonodb-cli compact <data-dir> --db <database> --force`) rather than online
+`compact_collection`. Online compaction of a large raw-row collection can peak
+near the hard memory guard and return `resource_exhausted`: on a 25,940-document
+`openailogs` collection it peaked at ~1.175 GiB `RssAnon` against a ~1.232 GB
+guard. Larger collections or tighter container limits can exceed the guard.
+Online compaction also writes through LMDB COW, so `data.mdb` can temporarily
+grow; offline compaction requires the daemon stopped, shrinks `data.mdb`, and
+reclaims retired segment files immediately. If online compaction cannot be
+avoided, raise container/memory-guard headroom first and monitor `RssAnon`
+while it runs.
+
+After migration, verify before returning the collection to service:
+
+- `get_collection_columnar` reports `raw_bytes` and `raw_rows` of `0`;
+- `nonodb-cli seg verify <data-dir> <collection>` passes;
+- restarted daemon counts, aggregate checksums, and per-ID document contents
+  match the pre-migration values.
+
 The insert path can write a batch as one raw staging bucket so append
 throughput stays close to `standard`; `compact_collection`, automatic
 maintenance, and `nonodb-cli compact` re-encode those buckets with the adaptive

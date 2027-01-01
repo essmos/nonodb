@@ -78,7 +78,11 @@ both single inserts and batches, so large rows follow the compact column
 bucket/segment path instead. Adaptive raw rows and raw staging buckets stay raw
 only while their rows meet the current threshold: compaction migrates any raw
 row whose encoded size is below the current threshold, or all raw rows when the
-threshold is `0`, into compact column buckets/segments.
+threshold is `0`, into compact column buckets/segments. For an existing
+collection, stop the daemon and run offline `nonodb-cli compact` after setting
+the threshold; online `compact_collection` can approach the hard memory guard on
+large raw-row collections. See
+[columnar migration](columnar.md#migrating-existing-raw-rows-to-compact-columns).
 
 The fast path for already-normalized batches (<2048 documents, no TTL, history,
 indexes, search/vector/graph features) encodes borrowed documents directly and
