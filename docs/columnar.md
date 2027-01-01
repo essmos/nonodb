@@ -188,21 +188,24 @@ the LMDB registry, so a crash can leave an orphan file but never a registry
 entry without its bucket; `seg gc` removes unreferenced files.
 
 Operators can verify, repair, collect garbage, or compact one collection while
-the daemon is stopped:
+the daemon is stopped. `seg` accepts a database directory plus the logical
+collection name and fans out over every shard when the collection is sharded:
 
 ```bash
-nonodb-cli seg verify /var/lib/nonodb events
-nonodb-cli seg repair /var/lib/nonodb events
-nonodb-cli seg gc     /var/lib/nonodb events
-nonodb-cli seg compact /var/lib/nonodb events
+nonodb-cli seg verify /var/lib/nonodb/default events
+nonodb-cli seg repair /var/lib/nonodb/default events
+nonodb-cli seg gc     /var/lib/nonodb/default events
+nonodb-cli seg compact /var/lib/nonodb/default events
 ```
 
 `verify` checks sizes, row counts, and CRCs; `repair` drops invalid registry
-entries and re-verifies; `compact` rewrites visible rows into fresh compact
-segment files (folding update overlays and tombstones). It leaves obsolete
-segment files in place until `seg gc` removes files no registry entry
-references, because another reader may still hold an older LMDB snapshot that
-names them.
+entries and re-verifies; `gc` removes files unreferenced by any collection in
+the environment (files of other collections sharing `seg/` are never touched);
+`compact` rewrites visible rows into fresh compact segment files (folding
+update overlays and tombstones). `seg compact` leaves obsolete segment files in
+place until `seg gc` removes them, because another reader may still hold an
+older LMDB snapshot that names them; `nonodb-cli compact` performs the offline
+shard compaction and GC in one pass.
 
 ## Documents and API parity
 
@@ -270,18 +273,22 @@ whose batches landed in row-oriented staging buckets:
 ```
 
 `compact_collection` is an online request accepted by `/v1/exec` (and the
-database-scoped `/v1/exec` route), `nonodb-cli exec`, and the MongoDB wire
-layer. It works for both default sharded columnar collections (one pass per
-shard) and legacy single-environment columnar collections; it requires the
-`admin` scope on the collection. Compaction rewrites visible rows into fresh
-sealed buckets or compact `.seg` files, re-encodes raw/open staging buckets
-with the adaptive column codecs, folds update overlays, and discards tombstones.
-It is serialized with foreground writes on the affected shard and runs with
-the daemon's longer index-build timeout. A sharded collection with a missing or
-failed shard returns the typed shard error, including `partial_commit` when
-some shards already finished (compaction is idempotent and leaves the catalog
-version unchanged). Old `.seg` files remain until `seg gc` runs after readers
-that could name the old registry snapshot have drained.
+database-scoped `/v1/exec` route) and `nonodb-cli exec`. It works for both
+default sharded columnar collections (one pass per shard) and legacy
+single-environment columnar collections; it requires the `admin` scope on the
+collection. Sharded native time-series and field-vault collections reject it
+with typed unsupported errors instead of a generic query error. Compaction
+rewrites visible rows into fresh sealed buckets or compact `.seg` files,
+re-encodes raw/open staging buckets with the adaptive column codecs, folds
+update overlays, and discards tombstones. It is serialized with foreground
+writes on the affected shard and runs with the daemon's longer index-build
+timeout. A sharded collection with a missing or failed shard returns the typed
+shard error, including `partial_commit` when some shards already finished
+(compaction is idempotent and leaves the catalog version unchanged). Obsolete
+`.seg` files are left for GC so an older snapshot can still read them; daemon
+maintenance reclaims unreferenced files after
+`NONODB_COLUMNAR_SEGMENT_GC_GRACE_SECS` (default 3600), and offline
+`nonodb-cli compact` reclaims them immediately.
 
 The insert path can write a batch as one raw staging bucket so append
 throughput stays close to `standard`; `compact_collection`, automatic
@@ -299,11 +306,15 @@ columnar collections. The maintenance thread checks one collection per
 `NONODB_COLUMNAR_MAINTENANCE_INTERVAL_SECS` tick (default 60) and runs at most
 one compaction per tick, skipping when the foreground writer queue is busy or
 a shard lock is unavailable. A sharded collection is eligible when staging
-bytes (`open_bytes`) are at least `NONODB_COLUMNAR_SHARDED_MIN_OPEN_BYTES`
-(default 1048576) or at least 25% of its data bytes, or when pending dirty rows
-(tombstones plus update overlays) reach `NONODB_COLUMNAR_SHARDED_MIN_DIRTY_ROWS`
-(default 1024) or 10% of visible rows. This finalizes migrated collections
-without recompacting a large collection after every single small update.
+bytes are at least `NONODB_COLUMNAR_SHARDED_MIN_OPEN_BYTES` (default 1048576)
+or at least 25% of its data bytes, or when pending dirty rows (tombstones plus
+update overlays) reach `NONODB_COLUMNAR_SHARDED_MIN_DIRTY_ROWS` (default 1024)
+or 10% of visible rows. Staging bytes are `open_bytes` minus `raw_bytes`:
+adaptive raw rows (encoded at ≥32 KiB) stay in the raw layout by design and do
+not keep a collection eligible every tick. Root-store columnar collections use
+the same eligibility thresholds and cursor rotation. This finalizes migrated
+collections without recompacting a large collection after every single small
+update.
 
 Replication carries collection creation with profile and settings, every
 insert/update/delete, TTL changes, and `columnar_settings` operations. Replica
@@ -481,7 +492,9 @@ parallel.
   and compaction stay outside the request visibility path and backpressure is
   bounded by the single writer. The thresholds are
   `NONODB_COLUMNAR_SHARDED_MIN_OPEN_BYTES` (default 1048576) and
-  `NONODB_COLUMNAR_SHARDED_MIN_DIRTY_ROWS` (default 1024).
+  `NONODB_COLUMNAR_SHARDED_MIN_DIRTY_ROWS` (default 1024). Obsolete `.seg`
+  files are reclaimed online after `NONODB_COLUMNAR_SEGMENT_GC_GRACE_SECS`
+  (default 3600); `seg gc` remains the immediate offline path.
 - Index definitions and graph/search sidecars consume additional space and are
   included in `storage_stats`. Columnar stats also report `id_bytes` (locator
   map), `logical_bytes` (encoded bucket payload plus id-map values), and

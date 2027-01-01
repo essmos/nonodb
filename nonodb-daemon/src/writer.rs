@@ -1918,12 +1918,8 @@ fn execute(
             Ok(json!({ "pruned": deleted }))
         }
         WriteReq::MaintainColumnar { coll } => {
-            let Some(settings) = store.columnar_settings(coll)? else {
-                return Ok(json!({ "buckets": 0 }));
-            };
-            let buckets =
-                nonodb_core::columnar::reencode_compact(wtxn, store.env(), coll, &settings)?;
-            Ok(json!({ "buckets": buckets }))
+            let rows = store.compact_columnar_in(wtxn, coll)?;
+            Ok(json!({ "coll": coll, "rows": rows }))
         }
         WriteReq::CompactCollection { coll } => {
             let rows = store.compact_columnar_in(wtxn, coll)?;

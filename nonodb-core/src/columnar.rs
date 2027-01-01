@@ -4321,14 +4321,20 @@ impl SegmentCompactSink<'_> {
 /// segment files are written and fsynced before the LMDB registry is swapped in
 /// a single write transaction, so a crash or rollback leaves the previous state
 /// readable and only leaves unreferenced files for `gc_segment_orphans`.
-/// The obsolete segment files are returned for deletion after the caller
-/// commits.
+/// The obsolete segment files are returned for later GC (`gc_segment_orphans`);
+/// they are not unlinked here because a concurrent reader may still hold an
+/// older LMDB snapshot naming the old registry.
 pub fn compact_segments(
     wtxn: &mut RwTxn<'_>,
     env: &Env,
     name: &str,
     settings: &Settings,
 ) -> Result<Vec<std::path::PathBuf>> {
+    // Compaction renumbers buckets and replaces the open tail. Drop every
+    // process-local cache that could still point at pre-compaction locators
+    // before reading and again after the registry swap.
+    clear_decoded_bucket_cache();
+    clear_cached_open_tail(env, name);
     let Some(db) = env.open_database::<Bytes, Bytes>(wtxn, Some(&db_name(name)))? else {
         return Ok(Vec::new());
     };
@@ -4587,6 +4593,8 @@ pub fn compact_segments(
         mark_missing_collection(unraw_collections(), env, name);
     }
     mark_sealed(env, name);
+    clear_decoded_bucket_cache();
+    clear_cached_open_tail(env, name);
     clear_segment_reader_cache();
     failpoint("compact_after_rebuild")?;
     Ok(old_paths)
@@ -4607,7 +4615,23 @@ pub fn verify_segments(rtxn: &RoTxn<'_>, env: &Env, name: &str) -> Result<usize>
     Ok(verified)
 }
 
+/// Removes segment files not registered by any columnar collection in this
+/// environment. The `seg/` directory is shared by every collection, so the GC
+/// must build its live set from all names in `META_DB`, not only `name`.
 pub fn gc_segment_orphans(wtxn: &mut RwTxn<'_>, env: &Env, name: &str) -> Result<usize> {
+    gc_segment_orphans_older_than(wtxn, env, name, std::time::Duration::ZERO)
+}
+
+/// Like [`gc_segment_orphans`] but only unlinks unreferenced files whose mtime
+/// is at least `min_age` old. Online daemon maintenance uses a grace period so
+/// a reader holding an older LMDB snapshot can still open files named by the
+/// pre-compaction registry.
+pub fn gc_segment_orphans_older_than(
+    wtxn: &mut RwTxn<'_>,
+    env: &Env,
+    name: &str,
+    min_age: std::time::Duration,
+) -> Result<usize> {
     let Some(db) = env.open_database::<Bytes, Bytes>(wtxn, Some(&db_name(name)))? else {
         return Ok(0);
     };
@@ -4622,11 +4646,41 @@ pub fn gc_segment_orphans(wtxn: &mut RwTxn<'_>, env: &Env, name: &str) -> Result
             missing.push(key.to_vec());
         }
     }
+    // Include every other collection's registry in the same environment. A
+    // collection dropped from META_DB can no longer own a live registry.
+    let mut other_names = Vec::new();
+    if let Some(meta) = env.open_database::<Bytes, Bytes>(&*wtxn, Some(crate::store::META_DB))? {
+        for item in meta.iter(&*wtxn)? {
+            let (key, _) = item?;
+            if let Ok(text) = std::str::from_utf8(key) {
+                if let Some(candidate) = text.strip_prefix("collection:") {
+                    if candidate != name {
+                        other_names.push(candidate.to_string());
+                    }
+                }
+            }
+        }
+    }
+    other_names.sort();
+    other_names.dedup();
+    for other in other_names {
+        let Some(other_db) = env.open_database::<Bytes, Bytes>(&*wtxn, Some(&db_name(&other)))?
+        else {
+            continue;
+        };
+        for item in other_db.prefix_iter(&*wtxn, &[KEY_SEG][..])? {
+            let (_, raw) = item?;
+            let record: SegmentRecord = bincode::deserialize(raw)
+                .map_err(|error| Error::Query(format!("segment registry: {error}")))?;
+            registered.insert(record.path);
+        }
+    }
     let mut dropped = missing.len();
     for key in missing {
         stats_delete(&db, &mut *wtxn, &key)?;
     }
     let seg_dir = env.path().join("seg");
+    let now = std::time::SystemTime::now();
     if let Ok(entries) = std::fs::read_dir(&seg_dir) {
         for entry in entries.flatten() {
             let path = entry.path();
@@ -4637,10 +4691,21 @@ pub fn gc_segment_orphans(wtxn: &mut RwTxn<'_>, env: &Env, name: &str) -> Result
                 .strip_prefix(env.path())
                 .map(|value| value.to_string_lossy().replace('\\', "/"))
                 .unwrap_or_default();
-            if !registered.contains(&relative) {
-                let _ = std::fs::remove_file(&path);
-                dropped = dropped.saturating_add(1);
+            if registered.contains(&relative) {
+                continue;
             }
+            if !min_age.is_zero() {
+                let old_enough = std::fs::metadata(&path)
+                    .and_then(|meta| meta.modified())
+                    .ok()
+                    .and_then(|modified| now.duration_since(modified).ok())
+                    .is_some_and(|age| age >= min_age);
+                if !old_enough {
+                    continue;
+                }
+            }
+            let _ = std::fs::remove_file(&path);
+            dropped = dropped.saturating_add(1);
         }
     }
     Ok(dropped)
@@ -12999,6 +13064,22 @@ pub fn overlay_count(rtxn: &RoTxn<'_>, env: &Env, name: &str) -> Result<u64> {
     Ok(count)
 }
 
+/// Bytes occupied by large raw-row documents (`KEY_RAW_DOC`). `Stats::open_bytes`
+/// includes these rows for storage accounting, but maintenance must not treat
+/// them as temporary staging: compaction intentionally keeps them in the raw
+/// layout and rewriting them again would loop every tick.
+pub fn raw_doc_bytes(rtxn: &RoTxn<'_>, env: &Env, name: &str) -> Result<u64> {
+    let Some(db) = open_db(rtxn, env, name)? else {
+        return Ok(0);
+    };
+    let mut bytes = 0u64;
+    for item in db.prefix_iter(rtxn, &[KEY_RAW_DOC][..])? {
+        let (_, value) = item?;
+        bytes = bytes.saturating_add(value.len() as u64);
+    }
+    Ok(bytes)
+}
+
 /// Returns whether a full compaction is needed to remove tombstones or
 /// update overlays. Append-only collections can use bounded re-encoding.
 pub fn needs_full_compact(wtxn: &RwTxn<'_>, env: &Env, name: &str) -> Result<bool> {
@@ -13788,6 +13869,60 @@ mod tests {
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decode_bucket(&payload)));
             assert!(result.is_ok(), "decoder panicked on mutated bucket");
         }
+    }
+
+    #[test]
+    fn segment_compaction_invalidates_process_caches_for_same_collection() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let settings = Settings {
+            bucket_max_docs: 32,
+            ..Default::default()
+        };
+        let coll = store.create_columnar_collection("docs", &settings).unwrap();
+        let batch: Vec<Value> = (0..200)
+            .map(|index| {
+                json!({
+                    "_id": format!("doc-{index:04}"),
+                    "g": format!("g{}", index % 3),
+                    "v": index,
+                })
+            })
+            .collect();
+        let mut wtxn = store.write_txn().unwrap();
+        coll.insert_many_txn(&mut wtxn, &batch).unwrap();
+        wtxn.commit().unwrap();
+        // Populate the decoded bucket cache and open-tail cache from a read
+        // before compaction renumbers buckets.
+        assert_eq!(coll.find_by_key("doc-0001").unwrap().unwrap()["v"], 1);
+        store.seal_columnar("docs").unwrap();
+        assert_eq!(coll.find_by_key("doc-0002").unwrap().unwrap()["v"], 2);
+        coll.update(
+            &json!({"_id": "doc-0001"}),
+            &json!({"$set": {"v": 1001}}),
+            false,
+        )
+        .unwrap();
+        coll.delete(&json!({"_id": "doc-0002"}), false).unwrap();
+        store.compact_columnar("docs").unwrap();
+        // Reads after compaction must use the new locators, not stale cached
+        // rows or an old open-tail pointer.
+        assert_eq!(coll.find_by_key("doc-0001").unwrap().unwrap()["v"], 1001);
+        assert!(coll.find_by_key("doc-0002").unwrap().is_none());
+        assert_eq!(coll.find_by_key("doc-0199").unwrap().unwrap()["v"], 199);
+        let updated = coll
+            .update(
+                &json!({"_id": "doc-0001"}),
+                &json!({"$set": {"v": 2002}}),
+                false,
+            )
+            .unwrap();
+        assert_eq!(updated, 1);
+        assert_eq!(coll.find_by_key("doc-0001").unwrap().unwrap()["v"], 2002);
+        coll.insert_one(json!({"_id": "doc-new", "v": 3003}))
+            .unwrap();
+        assert_eq!(coll.find_by_key("doc-new").unwrap().unwrap()["v"], 3003);
+        assert_eq!(coll.count(&json!({})).unwrap(), 200);
     }
 
     #[test]

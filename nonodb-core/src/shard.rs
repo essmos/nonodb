@@ -1393,6 +1393,9 @@ pub struct ShardedCompactionStats {
     pub rows: u64,
     pub data_bytes: u64,
     pub open_bytes: u64,
+    /// Portion of `open_bytes` held by adaptive large raw rows, which are not
+    /// temporary staging and must not trigger repeated compaction.
+    pub raw_bytes: u64,
     pub sealed_bytes: u64,
     pub deletes: u64,
     pub overlays: u64,
@@ -2783,6 +2786,9 @@ impl ShardedCollection {
             total.rows = total.rows.saturating_add(stats.rows);
             total.data_bytes = total.data_bytes.saturating_add(stats.data_bytes);
             total.open_bytes = total.open_bytes.saturating_add(stats.open_bytes);
+            total.raw_bytes = total
+                .raw_bytes
+                .saturating_add(store.columnar_raw_bytes(name)?);
             total.sealed_bytes = total.sealed_bytes.saturating_add(stats.sealed_bytes);
             total.deletes = total.deletes.saturating_add(stats.deletes);
             total.overlays = total
@@ -4594,6 +4600,32 @@ impl ShardedCollection {
             "compact",
             "safe to retry: compaction is idempotent and leaves the catalog version unchanged",
             |shard| self.stores[shard].compact_columnar(name),
+            |total: &mut usize, count| *total = total.saturating_add(count),
+        )
+    }
+
+    /// Verifies the segment files of every shard.
+    pub fn verify_segment_files(&self) -> Result<usize> {
+        self.validate()?;
+        let name = &self.catalog.collection;
+        self.fan_out_maintenance(
+            "verify_segments",
+            "read-only verification is safe to retry",
+            |shard| self.stores[shard].verify_columnar_segments(name),
+            |total: &mut usize, count| *total = total.saturating_add(count),
+        )
+    }
+
+    /// Reclaims unreferenced segment files and missing registry entries on
+    /// every shard. `min_age` protects readers that still hold an older LMDB
+    /// registry snapshot.
+    pub fn gc_segment_files_older_than(&self, min_age: std::time::Duration) -> Result<usize> {
+        self.validate()?;
+        let name = &self.catalog.collection;
+        self.fan_out_maintenance(
+            "gc_segments",
+            "safe to retry: segment GC only removes unreferenced files",
+            |shard| self.stores[shard].gc_columnar_segments_older_than(name, min_age),
             |total: &mut usize, count| *total = total.saturating_add(count),
         )
     }

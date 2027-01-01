@@ -3151,6 +3151,47 @@ fn seg_cmd(args: &[String]) -> Result<(), String> {
     let collection = args
         .get(2)
         .ok_or("usage: nonodb-cli seg <verify|repair|gc|compact> <data-dir> <collection>")?;
+    if matches!(action, "verify" | "repair" | "gc" | "compact")
+        && data.join(collection).join("catalog.json").is_file()
+    {
+        // A database directory can own a logical sharded collection. Its
+        // segment environments live under <collection>/shard-NNNN, not the
+        // database's own data.mdb, so fan out through the coordinator.
+        let sharded = nonodb_core::shard::ShardedCollection::open(&data, collection)
+            .map_err(|error| format!("open sharded collection {collection}: {error}"))?;
+        let shards = sharded.shard_count();
+        match action {
+            "verify" => {
+                let entries = sharded
+                    .verify_segment_files()
+                    .map_err(|error| error.to_string())?;
+                println!("segments verified: {entries} buckets across {shards} shards");
+            }
+            "repair" => {
+                let dropped = sharded
+                    .gc_segment_files_older_than(std::time::Duration::ZERO)
+                    .map_err(|error| error.to_string())?;
+                let entries = sharded
+                    .verify_segment_files()
+                    .map_err(|error| error.to_string())?;
+                println!(
+                    "segment repair dropped: {dropped}; verified: {entries} buckets across {shards} shards"
+                );
+            }
+            "gc" => {
+                let dropped = sharded
+                    .gc_segment_files_older_than(std::time::Duration::ZERO)
+                    .map_err(|error| error.to_string())?;
+                println!("segment gc dropped: {dropped} across {shards} shards");
+            }
+            "compact" => {
+                let rows = sharded.compact().map_err(|error| error.to_string())?;
+                println!("segment compact rows: {rows} across {shards} shards");
+            }
+            _ => unreachable!(),
+        }
+        return Ok(());
+    }
     let store = nonodb_core::Store::open(&data).map_err(|error| error.to_string())?;
     match action {
         "verify" => {
@@ -3381,6 +3422,18 @@ fn compact_sharded_collection(database: &Path, name: &str) -> Result<(), String>
             layout.extra_shards, catalog.version
         ));
     }
+    if catalog.is_native_timeseries() || catalog.is_field_vault() {
+        let kind = if catalog.is_native_timeseries() {
+            "time-series"
+        } else {
+            "field-vault"
+        };
+        println!(
+            "sharded compact: {}/{name} skipped ({kind} collection; columnar compaction does not apply)",
+            database.display()
+        );
+        return Ok(());
+    }
     let sharded = nonodb_core::shard::ShardedCollection::open(database, name)
         .map_err(|error| format!("open sharded collection {name}: {error}"))?;
     let version = sharded.catalog_version();
@@ -3389,6 +3442,11 @@ fn compact_sharded_collection(database: &Path, name: &str) -> Result<(), String>
         .count(&json!({}))
         .map_err(|error| error.to_string())?;
     sharded.compact().map_err(|error| error.to_string())?;
+    // Offline compaction has no concurrent readers; reclaim the retired
+    // segment files now instead of leaving them for a later online GC.
+    sharded
+        .gc_segment_files_older_than(std::time::Duration::ZERO)
+        .map_err(|error| error.to_string())?;
     if sharded.catalog_version() != version {
         return Err(format!(
             "catalog_mismatch collection={name} expected_version={version} actual_version={} after compact",

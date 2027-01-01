@@ -182,6 +182,75 @@ fn segment_compaction_rewrites_only_segment_files() {
 }
 
 #[test]
+fn segment_gc_for_one_collection_keeps_another_collections_live_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let settings = Settings {
+        storage: Storage::Segment,
+        ..Settings::default()
+    };
+    for name in ["docs", "other"] {
+        let coll = store.create_columnar_collection(name, &settings).unwrap();
+        for index in 0..80 {
+            coll.insert_one(json!({"_id": format!("{name}-{index}"), "v": index}))
+                .unwrap();
+        }
+        store.compact_columnar(name).unwrap();
+    }
+    let seg_dir = dir.path().join("seg");
+    let before: Vec<_> = std::fs::read_dir(&seg_dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert!(
+        before.len() >= 2,
+        "expected segment files for both collections: {before:?}"
+    );
+    let orphan = seg_dir.join("999999-orphan.seg");
+    std::fs::write(&orphan, b"orphan").unwrap();
+    store.gc_columnar_segments("docs").unwrap();
+    assert!(!orphan.exists(), "orphan file was not removed");
+    for path in &before {
+        assert!(
+            path.exists(),
+            "GC of docs removed another collection's file: {path:?}"
+        );
+    }
+    let other = store.collection("other").unwrap();
+    assert_eq!(other.count(&json!({})).unwrap(), 80);
+    assert_eq!(other.find_by_key("other-79").unwrap().unwrap()["v"], 79);
+    let docs = store.collection("docs").unwrap();
+    assert_eq!(docs.count(&json!({})).unwrap(), 80);
+}
+
+#[test]
+fn segment_gc_grace_keeps_recent_unreferenced_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let settings = Settings {
+        storage: Storage::Segment,
+        ..Settings::default()
+    };
+    let coll = store.create_columnar_collection("docs", &settings).unwrap();
+    coll.insert_one(json!({"_id": "a", "v": 1})).unwrap();
+    store.seal_columnar("docs").unwrap();
+    let orphan = dir.path().join("seg/recent-orphan.seg");
+    std::fs::write(&orphan, b"orphan").unwrap();
+    let kept = store
+        .gc_columnar_segments_older_than("docs", std::time::Duration::from_secs(3600))
+        .unwrap();
+    assert_eq!(kept, 0);
+    assert!(
+        orphan.exists(),
+        "recent unreferenced file was removed inside grace"
+    );
+    store
+        .gc_columnar_segments_older_than("docs", std::time::Duration::ZERO)
+        .unwrap();
+    assert!(!orphan.exists());
+}
+
+#[test]
 fn segment_compaction_preserves_indexes_history_and_large_rows() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path()).unwrap();

@@ -2504,11 +2504,24 @@ impl Store {
         crate::columnar::verify_segments(&rtxn, &self.env, name)
     }
 
-    /// Drops registry entries whose segment file is missing. Returns the number
-    /// of dropped entries; data is not silently reconstructed.
+    /// Drops registry entries whose segment file is missing and unlinks
+    /// unreferenced `.seg` files. Returns the number of dropped entries/files;
+    /// data is not silently reconstructed.
     pub fn gc_columnar_segments(&self, name: &str) -> Result<usize> {
+        self.gc_columnar_segments_older_than(name, std::time::Duration::ZERO)
+    }
+
+    /// Like [`Store::gc_columnar_segments`] but only unlinks unreferenced files
+    /// at least `min_age` old, so online maintenance does not break a reader
+    /// that still holds an older LMDB snapshot.
+    pub fn gc_columnar_segments_older_than(
+        &self,
+        name: &str,
+        min_age: std::time::Duration,
+    ) -> Result<usize> {
         let mut wtxn = self.write_txn()?;
-        let dropped = crate::columnar::gc_segment_orphans(&mut wtxn, &self.env, name)?;
+        let dropped =
+            crate::columnar::gc_segment_orphans_older_than(&mut wtxn, &self.env, name, min_age)?;
         wtxn.commit()?;
         Ok(dropped)
     }
@@ -2902,6 +2915,14 @@ impl Store {
         let count = crate::columnar::overlay_count(&rtxn, self.env(), name)?;
         rtxn.commit()?;
         Ok(count)
+    }
+
+    /// Bytes of large raw-row documents kept in the adaptive raw layout.
+    pub fn columnar_raw_bytes(&self, name: &str) -> Result<u64> {
+        let rtxn = self.read_txn()?;
+        let bytes = crate::columnar::raw_doc_bytes(&rtxn, self.env(), name)?;
+        rtxn.commit()?;
+        Ok(bytes)
     }
 
     /// Replaces the bucket settings of a time-series collection.

@@ -3513,7 +3513,34 @@ fn try_execute_inner(
     }
     if let Request::CompactCollection { .. } = req {
         let collection = cached_sharded(store.env().path(), coll)?;
-        let version = collection.catalog_version();
+        let catalog = collection.catalog();
+        if catalog.is_field_vault() {
+            return Err(ApiError::new(
+                "unsupported_encrypted_operation",
+                "sharded vault: `compact_collection` is not supported for a vault collection"
+                    .to_string(),
+            )
+            .with_details(json!({
+                "operation": "compact_collection",
+                "profile": "vault",
+                "sharded": true,
+                "catalog_version": catalog.version,
+            })));
+        }
+        if catalog.is_native_timeseries() {
+            return Err(ApiError::new(
+                "unsupported_operation",
+                "sharded native time-series: `compact_collection` is not supported; use `retain_timeseries` or time-series settings instead".to_string(),
+            )
+            .with_details(json!({
+                "operation": "compact_collection",
+                "profile": "timeseries",
+                "sharded": true,
+                "reason": "timeseries_compaction_unsupported",
+                "catalog_version": catalog.version,
+            })));
+        }
+        let version = catalog.version;
         let rows = collection.compact()?;
         return Ok(Some(json!({
             "coll": coll,
@@ -5863,6 +5890,36 @@ mod tests {
         assert_eq!(
             collection.find_by_key("ev-0123").unwrap().unwrap()["v"],
             json!(123)
+        );
+    }
+
+    #[test]
+    fn sharded_compact_collection_rejects_native_timeseries_with_typed_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let plan = ValidatedShardedCreate {
+            shards: 2,
+            shard_key: ShardKey::Hash,
+            map_size: 64 * 1024 * 1024,
+            profile: CollectionProfile::TimeSeries,
+            timeseries: Some(nonodb_core::timeseries::Settings {
+                time_field: "ts".into(),
+                meta_field: Some("device".into()),
+                ..Default::default()
+            }),
+            encryption: None,
+        };
+        create_sharded(&store, "readings", &plan, Default::default()).unwrap();
+        let compact: Request = serde_json::from_value(json!({
+            "op": "compact_collection", "coll": "readings"
+        }))
+        .unwrap();
+        let error = try_execute(&store, &compact, None).unwrap_err();
+        assert_eq!(error.code, "unsupported_operation");
+        assert!(error.message.contains("time-series"), "{}", error.message);
+        assert_eq!(
+            error.details.as_ref().and_then(|d| d.get("reason")),
+            Some(&json!("timeseries_compaction_unsupported"))
         );
     }
 
