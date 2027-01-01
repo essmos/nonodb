@@ -84,24 +84,46 @@ fn allocator_config_and_trim_child() {
     if std::env::var_os("NONODB_ALLOCATOR_CHILD").is_none() {
         return;
     }
-    let config = nonodb_core::memory::configure_allocator();
-    assert_eq!(config.arena_max, Some(64));
-    assert_eq!(config.mmap_threshold_bytes, Some(1024 * 1024));
+    let setup = nonodb_core::memory::configure_allocator();
+    assert_eq!(setup.config.arena_max, Some(64));
+    assert_eq!(setup.config.mmap_threshold_bytes, Some(1024 * 1024));
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    assert_trim_returns_freed_heap();
+    {
+        assert!(setup.supported);
+        assert!(setup.applied, "requested mallopt options should apply");
+        assert_trim_returns_freed_heap();
+    }
     #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
-    assert!(!nonodb_core::memory::trim_allocator());
+    {
+        assert!(!setup.supported);
+        assert!(
+            !setup.applied,
+            "requested tuning cannot be applied on a non-glibc target"
+        );
+        assert!(!nonodb_core::memory::trim_allocator());
+    }
 }
 
 #[test]
 fn allocator_trim_returns_freed_heap_or_noop() {
     let exe = std::env::current_exe().unwrap();
-    let status = Command::new(exe)
+    let output = Command::new(exe)
         .args(["--exact", "allocator_config_and_trim_child", "--nocapture"])
         .env("NONODB_ALLOCATOR_CHILD", "1")
         .env("NONODB_MEMORY_ARENA_MAX", "64")
         .env("NONODB_MEMORY_MMAP_THRESHOLD", "1M")
-        .status()
+        .output()
         .unwrap();
-    assert!(status.success(), "allocator child failed with {status}");
+    assert!(
+        output.status.success(),
+        "allocator child failed: {}\nstdout:\n{}\nstderr:\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("1 passed; 0 failed"),
+        "child test filter did not run exactly one test:\n{stdout}"
+    );
 }

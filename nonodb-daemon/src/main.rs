@@ -361,14 +361,28 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 async fn run_async(
-    allocator: nonodb_core::memory::AllocatorConfig,
+    allocator: nonodb_core::memory::AllocatorSetup,
 ) -> Result<(), Box<dyn std::error::Error>> {
     init_tracing();
-    tracing::debug!(
-        arena_max = ?allocator.arena_max,
-        mmap_threshold_bytes = ?allocator.mmap_threshold_bytes,
-        "process allocator configured"
-    );
+    if allocator.config.requested() && !allocator.applied {
+        tracing::warn!(
+            arena_max = ?allocator.config.arena_max,
+            mmap_threshold_bytes = ?allocator.config.mmap_threshold_bytes,
+            supported = allocator.supported,
+            "allocator tuning requested but not applied; continuing with allocator defaults"
+        );
+    } else if allocator.config.requested() {
+        tracing::debug!(
+            arena_max = ?allocator.config.arena_max,
+            mmap_threshold_bytes = ?allocator.config.mmap_threshold_bytes,
+            "process allocator tuning applied"
+        );
+    } else {
+        tracing::debug!(
+            supported = allocator.supported,
+            "no optional allocator tuning requested"
+        );
+    }
     if let Ok(profile) = std::env::var("NONODB_PROFILE") {
         if !profile.is_empty() {
             tracing::info!(profile, "deployment profile active");

@@ -68,10 +68,10 @@ secrets.
 | `NONODB_MEMORY_SOFT_RATIO` | `0.75` | Soft pressure threshold as a fraction of the memory budget |
 | `NONODB_MEMORY_HARD_RATIO` | `0.90` | Hard threshold; read operations return `resource_exhausted` above it |
 | `NONODB_MEMORY_WATCHDOG_MS` | `250` | Memory pressure sampling interval |
-| `NONODB_MEMORY_TRIM_MS` | `1000` | Minimum interval between watchdog `malloc_trim(0)` calls when anonymous RSS is above the soft limit or more than 32 MiB above startup; `0` disables; glibc/Linux only (no-op elsewhere) |
+| `NONODB_MEMORY_TRIM_MS` | `1000` | Minimum interval between watchdog `malloc_trim(0)` calls when anonymous RSS is at/above the soft limit or at least 32 MiB above the startup baseline; repeated no-progress trims back off up to 60 s and re-baseline; `0` disables; glibc/Linux only (no-op elsewhere); still runs when `NONODB_MEMORY_DISABLE` is set |
 | `NONODB_MEMORY_ARENA_MAX` | unset | Optional startup `mallopt(M_ARENA_MAX, N)`; leave unset unless tuned, because low caps increase allocator lock contention under concurrent reads; glibc/Linux only |
-| `NONODB_MEMORY_MMAP_THRESHOLD` | unset | Optional startup `mallopt(M_MMAP_THRESHOLD, bytes)` (64 KiB–32 MiB, suffixes accepted); glibc/Linux only |
-| `NONODB_MEMORY_DISABLE` | unset | Disable the process memory budget and pressure checks |
+| `NONODB_MEMORY_MMAP_THRESHOLD` | unset | Optional startup `mallopt(M_MMAP_THRESHOLD, bytes)` (64 KiB–32 MiB, 16 MiB max on 32-bit; suffixes accepted); glibc/Linux only |
+| `NONODB_MEMORY_DISABLE` | unset | Disable the process memory budget and pressure checks (allocator trimming still runs unless `NONODB_MEMORY_TRIM_MS=0`) |
 | `NONODB_SCAN_WORKERS` | min(CPUs, 16) | Workers for parallel full scans/sorts; capped at 256 |
 | `NONODB_BACKFILL_WORKERS` | min(CPUs, 16) | Workers for index/text/fuzzy/vector backfill parsing; capped at 256 |
 | `NONODB_AGGREGATE_WORKERS` | min(CPUs, 16) | Workers for parallel order-independent `$group`; capped at 256 |
@@ -1216,14 +1216,21 @@ restart drops process RSS to a few MB; the OS may keep pages cached.
 - glibc keeps freed heap chunks in per-thread arenas. The daemon does not cap
   glibc arenas by default (low caps such as `M_ARENA_MAX=4` or `8` serialize
   allocations and caused 30-second request timeouts under 32 concurrent
-  time-series `find` queries). Instead, the memory watchdog calls
-  `malloc_trim(0)` at most once per `NONODB_MEMORY_TRIM_MS` (default 1000 ms)
-  when anonymous RSS is at/above the soft limit or more than 32 MiB above its
-  startup baseline, then re-samples so the guard sees the returned pages. The
-  trim runs only on the watchdog thread, holds no database/cache locks, and is
-  a no-op on non-glibc platforms. Operators who want to pin `mallopt` values
-  can set `NONODB_MEMORY_ARENA_MAX`/`NONODB_MEMORY_MMAP_THRESHOLD`; benchmark
-  them with the production workload before changing defaults.
+  time-series `find` queries). Instead, the watchdog takes a synchronous RSS
+  baseline at startup and calls `malloc_trim(0)` at most once per
+  `NONODB_MEMORY_TRIM_MS` (default 1000 ms) when anonymous RSS is at/above the
+  soft limit or at least 32 MiB above its baseline, then re-samples so the
+  guard sees the returned pages. Attempts and successful trims are counted
+  separately; repeated no-progress trims (no pages released or less than
+  1 MiB returned) back off exponentially up to 60 s and re-baseline to the
+  stabilized RSS so a legitimately steady heap is not walked every interval.
+  The trim runs only on the watchdog thread, holds no database/cache locks, is
+  a no-op on non-glibc platforms, and continues when `NONODB_MEMORY_DISABLE=1`
+  (set `NONODB_MEMORY_TRIM_MS=0` to disable trimming as well). Operators who
+  want to pin `mallopt` values can set
+  `NONODB_MEMORY_ARENA_MAX`/`NONODB_MEMORY_MMAP_THRESHOLD`; startup logs a
+  warning if a requested `mallopt` is unsupported or fails. Benchmark those
+  knobs with the production workload before changing defaults.
 
 ## Timeouts and long operations
 

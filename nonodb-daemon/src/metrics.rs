@@ -773,6 +773,7 @@ pub fn snapshot() -> Value {
         "soft_limit_bytes": memory.config.soft_limit(),
         "hard_limit_bytes": memory.config.hard_limit(),
         "trim_count": memory.trim_count(),
+        "trim_attempts": memory.trim_attempt_count(),
         "trim_interval_ms": memory.config.trim_interval_ms,
     });
     json!({
@@ -2677,6 +2678,18 @@ mod tests {
         let snapshot = snapshot();
         assert!(snapshot["memory"]["pressure"].is_number());
         assert!(snapshot["memory"]["hard_limit_bytes"].as_u64().unwrap() > 0);
+        assert!(
+            snapshot["memory"]["trim_count"].is_u64(),
+            "memory metrics must expose trim_count"
+        );
+        assert!(
+            snapshot["memory"]["trim_attempts"].is_u64(),
+            "memory metrics must expose trim_attempts"
+        );
+        assert!(
+            snapshot["memory"]["trim_interval_ms"].is_u64(),
+            "memory metrics must expose trim_interval_ms"
+        );
     }
 
     #[test]
