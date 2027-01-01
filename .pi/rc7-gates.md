@@ -25,8 +25,8 @@ Branch: `release/0.39` (rc.6 + CLI hidden-dir fix). Host date: 2027-01-01 UTC.
 
 ## Published gates (filled after workflows)
 
-- Release workflow `v0.39.0-rc.7`: TBD (4 archives + 4 sha256).
-- Docker image `v0.39.0-rc.7`: TBD.
-- CI main after merge: TBD.
-- LiveAPISec main after merge: TBD.
-- Issue #56 comment/close after successful publication.
+- Release workflow `v0.39.0-rc.7` (53158764290): PASS — `v0.39.0-rc.7 - CI-clean re-release of rc.6` published 2027-01-01; 4 archives + 4 sha256 assets verified.
+- Docker image `v0.39.0-rc.7` (53158764271): in_progress at gates update.
+- CI main `168995d` (53158770021): PASS (Build and test, MongoDB compatibility, Check macos-15, Check windows-latest, Build GUI).
+- LiveAPISec main `168995d` (53160496631): FAILED — configuration check passed, External API scan failed with `Unauthorized: API key expired` (external secret `LIVEAPISEC_API_KEY`; no code change involved). Recorded in release body; renew the secret and re-run.
+- Issue #56 commented and closed after rc.7 publication.
