@@ -74,8 +74,9 @@ v0.39 prerelease changes, including v0.39.0-rc.8 memory-watchdog trimming.
   `pipelineruns` indexes 250,712,064 -> 166,580,224 B (-33.6%), `openailogs`
   indexes 21,000,192 -> 10,891,264 B (-48.1%), all indexes 304,660,480 ->
   199,622,656 B (-34.5%); collection records were unchanged. Steady-state query
-  latency was unchanged (sub-ms p50/p95 for the benchmarked queries); `find`
-  with projection equality over `limit(1000)` improved p50 3.412 -> 2.239 ms.
+  latency was unchanged (sub-ms p50/p95 for steady-state point/range benchmark
+  queries, excluding the 1000-document `find`, which is a few ms); `find` with
+  projection equality over `limit(1000)` improved p50 3.412 -> 2.239 ms.
   Cold first-query bucket-cache time (~9 s `pipelineruns` / ~2.4 s
   `openailogs`) was unchanged and is a pre-existing limitation.
 

@@ -61,8 +61,9 @@ and all earlier v0.39 prerelease changes.
   indexes from 250,712,064 to 166,580,224 B (-33.6%), `openailogs` indexes from
   21,000,192 to 10,891,264 B (-48.1%), and all indexes from 304,660,480 to
   199,622,656 B (-34.5%). Collection records were unchanged. Steady-state query
-  latency was unchanged (sub-ms p50/p95 for the benchmarked queries); `find`
-  with projection equality over `limit(1000)` improved p50 3.412 -> 2.239 ms.
+  latency was unchanged (sub-ms p50/p95 for steady-state point/range benchmark
+  queries, excluding the 1000-document `find`, which is a few ms); `find` with
+  projection equality over `limit(1000)` improved p50 3.412 -> 2.239 ms.
   Cold first-query bucket cache time (~9 s `pipelineruns` / ~2.4 s
   `openailogs`) was unchanged and is pre-existing. No production migration or
   deploy was performed.
@@ -179,8 +180,9 @@ record in `.pi/rc10-gates.md`):
   migration): `pipelineruns` indexes 250,712,064 -> 166,580,224 B (-33.6%),
   `openailogs` indexes 21,000,192 -> 10,891,264 B (-48.1%), all indexes
   304,660,480 -> 199,622,656 B (-34.5%); records unchanged; steady-state query
-  p50/p95 unchanged sub-ms; `find` projection equality `limit(1000)` p50 3.412
-  -> 2.239 ms; cold first-query bucket cache ~9 s / ~2.4 s unchanged
+  p50/p95 unchanged and sub-ms for steady-state point/range queries (excluding
+  the 1000-document `find`, a few ms); `find` projection equality `limit(1000)`
+  p50 3.412 -> 2.239 ms; cold first-query bucket cache ~9 s / ~2.4 s unchanged
   (pre-existing).
 - Cross-target builds (musl, macOS, Windows) are NOT_RUN locally; covered by
   the release/CI matrix after tag push.

@@ -10,9 +10,8 @@
 - Host date: 2027-01-02 UTC (`date -u` at verification: 13:22:45 UTC).
 - Toolchain: `rustc 1.100.1 (20ddd0171 2026-11-25)`, `cargo 1.100.1
   (3acc79c0c 2026-11-05)`, Python 3.13.5, Node v22.23.5.
-- Release-prep commit: TBD at file-write time (this file is staged/committed by
-  `release: prepare v0.39.0-rc.10 (versions, CHANGELOG, notes, gates)`; record
-  its hash in the post-publication gate update).
+- Release-prep commit: `795eadc` (`release: prepare v0.39.0-rc.10 (versions,
+  CHANGELOG, notes, gates)`), which staged/committed this file.
 - Tag/push/deploy: NOT performed by release prep; orchestrator performs after
   review. Nothing pushed, tagged, released, deployed, or migrated in prep.
 
@@ -62,9 +61,11 @@
 `nonodb-client`, `nonodb-core`, `nonodb-daemon`) all updated to
 `0.39.0-rc.10`; `PATH=/root/.cargo/bin:$PATH cargo metadata --locked --no-deps`
 succeeds. Version grep sanity (`grep -RIn` excluding `target/`, `.git/`,
-`data/`, `.pi/`, and `CHANGELOG.md` history) found no stale
-`0.39.0-rc.9`/`0.39.0rc9`; the only `0.39.0-rc.10`/`0.39.0rc10` occurrences are
-the version files above.
+`data/`, `.pi/`, and `CHANGELOG.md`) found no stale
+`0.39.0-rc.9`/`0.39.0rc9`; the only `0.39.0-rc.10`/`0.39.0rc10` occurrences
+outside `CHANGELOG.md` and `.pi/rc10-*` are the version files listed above
+(`Cargo.toml`, `Cargo.lock`, `client/pyproject.toml`, `client/nonodb.py`,
+`client/node/package.json`); `CHANGELOG.md` also contains rc.10 entries.
 
 ## Validation (known local gates)
 
@@ -128,7 +129,8 @@ Storage (index bytes):
 
 Query latency (steady state):
 
-- p50/p95 for the benchmarked queries were unchanged and sub-millisecond.
+- p50/p95 for steady-state point/range benchmark queries were unchanged and
+  sub-millisecond (excluding the 1000-document `find` below, which is a few ms).
 - `find` with projection equality over `limit(1000)`: p50 3.412 -> 2.239 ms.
 - Cold first query pays bucket decode cache time (~9 s `pipelineruns`, ~2.4 s
   `openailogs`); unchanged by format 6 and pre-existing.
