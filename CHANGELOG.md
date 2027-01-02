@@ -121,8 +121,8 @@ v0.39 prerelease changes, including v0.39.0-rc.8 memory-watchdog trimming.
 - `cargo test -p nonodb-cli --bin nonodb-cli --locked "docs::tests::"` — PASS:
   3 passed, 0 failed, 0 ignored.
 - `cargo metadata --locked --no-deps` — PASS; `git diff --check` — PASS;
-  version grep — PASS (no stale `0.39.0-rc.9`/`0.39.0rc9` outside historical
-  `.pi/rc9-*` and `CHANGELOG.md` history).
+  version grep — PASS (no stale `0.39.0-rc.9`/`0.39.0rc9` outside `.pi/` and
+  `CHANGELOG.md`).
 - Benchmark: format-6 rebuild on a copy of the `adinteligence` backup reduced
   `pipelineruns` indexes by 33.6% and `openailogs` indexes by 48.1% (all
   indexes 304,660,480 -> 199,622,656 B, -34.5%) with records unchanged,

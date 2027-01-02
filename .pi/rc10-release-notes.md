@@ -174,8 +174,7 @@ record in `.pi/rc10-gates.md`):
 - `cargo metadata --locked --no-deps` — PASS.
 - `git diff --check` — PASS.
 - Version grep sanity — PASS: no stale `0.39.0-rc.9`/`0.39.0rc9` outside
-  historical `.pi/rc9-*` records and `CHANGELOG.md` history after the rc.10
-  version bump.
+  `.pi/` and `CHANGELOG.md` after the rc.10 version bump.
 - Benchmark summary (on a copy of the `adinteligence` backup, no production
   migration): `pipelineruns` indexes 250,712,064 -> 166,580,224 B (-33.6%),
   `openailogs` indexes 21,000,192 -> 10,891,264 B (-48.1%), all indexes

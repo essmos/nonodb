@@ -85,7 +85,7 @@ Results from `56cf248` (full suite) and release-prep checks; `PATH=/root/.cargo/
 - `cargo metadata --locked --no-deps` — PASS (re-run in release prep after
   version bumps).
 - Version grep sanity — PASS (re-run in release prep; no stale `0.39.0-rc.9`/
-  `0.39.0rc9` outside historical `.pi/rc9-*` and `CHANGELOG.md`).
+  `0.39.0rc9` outside `.pi/` and `CHANGELOG.md`).
 - `git diff --check` — PASS (re-run in release prep after edits; see final
   check below).
 - `nonodb-daemon --version` / `nonodb-cli --version` — NOT_RUN intentionally:
