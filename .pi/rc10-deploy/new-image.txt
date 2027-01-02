@@ -1,0 +1,4 @@
+ghcr.io/essmos/nonodb:0.39.0-rc.10
+index digest: sha256:82a86333f99fd2e11ccd8dbaecb0779f9f8dd5c9dc8dc530af87629c913181d1
+platforms: linux/amd64 sha256:ebdea663069f3e02342bcfd68686fc9f0688fc1922754f907dceb54e3ccc8a06, linux/arm64 sha256:433c7651b275ae4762370e60b6dcffd50283896ba18669b170079c1b23b7f3a2
+labels: version 0.39.0-rc.10, revision 50c1e12fd896930230ee43124a859863504c724e

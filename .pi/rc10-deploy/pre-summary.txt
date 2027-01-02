@@ -1,0 +1,8 @@
+Pre-deploy container snapshot (2027-01-02 ~14:50 UTC before recreate):
+name=nonodb state=running health=healthy
+image=ghcr.io/essmos/nonodb:0.39.0-rc.9 image_id=sha256:676144d9cec447c47e7df8a22fc2aa7c34f4892841223a97c91be9d37b4d1ffe
+mounts: /home/docker/mt5/db/nonodb-auth -> /etc/nonodb (bind), /home/docker/mt5/db/nonodb -> /var/lib/nonodb (bind)
+env names: NONODB_AUTH_FILE, NONODB_DATA, NONODB_SOCK, NONODB_TCP, PATH, RUST_LOG
+ports: 127.0.0.1:7878->7878/tcp; network=mt5_default
+memory=1610612736; memory_swap=3221225472; restart=unless-stopped
+healthcheck: CMD /usr/local/bin/nonodb-cli ready interval=30s timeout=5s start_period=10s retries=3
