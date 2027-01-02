@@ -12,8 +12,11 @@
   (3acc79c0c 2026-11-05)`, Python 3.13.5, Node v22.23.5.
 - Release-prep commit: `795eadc` (`release: prepare v0.39.0-rc.10 (versions,
   CHANGELOG, notes, gates)`), which staged/committed this file.
-- Tag/push/deploy: NOT performed by release prep; orchestrator performs after
-  review. Nothing pushed, tagged, released, deployed, or migrated in prep.
+- Follow-up docs commits: `5e56d05` (`docs(release): correct rc10 benchmark
+  wording and record release-prep commit`) and `50c1e12` (`docs(release):
+  correct rc10 version-grep scope wording`); final tag target is `50c1e12`.
+- Tag/push/deploy: performed by orchestrator after review; nothing was pushed,
+  tagged, released, deployed, or migrated during release prep.
 
 ## Commits merged
 
@@ -29,6 +32,12 @@
   indexes, hint error, and pre-1.0 codec signatures; tests for long/empty ids,
   legacy compact columnar v5, legacy time-series posting, sharded rebuild/
   partial rollback, id-only lookup stats).
+- `795eadc` — `release: prepare v0.39.0-rc.10 (versions, CHANGELOG, notes,
+  gates)`.
+- `5e56d05` — `docs(release): correct rc10 benchmark wording and record
+  release-prep commit`.
+- `50c1e12` — `docs(release): correct rc10 version-grep scope wording` (final
+  tag target).
 - Inherited release work in branch history: `c9fd88c` and earlier rc.9 release
   prep/publication commits, rc.9 feature commits (`b42a160`, `5c5c23a`,
   `0472714`, `494538e`, `0d46b1b`), rc.8 memory-watchdog commits
@@ -46,8 +55,12 @@
 - Full `cargo test --locked --all-targets --all-features` on `56cf248`:
   **166 blocks, 1412 passed, 0 failed, 0 ignored** (known orchestrator/worker
   gate result). Release prep changes only version metadata, CHANGELOG, and
-  `.pi` release docs (no Rust or client source); orchestrator re-runs the full
-  gate on the release-prep commit.
+  `.pi` release docs (no Rust or client source); orchestrator re-ran the full
+  gate on the release-prep code and got **166 blocks, 1412 passed, 0 failed, 0
+  ignored** (see Validation).
+- Release-prep review (`795eadc`): **APPROVE** with P2 wording notes; follow-up
+  `5e56d05` addressed them and re-review **APPROVE** (one non-blocking wording
+  note fixed in `50c1e12`). No code findings.
 
 ## Versions
 
@@ -67,23 +80,24 @@ outside `CHANGELOG.md` and `.pi/rc10-*` are the version files listed above
 (`Cargo.toml`, `Cargo.lock`, `client/pyproject.toml`, `client/nonodb.py`,
 `client/node/package.json`); `CHANGELOG.md` also contains rc.10 entries.
 
-## Validation (known local gates)
+## Validation (local gates)
 
-Results from `56cf248` (full suite) and release-prep checks; `PATH=/root/.cargo/bin:$PATH`:
+Final local gates re-run by orchestrator on the release-prep code
+(`795eadc` code with docs-only `5e56d05`/`50c1e12`; no source changes after
+`56cf248`), log `/tmp/rc10_gates.log`; `PATH=/root/.cargo/bin:$PATH`:
 
-- `cargo fmt --all -- --check` — PASS.
-- `cargo clippy --locked --all-targets --all-features -- -D warnings` — PASS.
-- `cargo test --locked --all-targets --all-features` — PASS: 166 blocks, 1412
-  passed, 0 failed, 0 ignored (on `56cf248`; not re-run in release prep —
-  orchestrator re-runs after the release-prep commit).
+- `cargo fmt --all -- --check` — PASS (exit 0).
+- `cargo clippy --locked --all-targets --all-features -- -D warnings` — PASS
+  (exit 0).
+- `cargo test --locked --all-targets --all-features` — PASS: **166 blocks,
+  1412 passed, 0 failed, 0 ignored**, exit 0 (same counts as `56cf248`).
 - `python3 -m compileall -q client scripts` — PASS.
 - `python3 scripts/security_check.py` — PASS: 23 passed, 4 known hardening
   warnings, 0 failed (malformed-JSON envelope, operation-enum exposure, missing
   nosniff on `/healthz` and `/metrics`; same as rc.9).
 - `cargo test -p nonodb-cli --bin nonodb-cli --locked "docs::tests::"` — PASS:
   3 passed, 0 failed, 0 ignored.
-- `cargo metadata --locked --no-deps` — PASS (re-run in release prep after
-  version bumps).
+- `cargo metadata --locked --no-deps` — PASS (exit 0, re-run in final gates).
 - Version grep sanity — PASS (re-run in release prep; no stale `0.39.0-rc.9`/
   `0.39.0rc9` outside `.pi/` and `CHANGELOG.md`).
 - `git diff --check` — PASS (re-run in release prep after edits; see final
@@ -105,11 +119,12 @@ Results from `56cf248` (full suite) and release-prep checks; `PATH=/root/.cargo/
 
 ### Final check after release-prep edits
 
-- Re-run after edits: `git diff --check`, `git diff --cached --check`, version
-  grep sanity, and `cargo metadata --locked --no-deps` (recorded below in the
-  final response/commit). Only version metadata, `CHANGELOG.md`, and `.pi/rc10-*`
-  files changed; no Rust or client source touched, so the `56cf248` full test
-  result remains the source-equivalent full-suite evidence.
+- Re-run final gates: `git diff --check` PASS (exit 0), version grep sanity
+  PASS (only historical `.pi/rc9-*`, `CHANGELOG.md`, and rc10 notes contain
+  rc.9 strings; version files contain rc.10), `cargo metadata --locked
+  --no-deps` PASS (exit 0). Only version metadata, `CHANGELOG.md`, and
+  `.pi/rc10-*` files changed after `56cf248`; no Rust or client source touched,
+  so the full-suite result applies to final tag target `50c1e12`.
 
 ## Benchmark proof summary and provenance
 
@@ -151,77 +166,119 @@ Methodology and caveats:
   upper-bound sentinel; aggregate `$group` on segment-backed collections
   requires the filtered sidecar; cold first-query bucket cache ~9 s/~2.4 s.
 
-## Publication and deploy gates (PENDING — pre-publication)
+## Publication and deploy gates (completed 2027-01-02)
 
-All entries in this section are placeholders recorded at release-prep time;
-update after tag push/publication. Nothing below has been performed yet.
-
-- Release workflow `v0.39.0-rc.10`: **PENDING** — run/URL/created/completed
-  times, job results, published prerelease title/body, and all 8 assets
-  (`nonodb-v0.39.0-rc.10-{linux-x86_64.tar.gz,macos-x86_64.tar.gz,
-  macos-arm64.tar.gz,windows-x86_64.zip}` + 4 `.sha256`) to be recorded.
-- Docker image `ghcr.io/essmos/nonodb:0.39.0-rc.10`: **PENDING** — workflow
-  run, completion time, image digest, and labels to be recorded. Build/publish
-  not run in prep.
-- CI on merged `main`: **PENDING** — merge commit, run URL, and job results
-  (Build and test, MongoDB compatibility, macOS, Windows, GUI) to be recorded.
-  Watch for the pre-existing timing-sensitive `graph_jobs_test.py` 20 s scan
-  timeout and the parallel `NONODB_RESHARD_STOP_PHASE` env test race.
+- Tag/push verification: **PASS** — annotated tag `v0.39.0-rc.10` object
+  `525c4d99252b63281ba4088498534c4fce6cfc3e`, target commit
+  `50c1e12fd896930230ee43124a859863504c724e`; created with
+  `git tag -a v0.39.0-rc.10 -F .pi/rc10-release-notes.md --cleanup=verbatim`;
+  `git cat-file tag v0.39.0-rc.10` contains the full body (16,765 bytes, all
+  standard sections including `### LiveAPISec.com`). Pushed
+  `feat/0.39-index-format-v6` to `upstream/release/0.39` (fast-forward
+  `c9fd88c..50c1e12`) and tag `v0.39.0-rc.10`; merged `release/0.39` into
+  `upstream/main` as merge commit
+  `3032995dc2c1e40bf7c37ea7d38c930af47c2f63` (push `cf13076..3032995`).
+  Post-publication docs commit is the merge of this update into `main` (see
+  final remote refs below).
+- Release workflow `v0.39.0-rc.10`: **PASS** — run `53305526279`
+  (https://github.com/essmos/nonodb/actions/runs/53305526279), created
+  2027-01-02T13:43:12Z, completed 2027-01-02T14:07:56Z; all jobs success
+  (Prepare release metadata, Test on Linux, build/package matrix, publish
+  GitHub release). GitHub Release published 2027-01-02T14:07:53Z as
+  prerelease `v0.39.0-rc.10` with all 8 assets:
+  `nonodb-v0.39.0-rc.10-linux-x86_64.tar.gz` + `.sha256`,
+  `nonodb-v0.39.0-rc.10-macos-x86_64.tar.gz` + `.sha256`,
+  `nonodb-v0.39.0-rc.10-macos-arm64.tar.gz` + `.sha256`,
+  `nonodb-v0.39.0-rc.10-windows-x86_64.zip` + `.sha256`. The workflow
+  auto-generated title had a duplicated prefix; corrected post-publication to
+  `v0.39.0-rc.10 - compact index format v6 with smaller keys and numeric
+  encoding`.
+- Docker image `ghcr.io/essmos/nonodb:0.39.0-rc.10`: **PASS** — workflow run
+  `53305526338` (https://github.com/essmos/nonodb/actions/runs/53305526338),
+  created 2027-01-02T13:43:12Z, completed 2027-01-02T14:49:35Z; image index
+  digest `sha256:82a86333f99fd2e11ccd8dbaecb0779f9f8dd5c9dc8dc530af87629c913181d1`
+  (linux/amd64 `sha256:ebdea663069f3e02342bcfd68686fc9f0688fc1922754f907dceb54e3ccc8a06`,
+  linux/arm64 `sha256:433c7651b275ae4762370e60b6dcffd50283896ba18669b170079c1b23b7f3a2`);
+  labels version `0.39.0-rc.10`, revision
+  `50c1e12fd896930230ee43124a859863504c724e`.
+- CI on merged `main`: **PASS** — run `53305538931` on `3032995`, created
+  2027-01-02T13:43:19Z, completed 2027-01-02T13:57:40Z; all six jobs success:
+  Build and test, MongoDB compatibility, Check windows-latest, Check macos-15,
+  Build GUI (no retries; pre-existing graph timeout did not recur).
 - Docs CI: no separate docs workflow exists in `.github/workflows` (CI, Docker,
-  LiveAPISec, PyPI, Release); docs tests run in CI Build and test and passed in
-  local gates (3 passed).
-- LiveAPISec external scan: **PENDING / NOT_RUN pre-publication** — manual
-  `workflow_dispatch` on `main` after merge; record workflow run URL, commit,
-  scan ID, tests run, findings, and report artifact. Note: the local CLI key
-  used for rc.9 expires 2027-01-03T12:26:04Z; renew `LIVEAPISEC_API_KEY` before
-  expiry before running the rc.10 scan.
-- Tag/push verification: **PENDING** — annotated tag `v0.39.0-rc.10` object and
-  target commit, `git tag -a v0.39.0-rc.10 -F .pi/rc10-release-notes.md
-  --cleanup=verbatim` verification of full body/sections, and `upstream`
-  branch/tag state to be recorded. Release prep must not push or tag.
-- Production deploy: **PENDING** — not performed in prep. Expected orchestrator
-  flow: stop daemon / backup per runbook, update
-  `/home/docker/mt5/docker-compose.yml` from rc.9 image to rc.10 digest, run
+  LiveAPISec, PyPI, Release); docs tests run in CI Build and test and passed
+  (3 passed locally for `docs::tests::`).
+- LiveAPISec external scan: **PASS** — run `53307088671`
+  (https://github.com/essmos/nonodb/actions/runs/53307088671), triggered
+  automatically on push to `main` at commit
+  `3032995dc2c1e40bf7c37ea7d38c930af47c2f63`; created
+  2027-01-02T13:57:42Z, completed 2027-01-02T14:02:54Z; both jobs (`Check
+  LiveAPISec configuration`, `External API scan`) success. Project
+  `nonodb-security-audit` (`6af6da2889eb437432d729b9`); scan ID
+  `6b3902a216ceab0c7c299db0`; status completed; tests run **402**; findings
+  `{"info": 5, "low": 9}` (14 total, 0 critical/high/medium; `--fail-on
+  critical` passed); raw targets 72, tested 25, completed targets 4, budget
+  exhausted true; report artifact `liveapisec-report`, artifact ID
+  `18468993819`. A duplicate manual `workflow_dispatch` run `53308367286` was
+  queued and cancelled; it did not affect the PASS run. Key expiry warning:
+  the exported local CLI key expires 2027-01-03T12:26:04Z; renew
+  `LIVEAPISEC_API_KEY` before expiry.
+- Production deploy: **PASS** — pre/post snapshots in `.pi/rc10-deploy/`
+  (`pre-inspect.json`, `post-inspect.json`, `pre-summary.txt`,
+  `post-summary.txt`, `new-image.txt`). Previous container image rc.9 digest
+  `sha256:676144d9cec447c47e7df8a22fc2aa7c34f4892841223a97c91be9d37b4d1ffe`
+  was running/healthy. `/home/docker/mt5/docker-compose.yml` line 233 updated
+  from rc.9 to rc.10 (backup `docker-compose.yml.bak-rc9-2027-01-02`), then
   `docker compose -f /home/docker/mt5/docker-compose.yml -p mt5 up -d --no-deps
-  nonodb`, verify health/ready/stats/logs. No production collection reindex or
-  migration is planned/performed for rc.10 (format-6 rebuild requires explicit
-  operator reindex after backup); record actual deploy result after
-  publication.
-- Rollback target: previous rc.9 image
-  `ghcr.io/essmos/nonodb@sha256:676144d9cec447c47e7df8a22fc2aa7c34f4892841223a97c91be9d37b4d1ffe`.
-  Command pattern after recording a pre-deploy backup of the compose file:
-  `cp -a /home/docker/mt5/docker-compose.yml.bak-rc9-<date>
+  nonodb` recreated the container at 2027-01-02 14:50:16 UTC. Post-deploy:
+  image `ghcr.io/essmos/nonodb:0.39.0-rc.10` digest
+  `sha256:82a86333f99fd2e11ccd8dbaecb0779f9f8dd5c9dc8dc530af87629c913181d1`;
+  status running/healthy; `/healthz` -> `{"ok":true}`; `/readyz` -> `ok: true`
+  with `storage`, `writer`, `lease_valid` true, sharded disabled,
+  failed/missing shards 0; `/v1/capabilities` HTTP 200; env identical (6 vars),
+  mounts identical (`/home/docker/mt5/db/nonodb-auth -> /etc/nonodb`,
+  `/home/docker/mt5/db/nonodb -> /var/lib/nonodb`), port
+  `127.0.0.1:7878->7878`, network `mt5_default`, memory
+  1610612736/3221225472, restart `unless-stopped`, healthcheck identical;
+  version label `0.39.0-rc.10`, revision `50c1e12`. Logs only pre-existing
+  volume-guard/TLS warnings (no ERROR/panic/`resource_exhausted`). Resource
+  snapshot: `docker stats` 20.65 MiB / 1.5 GiB, 0.94% CPU; `/proc` `VmRSS:
+  55672 kB`, `RssAnon: 5276 kB`. No production collection reindex or rc.9
+  raw-row migration was performed (defaults unchanged; full reindex/migration
+  requires operator backup/consent).
+- Rollback command:
+  `cp -a /home/docker/mt5/docker-compose.yml.bak-rc9-2027-01-02
   /home/docker/mt5/docker-compose.yml && docker compose -f
-  /home/docker/mt5/docker-compose.yml -p mt5 up -d --no-deps nonodb`. Rollback
-  drill NOT_RUN (avoid production disruption).
-- Post-publication notes: `.pi/rc10-gates.md` and `.pi/rc10-release-notes.md`
-  are to be updated with real publication/LiveAPISec/deploy results, and the
-  GitHub Release body refreshed from the notes file after publication.
+  /home/docker/mt5/docker-compose.yml -p mt5 up -d --no-deps nonodb`. Target
+  rollback image rc.9 digest
+  `sha256:676144d9cec447c47e7df8a22fc2aa7c34f4892841223a97c91be9d37b4d1ffe`
+  remains present locally. Rollback drill NOT_RUN.
+- Post-publication GitHub Release body update: **DONE** — this file and
+  `.pi/rc10-release-notes.md` updated with runs/digest/LiveAPISec/deploy;
+  release body refreshed with `gh release edit --notes-file` and title
+  corrected; committed and pushed to `release/0.39` and synced to
+  `upstream/main`.
 
 ## NOT_RUN / DEFERRED
 
-- Cross-target builds/tests: musl, macOS x86_64/arm64, Windows x86_64 —
-  NOT_RUN locally (toolchains unavailable); covered by release/CI matrix after
-  tag push.
-- Release workflow and 8 release assets — NOT_RUN / PENDING pre-publication
-  (built after tag push).
-- Docker image build/publish — NOT_RUN / PENDING.
-- CI on merged `main` — NOT_RUN / PENDING.
-- LiveAPISec external scan for rc.10 — NOT_RUN / PENDING pre-publication; the
-  rc.9 scan passed (run `53279400733`, scan ID `6b38c5a116ceab0c7c299dae`, 404
-  tests, findings info 5 / low 9) and its exported CLI key expires
-  2027-01-03T12:26:04Z; renew before expiry.
-- Production deploy of rc.10 — NOT_RUN / PENDING.
-- Rollback drill — NOT_RUN; rc.9 image digest and command pattern recorded
-  above.
+- Cross-target builds/tests locally: musl, macOS x86_64/arm64, Windows x86_64
+  — NOT_RUN locally (toolchains unavailable); all passed in the Release
+  workflow matrix (`53305526279`).
+- Rollback drill — NOT_RUN (avoid production disruption); rc.9 image digest
+  and command pattern recorded above and image remains present locally.
 - Production collection reindex/migration for format 6 or rc.9 raw rows —
-  NOT performed (backup copy only; no production migration was done for rc.9 or
-  rc.10).
-- Live MongoDB/GUI/encrypted-host drills — NOT_RUN in this environment (carried
-  from rc.5 known limitations).
+  NOT performed (backup copy benchmark only; production rc.10 runs with
+  defaults, old format-5 indexes untouched and skipped until operator runs
+  `reindex` after backup; requires consent).
+- Live MongoDB/GUI/encrypted-host drills — NOT_RUN in this environment
+  (carried from rc.5 known limitations).
 - Pre-existing timing-sensitive Python graph CI flakes (`graph_test.py`,
   `graph_jobs_test.py` 20 s timeout) and parallel `NONODB_RESHARD_STOP_PHASE`
-  env test race remain tracked separately; not changed in rc.10.
-- Full `cargo test` on the release-prep commit — NOT_RUN in prep by task scope;
-  orchestrator re-runs after commit. Full suite on source-equivalent `56cf248`:
-  166 blocks, 1412 passed, 0 failed.
+  env test race remain tracked separately; not changed in rc.10; did not
+  recur in rc.10 CI (`53305538931` passed without retries).
+- Duplicate manual LiveAPISec dispatch `53308367286` — cancelled after the
+  automatic PASS run `53307088671` completed.
+- Production queries requiring scoped auth token (`database_stats`/`count`)
+  were not run during deploy verification because the local collector token
+  lacks `read:adinteligence/*` scopes; `/readyz` storage/writer checks,
+  health, logs, and image labels were verified instead.

@@ -1,0 +1,299 @@
+[
+    {
+        "Id": "ec2caa81a6db16dfb0fc24b482d25592ef40d9aebf9d16d2f6618ddab0b40ba5",
+        "Created": "2027-01-02T14:50:14.849929509Z",
+        "Path": "/usr/local/bin/nonodb-daemon",
+        "Args": [],
+        "State": {
+            "Status": "running",
+            "Running": true,
+            "Paused": false,
+            "Restarting": false,
+            "OOMKilled": false,
+            "Dead": false,
+            "Pid": 3831976,
+            "ExitCode": 0,
+            "Error": "",
+            "StartedAt": "2027-01-02T14:50:15.848355057Z",
+            "FinishedAt": "0001-01-01T00:00:00Z",
+            "Health": {
+                "Status": "healthy",
+                "FailingStreak": 0,
+                "Log": [
+                    {
+                        "Start": "2027-01-02T14:50:21.048584865Z",
+                        "End": "2027-01-02T14:50:21.122455205Z",
+                        "ExitCode": 0,
+                        "Output": "{\n  \"checks\": {\n    \"lease_valid\": true,\n    \"sharded\": true,\n    \"sharded_failed\": 0,\n    \"sharded_missing\": 0,\n    \"storage\": true,\n    \"storage_error\": null,\n    \"writer\": true,\n    \"writer_required\": true\n  },\n  \"compacting\": false,\n  \"ok\": true,\n  \"replication\": {\n    \"read_only\": false,\n    \"role\": \"primary\",\n    \"write_url\": null\n  },\n  \"sharded\": {\n    \"collections\": [],\n    \"degraded\": false,\n    \"enabled\": false,\n    \"failed_shards\": 0,\n    \"failing_shards\": [],\n    \"missing_shards\": 0\n  }\n}\n"
+                    }
+                ]
+            }
+        },
+        "Image": "sha256:82a86333f99fd2e11ccd8dbaecb0779f9f8dd5c9dc8dc530af87629c913181d1",
+        "ResolvConfPath": "/var/lib/docker/containers/ec2caa81a6db16dfb0fc24b482d25592ef40d9aebf9d16d2f6618ddab0b40ba5/resolv.conf",
+        "HostnamePath": "/var/lib/docker/containers/ec2caa81a6db16dfb0fc24b482d25592ef40d9aebf9d16d2f6618ddab0b40ba5/hostname",
+        "HostsPath": "/var/lib/docker/containers/ec2caa81a6db16dfb0fc24b482d25592ef40d9aebf9d16d2f6618ddab0b40ba5/hosts",
+        "LogPath": "/var/lib/docker/containers/ec2caa81a6db16dfb0fc24b482d25592ef40d9aebf9d16d2f6618ddab0b40ba5/ec2caa81a6db16dfb0fc24b482d25592ef40d9aebf9d16d2f6618ddab0b40ba5-json.log",
+        "Name": "/nonodb",
+        "RestartCount": 0,
+        "Driver": "overlayfs",
+        "Platform": "linux",
+        "MountLabel": "",
+        "ProcessLabel": "",
+        "AppArmorProfile": "",
+        "ExecIDs": null,
+        "HostConfig": {
+            "Binds": [
+                "/home/docker/mt5/db/nonodb-auth:/etc/nonodb:rw",
+                "/home/docker/mt5/db/nonodb:/var/lib/nonodb:rw"
+            ],
+            "ContainerIDFile": "",
+            "LogConfig": {
+                "Type": "json-file",
+                "Config": {
+                    "max-file": "2",
+                    "max-size": "10m"
+                }
+            },
+            "NetworkMode": "mt5_default",
+            "PortBindings": {
+                "7878/tcp": [
+                    {
+                        "HostIp": "127.0.0.1",
+                        "HostPort": "7878"
+                    }
+                ]
+            },
+            "RestartPolicy": {
+                "Name": "unless-stopped",
+                "MaximumRetryCount": 0
+            },
+            "AutoRemove": false,
+            "VolumeDriver": "",
+            "VolumesFrom": null,
+            "ConsoleSize": [
+                0,
+                0
+            ],
+            "CapAdd": null,
+            "CapDrop": null,
+            "CgroupnsMode": "private",
+            "Dns": null,
+            "DnsOptions": null,
+            "DnsSearch": null,
+            "ExtraHosts": [],
+            "GroupAdd": null,
+            "IpcMode": "private",
+            "Cgroup": "",
+            "Links": null,
+            "OomScoreAdj": 0,
+            "PidMode": "",
+            "Privileged": false,
+            "PublishAllPorts": false,
+            "ReadonlyRootfs": false,
+            "SecurityOpt": null,
+            "UTSMode": "",
+            "UsernsMode": "",
+            "ShmSize": 67108864,
+            "Runtime": "runc",
+            "Isolation": "",
+            "CpuShares": 0,
+            "Memory": 1610612736,
+            "NanoCpus": 0,
+            "CgroupParent": "",
+            "BlkioWeight": 0,
+            "BlkioWeightDevice": null,
+            "BlkioDeviceReadBps": null,
+            "BlkioDeviceWriteBps": null,
+            "BlkioDeviceReadIOps": null,
+            "BlkioDeviceWriteIOps": null,
+            "CpuPeriod": 0,
+            "CpuQuota": 0,
+            "CpuRealtimePeriod": 0,
+            "CpuRealtimeRuntime": 0,
+            "CpusetCpus": "",
+            "CpusetMems": "",
+            "Devices": null,
+            "DeviceCgroupRules": null,
+            "DeviceRequests": null,
+            "MemoryReservation": 0,
+            "MemorySwap": 3221225472,
+            "MemorySwappiness": null,
+            "OomKillDisable": null,
+            "PidsLimit": null,
+            "Ulimits": null,
+            "CpuCount": 0,
+            "CpuPercent": 0,
+            "IOMaximumIOps": 0,
+            "IOMaximumBandwidth": 0,
+            "MaskedPaths": [
+                "/proc/acpi",
+                "/proc/asound",
+                "/proc/interrupts",
+                "/proc/kcore",
+                "/proc/keys",
+                "/proc/latency_stats",
+                "/proc/sched_debug",
+                "/proc/scsi",
+                "/proc/timer_list",
+                "/proc/timer_stats",
+                "/sys/devices/virtual/powercap",
+                "/sys/firmware",
+                "/sys/devices/system/cpu/cpu0/thermal_throttle",
+                "/sys/devices/system/cpu/cpu1/thermal_throttle",
+                "/sys/devices/system/cpu/cpu2/thermal_throttle",
+                "/sys/devices/system/cpu/cpu3/thermal_throttle",
+                "/sys/devices/system/cpu/cpu4/thermal_throttle",
+                "/sys/devices/system/cpu/cpu5/thermal_throttle",
+                "/sys/devices/system/cpu/cpu6/thermal_throttle",
+                "/sys/devices/system/cpu/cpu7/thermal_throttle",
+                "/sys/devices/system/cpu/cpu8/thermal_throttle",
+                "/sys/devices/system/cpu/cpu9/thermal_throttle",
+                "/sys/devices/system/cpu/cpu10/thermal_throttle",
+                "/sys/devices/system/cpu/cpu11/thermal_throttle",
+                "/sys/devices/system/cpu/cpu12/thermal_throttle",
+                "/sys/devices/system/cpu/cpu13/thermal_throttle",
+                "/sys/devices/system/cpu/cpu14/thermal_throttle",
+                "/sys/devices/system/cpu/cpu15/thermal_throttle"
+            ],
+            "ReadonlyPaths": [
+                "/proc/bus",
+                "/proc/fs",
+                "/proc/irq",
+                "/proc/sys",
+                "/proc/sysrq-trigger"
+            ]
+        },
+        "Storage": {
+            "RootFS": {
+                "Snapshot": {
+                    "Name": "overlayfs"
+                }
+            }
+        },
+        "Mounts": [
+            {
+                "Type": "bind",
+                "Source": "/home/docker/mt5/db/nonodb-auth",
+                "Destination": "/etc/nonodb",
+                "Mode": "rw",
+                "RW": true,
+                "Propagation": "rprivate"
+            },
+            {
+                "Type": "bind",
+                "Source": "/home/docker/mt5/db/nonodb",
+                "Destination": "/var/lib/nonodb",
+                "Mode": "rw",
+                "RW": true,
+                "Propagation": "rprivate"
+            }
+        ],
+        "Config": {
+            "Hostname": "ec2caa81a6db",
+            "Domainname": "",
+            "User": "nonodb",
+            "AttachStdin": false,
+            "AttachStdout": true,
+            "AttachStderr": true,
+            "ExposedPorts": {
+                "7878/tcp": {},
+                "8787/tcp": {}
+            },
+            "Tty": false,
+            "OpenStdin": false,
+            "StdinOnce": false,
+            "Env": [
+                "NONODB_AUTH_FILE=/etc/nonodb/auth.json",
+                "NONODB_TCP=0.0.0.0:7878",
+                "RUST_LOG=warn",
+                "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+                "NONODB_DATA=/var/lib/nonodb",
+                "NONODB_SOCK=/run/nonodb/nonodb.sock"
+            ],
+            "Cmd": [
+                "/usr/local/bin/nonodb-daemon"
+            ],
+            "Healthcheck": {
+                "Test": [
+                    "CMD",
+                    "/usr/local/bin/nonodb-cli",
+                    "ready"
+                ],
+                "Interval": 30000000000,
+                "Timeout": 5000000000,
+                "StartPeriod": 10000000000,
+                "Retries": 3
+            },
+            "Image": "ghcr.io/essmos/nonodb:0.39.0-rc.10",
+            "Volumes": {
+                "/var/lib/nonodb": {}
+            },
+            "WorkingDir": "",
+            "Entrypoint": null,
+            "Labels": {
+                "com.docker.compose.config-hash": "b17d39c698dc1978e7f487d23969ddf79235501e8e4b205d54df91af772e594a",
+                "com.docker.compose.container-number": "1",
+                "com.docker.compose.depends_on": "",
+                "com.docker.compose.image": "sha256:ebdea663069f3e02342bcfd68686fc9f0688fc1922754f907dceb54e3ccc8a06",
+                "com.docker.compose.oneoff": "False",
+                "com.docker.compose.project": "mt5",
+                "com.docker.compose.project.config_files": "/home/docker/mt5/docker-compose.yml",
+                "com.docker.compose.project.working_dir": "/home/docker/mt5",
+                "com.docker.compose.replace": "nonodb",
+                "com.docker.compose.service": "nonodb",
+                "com.docker.compose.version": "5.8.0",
+                "org.opencontainers.image.revision": "50c1e12fd896930230ee43124a859863504c724e",
+                "org.opencontainers.image.source": "https://github.com/essmos/nonodb",
+                "org.opencontainers.image.version": "0.39.0-rc.10"
+            }
+        },
+        "NetworkSettings": {
+            "SandboxID": "a7a20a6bf3aa3cc8cbb35aa88a15351bbd29ae5d72b9cb9035b79d2338cd962d",
+            "SandboxKey": "/var/run/docker/netns/a7a20a6bf3aa",
+            "Ports": {
+                "7878/tcp": [
+                    {
+                        "HostIp": "127.0.0.1",
+                        "HostPort": "7878"
+                    }
+                ],
+                "8787/tcp": null
+            },
+            "Networks": {
+                "mt5_default": {
+                    "IPAMConfig": null,
+                    "Links": null,
+                    "Aliases": [
+                        "nonodb",
+                        "nonodb"
+                    ],
+                    "DriverOpts": null,
+                    "GwPriority": 0,
+                    "NetworkID": "88e09860c145842c396d1a7f9fa220a10f2e0c3f0f752722d94de360116b0603",
+                    "EndpointID": "333e85e2f76f43eeb3fc94190a16aa65f6689607e5f8061429b1fff528447429",
+                    "Gateway": "172.18.0.1",
+                    "IPAddress": "172.18.0.5",
+                    "MacAddress": "d6:0b:ac:ee:1a:ee",
+                    "IPPrefixLen": 16,
+                    "IPv6Gateway": "",
+                    "GlobalIPv6Address": "",
+                    "GlobalIPv6PrefixLen": 0,
+                    "DNSNames": [
+                        "nonodb",
+                        "ec2caa81a6db"
+                    ]
+                }
+            }
+        },
+        "ImageManifestDescriptor": {
+            "mediaType": "application/vnd.oci.image.manifest.v1+json",
+            "digest": "sha256:ebdea663069f3e02342bcfd68686fc9f0688fc1922754f907dceb54e3ccc8a06",
+            "size": 1060,
+            "platform": {
+                "architecture": "amd64",
+                "os": "linux"
+            }
+        }
+    }
+]

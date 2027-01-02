@@ -163,8 +163,9 @@ record in `.pi/rc10-gates.md`):
 
 - `cargo fmt --all -- --check` — PASS.
 - `cargo clippy --locked --all-targets --all-features -- -D warnings` — PASS.
-- `cargo test --locked --all-targets --all-features` — PASS on `56cf248`: 166
-  blocks, 1412 passed, 0 failed, 0 ignored.
+- `cargo test --locked --all-targets --all-features` — PASS on the final
+  release-prep code (`50c1e12`, source-identical to `56cf248`): 166 blocks,
+  1412 passed, 0 failed, 0 ignored.
 - `python3 -m compileall -q client scripts` — PASS.
 - `python3 scripts/security_check.py` — PASS: 23 passed, 4 known hardening
   warnings, 0 failed (malformed-JSON envelope, operation-enum exposure, missing
@@ -183,13 +184,19 @@ record in `.pi/rc10-gates.md`):
   the 1000-document `find`, a few ms); `find` projection equality `limit(1000)`
   p50 3.412 -> 2.239 ms; cold first-query bucket cache ~9 s / ~2.4 s unchanged
   (pre-existing).
-- Cross-target builds (musl, macOS, Windows) are NOT_RUN locally; covered by
-  the release/CI matrix after tag push.
+- Cross-target builds (musl, macOS, Windows) are NOT_RUN locally; all passed
+  in the Release workflow matrix `53305526279` and CI `53305538931`.
+- Post-publication gates: Release `53305526279` PASS (8 assets, published
+  2027-01-02T14:07:53Z); Docker `53305526338` PASS digest
+  `sha256:82a86333f99fd2e11ccd8dbaecb0779f9f8dd5c9dc8dc530af87629c913181d1`;
+  CI main `53305538931` PASS; LiveAPISec `53307088671` PASS; production
+  deployed 2027-01-02 14:50:16 UTC healthy on `0.39.0-rc.10` (params unchanged,
+  no collection reindex/migration). Full details in `.pi/rc10-gates.md`.
 
 ### Release assets
 
-Release workflow produces (not yet built at release-prep time; built after
-tag push):
+Release workflow published these 8 assets on 2027-01-02T14:07:53Z as
+prerelease `v0.39.0-rc.10` (run `53305526279`):
 
 - `nonodb-v0.39.0-rc.10-linux-x86_64.tar.gz` and `.sha256`
 - `nonodb-v0.39.0-rc.10-macos-x86_64.tar.gz` and `.sha256`
@@ -248,11 +255,11 @@ tag push):
   time-series string-only `_id`; live MongoDB/GUI/encrypted-host drills NOT_RUN
   in this environment; pre-existing CI timing flakes in Python graph tests and
   the parallel `NONODB_RESHARD_STOP_PHASE` test race remain tracked separately.
-- **LiveAPISec.** rc.9 external scan passed (scan ID
-  `6b38c5a116ceab0c7c299dae`, 404 tests, findings info 5 / low 9); its exported
-  CLI key expires 2027-01-03T12:26:04Z and must be renewed before expiry. The
-  rc.10 external scan is PENDING/NOT_RUN at release-prep time (see below and
-  `.pi/rc10-gates.md`).
+- **LiveAPISec.** rc.10 external scan passed (run `53307088671`, scan ID
+  `6b3902a216ceab0c7c299db0`, 402 tests, findings info 5 / low 9); rc.9 scan
+  also passed (scan ID `6b38c5a116ceab0c7c299dae`, 404 tests, findings info 5 /
+  low 9). The exported CLI key expires 2027-01-03T12:26:04Z and must be renewed
+  before expiry (see below and `.pi/rc10-gates.md`).
 
 ### Full changelog
 
@@ -260,17 +267,22 @@ https://github.com/essmos/nonodb/compare/v0.39.0-rc.9...v0.39.0-rc.10
 
 ### LiveAPISec.com
 
-**PENDING — NOT_RUN pre-publication.** This section is preserved and will be
-updated after publication with the actual workflow run, commit, scan ID, tests
-run, and findings.
+**PASS** — external API scan run automatically on push to `main` at commit
+`3032995dc2c1e40bf7c37ea7d38c930af47c2f63`.
 
-- Workflow: PENDING (`.github/workflows/liveapisec.yml`, manual
-  `workflow_dispatch` on `main` after merge; link to be recorded).
-- Commit: PENDING (main commit to be recorded after merge).
-- Status: PENDING — external API scan not yet run for rc.10.
-- Scan ID: PENDING.
-- Tests run: PENDING.
-- Findings: PENDING.
-- Key note: the rc.9 scan used the local CLI key that expires
-  2027-01-03T12:26:04Z; renew the `LIVEAPISEC_API_KEY` secret before expiry
-  before running the rc.10 scan.
+- Workflow: run `53307088671`
+  (https://github.com/essmos/nonodb/actions/runs/53307088671), created
+  2027-01-02T13:57:42Z, completed 2027-01-02T14:02:54Z; jobs `Check
+  LiveAPISec configuration` and `External API scan` both success.
+- Commit: `3032995dc2c1e40bf7c37ea7d38c930af47c2f63` (merge of
+  `release/0.39` into `main`).
+- Status: PASS — `--fail-on critical` passed; project
+  `nonodb-security-audit` (`6af6da2889eb437432d729b9`).
+- Scan ID: `6b3902a216ceab0c7c299db0` (completed).
+- Tests run: 402; findings: `{"info": 5, "low": 9}` (14 total, 0
+  critical/high/medium); raw targets 72, tested 25, completed targets 4,
+  budget exhausted true.
+- Report artifact: `liveapisec-report`, artifact ID `18468993819`.
+- Key note: the exported CLI key expires 2027-01-03T12:26:04Z and must be
+  renewed before expiry. A duplicate manual dispatch run `53308367286` was
+  cancelled after this PASS run completed.

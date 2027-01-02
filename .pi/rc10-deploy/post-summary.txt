@@ -1,0 +1,11 @@
+Post-deploy container snapshot (2027-01-02 14:50:16 UTC recreate):
+name=nonodb state=running health=healthy
+image=ghcr.io/essmos/nonodb:0.39.0-rc.10 image_id=sha256:82a86333f99fd2e11ccd8dbaecb0779f9f8dd5c9dc8dc530af87629c913181d1
+labels: org.opencontainers.image.version=0.39.0-rc.10, org.opencontainers.image.revision=50c1e12fd896930230ee43124a859863504c724e
+env/mounts/ports/network/memory/memory_swap/restart/healthcheck identical to pre-summary.txt
+/healthz={"ok":true}; /readyz ok=true storage/writer/lease_valid true sharded disabled failed/missing shards 0
+docker stats: 20.65MiB / 1.5GiB, 0.94% CPU; VmRSS 55672 kB, RssAnon 5276 kB
+logs: only pre-existing volume-guard/TLS warnings; no ERROR/panic/resource_exhausted
+No production collection reindex or rc.9 raw-row migration performed (defaults unchanged).
+rollback compose backup: /home/docker/mt5/docker-compose.yml.bak-rc9-2027-01-02
+rollback image local: ghcr.io/essmos/nonodb:0.39.0-rc.9 sha256:676144d9cec447c47e7df8a22fc2aa7c34f4892841223a97c91be9d37b4d1ffe
