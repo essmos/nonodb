@@ -12,10 +12,10 @@
 - Host date: 2027-01-01 UTC (`date -u` at verification: 21:39:16 UTC).
 - Toolchain: `rustc 1.100.1 (20ddd0171 2026-11-25)`, `cargo 1.100.1
   (3acc79c0c 2026-11-05)`, Python 3.13.5, Node v22.23.5.
-- Release-prep commit: this branch's tip commit `release: prepare
-  v0.39.0-rc.9 (versions, CHANGELOG, notes, gates)` on
-  `feat/0.39-columnar-raw-threshold`. No push, tag, deploy, or production
-  mutation performed.
+- Release-prep commits: `8a2dd69` (`release: prepare v0.39.0-rc.9 (versions,
+  CHANGELOG, notes, gates)`) and final tip `92c9db0` (`docs(release): correct
+  rc9 alias wording and NS2 upgrade note`, reviewer blocking fix). Release tag
+  points to `92c9db0`. Tag/push/deploy performed by orchestrator after review.
 
 ## Commits merged
 
@@ -37,6 +37,12 @@
 - `0d46b1b` — `docs(columnar): align migration memory guidance with final-code
   proof` (runbook wording aligned to final-code ~181.6 MiB peak `RssAnon` vs
   pre-rc.8 ~1.175 GiB).
+- `8a2dd69` — `release: prepare v0.39.0-rc.9 (versions, CHANGELOG, notes,
+  gates)` (versions/CHANGELOG/release notes/gates/proof tracked).
+- `92c9db0` — `docs(release): correct rc9 alias wording and NS2 upgrade note`
+  (review fix: `rawRowThresholdBytes` camelCase with snake_case fallback,
+  `listCollections` reports camelCase; NS2 upgrade `id_bytes`/`logical_bytes`
+  clarification).
 - Inherited release work: `321fd7e` rc.8 release prep, `0248a89`/`10dd068`/
   `ada4f03` glibc `malloc_trim(0)` memory watchdog, `50b190b`..`08648bd` rc.6/
   rc.7 fixes (all `v0.39.0-rc.8`/earlier history).
@@ -77,6 +83,11 @@ sanity (`grep -RIn` excluding `target/`, `.git/`, `data/`, `.pi/`, and
   --all-features -- -D warnings` — PASS.
 - `PATH=/root/.cargo/bin:$PATH cargo test --locked --all-targets
   --all-features` — PASS: 165 suites, 1391 passed, 0 failed, 0 ignored.
+  Orchestrator independent re-run on final tip `92c9db0`: PASS 165 suites /
+  1391 passed / 0 failed. One earlier orchestrator run hit a pre-existing
+  parallel test env race (`NONODB_RESHARD_STOP_PHASE` set by another test in
+  `sharding.rs` vs `sharded_cursor_resume_token_is_invalidated_by_a_catalog_change`);
+  failing test passed standalone 3/3 and the full re-run passed.
 - `python3 -m compileall -q client scripts` — PASS.
 - `python3 scripts/security_check.py` — PASS: 23 passed, 4 known hardening
   warnings, 0 failed (malformed-JSON envelope, operation-enum exposure, missing
@@ -169,63 +180,93 @@ Discrepancy note: prior pre-rc.8 proof measured peak `RssAnon` ~1.175 GiB on
 Proof caveats: single collection (`openailogs`) on `adinteligence` backup copy;
 host process limits only, not cgroup-limited.
 
-## Publish and deploy gates (PENDING at release prep)
+## Publish and deploy gates (COMPLETED — recorded 2027-01-02 UTC)
 
-- Release workflow `v0.39.0-rc.9`: **PENDING** — tag not created/pushed at
-  release prep; release artifacts not yet built. Release workflow is expected
-  to produce 4 archives + 4 `.sha256` assets after push/tag:
-  `nonodb-v0.39.0-rc.9-linux-x86_64.tar.gz` + `.sha256`,
-  `nonodb-v0.39.0-rc.9-macos-x86_64.tar.gz` + `.sha256`,
-  `nonodb-v0.39.0-rc.9-macos-arm64.tar.gz` + `.sha256`,
-  `nonodb-v0.39.0-rc.9-windows-x86_64.zip` + `.sha256`.
-- Docker image `ghcr.io/essmos/nonodb:0.39.0-rc.9`: **PENDING** — no image
-  built/pulled yet.
-- CI on merged `main`: **PENDING** — no merge/push yet.
-- Docs CI: no separate docs workflow exists in `.github/workflows` (workflows:
-  CI, Docker, LiveAPISec, PyPI, Release); docs tests run in CI's Build and test
-  job and locally in the gates above. Post-merge CI status PENDING.
-- LiveAPISec external scan: **NOT_RUN / PENDING** at release prep — no rc.9
-  post-publication run yet. The latest recorded external key status is rc.8
-  run `53199240225`
-  (`https://github.com/essmos/nonodb/actions/runs/53199240225`), which failed
-  external scan with `Unauthorized: API key expired` (secret
-  `LIVEAPISEC_API_KEY`); expect the same unless the secret is renewed. Must be
-  updated with actual run ID/status/scan ID/findings post-publication; do NOT
-  claim PASS.
-- Tag/push verification: **PENDING** — annotated tag to be created by
-  orchestrator with `git tag -a v0.39.0-rc.9 -F .pi/rc9-release-notes.md
-  --cleanup=verbatim`; no tag/push performed by worker.
-- Production deploy/rollback: **PENDING** — not deployed at release prep.
-  Post-publication deploy must follow AGENTS.md and preserve compose params:
-  mounts `/home/docker/mt5/db/nonodb-auth:/etc/nonodb` and
-  `/home/docker/mt5/db/nonodb:/var/lib/nonodb`; env
-  `NONODB_AUTH_FILE=/etc/nonodb/auth.json`, `NONODB_TCP=0.0.0.0:7878`,
-  `RUST_LOG=warn`; `mem_limit` 1.5 GiB, `memswap` 3 GiB, port
-  `127.0.0.1:7878->7878`, network `mt5_default`, restart `unless-stopped`,
-  healthcheck/logging unchanged. Preserve a pre-deploy compose backup; record
-  the exact image digest and rollback command post-deploy (current production
-  baseline is rc.8 image `ghcr.io/essmos/nonodb@sha256:3216687a2277b890c3a1bcb956746c70a2ae01278cc401ef69c1964d0774a724`).
-  Rollback drill NOT_RUN.
+- Release workflow `v0.39.0-rc.9`: **PASS** — run `53208877363`
+  (`https://github.com/essmos/nonodb/actions/runs/53208877363`), created
+  2027-01-01 22:23:40 UTC, completed 22:50:03 UTC. All jobs success: Prepare
+  release metadata, Test on Linux, Build linux-x86_64/windows-x86_64/
+  macos-arm64/macos-x86_64, Publish GitHub release. Release `v0.39.0-rc.9`
+  published 22:49:34 UTC as prerelease with the full tag body; all 8 assets
+  present and checksums available (4 archives + 4 `.sha256`: linux-x86_64,
+  macos-x86_64, macos-arm64, windows-x86_64). Auto-generated GitHub title
+  duplicated the `v0.39.0-rc.9` prefix; corrected post-publication to
+  `v0.39.0-rc.9 - configurable columnar raw-row threshold and migration`.
+- Docker image `ghcr.io/essmos/nonodb:0.39.0-rc.9`: **PASS** — run
+  `53208874071` (`https://github.com/essmos/nonodb/actions/runs/53208874071`),
+  completed 2027-01-02 00:07:38 UTC; digest
+  `sha256:676144d9cec447c47e7df8a22fc2aa7c34f4892841223a97c91be9d37b4d1ffe`
+  (labels: version `0.39.0-rc.9`, revision
+  `92c9db0f5235ff0925d0ac89fb3fbafca481ead6`).
+- CI on merged `main`: **PASS (attempt 2)** — commit
+  `546bbee715be79ea1c6bc012627f019ce402d24c`, run `53208882103`
+  (`https://github.com/essmos/nonodb/actions/runs/53208882103`). Attempt 1
+  failed Build and test on pre-existing `graph_jobs_test.py` 20 s timeout
+  (59,392/100,000 nodes); attempt 2 passed all jobs: Build and test,
+  MongoDB compatibility, macOS, Windows, GUI. No code change required.
+- Docs CI: no separate docs workflow exists in `.github/workflows`
+  (CI, Docker, LiveAPISec, PyPI, Release); docs tests run in CI Build and test
+  and passed in local gates.
+- LiveAPISec external scan: **FAILED — API KEY EXPIRED (NOT A SCAN PASS)**.
+  Latest run `53213000851`
+  (`https://github.com/essmos/nonodb/actions/runs/53213000851`) on
+  `546bbee715be79ea1c6bc012627f019ce402d24c`: configuration job success,
+  external API scan failure `Unauthorized: API key expired` (external secret
+  `LIVEAPISEC_API_KEY`). Earlier run `53210755664` on the same commit had
+  external scan skipped while unconfigured. No scan ID/tests/findings; renew
+  the external key and rerun manually for a real scan.
+- Tag/push verification: **PASS** — annotated tag `v0.39.0-rc.9` object
+  `97c99fcca1a2236fa8e3abb5ff37e5c6bf57b04a`, target commit
+  `92c9db0f5235ff0925d0ac89fb3fbafca481ead6`; tag created with `git tag -a
+  v0.39.0-rc.9 -F .pi/rc9-release-notes.md --cleanup=verbatim`; `git cat-file
+  tag` verified full body with all required sections. `upstream` now has
+  `release/0.39` at `92c9db0`, tag `v0.39.0-rc.9` at tag object `97c99fc`, and
+  `main` at merge commit `546bbee715be79ea1c6bc012627f019ce402d24c`.
+- Production deploy: **PASS** — pre-deploy snapshot saved in
+  `.pi/rc9-deploy/pre-inspect.json`; previous container image rc.8 digest
+  `sha256:3216687a2277b890c3a1bcb956746c70a2ae01278cc401ef69c1964d0774a724`
+  healthy/running. `/home/docker/mt5/docker-compose.yml` line 233 updated from
+  rc.8 to rc.9 (backup `docker-compose.yml.bak-rc8-2027-01-02`), then
+  `docker compose -f /home/docker/mt5/docker-compose.yml -p mt5 up -d --no-deps
+  nonodb` recreated the container at 2027-01-02 00:07:49 UTC. Post-deploy:
+  image `ghcr.io/essmos/nonodb:0.39.0-rc.9` digest
+  `sha256:676144d9cec447c47e7df8a22fc2aa7c34f4892841223a97c91be9d37b4d1ffe`;
+  status running/healthy; `nonodb-cli ready` -> `ok: true` with `storage`,
+  `writer`, `lease_valid` true, sharded disabled, failed/missing shards 0;
+  `/healthz` -> `{"ok":true}`; env identical (6 vars), mounts identical
+  (`/home/docker/mt5/db/nonodb-auth -> /etc/nonodb`, `/home/docker/mt5/db/nonodb
+  -> /var/lib/nonodb`, rw), port `127.0.0.1:7878->7878`, network
+  `mt5_default`, memory 1610612736/3221225472, restart `unless-stopped`,
+  healthcheck/logging identical; version label `0.39.0-rc.9`. Logs only
+  pre-existing volume-guard/TLS warnings (no errors or `resource_exhausted`).
+  Resource snapshot: `docker stats` 19.77 MiB / 1.5 GiB, 0.99% CPU; `/proc/1`
+  `VmRSS: 85040 kB`, `RssAnon: 5000 kB`. No production collection threshold
+  migration was performed (defaults unchanged; migration runbook documented).
+- Rollback command: `cp -a /home/docker/mt5/docker-compose.yml.bak-rc8-2027-01-02
+  /home/docker/mt5/docker-compose.yml && docker compose -f
+  /home/docker/mt5/docker-compose.yml -p mt5 up -d --no-deps nonodb`. Target
+  rollback image rc.8 digest
+  `sha256:3216687a2277b890c3a1bcb956746c70a2ae01278cc401ef69c1964d0774a724`
+  remains present locally. Rollback drill NOT_RUN.
+- Cleanup: local targets cleaned (`cargo clean` in columnar worktree removed
+  61.5 GiB and in release worktree 30.0 GiB); removed merged worktrees
+  `columnar-size`, `release-rc8`, `memory-retention`; disk dropped to 29% used
+  (~178 GB free). Temporary test artifacts/logs under `/tmp` removed; original
+  backup tar untouched.
+- Post-publication GitHub Release body update: **DONE** — `.pi/rc9-gates.md`
+  and `.pi/rc9-release-notes.md` updated with runs/digest/LiveAPISec/deploy and
+  release body refreshed with `gh release edit --notes-file`; committed and
+  pushed to `release/0.39` and synced to `upstream/main`.
 
 ## NOT_RUN / DEFERRED
 
-- Publish/tag/push/deploy — NOT_RUN by task instruction; release prep is
-  local worktree commit only.
-- Release workflow assets, Docker image, CI on merged `main`, post-publication
-  LiveAPISec — PENDING as above.
-- Cross-target builds/tests (musl, macOS x86_64/arm64, Windows x86_64) —
-  NOT_RUN locally (toolchains unavailable); covered by release/CI matrix after
-  push.
-- LiveAPISec external scan — NOT_RUN/PENDING; rc.8 latest key expired
-  (`Unauthorized: API key expired`, run `53199240225`).
-- Rollback drill — NOT_RUN; command/params recorded above.
+- Cross-target builds/tests: musl, macOS x86_64/arm64, Windows x86_64 —
+  NOT_RUN locally (toolchains unavailable); covered by green release/CI matrix.
+- LiveAPISec external scan — FAILED/not run: `LIVEAPISEC_API_KEY` expired
+  (`Unauthorized: API key expired`, run `53213000851`); no scan ID/findings.
+- Rollback drill — NOT_RUN; command/digest recorded above.
 - Live MongoDB/GUI/encrypted-host drills — NOT_RUN in this environment
   (carried from rc.5 known limitations).
-- Pre-existing timing-sensitive Python graph CI flakes (`graph_test.py`
-  generation check, `graph_jobs_test.py` 20 s scan timeout) — not fixed here;
-  tracked separately.
-- `target/` cleanup — DEFERRED per task instruction ("Keep target intact for
-  orchestrator re-run; do not clean target yet"); worktree `target/` is about
-  38 GiB on a 250 GiB root filesystem (140 GiB used, 111 GiB available at
-  verification). Orchestrator should clean after re-run per AGENTS.md disk
-  rules.
+- Pre-existing timing-sensitive Python graph CI flakes (`graph_test.py`,
+  `graph_jobs_test.py` 20 s timeout) and parallel `NONODB_RESHARD_STOP_PHASE`
+  env test race remain tracked separately; not changed in RC9.
