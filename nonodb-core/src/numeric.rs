@@ -392,51 +392,91 @@ fn parse_decimal_text(text: &str) -> Option<Numeric> {
     }
 }
 
-/// Order-preserving, fixed-size numeric index key payload.
-pub fn encode_ordered(value: &Value) -> Option<[u8; 39]> {
+/// Order-preserving, variable-size numeric index key payload.
+///
+/// Layout:
+/// - NaN: `[0x00]`
+/// - -Infinity: `[0x01]`
+/// - negative finite: `[0x02]` followed by the bytewise complement of the
+///   positive magnitude (`4-byte BE adj`, `digit + 1` bytes, `0x00` terminator)
+/// - zero: `[0x03]`
+/// - positive finite: `[0x04]`, `4-byte BE adj`, `digit + 1` bytes, `0x00`
+/// - +Infinity: `[0x05]`
+///
+/// Digit bytes are `1..=10`, so the `0x00` terminator is smaller than every
+/// digit byte. The encoding is therefore prefix-free: lexicographic byte order
+/// equals numeric order, padded-zero comparisons match exact decimal order,
+/// and `vb + 0xFF` stays a valid exclusive upper bound. Complementing the
+/// whole magnitude (including its terminator, which becomes `0xFF`) reverses
+/// negative magnitudes while preserving prefix-freeness.
+pub fn encode_ordered(value: &Value) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(8);
+    encode_ordered_into(&mut out, value)?;
+    Some(out)
+}
+
+/// Appends the order-preserving numeric key payload directly into `out`.
+///
+/// Leaves `out` untouched and returns `None` when `value` is not numeric.
+pub(crate) fn encode_ordered_into(out: &mut Vec<u8>, value: &Value) -> Option<()> {
     let numeric = parse_value(value)?.value;
-    let mut out = [0u8; 39];
+    if numeric.is_zero() {
+        out.push(3);
+        return Some(());
+    }
+    out.reserve(8);
     match numeric {
-        Numeric::NaN => out[0] = 0,
-        Numeric::NegInfinity => out[0] = 1,
+        Numeric::NaN => out.push(0),
+        Numeric::NegInfinity => out.push(1),
         Numeric::Finite {
             negative: true,
             exponent,
             digits,
             len,
         } => {
-            out[0] = 2;
-            let mag = magnitude(exponent, digits, len);
-            for (dst, src) in out[1..].iter_mut().zip(mag) {
-                *dst = !src;
-            }
+            out.push(2);
+            push_magnitude(out, exponent, digits, len, true);
         }
-        Numeric::Finite {
-            negative: false,
-            exponent: _,
-            digits,
-            len,
-        } if len == 1 && digits[0] == 0 => out[0] = 3,
         Numeric::Finite {
             negative: false,
             exponent,
             digits,
             len,
         } => {
-            out[0] = 4;
-            out[1..].copy_from_slice(&magnitude(exponent, digits, len));
+            out.push(4);
+            push_magnitude(out, exponent, digits, len, false);
         }
-        Numeric::PositiveInfinity => out[0] = 5,
+        Numeric::PositiveInfinity => out.push(5),
     }
-    Some(out)
+    Some(())
 }
 
-fn magnitude(exponent: i32, digits: [u8; MAX_DIGITS], len: u8) -> [u8; 38] {
-    let mut out = [0u8; 38];
+fn push_magnitude(
+    out: &mut Vec<u8>,
+    exponent: i32,
+    digits: [u8; MAX_DIGITS],
+    len: u8,
+    complement: bool,
+) {
     let adj = exponent + len as i32 + ADJ_BIAS;
-    out[..4].copy_from_slice(&(adj as u32).to_be_bytes());
-    out[4..4 + len as usize].copy_from_slice(&digits[..len as usize]);
-    out
+    // Integers built from `i128` retain trailing zero digits while parsed
+    // decimals strip them. Both normalize to the same magnitude because
+    // dropping a trailing zero digit leaves `exponent + len` unchanged.
+    let mut end = len as usize;
+    while end > 1 && digits[end - 1] == 0 {
+        end -= 1;
+    }
+    let adj = (adj as u32).to_be_bytes();
+    out.reserve(5 + end);
+    if complement {
+        out.extend(adj.iter().map(|byte| !*byte));
+        out.extend(digits[..end].iter().map(|digit| !(digit + 1)));
+        out.push(0xFF);
+    } else {
+        out.extend_from_slice(&adj);
+        out.extend(digits[..end].iter().map(|digit| digit + 1));
+        out.push(0);
+    }
 }
 
 /// Returns the textual form used by full-text/fuzzy indexes.
@@ -808,6 +848,117 @@ mod tests {
             eq_values(&doc["nan"], &json!({"$numberDouble": "NaN"})),
             Some(true)
         );
+    }
+
+    #[test]
+    fn numeric_encoding_is_order_preserving_and_prefix_free() {
+        let values = [
+            json!({"$numberDouble": "NaN"}),
+            json!({"$numberDouble": "-Infinity"}),
+            json!({"$numberDecimal": "-9.999999999999999999999999999999999E6144"}),
+            json!(-1_000_000_000_000_000_000i64),
+            json!(-12345.6789),
+            json!(-100),
+            json!(-2),
+            json!({"$numberDecimal": "-1.000000000000000000000000000000001"}),
+            json!(-1),
+            json!(-0.5),
+            json!(-0.000001),
+            json!({"$numberDecimal": "-1E-6143"}),
+            json!(0),
+            json!({ "$numberDecimal": "1E-6143" }),
+            json!({"$numberDecimal": "0.000001"}),
+            json!(0.5),
+            json!(1),
+            json!({"$numberDecimal": "1.000000000000000000000000000000001"}),
+            json!(1.05),
+            json!(1.1),
+            json!(1.5),
+            json!(2),
+            json!(10),
+            json!(100),
+            json!(12345.6789),
+            json!(1_000_000_000_000_000_000i64),
+            json!({ "$numberDecimal": "1234567890123456789012345678901234" }),
+            json!({ "$numberDecimal": "1234567890123456789012345678901235" }),
+            json!({ "$numberDecimal": "9.999999999999999999999999999999999E6144" }),
+            json!({"$numberDouble": "Infinity"}),
+        ];
+        let encoded: Vec<Vec<u8>> = values
+            .iter()
+            .map(|value| encode_ordered(value).unwrap())
+            .collect();
+        for pair in values.windows(2) {
+            assert_eq!(cmp_values(&pair[0], &pair[1]), Some(Ordering::Less));
+        }
+        for (index, window) in encoded.windows(2).enumerate() {
+            assert!(
+                window[0] < window[1],
+                "encoded order mismatch at {index}: {} vs {}",
+                values[index],
+                values[index + 1]
+            );
+        }
+        for left in 0..encoded.len() {
+            for right in left + 1..encoded.len() {
+                assert!(
+                    !encoded[right].starts_with(&encoded[left]),
+                    "encoding at {left} is a prefix of {right}"
+                );
+                assert!(
+                    !encoded[left].starts_with(&encoded[right]),
+                    "encoding at {right} is a prefix of {left}"
+                );
+            }
+        }
+        // Normalization: equal values share identical bytes.
+        let zero_encodings = [
+            json!(-0.0),
+            json!(0),
+            json!({"$numberDecimal": "-0.00"}),
+            json!({"$numberDecimal": "0E10"}),
+        ];
+        for value in &zero_encodings {
+            assert_eq!(encode_ordered(value).unwrap(), vec![3]);
+        }
+        let one_encodings = [
+            json!(1),
+            json!(1.0),
+            json!({"$numberDecimal": "1.00"}),
+            json!({"$numberDecimal": "10E-1"}),
+        ];
+        let one = encode_ordered(&one_encodings[0]).unwrap();
+        for value in &one_encodings {
+            assert_eq!(encode_ordered(value).unwrap(), one);
+        }
+        assert_eq!(
+            encode_ordered(&json!(100)).unwrap(),
+            encode_ordered(&json!({"$numberDecimal": "1E2"})).unwrap()
+        );
+        // `after_value` ranges only contain the equality value's entries.
+        for (index, value) in values.iter().enumerate() {
+            let vb = &encoded[index];
+            let mut upper = vb.clone();
+            upper.push(0xFF);
+            let make_entry = |value_bytes: &[u8]| {
+                let mut key = value_bytes.to_vec();
+                key.extend_from_slice(&[0x00, 0x01]);
+                key
+            };
+            let entry = make_entry(vb);
+            assert!(vb.as_slice() <= entry.as_slice() && entry < upper);
+            for (other_index, other) in encoded.iter().enumerate() {
+                if other_index == index || other == vb {
+                    continue;
+                }
+                let other_entry = make_entry(other);
+                assert!(
+                    !(vb <= &other_entry && other_entry < upper),
+                    "after_value range for {value} captured {}",
+                    values[other_index]
+                );
+            }
+        }
     }
 
     #[test]

@@ -169,11 +169,17 @@ stored, queried, compared, and indexed, and are matched by
 
 ## Index compatibility
 
-Binary and ObjectId keys were added in index format version 4. Indexes created
-with an older format are skipped for filters containing binary, ObjectId,
-numbers, dates, Timestamps, MinKey, or MaxKey; the query falls back to a scan
-until the index is recreated. Regular-expression values are not indexed at all;
-queries that target them always scan.
+Binary and ObjectId keys were added in index format version 4. Format 6 adds
+compact tagged ids and empty non-covering values to standard, columnar, and
+time-series GeoJSON index keys, plus variable-length numeric keys (including
+encoded values in time-series posting keys). Non-geo time-series indexes use
+posting bitmaps keyed by `[0x00, 0x00] ++ encoded value ++ 22-byte locator`
+rather than compact id suffixes. Indexes created with an older format are
+skipped by planning, unique validation, index maintenance, and writes; queries
+fall back to a scan until `reindex` (or recreation) rebuilds them, and an
+explicit hint on an old-format index returns an error rather than being
+ignored. Regular-expression values are not indexed at all; queries that target
+them always scan.
 
 ## Errors
 
