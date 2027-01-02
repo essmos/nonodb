@@ -1611,7 +1611,7 @@ impl<'e> Collection<'e> {
         let mut ids = HashSet::new();
         for item in plan.db.range(rtxn, &range)? {
             let (key, value) = item?;
-            if let Some((id, _)) = index::decode_index_entry(key, value) {
+            if let Some((id, _)) = index::decode_index_entry(plan.def.format, key, value) {
                 ids.insert(id);
             }
         }
@@ -2380,8 +2380,12 @@ impl<'e> Collection<'e> {
                 // Identical definition: the postings were written in the same
                 // transaction that stored this definition, so there is nothing
                 // to rebuild. Leaves `created` empty for a repeated call.
-                report.unchanged.push(name);
-                continue;
+                // Older-format definitions are rebuilt in the current format
+                // instead of being reported as unchanged.
+                if existing.current_format() {
+                    report.unchanged.push(name);
+                    continue;
+                }
             }
             report.created.push(name.clone());
             let key = index::def_key(&self.name, &name);
@@ -2451,9 +2455,11 @@ impl<'e> Collection<'e> {
                             let bounds = (as_bound(&range.0), as_bound(&range.1));
                             for item in index_dbs[slot].range(&*wtxn, &bounds)? {
                                 let (existing_key, existing_value) = item?;
-                                if let Some((existing_id, _)) =
-                                    index::decode_index_entry(existing_key, existing_value)
-                                {
+                                if let Some((existing_id, _)) = index::decode_index_entry(
+                                    defs_ref[slot].1.format,
+                                    existing_key,
+                                    existing_value,
+                                ) {
                                     if existing_id != id {
                                         return Err(Error::DuplicateKey(crate::id::display_key(
                                             &id,
@@ -2463,11 +2469,7 @@ impl<'e> Collection<'e> {
                             }
                         }
                         let mut key = vb;
-                        index::append_index_id(
-                            &mut key,
-                            &id,
-                            self.compact_index_ids(&defs_ref[slot].1),
-                        );
+                        index::append_index_id(&mut key, &id, defs_ref[slot].1.format)?;
                         index_dbs[slot].put(&mut *wtxn, key.as_slice(), value.as_slice())?;
                     }
                 }
@@ -2605,9 +2607,11 @@ impl<'e> Collection<'e> {
                             let bounds = (as_bound(&range.0), as_bound(&range.1));
                             for item in db.range(&*wtxn, &bounds)? {
                                 let (existing_key, existing_value) = item?;
-                                if let Some((existing_id, _)) =
-                                    index::decode_index_entry(existing_key, existing_value)
-                                {
+                                if let Some((existing_id, _)) = index::decode_index_entry(
+                                    def.format,
+                                    existing_key,
+                                    existing_value,
+                                ) {
                                     if existing_id != entry.id {
                                         return Err(Error::DuplicateKey(crate::id::display_key(
                                             &entry.id,
@@ -2617,7 +2621,7 @@ impl<'e> Collection<'e> {
                             }
                         }
                         let mut key = vb;
-                        index::append_index_id(&mut key, &entry.id, self.compact_index_ids(def));
+                        index::append_index_id(&mut key, &entry.id, def.format)?;
                         db.put(&mut *wtxn, key.as_slice(), entry.value.as_slice())?;
                     }
                 }
@@ -2794,11 +2798,7 @@ impl<'e> Collection<'e> {
                                         let mut keys = keys.keys;
                                         let id = if def.geo {
                                             for key in &mut keys {
-                                                index::append_index_id(
-                                                    key,
-                                                    id,
-                                                    self.compact_index_ids(def),
-                                                );
+                                                index::append_index_id(key, id, def.format)?;
                                             }
                                             String::new()
                                         } else {
@@ -2830,7 +2830,6 @@ impl<'e> Collection<'e> {
                                     multikey_fields[entry.slot].push(field.clone());
                                 }
                             }
-                            let compact = self.compact_index_ids(def);
                             for vb in entry.keys {
                                 if def.geo {
                                     db.put(&mut *wtxn, vb.as_slice(), entry.value.as_slice())?;
@@ -2841,9 +2840,11 @@ impl<'e> Collection<'e> {
                                     let bounds = (as_bound(&range.0), as_bound(&range.1));
                                     for item in db.range(&*wtxn, &bounds)? {
                                         let (existing_key, existing_value) = item?;
-                                        if let Some((existing_id, _)) =
-                                            index::decode_index_entry(existing_key, existing_value)
-                                        {
+                                        if let Some((existing_id, _)) = index::decode_index_entry(
+                                            def.format,
+                                            existing_key,
+                                            existing_value,
+                                        ) {
                                             if existing_id != entry.id {
                                                 return Err(Error::DuplicateKey(
                                                     crate::id::display_key(&entry.id),
@@ -2853,7 +2854,7 @@ impl<'e> Collection<'e> {
                                     }
                                 }
                                 let mut key = vb;
-                                index::append_index_id(&mut key, &entry.id, compact);
+                                index::append_index_id(&mut key, &entry.id, def.format)?;
                                 db.put(&mut *wtxn, key.as_slice(), entry.value.as_slice())?;
                             }
                         }
@@ -2925,8 +2926,12 @@ impl<'e> Collection<'e> {
                                 if def.unique {
                                     for item in db.prefix_iter(&*wtxn, vb.as_slice())? {
                                         let (existing_key, existing) = item?;
-                                        if index::decode_index_entry(existing_key, existing)
-                                            .is_some_and(|(existing_id, _)| existing_id != *id)
+                                        if index::decode_index_entry(
+                                            def.format,
+                                            existing_key,
+                                            existing,
+                                        )
+                                        .is_some_and(|(existing_id, _)| existing_id != *id)
                                         {
                                             return Err(Error::DuplicateKey(
                                                 crate::id::display_key(id),
@@ -2935,7 +2940,7 @@ impl<'e> Collection<'e> {
                                     }
                                 }
                                 let mut key = vb;
-                                index::append_index_id(&mut key, id, self.compact_index_ids(def));
+                                index::append_index_id(&mut key, id, def.format)?;
                                 db.put(&mut *wtxn, key.as_slice(), value.as_slice())?;
                             }
                             continue;
@@ -3204,9 +3209,11 @@ impl<'e> Collection<'e> {
                             let bounds = (as_bound(&range.0), as_bound(&range.1));
                             for item in idx_db.range(&*wtxn, &bounds)? {
                                 let (existing_key, existing_value) = item?;
-                                if let Some((existing_id, _)) =
-                                    index::decode_index_entry(existing_key, existing_value)
-                                {
+                                if let Some((existing_id, _)) = index::decode_index_entry(
+                                    def_ref.format,
+                                    existing_key,
+                                    existing_value,
+                                ) {
                                     if existing_id != id {
                                         return Err(Error::DuplicateKey(crate::id::display_key(
                                             &id,
@@ -3216,7 +3223,7 @@ impl<'e> Collection<'e> {
                             }
                         }
                         let mut key = vb;
-                        index::append_index_id(&mut key, &id, self.compact_index_ids(def_ref));
+                        index::append_index_id(&mut key, &id, def_ref.format)?;
                         idx_db.put(&mut *wtxn, key.as_slice(), value.as_slice())?;
                     }
                 }
@@ -3304,7 +3311,7 @@ impl<'e> Collection<'e> {
     /// Checks the new value for uniqueness across all unique indexes.
     fn validate_unique(&self, txn: &RoTxn<'_>, doc: &Value, id: &str) -> Result<()> {
         for def in self.index_defs(txn)? {
-            if !def.unique {
+            if !def.unique || !def.current_format() {
                 continue;
             }
             let keys = index::encode_index_keys(&def, doc)?;
@@ -3332,7 +3339,7 @@ impl<'e> Collection<'e> {
             for vb in keys.keys {
                 for item in db.prefix_iter(txn, vb.as_slice())? {
                     let (key, existing) = item?;
-                    if index::decode_index_entry(key, existing)
+                    if index::decode_index_entry(def.format, key, existing)
                         .is_some_and(|(existing_id, _)| existing_id != id)
                     {
                         return Err(Error::DuplicateKey(crate::id::display_key(id)));
@@ -3347,7 +3354,7 @@ impl<'e> Collection<'e> {
     /// written, including duplicates inside the batch.
     fn validate_unique_batch(&self, txn: &RoTxn<'_>, docs: &[Value]) -> Result<()> {
         for def in self.index_defs(txn)? {
-            if !def.unique {
+            if !def.unique || !def.current_format() {
                 continue;
             }
             let Some(db) = self.index_db(txn, &def)? else {
@@ -3373,7 +3380,7 @@ impl<'e> Collection<'e> {
                     }
                     for item in db.prefix_iter(txn, vb.as_slice())? {
                         let (key, existing) = item?;
-                        if index::decode_index_entry(key, existing)
+                        if index::decode_index_entry(def.format, key, existing)
                             .is_some_and(|(existing_id, _)| existing_id != id)
                         {
                             return Err(Error::DuplicateKey(crate::id::display_key(&id)));
@@ -3391,7 +3398,7 @@ impl<'e> Collection<'e> {
     fn validate_unique_updates(&self, txn: &RoTxn<'_>, updates: &[(String, Value)]) -> Result<()> {
         let updated: HashSet<String> = updates.iter().map(|(id, _)| id.clone()).collect();
         for def in self.index_defs(txn)? {
-            if !def.unique {
+            if !def.unique || !def.current_format() {
                 continue;
             }
             let Some(db) = self.index_db(txn, &def)? else {
@@ -3422,7 +3429,9 @@ impl<'e> Collection<'e> {
                     }
                     for item in db.prefix_iter(txn, vb.as_slice())? {
                         let (key, existing) = item?;
-                        if let Some((existing_id, _)) = index::decode_index_entry(key, existing) {
+                        if let Some((existing_id, _)) =
+                            index::decode_index_entry(def.format, key, existing)
+                        {
                             if existing_id != *id && !updated.contains(&existing_id) {
                                 return Err(Error::DuplicateKey(crate::id::display_key(id)));
                             }
@@ -3464,6 +3473,9 @@ impl<'e> Collection<'e> {
         new: Option<&Value>,
         id: &str,
     ) -> Result<()> {
+        if !def.current_format() {
+            return Ok(());
+        }
         let empty = index::IndexKeys {
             keys: Vec::new(),
             multikey_fields: Vec::new(),
@@ -3550,7 +3562,7 @@ impl<'e> Collection<'e> {
     /// Updates index entries for an `old -> new` change (insert: `old=None`,
     /// delete: `new=None`).
     fn compact_index_ids(&self, def: &IndexDef) -> bool {
-        self.profile.is_columnar() && def.include.is_empty()
+        def.current_format() && def.include.is_empty()
     }
 
     fn index_value_for(&self, def: &IndexDef, doc: &Value, id: &str) -> Vec<u8> {
@@ -3581,6 +3593,9 @@ impl<'e> Collection<'e> {
         id: &str,
     ) -> Result<()> {
         for mut def in defs.iter().cloned() {
+            if !def.current_format() {
+                continue;
+            }
             if self.profile.is_timeseries() && def.postings && !def.geo {
                 self.apply_timeseries_posting_entries(wtxn, &def, old, new, id)?;
                 continue;
@@ -3628,15 +3643,14 @@ impl<'e> Collection<'e> {
                 continue;
             }
             let idx_db = self.index_db_in(wtxn, &def)?;
-            let compact = self.compact_index_ids(&def);
             for vb in old_keys.keys {
                 let mut key = vb;
-                index::append_index_id(&mut key, id, compact);
+                index::append_index_id(&mut key, id, def.format)?;
                 idx_db.delete(&mut *wtxn, key.as_slice())?;
             }
             for vb in new_keys.keys {
                 let mut key = vb;
-                index::append_index_id(&mut key, id, compact);
+                index::append_index_id(&mut key, id, def.format)?;
                 let value = new_value.as_deref().expect("nowy dokument");
                 idx_db.put(&mut *wtxn, key.as_slice(), value)?;
             }
@@ -3844,7 +3858,7 @@ impl<'e> Collection<'e> {
             let range = (as_bound(lower), as_bound(upper));
             for item in plan.db.range(rtxn, &range)? {
                 let (key, value) = item?;
-                if let Some((id, _)) = index::decode_index_entry(key, value) {
+                if let Some((id, _)) = index::decode_index_entry(plan.def.format, key, value) {
                     if seen.insert(id.clone()) {
                         ids.push(id);
                     }
@@ -3874,7 +3888,7 @@ impl<'e> Collection<'e> {
             let range = (as_bound(lower), as_bound(upper));
             for item in plan.db.range(rtxn, &range)? {
                 let (key, value) = item?;
-                if let Some((id, _)) = index::decode_index_entry(key, value) {
+                if let Some((id, _)) = index::decode_index_entry(plan.def.format, key, value) {
                     if seen.insert(id.clone()) && !emit(&id)? {
                         return Ok(true);
                     }
@@ -4098,7 +4112,7 @@ impl<'e> Collection<'e> {
         for item in iter {
             check_find_deadline(deadline)?;
             let (key, value) = item?;
-            let Some((id, inc)) = index::decode_index_entry(key, value) else {
+            let Some((id, inc)) = index::decode_index_entry(plan.def.format, key, value) else {
                 continue;
             };
             if multikey && !seen.insert(id.clone()) {
@@ -4320,7 +4334,7 @@ impl<'e> Collection<'e> {
             let mut ids = HashSet::new();
             for item in db.range(rtxn, &range)? {
                 let (key, value) = item?;
-                if let Some((id, _)) = index::decode_index_entry(key, value) {
+                if let Some((id, _)) = index::decode_index_entry(def.format, key, value) {
                     ids.insert(id);
                 }
             }
@@ -4484,7 +4498,7 @@ impl<'e> Collection<'e> {
         let mut seen = plan.def.is_multikey().then(HashSet::new);
         for item in plan.db.range(rtxn, &range)? {
             let (key, value) = item?;
-            if let Some((id, _)) = index::decode_index_entry(key, value) {
+            if let Some((id, _)) = index::decode_index_entry(plan.def.format, key, value) {
                 if let Some(seen) = seen.as_mut() {
                     if !seen.insert(id.clone()) {
                         continue;
@@ -4518,7 +4532,7 @@ impl<'e> Collection<'e> {
         let mut ids = HashSet::new();
         for item in plan.db.range(rtxn, &range)? {
             let (key, value) = item?;
-            if let Some((id, _)) = index::decode_index_entry(key, value) {
+            if let Some((id, _)) = index::decode_index_entry(plan.def.format, key, value) {
                 ids.insert(id);
             }
         }
@@ -10877,7 +10891,8 @@ impl<'e> Collection<'e> {
                 let range = (as_bound(lower), as_bound(upper));
                 for item in plan.db.range(txn, &range)? {
                     let (key, value) = item?;
-                    let Some((id, _)) = index::decode_index_entry(key, value) else {
+                    let Some((id, _)) = index::decode_index_entry(plan.def.format, key, value)
+                    else {
                         continue;
                     };
                     if !seen.insert(id.clone()) {
@@ -11065,7 +11080,8 @@ impl<'e> Collection<'e> {
                 for item in plan.db.range(txn, &range)? {
                     check_find_deadline(deadline)?;
                     let (key, value) = item?;
-                    let Some((id, _)) = index::decode_index_entry(key, value) else {
+                    let Some((id, _)) = index::decode_index_entry(plan.def.format, key, value)
+                    else {
                         continue;
                     };
                     if !seen.insert(id.clone()) {
@@ -11093,7 +11109,7 @@ impl<'e> Collection<'e> {
             for item in plan.db.range(txn, &range)? {
                 check_find_deadline(deadline)?;
                 let (key, value) = item?;
-                let Some((id, _)) = index::decode_index_entry(key, value) else {
+                let Some((id, _)) = index::decode_index_entry(plan.def.format, key, value) else {
                     continue;
                 };
                 if multikey && !seen.insert(id.clone()) {
@@ -14105,7 +14121,9 @@ impl<'e> Collection<'e> {
                     for item in plan.db.range(rtxn, &range)? {
                         check_find_deadline(deadline)?;
                         let (key, value) = item?;
-                        let Some((id, inc)) = index::decode_index_entry(key, value) else {
+                        let Some((id, inc)) =
+                            index::decode_index_entry(plan.def.format, key, value)
+                        else {
                             continue;
                         };
                         // Covering projection: rebuild the row from the index
@@ -14205,7 +14223,8 @@ impl<'e> Collection<'e> {
                     for item in iter {
                         check_find_deadline(deadline)?;
                         let (key, value) = item?;
-                        let Some((id, _)) = index::decode_index_entry(key, value) else {
+                        let Some((id, _)) = index::decode_index_entry(plan.def.format, key, value)
+                        else {
                             continue;
                         };
                         let Some(doc) = crate::columnar::find_by_id_cached(
@@ -14363,7 +14382,8 @@ impl<'e> Collection<'e> {
                 for item in plan.db.range(rtxn, &range)? {
                     check_find_deadline(deadline)?;
                     let (key, value) = item?;
-                    let Some((id, _)) = index::decode_index_entry(key, value) else {
+                    let Some((id, _)) = index::decode_index_entry(plan.def.format, key, value)
+                    else {
                         continue;
                     };
                     if !seen.insert(id.clone()) {
@@ -14510,7 +14530,8 @@ impl<'e> Collection<'e> {
                 for item in iter {
                     check_find_deadline(deadline)?;
                     let (key, value) = item?;
-                    let Some((id, inc)) = index::decode_index_entry(key, value) else {
+                    let Some((id, inc)) = index::decode_index_entry(plan.def.format, key, value)
+                    else {
                         continue;
                     };
                     let doc = if let Some(doc) =
@@ -15077,7 +15098,7 @@ impl<'e> Collection<'e> {
                     stats.index_entries_read = stats.index_entries_read.saturating_add(1);
                     let (key, raw) = item?;
                     let raw_size = raw.len();
-                    let Some((id, inc)) = index::decode_index_entry(key, raw) else {
+                    let Some((id, inc)) = index::decode_index_entry(def.format, key, raw) else {
                         continue;
                     };
                     if strict_ttl && self.ttl_expired_at(rtxn, &id, now)? {
@@ -15189,7 +15210,7 @@ impl<'e> Collection<'e> {
                 stats.index_entries_read = stats.index_entries_read.saturating_add(1);
                 let (key, raw) = item?;
                 let raw_size = raw.len();
-                let Some((id, inc)) = index::decode_index_entry(key, raw) else {
+                let Some((id, inc)) = index::decode_index_entry(def.format, key, raw) else {
                     continue;
                 };
                 if strict_ttl && self.ttl_expired_at(rtxn, &id, now)? {
@@ -16099,10 +16120,9 @@ impl<'e> Collection<'e> {
                     ))
                 })?;
                 let expected = self.index_value_for(def, &doc, id);
-                let compact = self.compact_index_ids(def);
                 for value_bytes in keys.keys {
                     let mut index_key = value_bytes;
-                    index::append_index_id(&mut index_key, id, compact);
+                    index::append_index_id(&mut index_key, id, def.format)?;
                     let actual = db.get(rtxn, &index_key)?.ok_or_else(|| {
                         Error::Query(format!(
                             "index `{}` on `{}` is missing entry for `{id}`",
@@ -18217,6 +18237,89 @@ mod tests {
         let removed = c.delete(&json!({"_id": oid.clone()}), false).unwrap();
         assert_eq!(removed, 1);
         assert!(c.find_one(&json!({"_id": oid})).unwrap().is_none());
+    }
+
+    #[test]
+    fn format_six_entries_store_compact_ids_and_empty_values_for_both_profiles() {
+        let (_dir, store) = store();
+        for (name, columnar) in [("std_v6", false), ("col_v6", true)] {
+            let c = if columnar {
+                store
+                    .create_columnar_collection(name, &crate::columnar::Settings::default())
+                    .unwrap()
+            } else {
+                store.collection(name).unwrap()
+            };
+            let docs = vec![
+                json!({"_id": {"$oid": "00112233445566778899aabb"}, "n": 42, "tag": "t"}),
+                json!({"_id": "nul\0id", "n": -1.5, "tag": "t"}),
+                json!({"_id": "utf8-\u{00ff}", "n": 1, "tag": "t"}),
+            ];
+            let mut wtxn = store.write_txn().unwrap();
+            c.insert_many_txn(&mut wtxn, &docs).unwrap();
+            wtxn.commit().unwrap();
+            c.create_index_fields(&["n".to_string()], false, &[])
+                .unwrap();
+            c.create_index_fields(&["tag".to_string()], false, &["n".to_string()])
+                .unwrap();
+            let defs = c.list_index_defs().unwrap();
+            let n_def = defs.iter().find(|def| def.name() == "n").unwrap();
+            let tag_def = defs.iter().find(|def| def.name() == "tag").unwrap();
+            assert_eq!(n_def.format, 6);
+            assert!(n_def.current_format());
+            assert_eq!(tag_def.format, 6);
+
+            let rtxn = store.read_txn().unwrap();
+            let n_db = c.index_db(&rtxn, n_def).unwrap().unwrap();
+            let mut n_entries = Vec::new();
+            for item in n_db.iter(&rtxn).unwrap() {
+                let (key, value) = item.unwrap();
+                n_entries.push((key.to_vec(), value.to_vec()));
+            }
+            assert_eq!(n_entries.len(), 3);
+            assert!(n_entries.iter().any(|(key, _)| {
+                let block_len = *key.last().unwrap() as usize;
+                block_len == 13
+                    && key[key.len() - 1 - block_len] == crate::id::COMPACT_KEY_OBJECT_ID_TAG
+            }));
+            for (key, value) in &n_entries {
+                assert!(value.is_empty());
+                let (decoded, inc) = index::decode_index_entry(6, key, value).unwrap();
+                assert!(inc.is_none());
+                assert!(!decoded.is_empty());
+                let block_len = *key.last().unwrap() as usize;
+                let block_start = key.len() - 1 - block_len;
+                assert!(matches!(
+                    key[block_start],
+                    crate::id::COMPACT_KEY_STRING_TAG | crate::id::COMPACT_KEY_OBJECT_ID_TAG
+                ));
+            }
+
+            let tag_db = c.index_db(&rtxn, tag_def).unwrap().unwrap();
+            let mut covering_entries = 0usize;
+            for item in tag_db.iter(&rtxn).unwrap() {
+                let (key, value) = item.unwrap();
+                assert_eq!(value.first(), Some(&0));
+                let (decoded, inc) = index::decode_index_entry(6, key, value).unwrap();
+                assert!(!decoded.is_empty());
+                assert!(inc.unwrap().contains_key("n"));
+                covering_entries += 1;
+            }
+            assert_eq!(covering_entries, 3);
+            c.verify_in(&rtxn).unwrap();
+            rtxn.commit().unwrap();
+
+            let found = c
+                .find(&FindQuery {
+                    filter: json!({"n": {"$gte": 1, "$lte": 42}}),
+                    sort: vec![("n".to_string(), 1)],
+                    ..Default::default()
+                })
+                .unwrap();
+            assert_eq!(found.len(), 2);
+            assert_eq!(found[0]["n"], json!(1));
+            assert_eq!(found[1]["n"], json!(42));
+        }
     }
 
     #[test]

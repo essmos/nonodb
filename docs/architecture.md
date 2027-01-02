@@ -499,15 +499,19 @@ Secondary index keys are ordered so that LMDB byte ordering matches logical
 ordering:
 
 - scalar values are tagged by type and encoded in an order-preserving form;
-- numbers are encoded as an exact, order-preserving scientific decimal with
-  one numeric type tag for integers, floats, Decimal128, and special doubles;
+- numbers use a variable-length, prefix-free exact decimal encoding with one
+  numeric type tag for integers, floats, Decimal128, and special doubles;
 - strings are escaped UTF-8;
 - Extended JSON dates are encoded as order-preserving signed millisecond
   integers with a separate type tag;
 - binary/UUID keys encode subtype, length, and bytes; ObjectId keys encode 12
   bytes, each with a separate type tag;
 - compound keys concatenate encoded fields;
-- the document `_id` is appended to make each key unique.
+- the document `_id` is appended in compact tagged form (`0x00` + UTF-8 for
+  strings, `0x01` + 12 raw bytes for ObjectIds) followed by a length trailer, so
+  every key is unique without storing the id again in the value. Indexes with
+  `include` keep the covering JSON value; indexes without `include` store an
+  empty value.
 
 Because the encoding is ordered, range queries (`$gt`, `$gte`, `$lt`, `$lte`)
 become contiguous LMDB ranges. An index range scan does not deserialize
@@ -526,9 +530,15 @@ Index definitions record the key-encoding format. Definitions written before
 date support default to format 0 and are not used for filters containing dates,
 because those indexes skipped `$date` objects during backfill. Version 2 used
 the old `f64` numeric transform; version 3 uses exact numeric keys; version 4
-adds binary/UUID and ObjectId keys; version 5 adds multikey array entries.
-Indexes older than the current format are not used by the planner; recreate
-them after upgrading to include all values.
+adds binary/UUID and ObjectId keys; version 5 adds multikey array entries;
+version 6 stores compact tagged `_id` suffixes with a length trailer, empty
+values for indexes without `include`, and variable-length prefix-free numeric
+keys. This cuts index entry size substantially, especially for ObjectId keys
+(the suffix shrinks from the internal 36-byte key to 13 bytes plus trailer) and
+typical numeric values (commonly 7-9 bytes instead of 40). Indexes older than
+the current format are not used by the planner, unique enforcement, or index
+maintenance; their databases are left untouched until `reindex` (or dropping
+and recreating them) rebuilds them in the current format.
 
 ### Compound indexes
 

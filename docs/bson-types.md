@@ -169,11 +169,12 @@ stored, queried, compared, and indexed, and are matched by
 
 ## Index compatibility
 
-Binary and ObjectId keys were added in index format version 4. Indexes created
-with an older format are skipped for filters containing binary, ObjectId,
-numbers, dates, Timestamps, MinKey, or MaxKey; the query falls back to a scan
-until the index is recreated. Regular-expression values are not indexed at all;
-queries that target them always scan.
+Binary and ObjectId keys were added in index format version 4. Format 6 adds
+compact tagged ids, empty non-covering index values, and variable-length
+numeric keys. Indexes created with an older format are skipped by planning,
+unique validation, and index maintenance; queries fall back to a scan until
+`reindex` (or recreation) rebuilds them. Regular-expression values are not
+indexed at all; queries that target them always scan.
 
 ## Errors
 

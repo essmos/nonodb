@@ -15,8 +15,10 @@ use crate::regex;
 /// Version 2 used the old `f64` encoding for all numbers; version 3 uses exact
 /// decimal numeric keys and supports Decimal128; version 4 adds Extended JSON
 /// binary/UUID and ObjectId keys; version 5 indexes array elements as multikey
-/// entries.
-pub const FORMAT_VERSION: u8 = 5;
+/// entries; version 6 stores a compact tagged `_id` suffix with a length
+/// trailer in every key and uses an empty index value when `include` is empty,
+/// plus a variable-length prefix-free numeric encoding.
+pub const FORMAT_VERSION: u8 = 6;
 
 /// Number of precision levels stored for each geo point.
 const GEO_KEYS_PER_POINT: usize = 4;
@@ -701,32 +703,36 @@ pub fn encode_index_keys(def: &IndexDef, doc: &Value) -> Result<IndexKeys, crate
 }
 
 /// Index entry value. When the index has `include` fields, the value contains
-/// `_id` plus a copy of index and `include` fields (covering projections). In the
-/// legacy format the value is just `_id`.
-/// Appends `_id` to an index key. Columnar indexes without `include` use a
-/// compact trailer (`id_len:u32`) and store an empty value, so the id is not
-/// duplicated in both key and value.
-pub fn append_index_id(key: &mut Vec<u8>, id: &str, compact: bool) {
-    key.extend_from_slice(id.as_bytes());
-    if compact {
-        if id.len() < 0xFF {
-            key.push(id.len() as u8);
-        } else {
-            key.extend_from_slice(&(id.len() as u32).to_le_bytes());
-            key.push(0xFF);
-        }
+/// `_id` plus a copy of index and `include` fields (covering projections). In
+/// the legacy format the value is just `_id`; in format 6 an index without
+/// `include` stores an empty value and only the compact key suffix carries the
+/// id.
+///
+/// Appends the compact `_id` block and length trailer to a format-6 index key.
+/// The block is `tag + id bytes` (first byte `0x00` or `0x01`, always at least
+/// one byte), followed by a 1-byte length when it is below `0xFF`, otherwise a
+/// 4-byte little-endian length and a `0xFF` sentinel. Legacy formats are never
+/// written by the format-6 codec; callers gate on `IndexDef::current_format`.
+pub fn append_index_id(key: &mut Vec<u8>, id: &str, format: u8) -> crate::Result<()> {
+    if format < FORMAT_VERSION {
+        return Err(crate::Error::Query(
+            "cannot write format-6 index id into a legacy-format index".into(),
+        ));
     }
+    let compact = crate::id::encode_compact_key(id).ok_or(crate::Error::InvalidId)?;
+    let len = compact.len();
+    key.extend_from_slice(&compact);
+    if len < 0xFF {
+        key.push(len as u8);
+    } else {
+        key.extend_from_slice(&(len as u32).to_le_bytes());
+        key.push(0xFF);
+    }
+    Ok(())
 }
 
-/// Decodes an index entry id from the value, falling back to the compact
-/// id trailer used by columnar indexes.
-pub fn decode_index_entry(
-    key: &[u8],
-    value: &[u8],
-) -> Option<(String, Option<serde_json::Map<String, Value>>)> {
-    if !value.is_empty() {
-        return decode_index_value(value);
-    }
+/// Extracts the length-delimited id block at the end of an index key.
+fn trailing_id_block(key: &[u8]) -> Option<&[u8]> {
     let last = *key.last()?;
     let (len, trailer) = if last == 0xFF {
         if key.len() < 5 {
@@ -743,13 +749,48 @@ pub fn decode_index_entry(
         return None;
     }
     let start = key.len() - len - trailer;
-    let id = std::str::from_utf8(&key[start..start + len]).ok()?;
+    Some(&key[start..start + len])
+}
+
+/// Decodes an index entry id and optional covering fields for an index format.
+///
+/// Format 6 always reads the compact tagged id suffix from the key; a non-empty
+/// value is a covering JSON payload whose embedded id must match the key.
+/// Legacy formats read the id and covering payload from a non-empty value, and
+/// fall back to the raw-id key trailer used by older compact columnar indexes
+/// when the value is empty.
+pub fn decode_index_entry(
+    format: u8,
+    key: &[u8],
+    value: &[u8],
+) -> Option<(String, Option<serde_json::Map<String, Value>>)> {
+    if format >= FORMAT_VERSION {
+        let block = trailing_id_block(key)?;
+        let id = crate::id::decode_compact_key(block)?;
+        if value.is_empty() {
+            return Some((id, None));
+        }
+        let (value_id, inc) = decode_index_value(value)?;
+        if value_id != id {
+            return None;
+        }
+        return Some((id, inc));
+    }
+    if !value.is_empty() {
+        return decode_index_value(value);
+    }
+    let block = trailing_id_block(key)?;
+    let id = std::str::from_utf8(block).ok()?;
     Some((id.to_string(), None))
 }
 
 pub fn encode_index_value(def: &IndexDef, doc: &Value, id: &str) -> Vec<u8> {
     if def.include.is_empty() {
-        return id.as_bytes().to_vec();
+        return if def.current_format() {
+            Vec::new()
+        } else {
+            id.as_bytes().to_vec()
+        };
     }
     let mut inc = serde_json::Map::new();
     for field in def.effective_fields().iter().chain(def.include.iter()) {
@@ -780,7 +821,11 @@ pub fn encode_top_level_index_value(
         return id.as_bytes().to_vec();
     }
     if def.include.is_empty() {
-        return id.as_bytes().to_vec();
+        return if def.current_format() {
+            Vec::new()
+        } else {
+            id.as_bytes().to_vec()
+        };
     }
     let mut inc = serde_json::Map::new();
     for (field, value) in fields.iter().zip(index_values) {
@@ -1317,5 +1362,290 @@ mod tests {
         assert_eq!(def.format, 0);
         assert!(!def.current_format());
         assert!(IndexDef::single("created_at", false).current_format());
+    }
+
+    fn v6_key(value: &Value, id: &str) -> Vec<u8> {
+        let mut key = enc(value.clone());
+        append_index_id(&mut key, id, FORMAT_VERSION).unwrap();
+        key
+    }
+
+    fn assert_in_bounds(bounds: &RangeBytes, key: &[u8]) -> bool {
+        let lower = match &bounds.0 {
+            Bound::Included(v) => key >= v.as_slice(),
+            Bound::Excluded(v) => key > v.as_slice(),
+            Bound::Unbounded => true,
+        };
+        let upper = match &bounds.1 {
+            Bound::Included(v) => key <= v.as_slice(),
+            Bound::Excluded(v) => key < v.as_slice(),
+            Bound::Unbounded => true,
+        };
+        lower && upper
+    }
+
+    #[test]
+    fn format_six_keys_use_compact_id_suffix_and_empty_value() {
+        let object_id =
+            crate::id::key_from_value(&json!({"$oid": "00112233445566778899aabb"})).unwrap();
+        let ids = [
+            "plain".to_string(),
+            "".to_string(),
+            "nul\0id".to_string(),
+            "utf8-\u{00ff}".to_string(),
+            object_id.clone(),
+        ];
+        for id in &ids {
+            let value_bytes = enc(json!(42));
+            let mut key = value_bytes.clone();
+            append_index_id(&mut key, id, FORMAT_VERSION).unwrap();
+            assert_eq!(
+                decode_index_entry(FORMAT_VERSION, &key, &[]),
+                Some((id.clone(), None))
+            );
+            // The compact id block is length-delimited and starts below 0xFF.
+            let id_block = &key[value_bytes.len()..key.len() - 1];
+            assert!(id_block[0] < 0xFF);
+            let bounds = bounds("$eq", &json!(42)).unwrap();
+            assert!(assert_in_bounds(&bounds, &key));
+        }
+        assert_eq!(
+            key_len_for("plain"),
+            enc(json!(42)).len() + 1 + "plain".len() + 1
+        );
+        assert_eq!(key_len_for(&object_id), enc(json!(42)).len() + 1 + 12 + 1);
+
+        let covering = IndexDef::compound(&["a".to_string()], false, &["b".to_string()]);
+        let doc = json!({"a": 1, "b": "cover", "_id": "x"});
+        let value = encode_index_value(&covering, &doc, "x");
+        assert_eq!(value.first(), Some(&0));
+        let mut key = enc(json!(1));
+        append_index_id(&mut key, "x", FORMAT_VERSION).unwrap();
+        let (id, inc) = decode_index_entry(FORMAT_VERSION, &key, &value).unwrap();
+        assert_eq!(id, "x");
+        assert_eq!(inc.unwrap()["b"], json!("cover"));
+        assert!(decode_index_entry(FORMAT_VERSION, &key, &[]).is_some());
+    }
+
+    fn key_len_for(id: &str) -> usize {
+        let mut key = enc(json!(42));
+        append_index_id(&mut key, id, FORMAT_VERSION).unwrap();
+        key.len()
+    }
+
+    #[test]
+    fn legacy_format_five_decode_falls_back_to_value_and_raw_id_trailer() {
+        let value_bytes = enc(json!("same"));
+        let id = "doc-1";
+        let mut raw_key = value_bytes.clone();
+        raw_key.extend_from_slice(id.as_bytes());
+
+        // Legacy standard: value is the raw id.
+        assert_eq!(
+            decode_index_entry(5, &raw_key, id.as_bytes()),
+            Some((id.to_string(), None))
+        );
+
+        // Legacy covering: value is JSON with id and included fields.
+        let covering = IndexDef::compound(&["a".to_string()], false, &["b".to_string()]);
+        let mut legacy_covering = covering.clone();
+        legacy_covering.format = 5;
+        let doc = json!({"a": "same", "b": 7});
+        let json_value = encode_index_value(&legacy_covering, &doc, id);
+        let (decoded_id, inc) = decode_index_entry(5, &raw_key, &json_value).unwrap();
+        assert_eq!(decoded_id, id);
+        assert_eq!(inc.unwrap()["b"], json!(7));
+
+        // Legacy columnar compact: empty value, raw id + length trailer.
+        let mut compact_key = value_bytes.clone();
+        compact_key.extend_from_slice(id.as_bytes());
+        compact_key.push(id.len() as u8);
+        assert_eq!(
+            decode_index_entry(5, &compact_key, &[]),
+            Some((id.to_string(), None))
+        );
+
+        let long_id = "x".repeat(300);
+        let mut long_key = value_bytes.clone();
+        long_key.extend_from_slice(long_id.as_bytes());
+        long_key.extend_from_slice(&(long_id.len() as u32).to_le_bytes());
+        long_key.push(0xFF);
+        assert_eq!(decode_index_entry(5, &long_key, &[]), Some((long_id, None)));
+
+        // Format-6 IDs include the tag, so empty string ids roundtrip.
+        let mut v6_key = value_bytes.clone();
+        append_index_id(&mut v6_key, "", FORMAT_VERSION).unwrap();
+        assert_eq!(
+            decode_index_entry(FORMAT_VERSION, &v6_key, &[]),
+            Some((String::new(), None))
+        );
+        // Legacy compact rejects the empty raw-id trailer.
+        let mut legacy_empty = value_bytes.clone();
+        legacy_empty.push(0);
+        assert!(decode_index_entry(5, &legacy_empty, &[]).is_none());
+    }
+
+    #[test]
+    fn format_six_numeric_bounds_are_exact_and_prefix_free() {
+        let eq_one = bounds("$eq", &json!(1.0)).unwrap();
+        assert!(assert_in_bounds(&eq_one, &v6_key(&json!(1), "doc")));
+        assert!(assert_in_bounds(&eq_one, &v6_key(&json!(1.0), "doc")));
+        assert!(assert_in_bounds(
+            &eq_one,
+            &v6_key(&json!({"$numberDecimal": "1.00"}), "doc")
+        ));
+        assert!(!assert_in_bounds(&eq_one, &v6_key(&json!(1.05), "doc")));
+        assert!(!assert_in_bounds(&eq_one, &v6_key(&json!(1.1), "doc")));
+        assert!(!assert_in_bounds(
+            &eq_one,
+            &v6_key(
+                &json!({"$numberDecimal": "1.000000000000000000000000000000001"}),
+                "doc"
+            )
+        ));
+        assert!(!assert_in_bounds(&eq_one, &v6_key(&json!(10), "doc")));
+        assert!(!assert_in_bounds(&eq_one, &v6_key(&json!(0.5), "doc")));
+
+        let gt_one = bounds_from_cond(&json!({"$gt": 1.0})).unwrap();
+        assert!(!assert_in_bounds(&gt_one, &v6_key(&json!(1), "doc")));
+        assert!(assert_in_bounds(&gt_one, &v6_key(&json!(1.05), "doc")));
+        assert!(assert_in_bounds(
+            &gt_one,
+            &v6_key(&json!({"$numberDouble": "Infinity"}), "doc")
+        ));
+        assert!(!assert_in_bounds(
+            &gt_one,
+            &v6_key(&json!({"$numberDouble": "NaN"}), "doc")
+        ));
+        assert!(!assert_in_bounds(&gt_one, &v6_key(&json!("2"), "doc")));
+
+        let lt_neg = bounds_from_cond(&json!({"$lt": -1})).unwrap();
+        assert!(assert_in_bounds(&lt_neg, &v6_key(&json!(-100), "doc")));
+        assert!(assert_in_bounds(
+            &lt_neg,
+            &v6_key(&json!({"$numberDecimal": "-1.5"}), "doc")
+        ));
+        assert!(!assert_in_bounds(&lt_neg, &v6_key(&json!(-0.5), "doc")));
+        assert!(!assert_in_bounds(&lt_neg, &v6_key(&json!(0), "doc")));
+
+        let range = bounds_from_cond(&json!({"$gte": -5.5, "$lt": 10})).unwrap();
+        for value in [
+            json!(-5.5),
+            json!(-1),
+            json!(-0.01),
+            json!(0),
+            json!(0.5),
+            json!({"$numberDecimal": "9.999999999999999999999999999999999"}),
+        ] {
+            assert!(
+                assert_in_bounds(&range, &v6_key(&value, "doc")),
+                "missing {value}"
+            );
+        }
+        for value in [
+            json!(-6),
+            json!(10),
+            json!({"$numberDecimal": "10.00000000000000000000000000000001"}),
+            json!("0"),
+        ] {
+            assert!(
+                !assert_in_bounds(&range, &v6_key(&value, "doc")),
+                "captured {value}"
+            );
+        }
+
+        let type_bounds = bounds_from_cond(&json!({"$type": "number"})).unwrap();
+        assert!(assert_in_bounds(&type_bounds, &v6_key(&json!(1.5), "doc")));
+        assert!(assert_in_bounds(&type_bounds, &v6_key(&json!(-1.5), "doc")));
+        assert!(!assert_in_bounds(
+            &type_bounds,
+            &v6_key(&json!("1.5"), "doc")
+        ));
+    }
+
+    #[test]
+    fn strings_with_nul_and_compound_prefix_bounds_stay_exact() {
+        let ab = enc(json!("ab"));
+        let ab_nul = enc(json!("ab\0"));
+        let ab_nul_c = enc(json!("ab\0c"));
+        let abc = enc(json!("abc"));
+        assert!(ab < ab_nul && ab_nul < ab_nul_c && ab_nul_c < abc);
+
+        let eq_ab_nul = bounds("$eq", &json!("ab\0")).unwrap();
+        assert!(assert_in_bounds(&eq_ab_nul, &v6_key(&json!("ab\0"), "id")));
+        assert!(!assert_in_bounds(&eq_ab_nul, &v6_key(&json!("ab"), "id")));
+        assert!(!assert_in_bounds(
+            &eq_ab_nul,
+            &v6_key(&json!("ab\0c"), "id")
+        ));
+        assert!(!assert_in_bounds(&eq_ab_nul, &v6_key(&json!("abc"), "id")));
+
+        let prefix_bounds = string_prefix_bounds("ab");
+        assert!(assert_in_bounds(
+            &prefix_bounds,
+            &v6_key(&json!("ab"), "id")
+        ));
+        assert!(assert_in_bounds(
+            &prefix_bounds,
+            &v6_key(&json!("ab\0c"), "id")
+        ));
+        assert!(assert_in_bounds(
+            &prefix_bounds,
+            &v6_key(&json!("abc"), "id")
+        ));
+        assert!(!assert_in_bounds(
+            &prefix_bounds,
+            &v6_key(&json!("b"), "id")
+        ));
+
+        let first = enc(json!(1));
+        let mut prefix = first.clone();
+        prefix.extend_from_slice(&enc(json!("ab\0")));
+        let prefix_bounds = exact_prefix(&prefix);
+        let mut compound_key = first.clone();
+        compound_key.extend_from_slice(&enc(json!("ab\0")));
+        append_index_id(&mut compound_key, "doc", FORMAT_VERSION).unwrap();
+        assert!(assert_in_bounds(&prefix_bounds, &compound_key));
+        let mut other = first.clone();
+        other.extend_from_slice(&enc(json!("ab\0c")));
+        assert!(!assert_in_bounds(&prefix_bounds, &other));
+        let mut other_first = enc(json!(1.05));
+        other_first.extend_from_slice(&enc(json!("ab\0")));
+        assert!(!assert_in_bounds(&prefix_bounds, &other_first));
+    }
+
+    #[test]
+    fn descending_format_six_numeric_bounds_cover_negative_and_decimal_values() {
+        let eq = bounds_direction("$eq", &json!(-1.5), -1).unwrap();
+        assert!(assert_in_bounds(&eq, &{
+            let mut key = encode_value_direction(&json!(-1.5), -1).unwrap();
+            append_index_id(&mut key, "doc", FORMAT_VERSION).unwrap();
+            key
+        }));
+        let mut other = encode_value_direction(
+            &json!({"$numberDecimal": "-1.500000000000000000000000000000001"}),
+            -1,
+        )
+        .unwrap();
+        append_index_id(&mut other, "doc", FORMAT_VERSION).unwrap();
+        assert!(!assert_in_bounds(&eq, &other));
+
+        let range = bounds_from_cond_direction(&json!({"$gte": -10, "$lt": 2.5}), -1).unwrap();
+        for value in [
+            json!(-10),
+            json!(-1.5),
+            json!(0),
+            json!(2.4),
+            json!({"$numberDecimal": "2.499"}),
+        ] {
+            let mut key = encode_value_direction(&value, -1).unwrap();
+            append_index_id(&mut key, "doc", FORMAT_VERSION).unwrap();
+            assert!(assert_in_bounds(&range, &key), "missing {value}");
+        }
+        for value in [json!(-10.5), json!(2.5), json!(3), json!("0")] {
+            let mut key = encode_value_direction(&value, -1).unwrap();
+            append_index_id(&mut key, "doc", FORMAT_VERSION).unwrap();
+            assert!(!assert_in_bounds(&range, &key), "captured {value}");
+        }
     }
 }

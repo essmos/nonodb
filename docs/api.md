@@ -2307,11 +2307,22 @@ Rules:
 - Indexes are maintained transactionally on insert, update, and delete.
 - Dates are indexed by instant and support normal range plans, sorting, and
   unique constraints. No index type annotation is required.
-- Numbers use an exact, order-preserving decimal encoding. Decimal128 shares
-  the numeric type tag, so `1`, `1.0`, and `NumberDecimal("1")` share a key.
-- Index format version 5 adds multikey array entries. Older indexes do not
-  contain array documents and are not used for planning; recreate them after
-  upgrading. See [BSON scalar types](bson-types.md).
+- Numbers use an exact, order-preserving variable-length decimal encoding.
+  Decimal128 shares the numeric type tag, so `1`, `1.0`, and
+  `NumberDecimal("1")` share a key.
+- Index keys end with a compact tagged `_id` suffix and length trailer: ordinary
+  string ids use `0x00` plus UTF-8 bytes, ObjectId ids use `0x01` plus 12 raw
+  bytes. Indexes without `include` store an empty value; covering indexes keep
+  the JSON value with `id` and `inc`. With `include` the key also keeps the
+  compact id suffix.
+- Index format version 5 adds multikey array entries; version 6 adds compact
+  key ids, empty non-covering values, and variable-length numeric keys, which
+  substantially reduces index size. Indexes older than format 6 are ignored by
+  the planner, hints, unique enforcement, and index maintenance; their stored
+  data is left untouched until `reindex` (or drop and recreate) rebuilds them.
+  On a single collection, `create_indexes` with an identical definition also
+  rebuilds an old-format index in the current format; on a sharded collection
+  run `reindex`. See [BSON scalar types](bson-types.md).
 - Multikey filter ranges deduplicate document ids. `$all` intersects one index
   range per value, and `$elemMatch` can use a dotted index on the matching
   element path. `$size` still requires a scan.
@@ -2462,7 +2473,7 @@ Response:
         "sparse": true,
         "partial_filter_expression": null,
         "include": [],
-        "format": 5,
+        "format": 6,
         "geo": false,
         "multikey_fields": [],
         "multikey_all_docs": true

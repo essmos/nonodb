@@ -178,8 +178,12 @@ matching the time-series aliases.
 The shared column codec (`bucket_codec`) is the same codec used by time-series
 buckets: dictionary, prefix/front coding, delta, delta-of-delta, XOR,
 frame-of-reference, boolean bitmap, raw, and deflate paths selected per column.
-Columnar indexes without `include` store the id once in a compact key trailer
-instead of duplicating it in the index value.
+All secondary index keys (standard, columnar, and time-series) use format 6:
+they end with a compact tagged `_id` suffix plus a length trailer, and indexes
+without `include` store an empty value instead of duplicating the id. Numeric
+keys use the variable-length prefix-free encoding shared with standard
+collections. Older-format columnar indexes are ignored by the planner and
+skipped by maintenance until reindexed with `reindex`.
 
 ### Segment storage
 

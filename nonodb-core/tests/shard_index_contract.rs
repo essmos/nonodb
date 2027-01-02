@@ -85,7 +85,10 @@ fn describe_collection_reports_per_shard_indexes_and_explicit_drift() {
         .find(|shard| shard["shard"] == 1)
         .unwrap();
     assert_eq!(shard_one["indexes"][0]["fields"], json!(["v"]));
-    assert!(shard_one["indexes"][0]["format"].as_u64().is_some());
+    assert_eq!(
+        shard_one["indexes"][0]["format"],
+        json!(nonodb_core::index::FORMAT_VERSION)
+    );
 
     docs.collection(1).unwrap().drop_index("v").unwrap();
     assert_eq!(

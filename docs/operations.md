@@ -1356,6 +1356,19 @@ marker.
   To adopt `sparse` or `partialFilterExpression` for an existing index, drop it
   and create it again with the new options; `reindex` rebuilds the stored
   definition but cannot add or change options.
+- Secondary indexes use format 6: every key ends with a compact tagged `_id`
+  suffix (`0x00` + UTF-8 or `0x01` + 12 raw ObjectId bytes) and a length
+  trailer, indexes without `include` store an empty value instead of duplicating
+  the id, and numeric keys use a variable-length prefix-free decimal encoding.
+  This reduces index size substantially (for example an ObjectId id block
+  shrinks from 36 bytes to 13 bytes plus trailer, and typical numeric keys from
+  40 bytes to 7-9 bytes). Indexes older than format 6 are ignored by the
+  planner, hints, unique validation, and maintenance; writes skip old-format
+  definitions so their key/value layout is never mixed with format-6 entries.
+  Run `nonodb-cli reindex <collection>` for every collection with secondary
+  indexes after upgrading; on a single collection, recreating an identical
+  index definition also rebuilds it in format 6. On sharded collections run
+  `reindex` (sharded `create_index` treats an existing name as present).
 - Plain indexes now index a missing field as `null`, matching MongoDB. Indexes
   built by earlier releases omitted those entries, so run
   `nonodb-cli reindex <collection>` for every collection with plain indexes
