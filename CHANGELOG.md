@@ -2,6 +2,177 @@
 
 Full release notes: https://github.com/essmos/nonodb/releases
 
+## v0.39.0-rc.10 - 2027-01-02
+
+Introduces secondary index format version 6: compact tagged `_id` suffixes with
+length trailers, empty values for non-covering indexes, and variable-length
+prefix-free order-preserving numeric encoding. This substantially reduces index
+size (for example the ObjectId id block shrinks from 36 bytes to 13 bytes plus
+trailer, and typical numeric keys from 40 bytes to 7-9 bytes) with no steady-state
+query latency regression. Old-format (v5 and older) indexes are ignored by the
+planner, unique validation, and index maintenance, and their stored data is left
+untouched until rebuilt by `reindex`, an identical `create_indexes` call, or
+sharded `create_index`/`create_indexes`. This release inherits all v0.39.0-rc.9
+changes (configurable columnar raw-row threshold and migration) and all earlier
+v0.39 prerelease changes, including v0.39.0-rc.8 memory-watchdog trimming.
+
+### Changes and fixes
+
+- **Compact `_id` suffix and empty non-covering values (format 6).** Standard and
+  columnar secondary index keys, and GeoJSON indexes on time-series collections,
+  end with a compact tagged `_id` suffix followed by a length trailer: ordinary
+  strings use `0x00` + UTF-8 bytes, and ObjectIds use `0x01` + 12 raw bytes
+  (with a 1-byte trailer below `0xFF`, otherwise a 4-byte little-endian length
+  plus `0xFF`). Indexes without `include` store an empty value instead of
+  duplicating the id in the JSON value; covering indexes keep the JSON value
+  with `id` and `inc`, and the key also keeps the compact id suffix. Non-geo
+  time-series inner indexes instead keep posting bitmaps keyed by `[0x00, 0x00]
+  ++ encoded value ++ 22-byte locator` and do not use the compact id suffix or
+  empty value.
+- **Variable-length order-preserving numeric encoding.** Numeric index key
+  payloads moved from a fixed 39-byte scientific-decimal form to a
+  variable-length, prefix-free exact decimal encoding (NaN, -Infinity,
+  negative finite, zero, positive finite, +Infinity tags; digit bytes
+  `1..=10` with a `0x00` terminator; complemented negative magnitudes).
+  Lexicographic byte order still equals numeric order, exact decimal equality
+  is preserved (`1`, `1.0`, and `NumberDecimal("1")` share a key), and
+  `vb + 0xFF` remains a valid exclusive upper bound. Typical numeric keys drop
+  from 40 bytes to 7-9 bytes.
+- **`FORMAT_VERSION = 6` and old-index handling.** New indexes record format 6.
+  Indexes older than format 6 are ignored by the planner, unique validation,
+  and index maintenance; writes skip old-format index definitions so legacy
+  keys and values are never mixed with format-6 entries. An explicit hint on an
+  old-format index returns an error (`uses an older format and must be
+  reindexed`) instead of being silently ignored. Their stored data is left
+  untouched until `nonodb-cli reindex <collection>` (or drop and recreate)
+  rebuilds them.
+- **Automatic rebuild on identical `create_indexes` definitions.** On a single
+  collection, `create_indexes` with an identical definition rebuilds an
+  old-format index in the current format. Sharded `create_index`/
+  `create_indexes` does the same on every shard; partial-failure errors report
+  which shards were rebuilt and `storage_full` is propagated only when no
+  pre-existing index changed.
+- **Lookup stats.** Id-only format-6 lookup hits now report the compact
+  id-block bytes read (or recovered id length for legacy layouts) in
+  `bytes_read` instead of zero, covering both single and sharded collections.
+  `docs/api.md` documents the wider `bytes_read` scope.
+- **Docs, tests, and review fixes.** `docs/api.md`, `docs/architecture.md`,
+  `docs/bson-types.md`, `docs/columnar.md`, and `docs/operations.md` document
+  format 6 keys/values, variable numeric encoding, old-index skip and hint
+  error behavior, reindex/rebuild upgrade notes, pre-1.0 Rust codec signature
+  changes, and non-geo time-series posting exception. Tests cover weird/long/
+  empty string ids, format-6 ranges/covering/reindex, legacy v5 standard and
+  compact-columnar indexes, legacy time-series posting indexes, legacy unique
+  enforcement skipped until reindex, single `create_indexes` rebuild, sharded
+  create-index rebuild and partial rollback reporting, id-only lookup stats,
+  and codec append-in-place allocation behavior. Review fixes (`56cf248`)
+  qualified time-series docs, added sharded rebuild/partial-failure handling,
+  fixed id-only lookup stats, and appended compact ids/numeric keys in place
+  to avoid per-key temporary allocations.
+- **Benchmark on the adinteligence backup copy.** Rebuilt indexes with format 6
+  on a copy of the `adinteligence` backup (no production migration or deploy):
+  `pipelineruns` indexes 250,712,064 -> 166,580,224 B (-33.6%), `openailogs`
+  indexes 21,000,192 -> 10,891,264 B (-48.1%), all indexes 304,660,480 ->
+  199,622,656 B (-34.5%); collection records were unchanged. Steady-state query
+  latency was unchanged (sub-ms p50/p95 for the benchmarked queries); `find`
+  with projection equality over `limit(1000)` improved p50 3.412 -> 2.239 ms.
+  Cold first-query bucket-cache time (~9 s `pipelineruns` / ~2.4 s
+  `openailogs`) was unchanged and is a pre-existing limitation.
+
+### Breaking changes and upgrade notes
+
+- **Index format `FORMAT_VERSION` is now 6.** Indexes written by v0.39.0-rc.9
+  and earlier (format 5 and older) are skipped by the planner, unique
+  enforcement, and index maintenance, and writes skip them; an explicit hint
+  on an old-format index returns an error. Run `nonodb-cli reindex
+  <collection>` for every collection with secondary indexes after upgrading
+  (or drop and recreate the index). An identical `create_indexes` call (MongoDB
+  wire `createIndexes`) also rebuilds an old-format index on a single
+  collection; for sharded collections use `reindex` or sharded
+  `create_index`/`create_indexes`, which rebuilds the index on every shard.
+- **Pre-1.0 Rust helper signature changes.** Format 6 changed the internal
+  index codecs exposed by `nonodb-core`: public Rust helpers `append_index_id`,
+  `decode_index_entry`, and `numeric::encode_ordered` signatures changed
+  pre-1.0. External Rust callers must update to the new signatures; on-disk
+  indexes written by older releases still require `reindex` (or an identical
+  `create_indexes` call) to be rebuilt.
+- **No default collection, wire, or HTTP behavior break.** Index key/value
+  encoding changes only after an index is rebuilt in format 6. `bytes_read` for
+  id-only lookups now counts compact id-block bytes (previously the stored JSON
+  value bytes). New format-6 indexes add no new API fields beyond format
+  reporting (`format: 6`).
+- **Client package versions** are `0.39.0rc10` (Python) and `0.39.0-rc.10`
+  (npm) to match the daemon release. No client source or wire protocol changed.
+- No production migration or deploy is part of rc.10 release prep; the
+  benchmark ran on a copy of the `adinteligence` backup. Take a backup before
+  any production reindex.
+
+### Validation
+
+- `cargo fmt --all -- --check` — PASS.
+- `cargo clippy --locked --all-targets --all-features -- -D warnings` — PASS.
+- `cargo test --locked --all-targets --all-features` — PASS: 166 blocks, 1412
+  passed, 0 failed, 0 ignored.
+- `python3 -m compileall -q client scripts` — PASS.
+- `python3 scripts/security_check.py` — PASS: 23 passed, 4 known hardening
+  warnings, 0 failed (malformed-JSON envelope, operation-enum exposure, missing
+  nosniff on `/healthz` and `/metrics`).
+- `cargo test -p nonodb-cli --bin nonodb-cli --locked "docs::tests::"` — PASS:
+  3 passed, 0 failed, 0 ignored.
+- `cargo metadata --locked --no-deps` — PASS; `git diff --check` — PASS;
+  version grep — PASS (no stale `0.39.0-rc.9`/`0.39.0rc9` outside historical
+  `.pi/rc9-*` and `CHANGELOG.md` history).
+- Benchmark: format-6 rebuild on a copy of the `adinteligence` backup reduced
+  `pipelineruns` indexes by 33.6% and `openailogs` indexes by 48.1% (all
+  indexes 304,660,480 -> 199,622,656 B, -34.5%) with records unchanged,
+  steady-state query p50/p95 unchanged, and `find` projection equality
+  `limit(1000)` p50 3.412 -> 2.239 ms. Cold first-query bucket cache (~9 s /
+  ~2.4 s) unchanged and pre-existing. Full gates: `.pi/rc10-gates.md`.
+- Cross-target builds (musl, macOS, Windows) are NOT_RUN locally; covered by
+  the release/CI matrix after tag push.
+
+### Known limitations
+
+- Format-6 rebuild requires running `reindex` (or recreating via
+  `create_indexes`) on every collection with secondary indexes; old-format
+  indexes are skipped for planning, unique enforcement, and writes until
+  rebuilt, and explicit hints on them return an error. On sharded collections,
+  use `reindex`/sharded `create_index`; partial rebuild failures report the
+  rebuilt shards and leave already-rebuilt copies in the current format.
+- `reindex` returns `invalid_id` for collections whose `_id` values are neither
+  strings nor ObjectIds (observed on `contactmessages`/`scheduler_jobs` in the
+  backup); those collections cannot be reindexed with the current reindex path
+  and were not migrated.
+- Time-series `posting_bounds` uses a `0xFF` upper-bound sentinel; this is a
+  pre-existing robustness consideration for time-series posting index ranges
+  and was not changed in this release.
+- Aggregate `$group` on segment-backed collections requires the filtered
+  sidecar; this is a pre-existing limitation and was not changed in this
+  release.
+- Cold first query after opening a database pays bucket decode cache time
+  (~9 s for `pipelineruns`, ~2.4 s for `openailogs` in the benchmark); this is
+  pre-existing and unchanged by format 6.
+- The benchmark is not concurrent and not sharded; it exercises a single-process
+  workload on a copy of the `adinteligence` backup. No production migration
+  was performed for rc.9 or rc.10.
+- Inherited rc.9 limitations: proof covered a single collection on the
+  `adinteligence` backup copy and was not run in a cgroup-limited container;
+  point reads on migrated large rows are slower after compact-column encoding
+  (large-row p50 2.369 -> 3.060 ms, p95 3.560 -> 8.046 ms in rc.9 proof);
+  `pipelineruns` index/data bloat remediation was not attempted in rc.9;
+  read-only `NS2` stats caches rescan on every stats call; online compaction
+  uses LMDB COW and can grow `data.mdb` temporarily (offline compact reclaims
+  space); online segment GC grace, synchronous sharded maintenance, native
+  time-series/field-vault compaction exclusion, no rebalancing or cross-shard
+  transactions, offline/per-collection migration, time-series string-only
+  `_id`, and live MongoDB/GUI/encrypted-host drills NOT_RUN in this
+  environment; pre-existing CI timing flakes in Python graph tests and the
+  parallel `NONODB_RESHARD_STOP_PHASE` test race remain tracked separately.
+- LiveAPISec external scan for rc.10 was not yet run at release-prep time (see
+  `.pi/rc10-release-notes.md`, updated after publication).
+
+**Full changelog:** https://github.com/essmos/nonodb/compare/v0.39.0-rc.9...v0.39.0-rc.10
+
 ## v0.39.0-rc.9 - 2027-01-01
 
 Makes the columnar adaptive raw-row threshold configurable per collection and
