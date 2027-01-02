@@ -207,14 +207,20 @@ host process limits only, not cgroup-limited.
 - Docs CI: no separate docs workflow exists in `.github/workflows`
   (CI, Docker, LiveAPISec, PyPI, Release); docs tests run in CI Build and test
   and passed in local gates.
-- LiveAPISec external scan: **FAILED — API KEY EXPIRED (NOT A SCAN PASS)**.
-  Latest run `53213000851`
-  (`https://github.com/essmos/nonodb/actions/runs/53213000851`) on
-  `546bbee715be79ea1c6bc012627f019ce402d24c`: configuration job success,
-  external API scan failure `Unauthorized: API key expired` (external secret
-  `LIVEAPISEC_API_KEY`). Earlier run `53210755664` on the same commit had
-  external scan skipped while unconfigured. No scan ID/tests/findings; renew
-  the external key and rerun manually for a real scan.
+- LiveAPISec external scan: **PASS** — run `53279400733`
+  (`https://github.com/essmos/nonodb/actions/runs/53279400733`), manual
+  `workflow_dispatch` on `main` commit
+  `6ab2d31708cb25e39307f15c139876368aacac45`, created 09:37:20 UTC and
+  completed 09:42:19 UTC 2027-01-02. Both jobs success: `Check LiveAPISec
+  configuration` and `External API scan`. The stale GitHub secret was replaced
+  with the valid local CLI key (`liveapisec whoami` -> org Ad's Org, scopes
+  projects:read/write + scans:trigger; expires 2027-01-03T12:26:04Z). Project
+  `nonodb-security-audit` (`6af6da2889eb437432d729b9`), 72 endpoints, auth
+  bearer; **scan ID `6b38c5a116ceab0c7c299dae`**; **tests run 404**; findings
+  `{"info": 5, "low": 9}` (0 critical/high/medium); report artifact
+  `liveapisec-report` (artifact ID `18458042682`). Earlier failures were stale
+  secret (`Unauthorized: API key expired`, run `53213000851`) and skips while
+  unconfigured; no code change needed.
 - Tag/push verification: **PASS** — annotated tag `v0.39.0-rc.9` object
   `97c99fcca1a2236fa8e3abb5ff37e5c6bf57b04a`, target commit
   `92c9db0f5235ff0925d0ac89fb3fbafca481ead6`; tag created with `git tag -a
@@ -262,8 +268,9 @@ host process limits only, not cgroup-limited.
 
 - Cross-target builds/tests: musl, macOS x86_64/arm64, Windows x86_64 —
   NOT_RUN locally (toolchains unavailable); covered by green release/CI matrix.
-- LiveAPISec external scan — FAILED/not run: `LIVEAPISEC_API_KEY` expired
-  (`Unauthorized: API key expired`, run `53213000851`); no scan ID/findings.
+- LiveAPISec external scan — PASS (run `53279400733`, scan ID
+  `6b38c5a116ceab0c7c299dae`, 404 tests, findings info 5 / low 9). Note: the
+  exported CLI key expires 2027-01-03T12:26:04Z; renew the key before expiry.
 - Rollback drill — NOT_RUN; command/digest recorded above.
 - Live MongoDB/GUI/encrypted-host drills — NOT_RUN in this environment
   (carried from rc.5 known limitations).

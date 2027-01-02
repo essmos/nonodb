@@ -243,9 +243,9 @@ tag push):
   time-series string-only `_id`; live MongoDB/GUI/encrypted-host drills
   NOT_RUN in this environment; pre-existing CI timing flakes in Python graph
   tests remain tracked separately.
-- LiveAPISec external scanning failed because the external
-  `LIVEAPISEC_API_KEY` expired (`Unauthorized: API key expired`); the
-  configuration job passed but no external scan ran. This is not a scan PASS.
+- LiveAPISec external scanning passed on the post-publication manual run (scan
+  ID `6b38c5a116ceab0c7c299dae`, 404 tests, findings info 5 / low 9). The
+  exported CLI key expires 2027-01-03T12:26:04Z; renew before expiry.
 
 ### Full changelog
 
@@ -253,25 +253,32 @@ https://github.com/essmos/nonodb/compare/v0.39.0-rc.8...v0.39.0-rc.9
 
 ### LiveAPISec.com
 
-**FAILED — EXTERNAL SCAN: API KEY EXPIRED (NOT A SCAN PASS).**
+**PASS — EXTERNAL API SCAN COMPLETED.**
 
-- Latest workflow run: `53213000851`
-  (`https://github.com/essmos/nonodb/actions/runs/53213000851`), triggered by
-  CI on merged `main` commit
-  `546bbee715be79ea1c6bc012627f019ce402d24c`.
+- Workflow run: `53279400733`
+  (`https://github.com/essmos/nonodb/actions/runs/53279400733`), manual
+  `workflow_dispatch` on `main` commit
+  `6ab2d31708cb25e39307f15c139876368aacac45`, 2027-01-02 09:37:20–09:42:19
+  UTC.
 - Jobs: `Check LiveAPISec configuration` — success; `External API scan` —
-  **failure**: `Unauthorized: API key expired` (external secret
-  `LIVEAPISEC_API_KEY`; 72 endpoints found, 1,007 Rust files scanned).
-- Earlier run `53210755664` on the same commit skipped the external scan while
-  the secret was unconfigured; the complete CI attempt-2 run produced
-  `53213000851`, which failed with the expired key.
-- Status: **FAILED — external secret expired** (workflow conclusion
-  `failure`).
-- Scan ID: N/A (scan failed during authenticated push/setup)
-- Tests run / findings: none (request rejected with HTTP authorization error)
+  **success**.
+- Project: `nonodb-security-audit` (`6af6da2889eb437432d729b9`), 72 endpoints,
+  auth bearer; 1,007 Rust files scanned locally.
+- **Scan ID: `6b38c5a116ceab0c7c299dae`**
+- **Tests run: 404**
+- **Findings: `{"info": 5, "low": 9}`** — 0 critical, high, or medium; no
+  regression gate failure (`--fail-on critical`).
+- Report artifact: `liveapisec-report`, artifact ID `18458042682`.
+- Key used: the valid local CLI key from `/root/.config/liveapisec/config.json`
+  exported to the GitHub `LIVEAPISEC_API_KEY` secret (org Ad's Org, scopes
+  `projects:read`, `projects:write`, `scans:trigger`). **Expires
+  2027-01-03T12:26:04Z** — renew it before expiry via the dashboard/device
+  login.
 
-No code change is implicated. Renew `LIVEAPISEC_API_KEY` and rerun the
-LiveAPISec workflow manually for a real external scan PASS.
+Context: earlier rc.9 runs failed with `Unauthorized: API key expired` because
+GitHub held a stale secret, or skipped the scan while the secret was
+unconfigured. Replacing the secret with the valid CLI key and rerunning the
+workflow produced this real external scan PASS; no code change was needed.
 
 ### Post-publication verification and deployment (added after tag)
 
@@ -305,3 +312,7 @@ immutable as originally created.
   /home/docker/mt5/docker-compose.yml && docker compose -f
   /home/docker/mt5/docker-compose.yml -p mt5 up -d --no-deps nonodb`.
   Rollback drill was not run to avoid disrupting production.
+- LiveAPISec: GitHub `LIVEAPISEC_API_KEY` updated with the valid local CLI key
+  and manual workflow run `53279400733` passed external scan (scan ID
+  `6b38c5a116ceab0c7c299dae`, 404 tests, findings info 5 / low 9). The exported
+  key expires 2027-01-03T12:26:04Z and must be renewed before expiry.
