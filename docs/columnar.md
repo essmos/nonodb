@@ -178,12 +178,15 @@ matching the time-series aliases.
 The shared column codec (`bucket_codec`) is the same codec used by time-series
 buckets: dictionary, prefix/front coding, delta, delta-of-delta, XOR,
 frame-of-reference, boolean bitmap, raw, and deflate paths selected per column.
-All secondary index keys (standard, columnar, and time-series) use format 6:
-they end with a compact tagged `_id` suffix plus a length trailer, and indexes
-without `include` store an empty value instead of duplicating the id. Numeric
-keys use the variable-length prefix-free encoding shared with standard
-collections. Older-format columnar indexes are ignored by the planner and
-skipped by maintenance until reindexed with `reindex`.
+Standard and columnar secondary index keys, and GeoJSON indexes on time-series
+collections, use format 6: they end with a compact tagged `_id` suffix plus a
+length trailer, and indexes without `include` store an empty value instead of
+duplicating the id. Non-geo time-series inner indexes instead store posting
+entries keyed by `[0x00, 0x00] ++ encoded value ++ 22-byte locator` with bitmap
+values. Numeric keys use the variable-length prefix-free encoding shared with
+standard collections. Older-format columnar indexes are ignored by the planner
+and skipped by maintenance until reindexed with `reindex`; an explicit hint on
+an old-format index returns an error instead of being ignored.
 
 ### Segment storage
 

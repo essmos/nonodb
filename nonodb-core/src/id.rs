@@ -105,6 +105,22 @@ pub const COMPACT_KEY_OBJECT_ID_TAG: u8 = 0x01;
 /// the 24-character hex form and reserved prefix. Returns `None` for malformed
 /// internal keys such as a reserved prefix without 24 lowercase hex digits.
 pub fn encode_compact_key(key: &str) -> Option<Vec<u8>> {
+    let capacity = if key.starts_with(OBJECT_ID_KEY_PREFIX) {
+        1 + 12
+    } else {
+        1 + key.len()
+    };
+    let mut out = Vec::with_capacity(capacity);
+    push_compact_key(&mut out, key)?;
+    Some(out)
+}
+
+/// Appends the compact secondary-index form of an internal key directly into
+/// `out`, returning the compact block length.
+///
+/// Leaves `out` unchanged when `key` is malformed. Callers on the index write
+/// path use this to avoid allocating a temporary `Vec` per key.
+pub fn push_compact_key(out: &mut Vec<u8>, key: &str) -> Option<usize> {
     if let Some(hex) = key.strip_prefix(OBJECT_ID_KEY_PREFIX) {
         if hex.len() != 24
             || !hex
@@ -113,17 +129,19 @@ pub fn encode_compact_key(key: &str) -> Option<Vec<u8>> {
         {
             return None;
         }
-        let mut out = Vec::with_capacity(1 + 12);
-        out.push(COMPACT_KEY_OBJECT_ID_TAG);
-        for index in 0..12 {
-            out.push(u8::from_str_radix(&hex[index * 2..index * 2 + 2], 16).ok()?);
+        let mut raw = [0u8; 12];
+        for (index, byte) in raw.iter_mut().enumerate() {
+            *byte = u8::from_str_radix(&hex[index * 2..index * 2 + 2], 16).ok()?;
         }
-        return Some(out);
+        out.reserve(1 + raw.len());
+        out.push(COMPACT_KEY_OBJECT_ID_TAG);
+        out.extend_from_slice(&raw);
+        return Some(1 + raw.len());
     }
-    let mut out = Vec::with_capacity(1 + key.len());
+    out.reserve(1 + key.len());
     out.push(COMPACT_KEY_STRING_TAG);
     out.extend_from_slice(key.as_bytes());
-    Some(out)
+    Some(1 + key.len())
 }
 
 /// Decodes a compact secondary-index key back into the exact internal key.
@@ -234,5 +252,23 @@ mod tests {
             encode_compact_key(&format!("{OBJECT_ID_KEY_PREFIX}00112233445566778899AABB"))
                 .is_none()
         );
+    }
+
+    #[test]
+    fn push_compact_key_appends_without_clobbering_and_rejects_malformed() {
+        let mut out = b"value".to_vec();
+        let object = key_from_value(&json!({"$oid": "00112233445566778899aabb"})).unwrap();
+        assert_eq!(push_compact_key(&mut out, &object), Some(13));
+        assert_eq!(&out[..5], b"value");
+        assert_eq!(
+            decode_compact_key(&out[5..]).as_deref(),
+            Some(object.as_str())
+        );
+
+        let mut malformed = b"prefix".to_vec();
+        assert!(
+            push_compact_key(&mut malformed, &format!("{OBJECT_ID_KEY_PREFIX}short")).is_none()
+        );
+        assert_eq!(malformed, b"prefix");
     }
 }

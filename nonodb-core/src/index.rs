@@ -221,7 +221,7 @@ pub fn encode_value(v: &Value) -> Option<Vec<u8>> {
         Value::Null => out.push(0x01),
         Value::Number(_) => {
             out.push(0x02);
-            out.extend_from_slice(&numeric::encode_ordered(v)?);
+            numeric::encode_ordered_into(&mut out, v)?;
         }
         Value::String(s) => {
             out.push(0x03);
@@ -234,10 +234,14 @@ pub fn encode_value(v: &Value) -> Option<Vec<u8>> {
             out.push(u8::from(*b));
         }
         _ => {
-            if let Some(key) = numeric::encode_ordered(v) {
-                out.push(0x02);
-                out.extend_from_slice(&key);
-            } else if let Some(key) = bson_types::binary_key(v) {
+            let numeric_start = out.len();
+            out.push(0x02);
+            if numeric::encode_ordered_into(&mut out, v).is_none() {
+                out.truncate(numeric_start);
+            } else {
+                return Some(out);
+            }
+            if let Some(key) = bson_types::binary_key(v) {
                 out.push(0x06);
                 out.extend_from_slice(&key);
             } else if let Some(id) = bson_types::object_id_key(v) {
@@ -719,9 +723,7 @@ pub fn append_index_id(key: &mut Vec<u8>, id: &str, format: u8) -> crate::Result
             "cannot write format-6 index id into a legacy-format index".into(),
         ));
     }
-    let compact = crate::id::encode_compact_key(id).ok_or(crate::Error::InvalidId)?;
-    let len = compact.len();
-    key.extend_from_slice(&compact);
+    let len = crate::id::push_compact_key(key, id).ok_or(crate::Error::InvalidId)?;
     if len < 0xFF {
         key.push(len as u8);
     } else {
@@ -732,7 +734,7 @@ pub fn append_index_id(key: &mut Vec<u8>, id: &str, format: u8) -> crate::Result
 }
 
 /// Extracts the length-delimited id block at the end of an index key.
-fn trailing_id_block(key: &[u8]) -> Option<&[u8]> {
+pub(crate) fn trailing_id_block(key: &[u8]) -> Option<&[u8]> {
     let last = *key.last()?;
     let (len, trailer) = if last == 0xFF {
         if key.len() < 5 {

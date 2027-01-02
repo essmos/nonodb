@@ -410,11 +410,21 @@ fn parse_decimal_text(text: &str) -> Option<Numeric> {
 /// whole magnitude (including its terminator, which becomes `0xFF`) reverses
 /// negative magnitudes while preserving prefix-freeness.
 pub fn encode_ordered(value: &Value) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(8);
+    encode_ordered_into(&mut out, value)?;
+    Some(out)
+}
+
+/// Appends the order-preserving numeric key payload directly into `out`.
+///
+/// Leaves `out` untouched and returns `None` when `value` is not numeric.
+pub(crate) fn encode_ordered_into(out: &mut Vec<u8>, value: &Value) -> Option<()> {
     let numeric = parse_value(value)?.value;
     if numeric.is_zero() {
-        return Some(vec![3]);
+        out.push(3);
+        return Some(());
     }
-    let mut out = Vec::with_capacity(8);
+    out.reserve(8);
     match numeric {
         Numeric::NaN => out.push(0),
         Numeric::NegInfinity => out.push(1),
@@ -425,8 +435,7 @@ pub fn encode_ordered(value: &Value) -> Option<Vec<u8>> {
             len,
         } => {
             out.push(2);
-            let magnitude = magnitude(exponent, digits, len);
-            out.extend(magnitude.iter().map(|byte| !*byte));
+            push_magnitude(out, exponent, digits, len, true);
         }
         Numeric::Finite {
             negative: false,
@@ -435,14 +444,20 @@ pub fn encode_ordered(value: &Value) -> Option<Vec<u8>> {
             len,
         } => {
             out.push(4);
-            out.extend_from_slice(&magnitude(exponent, digits, len));
+            push_magnitude(out, exponent, digits, len, false);
         }
         Numeric::PositiveInfinity => out.push(5),
     }
-    Some(out)
+    Some(())
 }
 
-fn magnitude(exponent: i32, digits: [u8; MAX_DIGITS], len: u8) -> Vec<u8> {
+fn push_magnitude(
+    out: &mut Vec<u8>,
+    exponent: i32,
+    digits: [u8; MAX_DIGITS],
+    len: u8,
+    complement: bool,
+) {
     let adj = exponent + len as i32 + ADJ_BIAS;
     // Integers built from `i128` retain trailing zero digits while parsed
     // decimals strip them. Both normalize to the same magnitude because
@@ -451,11 +466,17 @@ fn magnitude(exponent: i32, digits: [u8; MAX_DIGITS], len: u8) -> Vec<u8> {
     while end > 1 && digits[end - 1] == 0 {
         end -= 1;
     }
-    let mut out = Vec::with_capacity(5 + end);
-    out.extend_from_slice(&(adj as u32).to_be_bytes());
-    out.extend(digits[..end].iter().map(|digit| digit + 1));
-    out.push(0);
-    out
+    let adj = (adj as u32).to_be_bytes();
+    out.reserve(5 + end);
+    if complement {
+        out.extend(adj.iter().map(|byte| !*byte));
+        out.extend(digits[..end].iter().map(|digit| !(digit + 1)));
+        out.push(0xFF);
+    } else {
+        out.extend_from_slice(&adj);
+        out.extend(digits[..end].iter().map(|digit| digit + 1));
+        out.push(0);
+    }
 }
 
 /// Returns the textual form used by full-text/fuzzy indexes.

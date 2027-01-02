@@ -15114,11 +15114,9 @@ impl<'e> Collection<'e> {
                     // inclusive projection from the index alone and only read
                     // the document when the index does not cover the request.
                     let (doc, size) = if id_only {
-                        stats.bytes_read = stats.bytes_read.saturating_add(raw_size as u64);
-                        (
-                            serde_json::json!({"_id": id::value_from_key(&id)}),
-                            raw_size,
-                        )
+                        let size = index_id_entry_size(key, &id, raw_size);
+                        stats.bytes_read = stats.bytes_read.saturating_add(size as u64);
+                        (serde_json::json!({"_id": id::value_from_key(&id)}), size)
                     } else if let Some(doc) =
                         covering_doc(&id, inc.as_ref(), &filter, &projection.cloned())
                     {
@@ -15222,11 +15220,9 @@ impl<'e> Collection<'e> {
                 }
                 let filter = Value::Object(filter);
                 let (doc, size) = if id_only {
-                    stats.bytes_read = stats.bytes_read.saturating_add(raw_size as u64);
-                    (
-                        serde_json::json!({"_id": id::value_from_key(&id)}),
-                        raw_size,
-                    )
+                    let size = index_id_entry_size(key, &id, raw_size);
+                    stats.bytes_read = stats.bytes_read.saturating_add(size as u64);
+                    (serde_json::json!({"_id": id::value_from_key(&id)}), size)
                 } else if let Some(doc) =
                     covering_doc(&id, inc.as_ref(), &filter, &covering_projection)
                 {
@@ -17180,6 +17176,19 @@ pub(crate) fn compare_values(a: Option<&Value>, b: Option<&Value>, descending: b
     let a = sort_value(a, descending).unwrap_or(&Value::Null);
     let b = sort_value(b, descending).unwrap_or(&Value::Null);
     compare_scalar_values(a, b)
+}
+
+/// Bytes attributed to an id-only index hit.
+///
+/// Format-6 non-covering entries have an empty value, so fall back to the
+/// compact id block stored in the key (or the recovered id length for legacy
+/// layouts without a decodable block) instead of reporting zero bytes read.
+fn index_id_entry_size(key: &[u8], id: &str, value_size: usize) -> usize {
+    if value_size > 0 {
+        value_size
+    } else {
+        index::trailing_id_block(key).map_or(id.len(), <[u8]>::len)
+    }
 }
 
 fn projection_is_id_only(projection: Option<&Value>) -> bool {

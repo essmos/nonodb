@@ -4734,9 +4734,12 @@ impl ShardedCollection {
     ///
     /// The shard definitions are the source of truth. A partially present
     /// index is rejected instead of being silently mixed with a missing one.
-    /// If a later shard fails, indexes created by this call are dropped from
-    /// the shards that already succeeded on a best-effort basis; an index that
-    /// existed before the call is never rolled back.
+    /// An existing identical definition in an older format is rebuilt in the
+    /// current format, matching single-collection `create_indexes`. If a later
+    /// shard fails, indexes created by this call are dropped from the shards
+    /// that already succeeded on a best-effort basis; an index that existed
+    /// before the call is never dropped (a rebuilt copy stays in the current
+    /// format).
     ///
     /// A shard-local unique index is not a global one, so `unique` is rejected
     /// for every field except `_id` (whose routing makes it globally unique).
@@ -4761,18 +4764,28 @@ impl ShardedCollection {
         } else {
             spec.name.clone()
         };
-        let mut present = Vec::with_capacity(self.stores.len());
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum ShardIndexState {
+            Absent,
+            Current,
+            Rebuild,
+        }
+        let mut states = Vec::with_capacity(self.stores.len());
         let mut unique_mismatch = Vec::new();
         for shard in 0..self.stores.len() {
-            let indexes = self.collection(shard)?.list_indexes()?;
-            match indexes.iter().find(|(existing, _)| existing == &name) {
-                Some((_, unique)) => {
-                    if *unique != spec.unique {
+            let defs = self.collection(shard)?.list_index_defs()?;
+            match defs.iter().find(|existing| existing.name() == name) {
+                Some(existing) => {
+                    if existing.unique != spec.unique {
                         unique_mismatch.push(shard);
                     }
-                    present.push(true);
+                    states.push(if existing.current_format() {
+                        ShardIndexState::Current
+                    } else {
+                        ShardIndexState::Rebuild
+                    });
                 }
-                None => present.push(false),
+                None => states.push(ShardIndexState::Absent),
             }
         }
         if !unique_mismatch.is_empty() {
@@ -4780,14 +4793,19 @@ impl ShardedCollection {
                 "index `{name}` exists with a different `unique` setting on shard(s) {unique_mismatch:?}; drop it before recreating it"
             )));
         }
-        if present.iter().any(|exists| *exists) && !present.iter().all(|exists| *exists) {
+        let any_present = states
+            .iter()
+            .any(|state| !matches!(state, ShardIndexState::Absent));
+        let any_absent = states.contains(&ShardIndexState::Absent);
+        if any_present && any_absent {
             return Err(Error::Query(format!(
                 "index `{name}` exists on only some shards; drop it before recreating it"
             )));
         }
         let mut created = Vec::new();
-        for (shard, exists) in present.iter().enumerate() {
-            if *exists {
+        let mut rebuilt = Vec::new();
+        for (shard, state) in states.iter().enumerate() {
+            if *state == ShardIndexState::Current {
                 continue;
             }
             let _scope = crate::progress::shard_scope(shard);
@@ -4798,7 +4816,11 @@ impl ShardedCollection {
                     .create_indexes(std::slice::from_ref(spec)),
             };
             match outcome {
-                Ok(()) => created.push(shard),
+                Ok(()) => match state {
+                    ShardIndexState::Absent => created.push(shard),
+                    ShardIndexState::Rebuild => rebuilt.push(shard),
+                    ShardIndexState::Current => {}
+                },
                 Err(error) => {
                     let error = self.shard_storage_error(shard, error);
                     let mut rollback_failures = Vec::new();
@@ -4809,10 +4831,13 @@ impl ShardedCollection {
                         }
                     }
                     // A storage-exhaustion failure keeps its typed code when
-                    // the copies created by this call were rolled back, so the
-                    // caller can act on `storage_full` instead of a generic
-                    // sharding error.
-                    if rollback_failures.is_empty() && matches!(&error, Error::StorageFull { .. }) {
+                    // the copies created by this call were rolled back and no
+                    // pre-existing index changed, so the caller can act on
+                    // `storage_full` instead of a generic sharding error.
+                    if rollback_failures.is_empty()
+                        && rebuilt.is_empty()
+                        && matches!(&error, Error::StorageFull { .. })
+                    {
                         return Err(error);
                     }
                     let mut reason = format!("partial failure on shard {shard}: {error}");
@@ -4827,6 +4852,11 @@ impl ShardedCollection {
                                 rollback_failures.join("; ")
                             ));
                         }
+                    }
+                    if !rebuilt.is_empty() {
+                        reason.push_str(&format!(
+                            "; index `{name}` remains rebuilt in the current format on shard(s) {rebuilt:?}"
+                        ));
                     }
                     return Err(Error::ShardedUnsupported {
                         operation: "create_index".into(),

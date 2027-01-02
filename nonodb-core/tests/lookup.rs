@@ -1,4 +1,5 @@
-use nonodb_core::{IndexSpec, Store, MAX_LOOKUP_VALUES};
+use nonodb_core::shard::{ShardOptions, ShardedCollection};
+use nonodb_core::{CollectionProfile, IndexSpec, Store, MAX_LOOKUP_VALUES};
 use serde_json::json;
 use tempfile::TempDir;
 
@@ -335,4 +336,97 @@ fn lookup_rejects_oversized_result_payload() {
     assert_eq!(key_only.len(), 65);
     assert_eq!(key_only[0], Some(json!({"_id": "big0"})));
     assert_eq!(key_only[0].as_ref().unwrap().as_object().unwrap().len(), 1);
+}
+
+#[test]
+fn lookup_id_only_report_counts_compact_id_bytes_and_matches_sharded() {
+    let dir = TempDir::new().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let spec = IndexSpec {
+        fields: vec!["k".into()],
+        name: "k".into(),
+        directions: Vec::new(),
+        unique: true,
+        sparse: false,
+        partial_filter_expression: None,
+        include: Vec::new(),
+        geo: false,
+    };
+    for (name, columnar) in [("compact_std", false), ("compact_col", true)] {
+        let c = if columnar {
+            store
+                .create_columnar_collection(name, &nonodb_core::columnar::Settings::default())
+                .unwrap()
+        } else {
+            store
+                .create_collection(name, CollectionProfile::Standard)
+                .unwrap()
+        };
+        let docs = vec![
+            json!({"_id": "alpha", "k": "a"}),
+            json!({"_id": {"$oid": "00112233445566778899aabb"}, "k": "b"}),
+        ];
+        let mut wtxn = store.write_txn().unwrap();
+        c.insert_many_txn(&mut wtxn, &docs).unwrap();
+        wtxn.commit().unwrap();
+        c.create_indexes(std::slice::from_ref(&spec)).unwrap();
+
+        let (rows, stats) = c
+            .lookup_fields_report(&["k".into()], &[json!("a")], Some(&json!({"_id": 1})))
+            .unwrap();
+        assert_eq!(rows, vec![Some(json!({"_id": "alpha"}))], "{name}");
+        // Format-6 compact id block for "alpha": tag + 5 bytes.
+        assert_eq!(stats.bytes_read, 6, "{name}");
+        assert_eq!(stats.result_bytes, 6, "{name}");
+        assert_eq!(stats.documents_read, 0, "{name}");
+        assert_eq!(stats.found, 1, "{name}");
+        assert_eq!(stats.missing, 0, "{name}");
+
+        let (rows, object_stats) = c
+            .lookup_fields_report(&["k".into()], &[json!("b")], Some(&json!({"_id": 1})))
+            .unwrap();
+        assert_eq!(
+            rows,
+            vec![Some(json!({"_id": {"$oid": "00112233445566778899aabb"}}))],
+            "{name}"
+        );
+        // Format-6 object-id compact block: tag + 12 bytes.
+        assert_eq!(object_stats.bytes_read, 13, "{name}");
+        assert_eq!(object_stats.result_bytes, 13, "{name}");
+    }
+
+    let local = store
+        .create_collection("local_parity", CollectionProfile::Standard)
+        .unwrap();
+    local.insert_one(json!({"_id": "alpha", "k": "a"})).unwrap();
+    local.create_indexes(std::slice::from_ref(&spec)).unwrap();
+    let (_, local_stats) = local
+        .lookup_fields_report(&["k".into()], &[json!("a")], Some(&json!({"_id": 1})))
+        .unwrap();
+
+    let sharded_root = dir.path().join("sharded");
+    let sharded = ShardedCollection::create(
+        &sharded_root,
+        "docs",
+        ShardOptions {
+            shards: 1,
+            map_size: 64 * 1024 * 1024,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    sharded
+        .insert_one(json!({"_id": "alpha", "k": "a"}))
+        .unwrap();
+    sharded.create_index(&spec).unwrap();
+    let (rows, sharded_stats) = sharded
+        .lookup_fields_report(&["k".into()], &[json!("a")], Some(&json!({"_id": 1})))
+        .unwrap();
+    assert_eq!(rows, vec![Some(json!({"_id": "alpha"}))]);
+    assert_eq!(sharded_stats.found, local_stats.found);
+    assert_eq!(sharded_stats.missing, local_stats.missing);
+    assert_eq!(sharded_stats.documents_read, local_stats.documents_read);
+    assert_eq!(sharded_stats.bytes_read, local_stats.bytes_read);
+    assert!(local_stats.bytes_read > 0 && local_stats.result_bytes > 0);
+    assert!(sharded_stats.bytes_read > 0 && sharded_stats.result_bytes > 0);
 }

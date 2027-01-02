@@ -507,11 +507,14 @@ ordering:
 - binary/UUID keys encode subtype, length, and bytes; ObjectId keys encode 12
   bytes, each with a separate type tag;
 - compound keys concatenate encoded fields;
-- the document `_id` is appended in compact tagged form (`0x00` + UTF-8 for
-  strings, `0x01` + 12 raw bytes for ObjectIds) followed by a length trailer, so
-  every key is unique without storing the id again in the value. Indexes with
-  `include` keep the covering JSON value; indexes without `include` store an
-  empty value.
+- for standard and columnar indexes, and GeoJSON indexes on time-series
+  collections, the document `_id` is appended in compact tagged form (`0x00` +
+  UTF-8 for strings, `0x01` + 12 raw bytes for ObjectIds) followed by a length
+  trailer, so every key is unique without storing the id again in the value.
+  Indexes with `include` keep the covering JSON value; indexes without
+  `include` store an empty value. Non-geo time-series inner indexes instead
+  store posting bitmaps keyed by `[0x00, 0x00] ++ encoded value ++ 22-byte
+  bucket/row locator` (`IndexDef::postings`), not compact id keys.
 
 Because the encoding is ordered, range queries (`$gt`, `$gte`, `$lt`, `$lte`)
 become contiguous LMDB ranges. An index range scan does not deserialize
@@ -531,14 +534,18 @@ date support default to format 0 and are not used for filters containing dates,
 because those indexes skipped `$date` objects during backfill. Version 2 used
 the old `f64` numeric transform; version 3 uses exact numeric keys; version 4
 adds binary/UUID and ObjectId keys; version 5 adds multikey array entries;
-version 6 stores compact tagged `_id` suffixes with a length trailer, empty
-values for indexes without `include`, and variable-length prefix-free numeric
-keys. This cuts index entry size substantially, especially for ObjectId keys
-(the suffix shrinks from the internal 36-byte key to 13 bytes plus trailer) and
-typical numeric values (commonly 7-9 bytes instead of 40). Indexes older than
-the current format are not used by the planner, unique enforcement, or index
-maintenance; their databases are left untouched until `reindex` (or dropping
-and recreating them) rebuilds them in the current format.
+version 6 stores compact tagged `_id` suffixes with a length trailer and empty
+values for non-covering standard, columnar, and time-series GeoJSON indexes,
+plus variable-length prefix-free numeric keys. Non-geo time-series inner
+indexes instead keep posting bitmaps keyed by `[0x00, 0x00] ++ encoded value ++
+22-byte locator`. This cuts index entry size substantially, especially for
+ObjectId keys (the suffix shrinks from the internal 36-byte key to 13 bytes
+plus trailer) and typical numeric values (commonly 7-9 bytes instead of 40).
+Indexes older than the current format are not used by the planner, unique
+enforcement, or index maintenance, and writes skip them; explicit hints on an
+old-format index return an error. Their databases are left untouched until
+`reindex` (or dropping and recreating them) rebuilds them in the current
+format.
 
 ### Compound indexes
 

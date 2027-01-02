@@ -1356,19 +1356,31 @@ marker.
   To adopt `sparse` or `partialFilterExpression` for an existing index, drop it
   and create it again with the new options; `reindex` rebuilds the stored
   definition but cannot add or change options.
-- Secondary indexes use format 6: every key ends with a compact tagged `_id`
-  suffix (`0x00` + UTF-8 or `0x01` + 12 raw ObjectId bytes) and a length
-  trailer, indexes without `include` store an empty value instead of duplicating
-  the id, and numeric keys use a variable-length prefix-free decimal encoding.
-  This reduces index size substantially (for example an ObjectId id block
-  shrinks from 36 bytes to 13 bytes plus trailer, and typical numeric keys from
-  40 bytes to 7-9 bytes). Indexes older than format 6 are ignored by the
-  planner, hints, unique validation, and maintenance; writes skip old-format
-  definitions so their key/value layout is never mixed with format-6 entries.
-  Run `nonodb-cli reindex <collection>` for every collection with secondary
-  indexes after upgrading; on a single collection, recreating an identical
-  index definition also rebuilds it in format 6. On sharded collections run
-  `reindex` (sharded `create_index` treats an existing name as present).
+- Standard and columnar secondary indexes, and GeoJSON indexes on time-series
+  collections, use format 6: each key ends with a compact tagged `_id` suffix
+  (`0x00` + UTF-8 or `0x01` + 12 raw ObjectId bytes) and a length trailer,
+  indexes without `include` store an empty value instead of duplicating the id,
+  and numeric keys use a variable-length prefix-free decimal encoding. This
+  reduces index size substantially (for example an ObjectId id block shrinks
+  from 36 bytes to 13 bytes plus trailer, and typical numeric keys from 40
+  bytes to 7-9 bytes). Non-geo time-series inner indexes instead store posting
+  entries keyed by `[0x00, 0x00] ++ encoded value ++ 22-byte locator` with
+  bitmap values; those posting keys do not use the compact id suffix or empty
+  value. Indexes older than format 6 are ignored by the planner, unique
+  validation, and maintenance; writes skip old-format definitions so their
+  key/value layout is never mixed with format-6 entries. An explicit hint that
+  names an old-format index returns an error (`uses an older format and must be
+  reindexed`) instead of being silently ignored. Run `nonodb-cli reindex
+  <collection>` for every collection with secondary indexes after upgrading;
+  recreating an identical index definition with `create_indexes` also rebuilds
+  it in format 6 on a single collection, and sharded `create_index`/
+  `create_indexes` rebuilds it on every shard.
+- Format 6 changed the internal index codecs exposed by `nonodb-core`: the
+  public Rust helpers `append_index_id`, `decode_index_entry`, and
+  `numeric::encode_ordered` signatures changed pre-1.0. External Rust callers
+  must update to the new signatures, and on-disk indexes written by older
+  releases still require `reindex` (or an identical `create_indexes` call) to
+  be rebuilt.
 - Plain indexes now index a missing field as `null`, matching MongoDB. Indexes
   built by earlier releases omitted those entries, so run
   `nonodb-cli reindex <collection>` for every collection with plain indexes
